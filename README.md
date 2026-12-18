@@ -124,7 +124,9 @@ Webbereichs.
 ### 4. OCR, XRechnung und ERiC bei Bedarf ergänzen
 
 Diese drei Funktionen haben unterschiedliche Aufgaben. Die normale
-Grundinstallation aktiviert sie nicht automatisch.
+Grundinstallation aktiviert sie nicht automatisch. Der Quellstand auf `main`
+enthält die ELSTER-Anbindung ohne die ERiC-Bibliotheken. Für ELSTER das
+vollständige Release [DVM-2026.12.18.1.zip](https://github.com/Slinghorse-Ship/DVM/releases/tag/v2026.12.18.1) verwenden.
 
 | Funktion | Einrichtung |
 |---|---|
@@ -141,10 +143,10 @@ php distribution/build-webspace.php --target=/ABSOLUTER/NEUER/PFAD/dvm-upload --
 Für die getrennte Ergänzung vorhandene Offline-Pakete außerhalb des Webroots vorbereiten:
 
 ```sh
-php distribution/prepare-runtimes.php --target=/PRIVAT/NEUE-DVM-ZUSATZLAUFZEITEN --components=ocr,kosit,eric
+php distribution/prepare-runtimes.php --target=/PRIVAT/NEUE-DVM-ZUSATZLAUFZEITEN --components=ocr,kosit
 ```
 
-Nur benötigte Gruppen auswählen. Der zweite Befehl entpackt und prüft Dateien;
+Für ELSTER im entpackten Release zusätzlich die Gruppe `eric` auswählen. Der zweite Befehl entpackt und prüft Dateien;
 er aktiviert keine bestehende Installation. Die anschließende Verbindung,
 Konfigurationsfelder und Funktionsprüfung stehen gemeinsam in der
 [Schrittfolge für OCR, XRechnung/KoSIT und ERiC](docs/ZUSATZLAUFZEITEN.md).

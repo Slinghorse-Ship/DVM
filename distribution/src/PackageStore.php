@@ -31,6 +31,15 @@ final class PackageStore
             $base=$this->root.'/packages/php-runtime/';self::check($base.self::relative($entry['archive']??$entry['file']),$entry);$bytes+=$entry['bytes'];$count++;
             if(isset($entry['file_manifest'])&&!hash_equals($entry['file_manifest_sha256'],hash_file('sha256',$base.self::relative($entry['file_manifest']))))throw new RuntimeException('Dateimanifest verändert.');
         }
+        // Only a completely absent ERiC directory is optional in a source checkout.
+        // Never expose missing parts to installers that iterate verified components.
+        foreach ($linux['components'] as $index => $component) {
+            if ($component['id'] !== 'eric-runtime' || ($component['optional_if_absent'] ?? false) !== true) continue;
+            $directory = $this->root.'/packages/linux-runtime/eric-'.self::relative($component['version']);
+            self::noLinks($directory);
+            if (!file_exists($directory)) unset($linux['components'][$index]);
+        }
+        $linux['components'] = array_values($linux['components']);
         foreach(array_merge($linux['components'],$linux['sources']??[]) as $entry){
             $hash=hash_init('sha256');$total=0;
             foreach($entry['parts'] as $part){$file=$this->root.'/packages/linux-runtime/'.self::relative($part['file']);self::check($file,$part);hash_update_file($hash,$file);$total+=$part['bytes'];$count++;}
