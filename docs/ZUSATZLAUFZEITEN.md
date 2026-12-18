@@ -114,7 +114,7 @@ bestätigt keine fachliche Rechnungsprüfung. Neue Regelstände getrennt abnehme
 ## ERiC einrichten
 
 Die Bibliotheken liegen nach der Vorbereitung unter
-`runtime/eric-44.3.6.0/lib/libericapi.so`. Sie allein ersetzen weder die eigene
+`runtime/eric-45.2.6.0/lib/libericapi.so`. Sie allein ersetzen weder die eigene
 Herstellerregistrierung noch Formularkatalog, Zertifikat oder Produktivfreigabe.
 
 ### Vorbereitung
@@ -122,7 +122,7 @@ Herstellerregistrierung noch Formularkatalog, Zertifikat oder Produktivfreigabe.
 1. Die für den eigenen Produktbetrieb gültige Herstellerregistrierung klären.
    ELSTER verwendet fünf Ziffern; eine FinTS-Produkt-ID ist eine andere Kennung.
 2. Aktuelle freigegebene Mindestversion im eigenen ELSTER-Entwicklerzugang prüfen.
-   Die enthaltene Version 44.3.6.0 ist ein festgelegter Paketstand, kein Updater.
+   Die enthaltene Version 45.2.6.0 ist ein festgelegter Paketstand, kein Updater.
 3. Die Datenschutzinformationen und bestätigte Kenntnisnahme gemäß § 5 sowie die
    übrigen Betreiberpflichten vor ERiC-Nutzung organisatorisch einrichten.
 4. Die Programmbibliotheken außerhalb des Webroots vorbereiten. Native Laufzeit,
@@ -158,7 +158,7 @@ Erforderliche Angaben:
 | `library` | Absoluter Pfad zu `lib/libericapi.so` |
 | `scratch` | Privates beschreibbares Arbeitsverzeichnis mit 0700 |
 | `catalog` | Absoluter Pfad zum selbst erzeugten Formularkatalog |
-| `command` | Argumentliste aus absolutem Python-Interpreter und absoluter `eric-bridge.py` |
+| `command` | Zum Beispiel `["/usr/bin/python3"]`. DVM ergänzt den Pfad zu `eric-bridge.py` selbst. |
 | `profiles` | Passende Katalogprofile ohne die umfangreichen `types` |
 | `production_enabled` | Bei Ersteinrichtung `false` |
 | `production_versions` | Bei Ersteinrichtung leere Liste |
@@ -226,10 +226,10 @@ FinTS-Produktkennungen, Hersteller-IDs und Steuerzertifikate werden nicht mitgeg
 Das [Paketmanifest](../distribution/packages/linux-runtime/manifest.json) bindet die
 Archivteile und Gesamtdateien mit SHA256.
 
-ERiC 44.3.6.0 wird als DVM-Produktlaufzeit in 16 Teilen ausgeliefert. Sie enthält
-225 unveränderte amtliche Bibliotheken/Plugins und die Pflichttexte; kein vollständiges
+ERiC 45.2.6.0 wird als DVM-Produktlaufzeit in 17 Teilen ausgeliefert. Sie enthält
+224 unveränderte amtliche Bibliotheken/Plugins und die Pflichttexte; kein vollständiges
 Entwickler-SDK und keine Entwickler- oder Schemadokumentationsarchive.
-[Herkunft und Dateiprüfsummen](../distribution/packages/linux-runtime/provenance/eric-runtime-44.3.6.0.json),
+[Herkunft und Dateiprüfsummen](../distribution/packages/linux-runtime/provenance/eric-runtime-45.2.6.0.json),
 [Vertrag und Datenschutzpflichten](ERIC-LIZENZ.md). Eine aktuelle Mindestversion
 muss der verantwortliche Hersteller im eigenen ELSTER-Entwicklerzugang prüfen.
 

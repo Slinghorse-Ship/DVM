@@ -9,7 +9,7 @@ if(($argv[1]??'')==='fixture'){
     $mode=$configuration['fixture_mode'];
     if($mode==='crash')exit(9);
     if($mode==='invalid-json'){echo 'broken';exit;}
-    $result=['code'=>0,'available'=>true,'version_xml'=>'<Version><ERiC>44.3.6.0</ERiC></Version>','transport_attempted'=>false,'sent'=>false];
+    $result=['code'=>0,'available'=>true,'version_xml'=>'<Version><ERiC>45.2.6.0</ERiC></Version>','transport_attempted'=>false,'sent'=>false];
     if($mode==='rejected')$result['code']=610001001;
     if($mode==='not-available')$result['available']=false;
     if($mode==='transport')$result['transport_attempted']=true;
