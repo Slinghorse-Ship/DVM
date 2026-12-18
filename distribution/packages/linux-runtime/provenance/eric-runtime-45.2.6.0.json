@@ -1,0 +1,1145 @@
+{
+  "format": 1,
+  "component": "eric-runtime",
+  "version": "45.2.6.0",
+  "upstream_url": "https://download.elster.de/download/eric/eric_45/ERiC-45.2.6.0-Linux-x86_64.jar",
+  "upstream_sha256": "f444804ff6865ac01d499dc43eab410ea3e2ca26799909e73388b7844e8eb3b7",
+  "runtime_archive_sha256": "51bd770fb38d09d5a1a38a275aab0ef362a67d0a27d2b02dc17b420e6cdaabb9",
+  "runtime_archive_bytes": 543583690,
+  "unmodified_upstream_program_files": [
+    {
+      "path": "lib/libeSigner.so",
+      "bytes": 8033992,
+      "sha256": "ed7f0126ac3c416e3d65ecc46448cc676e71e6d581d3ebb558fcba39cacd9463"
+    },
+    {
+      "path": "lib/libericapi.so",
+      "bytes": 13729248,
+      "sha256": "13fe8c2fc8b7232358d7bc3b59d39d45b8a226fc3fe74cbc79f062f7541b7a89"
+    },
+    {
+      "path": "lib/libericxerces.so",
+      "bytes": 4123816,
+      "sha256": "f0395545453ba75b69142957e0b937f6459ee7095e53a8a58e45f1d4ff3f0bba"
+    },
+    {
+      "path": "lib/libotto.so",
+      "bytes": 8498176,
+      "sha256": "e67fc00fde258da787ecb9c335d513fabded53ca992c86dfe10d4db4bf367b19"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2016.so",
+      "bytes": 3461912,
+      "sha256": "280741a359ba9201c81d5e1cd62b4450d004f408c452c7615cb41a62407e741b"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2017.so",
+      "bytes": 3461912,
+      "sha256": "c9210ba5bfbb04dbe4c1aca0d7f334b60edba5a851dc7fa3a3ccf276a0919be3"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2018.so",
+      "bytes": 3461912,
+      "sha256": "adecc5f65c2e52953da877a4c489abcf81d7fd314db875c16c7b67447617e34f"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2019.so",
+      "bytes": 3461912,
+      "sha256": "6f7f93a7eae651dff187f96a4084579a82d5b1e38e4ba1f25d3d1d06be476662"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2020.so",
+      "bytes": 3466008,
+      "sha256": "f40eb7dffe36079f0a8f3c60093d38470cbbb6573f42ce4f8d86d2f15a34b4aa"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2021.so",
+      "bytes": 3560568,
+      "sha256": "499ae5d53a6d7da791736b21c6d7504d99a6392730fe652983f10cd5769b7c61"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2022.so",
+      "bytes": 3564664,
+      "sha256": "7498131b3ad5147b8ee810a4d3ed1cfc5413ed134dc761f1c914d9b39414ff95"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2023.so",
+      "bytes": 3564664,
+      "sha256": "e439e07499f0db0a835317b6a77f038e2e7bf06a70d2f98915e3b8efaab87ad9"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2024.so",
+      "bytes": 3605688,
+      "sha256": "3601c2dd70cd287a7d03a9de9a6936ecc620ba76545bf0ca7afbdc7d0ddee988"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2025.so",
+      "bytes": 3658936,
+      "sha256": "fb45eeda6fbb6d23f51c6bbfe76f048606d1828d51b7a5f276376be55e344c21"
+    },
+    {
+      "path": "lib/plugins/libcheck34a_2026.so",
+      "bytes": 3663032,
+      "sha256": "c9df45f7e5fd8189b1470db7a3ec1ee7d7eb0ec6ceee861275b5242d069b24e2"
+    },
+    {
+      "path": "lib/plugins/libcheckAussensteuer.so",
+      "bytes": 5482200,
+      "sha256": "039fae1fad1a723a402cb699aa962ded752e5830751909dc3ec38f3493124e00"
+    },
+    {
+      "path": "lib/plugins/libcheckBauleistungStAb.so",
+      "bytes": 3859032,
+      "sha256": "d545faa4896299b0dbfc1793eefe14e4f34b6105e0fb7224fdb5c105403ef347"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_5_0.so",
+      "bytes": 5857336,
+      "sha256": "6613ea63d24b99449e86e4c6892938523b8296ec017d7f9681131e839da9f69a"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_5_1.so",
+      "bytes": 6109624,
+      "sha256": "6d8ec032e60c6e7bd68c7ba294917b813a0c2ebc268d4d66eba0e49ef147ac3e"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_5_2.so",
+      "bytes": 6528408,
+      "sha256": "d23355bc0dd356ac9219174da59a25bd4e4b61731ee97cfa45f672456bd422ca"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_5_3.so",
+      "bytes": 8253672,
+      "sha256": "83417c47b08bf45870914462d653178efd9ad4664bd8ccc90abc66b4f57a1fb2"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_5_4.so",
+      "bytes": 8461768,
+      "sha256": "cd109d6cd9eb8143718504a86a6e01b687189248826d4318ff7693de7b94768e"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_0.so",
+      "bytes": 8803816,
+      "sha256": "d8400bdabc2a0909858f772fbedc01896c3ab79ad143c07615094b7a25a9707b"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_1.so",
+      "bytes": 9063816,
+      "sha256": "1cb6c043f3b20040868535e405e39ae8439ed0331144d87e45e2551085eaab4e"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_10.so",
+      "bytes": 9677672,
+      "sha256": "94811a3d1046fffb16bb73688dd09572b20cc4cc85d607e819adc2b8793e2e57"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_2.so",
+      "bytes": 9275848,
+      "sha256": "4051ec733da3b08557e1af1f51de231edf40c4c38af978cfd45329bcba2cea8b"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_3.so",
+      "bytes": 9251304,
+      "sha256": "3c946e435e71a9e68eb60879e21594fc2fd3ba1b97ef2e74bf63007b4d421106"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_4.so",
+      "bytes": 9327400,
+      "sha256": "bf8f728dd9716c66f97c0786c145393c478e3d009608d68b9a669333d8c71699"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_5.so",
+      "bytes": 9356648,
+      "sha256": "22e2aced578733aea424977b96f6b3d745eb0490655a4f7f5177e67edbaf53f3"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_6.so",
+      "bytes": 9454824,
+      "sha256": "321980631a33d2d420a67de6c209984ac6c99ceb118250810f2753552a58db1f"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_7.so",
+      "bytes": 9456520,
+      "sha256": "81b490496fbdf07c1ac5d1e252694cce1be3ccf3ab93d96f460caa3eca147e00"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_8.so",
+      "bytes": 9569128,
+      "sha256": "b5d46062bf608b7d20273569f3f94d4ce7f5c648135f0a78382403ddad7bff75"
+    },
+    {
+      "path": "lib/plugins/libcheckBilanz_6_9.so",
+      "bytes": 9643848,
+      "sha256": "00c80fd70acb5dbad3df8a949a7eade18834e7cd002e1da2f736784a8528f242"
+    },
+    {
+      "path": "lib/plugins/libcheckDIVA.so",
+      "bytes": 3602744,
+      "sha256": "174f35aa5a53225ed2b8b9883867806080b582090033463ec272258933822412"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2016.so",
+      "bytes": 12275032,
+      "sha256": "f317076e3b0f71f66d6aa0a52119c78a449147d2df79ec9e0b7f84ec2caba069"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2017.so",
+      "bytes": 12504440,
+      "sha256": "3dbac985131aa58ca8c230d807b58798e282ad75ba5a41c670f2f1c14a640574"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2018.so",
+      "bytes": 12910040,
+      "sha256": "6bcc181570f9ce717c8a38a144dac9fdac6886069769bc3edb0e1b4a069e2105"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2019.so",
+      "bytes": 13435416,
+      "sha256": "f51a5aa84d9a941b8307365f46d18788cf3e7137b573bf4dd5bcccd3e6b6fd6c"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2020.so",
+      "bytes": 12506616,
+      "sha256": "89b0d884e173558384db8d74e423409a44457b66a4c6a9421a4cb93d7265f162"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2021.so",
+      "bytes": 12851064,
+      "sha256": "5749d3b3ae8ef74417ac55364f830c538f72f4c4286f42e975ff0d08bc5942a8"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2022.so",
+      "bytes": 11969400,
+      "sha256": "87382f87f7885f1ff447344a42ad9ce36f5aa51cb1ffdce57fdf653ff5326a3a"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2023.so",
+      "bytes": 12016152,
+      "sha256": "5e8d85cb11774e71de3e537f673cf31f3bf87dc159cc46dd6bf82def8704d8ca"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2024.so",
+      "bytes": 12495544,
+      "sha256": "c0da0cc49c730ccc845ef265702482320f400fbfb23c3f1292cc2eaf01e97d10"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2025.so",
+      "bytes": 12533048,
+      "sha256": "a20eab551b41a7fdaf2b18760093d31ade718e15161f14b9ba7036f844884259"
+    },
+    {
+      "path": "lib/plugins/libcheckESt_2026.so",
+      "bytes": 12401720,
+      "sha256": "616ecf184ea7beea5f04bdd58e91142ca70b70f0848d65a93ff671a0d786e153"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2016.so",
+      "bytes": 6973240,
+      "sha256": "96e1f61aeebfe110c72975341dbf34fe08623c6485b1de4fd864aaccbf64c445"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2017.so",
+      "bytes": 7182104,
+      "sha256": "9c260cffdac5d34ff9c87f61b3584016ff2217d5e62ee977b9885f02ff653875"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2018.so",
+      "bytes": 7460632,
+      "sha256": "668140564a146a614917e02dd71dfb72cb69ca2e4ddacee749d42345542cc3bb"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2019.so",
+      "bytes": 7349848,
+      "sha256": "23e3387d939267839404f8ba61980c2171d8c0676b59a0b62a81a640dc529727"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2020.so",
+      "bytes": 8404696,
+      "sha256": "de495c9626d631737aa1a56bc6bb4d2ef2b014e5734ec01ca88970d9e69b8af5"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2021.so",
+      "bytes": 8663000,
+      "sha256": "70388ddf1b5e3ce36bc0d903d0bea95bf8c00f527ffbca70ae5c3127815ef66d"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2022.so",
+      "bytes": 7867416,
+      "sha256": "a35bb7b9797b678df5a05b721f6e204d26af402e279686483c9a84888deb3bff"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2023.so",
+      "bytes": 8104824,
+      "sha256": "86170e5dd8f7eb454f271977bde97ee90daffa86acd3ccb32e80b41a965e50f5"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2024.so",
+      "bytes": 8305624,
+      "sha256": "1bc51cf5b81474f7bc0245750861bd8c23540036deb8d2f14d88b80d26625c26"
+    },
+    {
+      "path": "lib/plugins/libcheckEStbeschraenkt_2025.so",
+      "bytes": 8392056,
+      "sha256": "b618fdec5e00164dc20672272ff8258aeb8f454449d96d90807da4fc921f54fb"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2016.so",
+      "bytes": 6419928,
+      "sha256": "a1c76a86165a1c6034e6921ac16124dee0d1cc251c2be53fd0f864516ba70e0c"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2017.so",
+      "bytes": 6399448,
+      "sha256": "b6a1954a36eba80434c5235324d24cf8f5b7bbac2a72845ade30dc9d1ace96dc"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2018.so",
+      "bytes": 6424024,
+      "sha256": "778412dcd34bc14325047062082374d381ec906486c716c60a32df08594eb108"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2019.so",
+      "bytes": 7685656,
+      "sha256": "211fc296a30bd2464e2037ff7cfb40c7240fd4e7d20238abede20089f744d1ca"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2020.so",
+      "bytes": 7964344,
+      "sha256": "239896c9d5698f4819f68ede174e5d5f3678ec399851e772b76c816417e4ba37"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2021.so",
+      "bytes": 8697656,
+      "sha256": "f903f232d5458b73238b65d6f09a1bba583472b7e1ebd04e9853ac88615db35a"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2022.so",
+      "bytes": 8832824,
+      "sha256": "360aeb4e9576092c4a9f87de4aa13128378f80d693412c94e81d67f08c7597f0"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2023.so",
+      "bytes": 9029432,
+      "sha256": "ef41d9f5e83b22a9153c58950e72c45b8b1e93e13603cf4591f54b494c482a8c"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2024.so",
+      "bytes": 8886168,
+      "sha256": "04b3b64975dbea18c54de8bb15d27e7dab7ef4545a931e9add327118f25498f0"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2025.so",
+      "bytes": 9058200,
+      "sha256": "da0a6c02f1d58954933f77e072b443cdee94e300eba0650602cd7cebcd778746"
+    },
+    {
+      "path": "lib/plugins/libcheckEUER_2026.so",
+      "bytes": 9041816,
+      "sha256": "40f2c6252731733dbe974f6040acfef3c83f4e34f62378d6d69efdebbec47a9e"
+    },
+    {
+      "path": "lib/plugins/libcheckEinspruch.so",
+      "bytes": 4866744,
+      "sha256": "c1ac7e70fbe91e8fce96eb24d22feaeb27139a67d1e7fc36043a18e36a2896e9"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterBereitstellung.so",
+      "bytes": 2765144,
+      "sha256": "0bcd2c0ec67802b83e3f69cdbeb2b5bdd4d79f927288c2d467cbdb769aadf0a0"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterDatenabholung.so",
+      "bytes": 2637976,
+      "sha256": "efb63c539a5fa1c02b4b0e491cdf60c763dfaebdc7e39f799fb27fe8e7b93592"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterExtern.so",
+      "bytes": 3232344,
+      "sha256": "f5adef1fc3cd173978b653a80f4021ea2a24d8e46981e73e2b3dca45aba0f771"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterFSE_2024.so",
+      "bytes": 7430904,
+      "sha256": "40d27dadc05444ab34fcb42906b7e9e29e1731bc0cc72ea44efcaf6f7c61766b"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterFSE_2025.so",
+      "bytes": 7430936,
+      "sha256": "91b139ab59264ed95995f4cf8d822947626b32ded42b9b97cb25086c965a8607"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterKMV.so",
+      "bytes": 2740568,
+      "sha256": "ed73b2605f6bd481a246767c5861505f21498c127ed635a3216edd92297b3f1d"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterKontoabfrage_6.so",
+      "bytes": 2617528,
+      "sha256": "e9af19e437f9b0589fdfa26eabcf384f46d49271e39fc1c686cd9cf68a5cac09"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterLavendel.so",
+      "bytes": 5609752,
+      "sha256": "b1e5fb1ecc8a34864fb94824fce4fa06ecea3b3c5ecc663b4cff87453b36835e"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterLohn.so",
+      "bytes": 2851000,
+      "sha256": "611f5f99939b928588d9c2d0d7470ed5053e9cbb29effee4de744330570503bd"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterLohn2.so",
+      "bytes": 3245688,
+      "sha256": "8476252623fbb01e151182609c24d718192e5b5c59e38c3dd9b2625c875d7804"
+    },
+    {
+      "path": "lib/plugins/libcheckElsterNachricht.so",
+      "bytes": 9393144,
+      "sha256": "1d5125724b67c306e8c8c5fb465646517bf8da3ce50ecadf7acd0b69a4d735ee"
+    },
+    {
+      "path": "lib/plugins/libcheckErbschaftsteuer.so",
+      "bytes": 6644440,
+      "sha256": "c6675c88faff338d5c82cca72ba9c82e0928fbd4008b0b537df4e855cdd9ccb4"
+    },
+    {
+      "path": "lib/plugins/libcheckFEINBeteiligtendaten.so",
+      "bytes": 3624216,
+      "sha256": "4e67cec6577fdd52783f44f0a64ebbd2920cc9fa68abaad65453e5db10d2af1b"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2016.so",
+      "bytes": 7368984,
+      "sha256": "6d08a4c771ac8208445c5f6219b5e57f2fbbfdb380ae0709bbdc8e4de5705f4f"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2017.so",
+      "bytes": 7514328,
+      "sha256": "61dc324fde26fb1e72a0de50cafefb97bf53a508f4321449aead0772d09bf4dd"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2018.so",
+      "bytes": 8292824,
+      "sha256": "6de013e6c1979ad06d9a301e8bc0fe3420b55225448432f3c956f971876fea0c"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2019.so",
+      "bytes": 9152920,
+      "sha256": "65e593a30abab4afea0e36a3ccea2b381bb60ee349895eadc7fe4af9ec574e91"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2020.so",
+      "bytes": 9902200,
+      "sha256": "139040f52bd4d0493803587e10b4706c42748911a8d678388a6638eff26af64a"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2021.so",
+      "bytes": 10295256,
+      "sha256": "fa48e3b8497e59bc3a9d0ac0f135bd415ee6f722ab182d0d3d0594795e3f801d"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2022.so",
+      "bytes": 9182872,
+      "sha256": "0eb345b290410f9af15719e0eed8f5f5ae2a759d9dbd2651d6f7edf87a8136fe"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2023.so",
+      "bytes": 9379384,
+      "sha256": "8951dce1df9f0dfebc4d0eba04f3eccaecebd72afa2ea5be9125da597df64e22"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2024.so",
+      "bytes": 10186360,
+      "sha256": "92a31236476211ba09f6d5c332d2c2dbc44179ccc920d27521fdd6349e8aebdf"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2025.so",
+      "bytes": 10280728,
+      "sha256": "7bae9b5c4be56a4f9ee0b9bec2a486ff8441fc50dd7d67dc501f12fd3b75c913"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_90_2026.so",
+      "bytes": 11300568,
+      "sha256": "8e2a7589db99fc16d5a5b42aeb75dbdc07692068b5798a6560d45242a6ea423f"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2016.so",
+      "bytes": 5049848,
+      "sha256": "e30feaa7f265317bec68889fe5aaaa481e67b105e49f367cb2cde3fc258b92ac"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2017.so",
+      "bytes": 5284696,
+      "sha256": "022f5ed40d30628ef981a87d1ec4fa5b971996884f9d888325c7d8999240327e"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2018.so",
+      "bytes": 5612568,
+      "sha256": "6c7776c5fed8f122bce4ae8af7f4ed944006a4b8346df1a538f7ead4cf9e789f"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2019.so",
+      "bytes": 5378968,
+      "sha256": "b033bfba81495a8b990e165e5a699dac94cb23d7bfa8ffc1cfa9e5910121997e"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2020.so",
+      "bytes": 5587576,
+      "sha256": "ef68609a148c4470889aff7c79499d875b389ce8050b641b24b5187bae1ce811"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2021.so",
+      "bytes": 5955800,
+      "sha256": "3a461dbb567985c0c759167da0ae85d1282adaef5d94f4c0ea1dc9b97e137179"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2022.so",
+      "bytes": 5213656,
+      "sha256": "a1e123b26edc590fdf4cbc39587ce1f06e18a4a8aadbadfbdc21f22cdce6c786"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2023.so",
+      "bytes": 5098968,
+      "sha256": "36878af3d6e139eacca86660f6e5d1afcb56e720b8cc44e0b2a617227c5071c6"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2024.so",
+      "bytes": 5127640,
+      "sha256": "7287ac0b0f08deae4a54e39ebe3bb2275c852bceb917f73cc92140d9d8041e63"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2025.so",
+      "bytes": 5103032,
+      "sha256": "92e9eb0f72b4a084a3c48c3489a3eb6aeaec755b5a630c51942d82d737d0ad70"
+    },
+    {
+      "path": "lib/plugins/libcheckFEIN_95_2026.so",
+      "bytes": 5219128,
+      "sha256": "af0990ac6694a501cc473ab27f45c8371acbb6ebc23bba655e4f1305259db7e2"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2016.so",
+      "bytes": 3561592,
+      "sha256": "11c42ade9107daefa2d109956e51a2a1faf5180176b6d7cd4325d56d8a5bf946"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2017.so",
+      "bytes": 3575384,
+      "sha256": "55fb05530fa817f5b074c1349ba0724deb688d3761e8f89ae8f30110300dc335"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2018.so",
+      "bytes": 3575384,
+      "sha256": "b0aa923df86a00db2dbdc7c12b6243458a57aaf6fe3658793fd1a572723e8a00"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2019.so",
+      "bytes": 3588312,
+      "sha256": "756d896faed13c109caf99a3fcf9f274fe7203197eddff1e99bce8ae14915fc1"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2020.so",
+      "bytes": 3566072,
+      "sha256": "8208216b39b756c2ed4e6c54900313f103329733703dff57f57e2cf6afba927f"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2021.so",
+      "bytes": 3693592,
+      "sha256": "4af0cd2a57d2d080134dd74a47c3e414330b19ddaf37bd8a5c6f103c4456d481"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2022.so",
+      "bytes": 3734552,
+      "sha256": "bb8dbc87a7ae2670bc77a6d5a2905e7c3cfe5cb8853ab0665345970cf5e88446"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2023.so",
+      "bytes": 3730456,
+      "sha256": "c1717bd8e5c90a883613f41a4103f796a15be61e25635ec7deafa4171da8e6ed"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2024.so",
+      "bytes": 3722264,
+      "sha256": "48b446fb2925f616911f4fa67af4efe7a259d496f231a992e7a471425bac50c3"
+    },
+    {
+      "path": "lib/plugins/libcheckGewStZ_2025.so",
+      "bytes": 3726616,
+      "sha256": "889afcd6cb673a71085916920d2daa2e7e7db7b520be40c8d99800d41e367780"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2016.so",
+      "bytes": 3872056,
+      "sha256": "30f1deac1ccf2ba3cb93211aa7e4d7f2713831e34ec79d78d5f62b83379a02fd"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2017.so",
+      "bytes": 4070808,
+      "sha256": "6041f5f51359e8e6e5f2a784ac1e9e9180222f232eed0ae8b28d8c3cf1f1187e"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2018.so",
+      "bytes": 4648408,
+      "sha256": "7765db192db0024dcb175ecb0209b5a1ebc840c423cc12cc2d48112e33f48635"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2019.so",
+      "bytes": 4783896,
+      "sha256": "1b4052003f2c6a0e507091b739fdaa55e881769cd8141842e8136a01fb30303a"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2020.so",
+      "bytes": 4984440,
+      "sha256": "4e3a762d2916a4740cb576c298edceb9dd4d65f90937674d0e823a49e8a5bcc4"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2021.so",
+      "bytes": 5201784,
+      "sha256": "c31b1bc8cf0db7991e829512db5bc2b4b42ff81d04860b32ed56e28457f31baa"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2022.so",
+      "bytes": 5414776,
+      "sha256": "ca43096740cfa66a2871f0397e9c424fa671241cdc9caa5d37fe16d5fff3c873"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2023.so",
+      "bytes": 5386040,
+      "sha256": "ee9feef26d50d7b88b8eb7bdc2ff16972be371d27779f32ab0231707512f5ccb"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2024.so",
+      "bytes": 5369656,
+      "sha256": "289a107a0aa85a77aad757c16c4e2fc4061323f5161aaf6f9c9ca41080b5340d"
+    },
+    {
+      "path": "lib/plugins/libcheckGewSt_2025.so",
+      "bytes": 5382008,
+      "sha256": "69ccca7a0f50ac1b217adff399de30bc2cff3579b34275be16665b0b870bd4ae"
+    },
+    {
+      "path": "lib/plugins/libcheckGewinnermittlung13aEStG_2022.so",
+      "bytes": 4723928,
+      "sha256": "5ffd923bf9164cabda9675495fdb49e68e33680fbc7af5e1818602632b186c25"
+    },
+    {
+      "path": "lib/plugins/libcheckGewinnermittlung13aEStG_2023.so",
+      "bytes": 6247640,
+      "sha256": "4d248bb51b59e1ce65261a4ad47c45d2e91f6ab64a1027c42165e49614aa0243"
+    },
+    {
+      "path": "lib/plugins/libcheckGewinnermittlung13aEStG_2024.so",
+      "bytes": 6251736,
+      "sha256": "3a3963f2e8c6045982861345b8cfa940bd024d26412b81a32275586985a83eef"
+    },
+    {
+      "path": "lib/plugins/libcheckGewinnermittlung13aEStG_2025.so",
+      "bytes": 6284504,
+      "sha256": "993ac8e1d43ddc1f03ae2e36386f4bdbdb629a795b294885bb350beddc999471"
+    },
+    {
+      "path": "lib/plugins/libcheckGewinnermittlung13aEStG_2026.so",
+      "bytes": 6268120,
+      "sha256": "906e2dd829e437092d6e0bcfe889f52b77cbfc142f8ee900b8b6a902360e0697"
+    },
+    {
+      "path": "lib/plugins/libcheckGrundsteuerBW.so",
+      "bytes": 5628600,
+      "sha256": "7edd619ba32088c97439fdbdaeac1a2368e8a7c4a30b904fafe483406b18993a"
+    },
+    {
+      "path": "lib/plugins/libcheckGrundsteuerBY.so",
+      "bytes": 5948600,
+      "sha256": "7fe7abc273a259c6715f93b24c2aaf3951b95f2a7e8449356046e153b84087e1"
+    },
+    {
+      "path": "lib/plugins/libcheckGrundsteuerHE.so",
+      "bytes": 5558392,
+      "sha256": "4d72a63b9cda8b7ac412c51aece2887444775520dff6f17683a2f99daccee7aa"
+    },
+    {
+      "path": "lib/plugins/libcheckGrundsteuerHH.so",
+      "bytes": 5931832,
+      "sha256": "75ab4aa042922d1ae97e0ae5dd9e05501249acb02d01d61352202d7eab96ac1d"
+    },
+    {
+      "path": "lib/plugins/libcheckGrundsteuerNI.so",
+      "bytes": 6002360,
+      "sha256": "dff71caa110c18809e2871ea2bef9677ac05a58064c4d241822669d34f19323b"
+    },
+    {
+      "path": "lib/plugins/libcheckGrundsteuerwert.so",
+      "bytes": 6440440,
+      "sha256": "c5fcecfca35e3b082f69e4fdb3bd8ed7549ac23412cbb4c5fefa38c827066d94"
+    },
+    {
+      "path": "lib/plugins/libcheckInvStG51Feststellung_3.so",
+      "bytes": 7993464,
+      "sha256": "b6748d16d466757e53cf25c760e107d4ce40f6b9f28ac48719415040797bd52e"
+    },
+    {
+      "path": "lib/plugins/libcheckInvStG51Feststellung_4.so",
+      "bytes": 8780216,
+      "sha256": "0a8d955a75634f07922809cd985afc304ca550a9dfaa972a8382ea397fffb819"
+    },
+    {
+      "path": "lib/plugins/libcheckInvStG51Feststellung_5.so",
+      "bytes": 8866424,
+      "sha256": "f3298a86165397d25ee31fc39c12e686b2bd9136c9a9f9a453c093a9a5912e15"
+    },
+    {
+      "path": "lib/plugins/libcheckKStAntragOptionPersG.so",
+      "bytes": 3447128,
+      "sha256": "a1acf217a118b08e64fcf14479d75780ada500b699555cd410e8917a89627d40"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2016.so",
+      "bytes": 3548632,
+      "sha256": "f0679edae567637a37e5708317fe5214c81da2a89c4e22f0bb4750ee29da81cc"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2017.so",
+      "bytes": 3558328,
+      "sha256": "e80ad229ea65ec45c1c799f8ae18a0acd64b138aa57544751da360ca5ba03364"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2018.so",
+      "bytes": 3562424,
+      "sha256": "107fa64d1f2b4f5d6687f9fa2f6dc71754bf7d6959ec5b72119c73d3d2a290cb"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2019.so",
+      "bytes": 3574712,
+      "sha256": "f26b3ec1b2d3ef54d14cbea6e90417f549fbbab1eac8896671f13a2aba7934ab"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2020.so",
+      "bytes": 3540184,
+      "sha256": "0e2cefd1e1a8a29e784a66c5b0872f2d0cfbd4b8ec6502c555380de20bd749b7"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2021.so",
+      "bytes": 3737336,
+      "sha256": "88fdbc6e2c3b47f23f26abe27748ab5cbaeacfd364cac5d6b5b8c9e2757faa74"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2022.so",
+      "bytes": 3733240,
+      "sha256": "d5745ba437838bfde5e55272129851d074ed053d637f7feeb67170b6e5bdcbe6"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2023.so",
+      "bytes": 3696376,
+      "sha256": "6fb02c5e27416b0c58ad665daaa163ce671c377011d376692eca4c6ee333a863"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2024.so",
+      "bytes": 3692280,
+      "sha256": "6d09cfbf8fb6c4bfe74da62e188fe31f20d4bccce2ea838836cd44e13fea1bdd"
+    },
+    {
+      "path": "lib/plugins/libcheckKStZ_2025.so",
+      "bytes": 3700600,
+      "sha256": "8215597f12126bba776d7f8e666349ed324990d9d3f57f308a652258a45f7729"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2016.so",
+      "bytes": 19037432,
+      "sha256": "ee878a250799b9c72295ccaba13beb7b1e5d3835d0c0edfa0dc3958dd2b72259"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2017.so",
+      "bytes": 16275160,
+      "sha256": "b2058086829054ae4e0bae6f956cac215e22402aa93059c96ae1012e76b3fab1"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2018.so",
+      "bytes": 15120792,
+      "sha256": "9b9eca77d6e55c77336dd9ff3b666079fd90339e9d5e7154a9286c712e1522fb"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2019.so",
+      "bytes": 15944728,
+      "sha256": "0cfc766fc68bac3714eb54470e528d9585a36d1948ebaa836c6335b339d850b6"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2020.so",
+      "bytes": 17024088,
+      "sha256": "f53f8145bef15743b492c494976851af8fd443acb8f634375fc55f504fcad2bc"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2021.so",
+      "bytes": 17003864,
+      "sha256": "2748734afa66abbe408a7f641ae6237bb9970d5c6f2696e90e30d6ea3e61a074"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2022.so",
+      "bytes": 18949528,
+      "sha256": "3a172e74b52f6d2d018c6a4e98fb81a829c068cd2b3eee152daa4c47c6429df3"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2023.so",
+      "bytes": 20068024,
+      "sha256": "24e59260eb82314c2f320fa030af667fe36f06f585e792b5f9dec65c3d92d2a4"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2024.so",
+      "bytes": 22554424,
+      "sha256": "72c0d29129a1c5b3367cab0a56cfda1e1016579dba95da859096e40a2ea1c236"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2025.so",
+      "bytes": 20068216,
+      "sha256": "474a148b3ec7483575543f5b2bd232930292b050790b772d4579be96cd6b74d9"
+    },
+    {
+      "path": "lib/plugins/libcheckKSt_2026.so",
+      "bytes": 20518840,
+      "sha256": "484ab1a75408df5d8a74a81db3bfbfd49f68be4c487d3a9c9797e7c5a4f0cbc2"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2017.so",
+      "bytes": 3887864,
+      "sha256": "429d722ca52069807a7250e0c49549ea64188034d0fae71824501989e6dfe561"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2018.so",
+      "bytes": 3982072,
+      "sha256": "f6de7e29350c248cf9a1d07d0b2a891ff44f6717f26010a47b23eeae310915c4"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2019.so",
+      "bytes": 3994360,
+      "sha256": "a197126cdb29c7d4f078f713e35201fb44791dc76efa7f8d342e31d8a84ec365"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2020.so",
+      "bytes": 4006616,
+      "sha256": "9d36bcc3d748e0c2e28edb0d562d152f193bb6d118000b7df3ac7a03c449c7cd"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2021.so",
+      "bytes": 4006616,
+      "sha256": "70480607157ae8bfe8f1d39d71d6db73c2cf7bfc0d1387e4831201edc673e99d"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2022.so",
+      "bytes": 4006616,
+      "sha256": "de120c5dec73aaf045122ee35ad90d8f1f20f04e77848afc8db15c35e3f631e1"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2023.so",
+      "bytes": 4076248,
+      "sha256": "c52235fd6f3f6c392097b272432b6748e336167ee58a9993faf2864a562126db"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2024.so",
+      "bytes": 4080344,
+      "sha256": "8556e80d0ba1bf0231b2746c70c58ca69d3c65b1f486c58fae44a82adcfeb01c"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2025.so",
+      "bytes": 4059864,
+      "sha256": "47ff665b4cfb2449d46e1cbd6279b78b680f697e1414a40131bc49a6439f9924"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2026.so",
+      "bytes": 4068184,
+      "sha256": "239d8235e5b2cd38a84ec476377646fa069a69be652d543de6ce72873b44acf5"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStA_2027.so",
+      "bytes": 4068184,
+      "sha256": "e27e9619c21c1ade88f8be382dd0dd99d9e37b5f9cd29beebae41e2f4e1c873c"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStInvStG.so",
+      "bytes": 5306040,
+      "sha256": "d9c9b9dc582829b7007df471e18a9552ee0f07c108ffb59e19d10c5aa306fed7"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStInvStG_2022.so",
+      "bytes": 3912728,
+      "sha256": "07494c98695c6f02c9c1851d97a79d74eba6fd25c625e66bd33dfd7e0ccf6aa9"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStInvStG_2023.so",
+      "bytes": 3933208,
+      "sha256": "b11b9df73ceb9f29dc298c5eed6d222be8f9d02ea8265dc1fed3e88218dc161d"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStInvStG_2024.so",
+      "bytes": 3945496,
+      "sha256": "3d25b17a27c6782282cb9e4f8592f646219793cab1b22ef4d68e79505922a1df"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStInvStG_2025.so",
+      "bytes": 3945496,
+      "sha256": "6f9d8b67c5e815788aac56750175b108028900fcc7eae21483e4774b57c74b3a"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStInvStG_2026.so",
+      "bytes": 3949592,
+      "sha256": "cfe7134ccc4bf6c73c9a7131cbcc2a4885c42235cd168c45d9d10ab27fa33a3e"
+    },
+    {
+      "path": "lib/plugins/libcheckKapEStInvStG_2027.so",
+      "bytes": 3949720,
+      "sha256": "26cbbc1d613f7b43cfcba7609de64e2da040416b518e73fb5ea6e22a9822e5c3"
+    },
+    {
+      "path": "lib/plugins/libcheckKontoinformation.so",
+      "bytes": 2720088,
+      "sha256": "7f4d2f7057fb2a3fa4485cc150094c38ab5489f4eb409a760fba875e83a2e622"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2017.so",
+      "bytes": 3729496,
+      "sha256": "58965f87f2ce138a0bb39bedb00fa1455ad6c7ad5c44e8470f1135fe47b0455f"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2018.so",
+      "bytes": 3733592,
+      "sha256": "47881334d343a8623a9b3fc2f9fe9294fd88c45cf7cee61896efe4a5a95b9615"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2019.so",
+      "bytes": 3737688,
+      "sha256": "223e1d2b9e3cdf07f79d91f6479545b3694948406ac857e3cfe7b1b1b935bc99"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2020.so",
+      "bytes": 3893336,
+      "sha256": "8e11ff96aab4f09129ce70d61df88da120c8caaf1e2c99cdd5c6203751b12c64"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2021.so",
+      "bytes": 3941432,
+      "sha256": "736636ebf8474486c3d87762e2dc7cea730523f2dba387f573d1fc5f3ed386ea"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2022.so",
+      "bytes": 3949624,
+      "sha256": "3b204f234bc56787b5a6bb17af5268db73fd1f469c5e4d943a9625de60991b0d"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2023.so",
+      "bytes": 3945528,
+      "sha256": "f0c11eff0bcca9cb32890caac250c582270518207b984d39fb5eb424b96af8a9"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2024.so",
+      "bytes": 3937336,
+      "sha256": "18a99817e07a976fb444222b1df04f1c996ccd706e99b7552b46451519e9b757"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2025.so",
+      "bytes": 3937336,
+      "sha256": "e0fb39e3c5dffce8c0d0754b256e79ab4025702debd674a1bff7068f7772e1a5"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2026.so",
+      "bytes": 3941432,
+      "sha256": "3774a5e9d744cb72b1bf5fd29f2e2df664ec7449cd070a6151835d31b9a8cb56"
+    },
+    {
+      "path": "lib/plugins/libcheckLStA_2027.so",
+      "bytes": 3937464,
+      "sha256": "d302d2cfefd723cb866c736bc3411461394231aef29d9969b18fe0e6693a2bfb"
+    },
+    {
+      "path": "lib/plugins/libcheckMindestStUnternehmenEU.so",
+      "bytes": 3447384,
+      "sha256": "02fef11b602deb382a2a1ad6a0693ae451340557c3ccab2c0b1a31384d14e9fc"
+    },
+    {
+      "path": "lib/plugins/libcheckOZGStadtstaaten.so",
+      "bytes": 6220504,
+      "sha256": "6bc96ea128deebdedb14529938b34f0a4155f8bd2a4a6abfc327df70f14081aa"
+    },
+    {
+      "path": "lib/plugins/libcheckRabeExtDatenhaltung.so",
+      "bytes": 2941560,
+      "sha256": "4366d10a5163005dc36c1f0b12b7e9f57281ecaaad5014a2cefabdb2b726284e"
+    },
+    {
+      "path": "lib/plugins/libcheckSchenkungsteuer.so",
+      "bytes": 6123320,
+      "sha256": "c2a21f78bcb9a146a7140dcdd53add6511ade07f9961464c5a6d601b23bc2579"
+    },
+    {
+      "path": "lib/plugins/libcheckStAbS50a_2024.so",
+      "bytes": 3531864,
+      "sha256": "37d78cab6dcc8f72411e17a90a5312681f4d08ee077ee0e381f019edd5ffbd7b"
+    },
+    {
+      "path": "lib/plugins/libcheckStAbS50a_2025.so",
+      "bytes": 3531896,
+      "sha256": "c51b762f4ce75a5703cc70ade5db0d6dc83339ed6df711e51862690ed4d5693f"
+    },
+    {
+      "path": "lib/plugins/libcheckStAbS50a_2026.so",
+      "bytes": 3532024,
+      "sha256": "4478049c76d23400dd556d4cce1da825363fe4873d8d27ea62e876f327330f6b"
+    },
+    {
+      "path": "lib/plugins/libcheckStAbS50a_2027.so",
+      "bytes": 3532024,
+      "sha256": "fd1ed110df9da53a22fd2af554a6f048603320f0b184bcc6e39559c62aafa786"
+    },
+    {
+      "path": "lib/plugins/libcheckStrafsachen.so",
+      "bytes": 3804024,
+      "sha256": "2466e2d660c2c1d1c17e37d02c67e8d7dac1d382a79b1ce828fd456e6bc7ff60"
+    },
+    {
+      "path": "lib/plugins/libcheckUStAKfzEinzel.so",
+      "bytes": 3693304,
+      "sha256": "57dab426ff888d7704835208540a1225ff39d94614bbc9037cc2410aef505c64"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2017.so",
+      "bytes": 3700824,
+      "sha256": "ce69bd41969d39c80d23a292504f5d62e581054ed83561cb4775a83a5d6da7f3"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2018.so",
+      "bytes": 3700824,
+      "sha256": "b1f9190533d0ac128a14d8f71fc7294f1e93356c1cdf851adc256760b96a338a"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2019.so",
+      "bytes": 3688536,
+      "sha256": "72f71ceec3ff263b0d7cc96fe860b0bf9c3ae6ca3463a5a5aef89096a6c8bb2f"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2020.so",
+      "bytes": 3889240,
+      "sha256": "a861f3ac7d59114699a97a416af5ce1d91e67151a1775af2d789c885b3748ae7"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2021.so",
+      "bytes": 3761208,
+      "sha256": "d595666017dd53a748347ab7eb2f5494a37ea20767e6dbf3b7a67370f8ec8b06"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2022.so",
+      "bytes": 3908664,
+      "sha256": "685b94a03e3f0f756205bdca43a8800f0eca57f3465f2e9dc1816028382eac07"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2023.so",
+      "bytes": 3912760,
+      "sha256": "2844caeaef42b2124ad07faa70d3a846d8b7980c40035510c98d56469d434f85"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2024.so",
+      "bytes": 3912760,
+      "sha256": "297a129ee677284b54cea7a0ec93262f89d00348d3690e64b792b702cdfa5fbd"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2025.so",
+      "bytes": 3916856,
+      "sha256": "a5332e1e38e9ec584f6ba01b4215893df48279abcb73c1447898c50ad3d0277d"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2026.so",
+      "bytes": 3933368,
+      "sha256": "f15eb8593884976677b46d6488957fc64186119f85de2fc3ec37ce3ab268e351"
+    },
+    {
+      "path": "lib/plugins/libcheckUStVA_2027.so",
+      "bytes": 3925176,
+      "sha256": "04cb5e91067c5ebb3e3ecb8f210ae8cde6054db6455991c3af21dff638dbbd02"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2016.so",
+      "bytes": 3953432,
+      "sha256": "eb06546bb5c145e3d9a10449f9b070449cfb1818fdaf341c59bb5ad09a3830b8"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2017.so",
+      "bytes": 3965720,
+      "sha256": "7fd7109c51ed8057a2211629bd6b84708b54ef3be0d8e7c09e356b93a7c57a12"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2018.so",
+      "bytes": 3957528,
+      "sha256": "73e2c591967b0cf7cea40422f82b24b44361292f26b018217279e49f4b93a134"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2019.so",
+      "bytes": 4035416,
+      "sha256": "578503939229c85934bf7879adadcd0c45f9d09d0ca53101ec3cae6fd3afb102"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2020.so",
+      "bytes": 4068184,
+      "sha256": "b27e2435e3dcd1f63fae97d0bb7371a6eb6412c7cf605afb4a43bb29dd69c832"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2021.so",
+      "bytes": 4285400,
+      "sha256": "4ae4e23e60b705927b7bfcd08c013690cf8bdee2b4bfea3db70d0eb470d56756"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2022.so",
+      "bytes": 4285400,
+      "sha256": "e1ad23911846d7cc31144f6d0b61701e44763b4a97f5681ffd55a85b9cb9b06c"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2023.so",
+      "bytes": 4289496,
+      "sha256": "c6d85b5d4d3e1a9dd92657f394bbd5270fffae4d4805951699c907268b2a5542"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2024.so",
+      "bytes": 4289496,
+      "sha256": "e90f6d04e551157ad5bb432d4e278a95d68eb528a864691518f468bdc6b8b045"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2025.so",
+      "bytes": 4359128,
+      "sha256": "17ccd06ab596031274a969c8acd39dc6da4c5f369c1989d9d3258a6315177c4d"
+    },
+    {
+      "path": "lib/plugins/libcheckUSt_2026.so",
+      "bytes": 4410008,
+      "sha256": "6dff5f1bdb2483158c89b1936fdfc55f70f0697a39f5ad83d885068767200fe8"
+    },
+    {
+      "path": "lib/plugins/libcheckVaSt.so",
+      "bytes": 3393432,
+      "sha256": "87f088301b43420391712315e7dcfc44150fb0b510ef5b1e91007ee9c7190725"
+    },
+    {
+      "path": "lib/plugins/libcheckVollmachten.so",
+      "bytes": 5293304,
+      "sha256": "5902c9ad85c07f718a6cd350a18a3c1d3beb5540063a7f063dde2e3683b57c58"
+    },
+    {
+      "path": "lib/plugins/libcheckZMDO.so",
+      "bytes": 3680472,
+      "sha256": "300ac69e547606e6dd031d797f3f9d918739aca55cbdeebeff1d52c76d8560d6"
+    },
+    {
+      "path": "lib/plugins/libcommonData.so",
+      "bytes": 6377304,
+      "sha256": "f52520f936b446c1e3de980d67411a6d3c2d0e7c2375223de0a176a7635c44f8"
+    },
+    {
+      "path": "lizenz.pdf",
+      "bytes": 657552,
+      "sha256": "936c39fe8dfd83ee38038932ecc3997a79073f20bc719c09764a718ec6316f7b"
+    }
+  ],
+  "excluded": [
+    "developer documentation",
+    "schema documentation",
+    "examples",
+    "headers",
+    "SDK toolkit",
+    "certificates"
+  ],
+  "distribution": "Only with DVM as an integrated product under section4(1); mandatory license/privacy texts retained."
+}

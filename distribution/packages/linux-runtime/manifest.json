@@ -422,101 +422,106 @@
     },
     {
       "id": "eric-runtime",
-      "version": "44.3.6.0",
-      "bytes": 515721865,
-      "sha256": "8920de055ff2a5ce50db09209d5a7c672fd904dac1f4f2dd4d404bf6d43b6fb0",
+      "version": "45.2.6.0",
+      "bytes": 543583690,
+      "sha256": "51bd770fb38d09d5a1a38a275aab0ef362a67d0a27d2b02dc17b420e6cdaabb9",
       "parts": [
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-000",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-000",
           "bytes": 33554432,
-          "sha256": "6ae360ec55815c53ec8951abb435798fb72533f1fdc9060a6ccf8da17c797a2d"
+          "sha256": "1a66f7aefffe7e55522505939841a220361a0e0b66de12d552e4d6c654da098a"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-001",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-001",
           "bytes": 33554432,
-          "sha256": "45ef2c541c56e21395c90f773ef66ea2de393178285ed92bae8a978279e9e4d4"
+          "sha256": "535851f4db7cd81bfe325e99eda1bcfb6a5f143e1f83b6ba7d0de9742f19020d"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-002",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-002",
           "bytes": 33554432,
-          "sha256": "9b8e9e1098745c35db4ef2cd8f49ade15508443894b98fa762404673a3aa7768"
+          "sha256": "7a314c18881a30a7854107ed8c06f1ba32d8cf1eb065c1fadae831ddcbee5476"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-003",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-003",
           "bytes": 33554432,
-          "sha256": "6312db6a9ac0fd5d9e21340cd9484be3e360a5ee26c7ef5105e84c5c6d7b9f28"
+          "sha256": "a0b383ff55a81f889897f17d92eba0bc3e66fcfc7026104214e7c3c511e521e2"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-004",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-004",
           "bytes": 33554432,
-          "sha256": "d80d7e7e1983a068e345c8eb7bb41d70aacc644007e01a08824cf02fa98f17d8"
+          "sha256": "800c37be574227899dc23280b0830841631a4cea251094e52941daf7611b8bbb"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-005",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-005",
           "bytes": 33554432,
-          "sha256": "b69b4e0ce24dd95bfa05c9d01923027cdce1492d7998816518e68cce01b3310a"
+          "sha256": "2be4ebe25b207333977b6bc30b6845556a0af98b552774e3a0cb1f15f19b83b1"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-006",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-006",
           "bytes": 33554432,
-          "sha256": "0027503e40ef79d27c779eb9643ba20f731c1dd1f79fb2fa67023d0925c4fb78"
+          "sha256": "b9fbccf66cf12b23a9391ee0f28d0d7f3cffd12ac9110132d3b72518d7c71c3b"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-007",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-007",
           "bytes": 33554432,
-          "sha256": "19e40777a6bc9adcec5d77dcc9055cc9d2329a19357c697d57980d9c5fbd95fc"
+          "sha256": "de05d6660d746573e250bb7f2bf3c2573f87be2be1767f503c97ca6ec14c1d9c"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-008",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-008",
           "bytes": 33554432,
-          "sha256": "8fa1b2bae349e767f8935a04c9f55554001e323d85c8088e0f72a110aa57d07a"
+          "sha256": "2b197cc6d718b7da3a7f10768bbad3717ba51adda79eae0a98a36f1f0d0d080b"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-009",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-009",
           "bytes": 33554432,
-          "sha256": "dae372cb969870f28e107a142d4820542072783a10a0f43924522eedeaae69e8"
+          "sha256": "247f4cf3f861f60f6caa0b6cbbc78d1a744a1ec71b9fabf35450a6b9eb2f5e96"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-010",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-010",
           "bytes": 33554432,
-          "sha256": "7d3c27ce26985f46a2225e3b6ee62a85a647c780519f54b3605c9a379516f3c7"
+          "sha256": "6c39420e17a0738774f6b0a5ac91d4f8208786ff499e41e3463f96eeb60aa95b"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-011",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-011",
           "bytes": 33554432,
-          "sha256": "c5d3fa2ca86024e6ca03a898dd1c2bf046c660df83485c22b2c4df424e3da7c8"
+          "sha256": "22061fecb6ba7a0cc1f1b069bb2f94d9ff40d267f612acd3724a4bdc83d1f553"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-012",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-012",
           "bytes": 33554432,
-          "sha256": "eb3b625f413f8e85004526eb8ed052479690182b8dec7abf5da183abfcd3250e"
+          "sha256": "2d67d671bdab88ae68f3a6fab6189dee46a8a6bc2cea062e0019fbd128f1d17f"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-013",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-013",
           "bytes": 33554432,
-          "sha256": "526c6ff4586f6706a702589a94cb79d3977df54b7cafd74f31cc31207092953c"
+          "sha256": "b47fb8f7468143b5ae64870533c89f106eabfffcb310115545abc2f0855a15bc"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-014",
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-014",
           "bytes": 33554432,
-          "sha256": "0318ffd9e9ee73f460da0262e83e998da78f10a4997b8ede961dc25404164da5"
+          "sha256": "16f044f7c6bff0e890a94ae4898e1f1402d8652f0f8b67db79b8ce0dcecd2861"
         },
         {
-          "file": "eric-44.3.6.0/ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz.part-015",
-          "bytes": 12405385,
-          "sha256": "fd50ad8628493214d4949629e7d19aaae75856bbf3b309f27ace1c03024f00b3"
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-015",
+          "bytes": 33554432,
+          "sha256": "487e0b2fb3bfa935039a712bc8ba8c8eca8f139572cdb3ee70e28f24ca91df30"
+        },
+        {
+          "file": "eric-45.2.6.0/ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz.part-016",
+          "bytes": 6712778,
+          "sha256": "5716a0c4d750d8bfcc65415b2e9110a096991a913d3a63d767e73abafb2e6f6e"
         }
       ],
       "install": {
         "type": "tar.gz",
-        "target": "eric-44.3.6.0",
+        "target": "eric-45.2.6.0",
         "strip_components": 0
       },
       "source_ids": [],
-      "original_name": "ERiC-44.3.6.0-DVM-runtime-linux-amd64.tar.gz",
+      "original_name": "ERiC-45.2.6.0-DVM-runtime-linux-amd64.tar.gz",
       "license": "ERiC manufacturer agreement; integrated DVM product runtime, section4(1)",
-      "license_file": "LICENSES/ERiC-44.3.6.0/lizenz.pdf",
-      "upstream_archive_sha256": "e36df8b02045ff3449eb23e086a39f5455b709c967e708eae44f27099ce4de95",
+      "license_file": "LICENSES/ERiC-45.2.6.0/lizenz.pdf",
+      "upstream_archive_sha256": "f444804ff6865ac01d499dc43eab410ea3e2ca26799909e73388b7844e8eb3b7",
       "developer_documentation_included": false
     }
   ],

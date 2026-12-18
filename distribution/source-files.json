@@ -179,7 +179,7 @@
     {
       "path": "docs/ERIC-LIZENZ.md",
       "bytes": 4100,
-      "sha256": "9457f9ab5f9b80ab2255d3548f99038636100ce964a6ade6fff69932f693af11",
+      "sha256": "d097235eb50fad14e04c4122793e0e7cf7be7b16e146bc5662ea9bfd17f0d861",
       "normalized_lf": true,
       "executable": false
     },
@@ -248,8 +248,8 @@
     },
     {
       "path": "docs/ZUSATZLAUFZEITEN.md",
-      "bytes": 12993,
-      "sha256": "fcee307c8672cbe4efc96966427f6e18bfe1dc5605a09e81e8607228661fd76b",
+      "bytes": 13002,
+      "sha256": "cef75bacb4a5e8038739081e79219e71739c2273b86c793446d7516340c3036d",
       "normalized_lf": true,
       "executable": false
     },
@@ -29768,7 +29768,7 @@
     {
       "path": "vereinsverwaltung/tests/native-eric-runtime.php",
       "bytes": 5758,
-      "sha256": "d600b3b094f8e7ed97595de04e71b5f2a01c8a0c2299c625646c6f8c70f71246",
+      "sha256": "a8459190336ef1decb313c1fb25f52d67347eacb15e6aec0f913823053622781",
       "normalized_lf": true,
       "executable": false
     },
@@ -41499,8 +41499,8 @@
     },
     {
       "path": "vereinsverwaltung/tools/materialize-eric-sdk.py",
-      "bytes": 4959,
-      "sha256": "a47e645e21565a0efeb71cdb3e48ed63bf8a38ce5f544aef579dd0559c57e855",
+      "bytes": 4960,
+      "sha256": "1fd91393f636db58f91a3f21f67afc2b14cadbe7faa6a35aa960bab6529900f2",
       "normalized_lf": true,
       "executable": false
     },
@@ -46148,9 +46148,9 @@
       "executable": false
     },
     {
-      "path": "distribution/packages/linux-runtime/LICENSES/ERiC-44.3.6.0/lizenz.pdf",
-      "bytes": 475720,
-      "sha256": "9d91b1bc0b6891b4a51ed189360a5b278834b5d6ec72f7decd2ee9ea5ea29518",
+      "path": "distribution/packages/linux-runtime/LICENSES/ERiC-45.2.6.0/lizenz.pdf",
+      "bytes": 657552,
+      "sha256": "936c39fe8dfd83ee38038932ecc3997a79073f20bc719c09764a718ec6316f7b",
       "normalized_lf": false,
       "executable": false
     },
@@ -46968,15 +46968,15 @@
     },
     {
       "path": "distribution/packages/linux-runtime/manifest.json",
-      "bytes": 24468,
-      "sha256": "fb62145ce2e0e5740979699795ef30a65bbc9a6d0f60052661865165f11f7742",
+      "bytes": 24698,
+      "sha256": "f01c369c3c9ff356a190548bf385b22fc9f9e7c67e4c9749f5bc7bf0e3cb7c58",
       "normalized_lf": false,
       "executable": false
     },
     {
-      "path": "distribution/packages/linux-runtime/provenance/eric-runtime-44.3.6.0.json",
-      "bytes": 39612,
-      "sha256": "ee3d4bb9625a19827c6b2b91fda96cda35d08141fe457aded5aa1bdaefc916dd",
+      "path": "distribution/packages/linux-runtime/provenance/eric-runtime-45.2.6.0.json",
+      "bytes": 40619,
+      "sha256": "40365e8279e2832b943e366134c2bb608cb73f0004e074c135eda239fb091bfd",
       "normalized_lf": false,
       "executable": false
     },
@@ -47347,7 +47347,7 @@
     {
       "path": "distribution/prepare-runtimes.php",
       "bytes": 7293,
-      "sha256": "f32db62052f84083bd9ff036e1778f6155b89f31597c1c6b71ce502bf1dc8470",
+      "sha256": "b4730482c770bf5800e7a927a087454db79b06eb8013c3318e8420740868a7db",
       "normalized_lf": true,
       "executable": false
     },

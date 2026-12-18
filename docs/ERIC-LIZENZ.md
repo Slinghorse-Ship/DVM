@@ -1,7 +1,7 @@
 # ERiC: Integration und Weitergabe mit DVM
 
 Maßgeblich ist der im Programmstand enthaltene
-[Softwarehersteller-Lizenzvertrag](../distribution/packages/linux-runtime/LICENSES/ERiC-44.3.6.0/lizenz.pdf).
+[Softwarehersteller-Lizenzvertrag](../distribution/packages/linux-runtime/LICENSES/ERiC-45.2.6.0/lizenz.pdf).
 Diese Beschreibung bezieht sich auf diesen Vertrag; sie erteilt keine eigenen
 Rechte an ERiC und bestätigt keine pauschale Konformität einer Installation.
 
