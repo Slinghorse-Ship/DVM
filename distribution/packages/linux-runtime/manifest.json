@@ -422,6 +422,7 @@
     },
     {
       "id": "eric-runtime",
+      "optional_if_absent": true,
       "version": "45.2.6.0",
       "bytes": 543583690,
       "sha256": "51bd770fb38d09d5a1a38a275aab0ef362a67d0a27d2b02dc17b420e6cdaabb9",
@@ -688,6 +689,6 @@
     "This is a pinned Linux x86_64 runtime snapshot, not a portable Windows/macOS runtime.",
     "HEIC source archives include the upstream wheel build scripts and each bundled codec source.",
     "Developer documentation and schema-documentation archives are not distributed. Obtain them separately through the official ELSTER developer access when needed.",
-    "ERiC program libraries and plugins are bundled only as an integrated DVM product component. No developer SDK, examples, headers, documentation archives, operator identifiers or certificates are included."
+    "The main source tree omits ERiC binaries. The pinned hashes apply to the integrated DVM release. No developer SDK, examples, headers, documentation archives, operator identifiers or certificates are included."
   ]
 }

@@ -10,9 +10,8 @@ Rechte an ERiC und bestätigt keine pauschale Konformität einer Installation.
 § 4 Absatz 1 gestattet innerhalb des steuerlichen Verwendungszwecks die Integration
 von ERiC und des Beispielcodes in eigene Softwareprodukte und die Verbreitung
 sowie öffentliche Zugänglichmachung **zusammen mit der eigenen Software als
-einheitlichem Produkt**. Das erfasst eine entsprechende DVM-Auslieferung, auch
-wenn das Repository öffentlich einsehbar ist. ERiC bleibt dabei unter seinen
-eigenen Bedingungen, nicht unter der DVM-Lizenz.
+einheitlichem Produkt**. Die Bedingungen einer Veröffentlichungsplattform sind
+gesondert zu prüfen. Für ERiC gelten eigene Lizenzbedingungen.
 
 § 4 Absatz 3 erlaubt weder die Übertragung dieses Hersteller-Nutzungsrechts an
 Dritte noch eine über Absatz 1 hinausgehende Unterlizenzierung. Ein Fork oder
@@ -54,7 +53,8 @@ Entwicklerzugang. Eine Hersteller-ID allein ersetzt diese Prüfung nicht.
 
 ## Auslieferung und Einrichtung
 
-Das Quellpaket enthält ein DVM-Laufzeitpaket mit unveränderten ERiC-Bibliotheken,
+Der Zweig `main` enthält die Anbindung und Prüfsummen ohne ERiC-Binärdateien.
+Das vollständige DVM-Release enthält die unveränderten ERiC-Bibliotheken,
 Plugins und Lizenzinformationen. Das vollständige Entwickler-SDK ist nicht enthalten.
 Der [gemeinsame Vorbereitungsbefehl](ZUSATZLAUFZEITEN.md) entpackt dieses Produktpaket. Er verteilt weder
 SDK-Handbücher noch Testzertifikate, Betreiberkennungen oder Steuerdaten und

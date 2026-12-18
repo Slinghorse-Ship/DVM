@@ -39,6 +39,40 @@ class PackageContracts(unittest.TestCase):
             str(ROOT / 'distribution/src/PackageStore.php'), str(archive), str(self.path / 'out')
         ], capture_output=True)
 
+    def test_only_absent_optional_eric_is_skipped(self):
+        php = os.environ.get('PHP_CLI_BINARY', shutil.which('php') or 'php')
+        base = self.path / 'packages/linux-runtime'
+        base.mkdir(parents=True)
+        other = self.path / 'packages/php-runtime'
+        other.mkdir()
+        (other / 'manifest.json').write_text('{"components":[]}')
+        (self.path / 'source-files.json').write_text('{"files":[],"installer_files":[]}')
+        part = b'fixture'
+        meta = {'sha256': hashlib.sha256(part).hexdigest(), 'bytes': len(part)}
+        entry = dict(meta, id='eric-runtime', version='1', parts=[dict(meta, file='eric-1/part')])
+
+        def verify():
+            (base / 'manifest.json').write_text(json.dumps({'components': [entry], 'sources': []}))
+            code = 'require $argv[1]; $v=(new PackageStore($argv[2]))->verify(); echo count($v["linux"]["components"]);'
+            return subprocess.run([php, '-r', code, str(ROOT / 'distribution/src/PackageStore.php'),
+                                   str(self.path)], capture_output=True)
+
+        self.assertNotEqual(verify().returncode, 0)
+        entry['optional_if_absent'] = True
+        result = verify()
+        self.assertEqual((result.returncode, result.stdout), (0, b'0'), result.stderr)
+        entry['id'] = 'ocr'
+        self.assertNotEqual(verify().returncode, 0)
+        entry['id'] = 'eric-runtime'
+        directory = base / 'eric-1'
+        directory.mkdir()
+        self.assertNotEqual(verify().returncode, 0)
+        (directory / 'part').write_bytes(b'changed')
+        self.assertNotEqual(verify().returncode, 0)
+        (directory / 'part').write_bytes(part)
+        result = verify()
+        self.assertEqual((result.returncode, result.stdout), (0, b'1'), result.stderr)
+
     def test_real_fints_archive_preserves_every_path_and_byte(self):
         base = ROOT / 'distribution/packages/php-runtime'
         result = self.extract(base / 'banking-vendor.tar.gz')

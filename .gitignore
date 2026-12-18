@@ -99,3 +99,6 @@ processwire/site/assets/files/
 /CODEX_START.md
 /docs/UMSETZUNGSREGISTER*.md
 /docs/arbeitsstaende/
+
+# ERiC binaries belong only in the integrated distribution.
+/distribution/packages/linux-runtime/eric-*/

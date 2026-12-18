@@ -5,7 +5,7 @@ ERiC ist die amtliche ELSTER-Laufzeit für die gesondert eingerichtete Steuerpr�
 und Übermittlung. Die drei Programme werden unabhängig voneinander eingerichtet.
 
 Diese Anleitung gilt für eine neue oder bestehende eigene DVM-Installation.
-Die Linux-x86_64-Artefakte liegen im vollständigen Quellpaket unter
+Die Linux-x86_64-Pakete für OCR und KoSIT liegen unter
 `distribution/packages/linux-runtime/`. Das Standard-Dockerimage enthält sie
 nicht. Der neue Vorbereitungsbefehl prüft die vorhandenen Offline-Pakete und
 entpackt nur die gewählten Gruppen. Er lädt nichts herunter, startet keine
@@ -23,6 +23,17 @@ ein privates Dateisystem mit passenden Lese- und Ausführungsrechten.
 
 ## Gemeinsame Vorbereitung
 
+**Mit ELSTER** das vollständige [DVM-2026.12.18.1.zip](https://github.com/Slinghorse-Ship/DVM/releases/tag/v2026.12.18.1) und `SHA256SUMS`
+herunterladen. Die Prüfsumme des ZIP vergleichen und das Paket in einen neuen
+privaten Ordner entpacken. Den Befehl für `--components=eric` aus diesem
+entpackten DVM-Paket ausführen. Für eine vorhandene Installation anschließend
+[nur die private Laufzeit verbinden](#eric-einrichten). Keine vorhandenen
+Daten oder Konfigurationen überschreiben.
+
+**Ohne ELSTER** reicht der Quellstand auf `main`. Er enthält die Schnittstelle
+und Prüfsummen, aber keine ERiC-Bibliotheken. Für OCR und KoSIT zusammen
+den folgenden Befehl verwenden.
+
 Die folgenden Befehle verwenden Linux-/Unix-Pfade. Dafür wird ein geeigneter
 Arbeitsplatz oder ein CLI-Zugang beim Hoster benötigt; bei reinem FTP-Hosting
 übernimmt die technische Betreuung diese Schritte. Die Zielprogramme benötigen
@@ -30,13 +41,13 @@ Linux x86_64. Im vollständigen entpackten Quellpaket mit PHP ab 8.3 und den
 [Installer-Erweiterungen](WEBSPACE-INSTALLATION.md#voraussetzungen):
 
 ```sh
-php distribution/prepare-runtimes.php --target=/PRIVAT/NEUE-DVM-ZUSATZLAUFZEITEN --components=ocr,kosit,eric
+php distribution/prepare-runtimes.php --target=/PRIVAT/NEUE-DVM-ZUSATZLAUFZEITEN --components=ocr,kosit
 ```
 
 Der Elternordner muss bestehen. Der Zielordner muss neu sein und außerhalb des
 Checkouts sowie des öffentlich erreichbaren Webroots liegen. Für eine einzelne
 Gruppe beispielsweise `--components=kosit` verwenden. Wurde OCR schon mit
-`--with-ocr` eingerichtet, für die weitere Vorbereitung nur `kosit,eric` wählen. Bestehende Ziele werden
+`--with-ocr` eingerichtet, für die weitere Vorbereitung nur `kosit` wählen. Bestehende Ziele werden
 nicht überschrieben. Nach einem abgebrochenen Versuch einen neuen Zielpfad
 wählen und den unvollständigen Bestand zuerst prüfen.
 
@@ -226,7 +237,7 @@ FinTS-Produktkennungen, Hersteller-IDs und Steuerzertifikate werden nicht mitgeg
 Das [Paketmanifest](../distribution/packages/linux-runtime/manifest.json) bindet die
 Archivteile und Gesamtdateien mit SHA256.
 
-ERiC 45.2.6.0 wird als DVM-Produktlaufzeit in 17 Teilen ausgeliefert. Sie enthält
+Das vollständige Release enthält die DVM-Produktlaufzeit ERiC 45.2.6.0 in 17 Teilen. Sie enthält
 224 unveränderte amtliche Bibliotheken/Plugins und die Pflichttexte; kein vollständiges
 Entwickler-SDK und keine Entwickler- oder Schemadokumentationsarchive.
 [Herkunft und Dateiprüfsummen](../distribution/packages/linux-runtime/provenance/eric-runtime-45.2.6.0.json),

@@ -178,8 +178,8 @@
     },
     {
       "path": "docs/ERIC-LIZENZ.md",
-      "bytes": 4100,
-      "sha256": "d097235eb50fad14e04c4122793e0e7cf7be7b16e146bc5662ea9bfd17f0d861",
+      "bytes": 4113,
+      "sha256": "8464816aee0645afab951c75a1614b38db1c11a5fb11e0c69c3c5f8e04a1bea6",
       "normalized_lf": true,
       "executable": false
     },
@@ -248,8 +248,8 @@
     },
     {
       "path": "docs/ZUSATZLAUFZEITEN.md",
-      "bytes": 13002,
-      "sha256": "cef75bacb4a5e8038739081e79219e71739c2273b86c793446d7516340c3036d",
+      "bytes": 13676,
+      "sha256": "24e3c04531ad9755a9a79c2e9dacab75db70d6faf64a5ef63bb778e38e9e9836",
       "normalized_lf": true,
       "executable": false
     },
@@ -41499,8 +41499,8 @@
     },
     {
       "path": "vereinsverwaltung/tools/materialize-eric-sdk.py",
-      "bytes": 4960,
-      "sha256": "1fd91393f636db58f91a3f21f67afc2b14cadbe7faa6a35aa960bab6529900f2",
+      "bytes": 5274,
+      "sha256": "89bb3a2a2b545785786ff0a15e3405d4f81ad922374f073f2fc94645e7efd4ba",
       "normalized_lf": true,
       "executable": false
     },
@@ -46968,8 +46968,8 @@
     },
     {
       "path": "distribution/packages/linux-runtime/manifest.json",
-      "bytes": 24698,
-      "sha256": "f01c369c3c9ff356a190548bf385b22fc9f9e7c67e4c9749f5bc7bf0e3cb7c58",
+      "bytes": 24738,
+      "sha256": "e17263ca148906c7dcf26e5614c7d1e9afab5030a912c0b01d6758770bab2455",
       "normalized_lf": false,
       "executable": false
     },
@@ -47346,8 +47346,8 @@
     },
     {
       "path": "distribution/prepare-runtimes.php",
-      "bytes": 7293,
-      "sha256": "b4730482c770bf5800e7a927a087454db79b06eb8013c3318e8420740868a7db",
+      "bytes": 7653,
+      "sha256": "37a9b00cec8e7b3ba3519c072bee6212f1e2cf481b6245005aa3d7a7a993add5",
       "normalized_lf": true,
       "executable": false
     },
@@ -47360,8 +47360,8 @@
     },
     {
       "path": "distribution/src/PackageStore.php",
-      "bytes": 16308,
-      "sha256": "1d6c4c3b0a3681145de3b2c4870b28b4241b00f2c360e8b696d4b829fa961c7d",
+      "bytes": 16966,
+      "sha256": "20a28dc9bb94f25757b4d585265e5413ee5260da94d3b027b7b2c71cc651b065",
       "normalized_lf": true,
       "executable": false
     },
@@ -47374,8 +47374,8 @@
     },
     {
       "path": "distribution/test-package-store.py",
-      "bytes": 4621,
-      "sha256": "320aed6a463507f5200a56a3f007eff5a5632ea7dec47614608af7c7985c0076",
+      "bytes": 6398,
+      "sha256": "1652aec12fa466bfe8fad0330d851c27e4323b7be76d5458dd513ff83ca798cf",
       "normalized_lf": true,
       "executable": false
     },

@@ -16,7 +16,7 @@ function dvmRuntimeCopy(string $from,string $to): void {
 
 try {
     if($argc===2&&$argv[1]==='--help'){
-        echo "Private Zusatzlaufzeiten vorbereiten (Linux x86_64)\nphp distribution/prepare-runtimes.php --target=/NEUES/PRIVATES/VERZEICHNIS --components=ocr,kosit,eric\n\nKomponenten einzeln oder kombiniert. Ziel neu und außerhalb des Checkouts/Webroots wählen.\nOffline, mit Prüfsummen und Lizenzquellen. Keine Programme werden gestartet, keine bestehende Installation verändert.\nAnschließende Einrichtung: docs/ZUSATZLAUFZEITEN.md\n";exit;
+        echo "Private Zusatzlaufzeiten vorbereiten (Linux x86_64)\nphp distribution/prepare-runtimes.php --target=/NEUES/PRIVATES/VERZEICHNIS --components=ocr,kosit,eric\n\nKomponenten einzeln oder kombiniert. Für eric das vollständige DVM-Release verwenden. Ziel neu und außerhalb des Checkouts/Webroots wählen.\nOffline, mit Prüfsummen und Lizenzquellen. Keine Programme werden gestartet, keine bestehende Installation verändert.\nAnschließende Einrichtung: docs/ZUSATZLAUFZEITEN.md\n";exit;
     }
     $args=[];foreach(array_slice($argv,1)as$arg){
         if(!preg_match('/^--(target|components)=(.+)$/Ds',$arg,$match)||isset($args[$match[1]]))throw new DomainException('Mit --help die Optionen prüfen.');
@@ -40,6 +40,9 @@ try {
     if(in_array('kosit',$groups,true))$selected=array_merge($selected,['java17','kosit','kosit-config','glibc-compat-2.41']);
     if(in_array('eric',$groups,true))$selected[]='eric-runtime';
     $components=[];foreach($verified['linux']['components']as$c)if(in_array($c['id'],$selected,true))$components[$c['id']]=$c;
+    if (in_array('eric', $groups, true) && !isset($components['eric-runtime'])) {
+        throw new DomainException('ERiC fehlt im Quellcode. Bitte für ELSTER das vollständige DVM-Release DVM-2026.12.18.1.zip verwenden. Anleitung in docs/ZUSATZLAUFZEITEN.md. Ohne ELSTER die Gruppe eric weglassen.');
+    }
     if(array_diff($selected,array_keys($components)))throw new RuntimeException('Selected runtime package incomplete.');
     PackageStore::directory($target);chmod($target,0700);PackageStore::directory($target.'/runtime');PackageStore::directory($target.'/.stage');
     $sourceIds=[];$artifacts=[];

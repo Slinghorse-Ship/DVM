@@ -89,6 +89,9 @@ def main():
     entries = [entry for entry in manifest['components'] if entry['id'] == 'eric-runtime']
     if len(entries) != 1 or any(entry['version'] != '45.2.6.0' for entry in entries):
         raise ValueError('ERiC 45.2.6.0-Produktlaufzeit erforderlich; kein Entwickler-SDK enthalten.')
+    if not (base / ('eric-' + entries[0]['version'])).exists():
+        print(json.dumps({'error': 'ERiC fehlt im Quellcode. Bitte das vollständige DVM-Release DVM-2026.12.18.1.zip verwenden. Siehe docs/ZUSATZLAUFZEITEN.md.', 'live_transport': False}, ensure_ascii=False), flush=True)
+        raise SystemExit(1)
     destination = private_directory(output)
     results = [restore(base, destination, entry) for entry in entries]
     print(json.dumps({'version': '45.2.6.0', 'runtime_archives': results, 'developer_documentation_included': False, 'live_transport': False}, ensure_ascii=False))
