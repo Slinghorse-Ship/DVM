@@ -68,7 +68,7 @@ $password='Explicit synthetic start password 2026!';$invite=$auth->createInvitat
 $token=$auth->passwordLogin('production-start@example.invalid',$password,'production-render')['session_token'];
 foreach([
     [['view'=>'dashboard'],'Dashboard'],[['view'=>'website'],'Website'],[['view'=>'settings','tab'=>'roles'],'Rollen & Rechte'],
-    [['view'=>'newsletter'],'Social Media & Newsletter'],[['view'=>'calendar'],'Kalender'],[['view'=>'documents'],'Dokumente']
+    [['view'=>'newsletter'],'Newsletter'],[['view'=>'social'],'Social Media'],[['view'=>'calendar'],'Kalender'],[['view'=>'documents'],'Dokumente']
 ] as [$query,$title]){
     $process=proc_open([PHP_BINARY,__FILE__,'--render'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
     fwrite($pipes[0],json_encode(['root'=>$root,'token'=>$token,'query'=>$query],JSON_THROW_ON_ERROR));fclose($pipes[0]);

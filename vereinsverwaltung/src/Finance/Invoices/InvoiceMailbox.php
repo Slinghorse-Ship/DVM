@@ -1,12 +1,17 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
+use Kulturhus\Native\Communication\Mail\{Guard,Mime};
+use Kulturhus\Native\Shared\SecretBox;
+use Kulturhus\Native\Integration\ManagerBridge;
 use PDO;use DomainException;
 use Kulturhus\Verein\Infrastructure\Database\Transactions;
 /** Optional invoice mailbox. Mail is untrusted: importing never posts or pays an invoice. */
 final class InvoiceMailbox
 {
     private string $key;
-    public function __construct(private PDO $db,private string $actor,#[\SensitiveParameter] string $key){if(strlen($key)<32)throw new DomainException('Geschützter Serverschlüssel fehlt.');$this->key=hash_hkdf('sha256',$key,32,'kulturhus-invoice-mailbox-v1');}
+    private SecretBox $guardBox;
+    public function __construct(private PDO $db,private string $actor,#[\SensitiveParameter] string $key){if(strlen($key)<32)throw new DomainException('Geschützter Serverschlüssel fehlt.');$this->guardBox=new SecretBox(hash_hkdf('sha256',$key,32,'dvm-general-mailbox-v1'));
+        $this->key=hash_hkdf('sha256',$key,32,'kulturhus-invoice-mailbox-v1');}
     private function access(bool $manage=true):array{$a=Permissions::actor($this->db,$this->actor);if($a['finance_access']!=='write'||($manage&&!$a['settings_access']))throw new DomainException('Finanz-Schreibrecht und Einstellungsrecht erforderlich.',403);return $a;}
     private function manager():array{$a=$this->access();if(empty($a['is_superuser']))throw new DomainException('Nur der Superuser darf Postfachzugänge ändern.',403);return $a;}
     private function q(string $sql,array $args=[]):\PDOStatement{return DocumentCatalog::query($this->db,$sql,$args);}
@@ -116,6 +121,17 @@ final class InvoiceMailbox
         $this->q('INSERT INTO invoice_mail_events(club_id,mailbox_key,message_uid,happened_at,status,sender,subject,filename,detail) VALUES(?,?,?,?,?,?,?,?,?)',[$row['club_id'],$row['mailbox_key'],(string)($mail['uid']??''),gmdate('c'),$status,mb_substr((string)($mail['sender']??''),0,254),mb_substr((string)($mail['subject']??''),0,200),mb_substr($filename,0,240),$detail]);
     }
     public function problems():array{$a=$this->access();return $this->q("SELECT * FROM invoice_mail_events WHERE club_id=? AND status='failed' ORDER BY id DESC LIMIT 30",[$a['club_id']])->fetchAll();}
+    private function guardRules(string $managerClub,array $config):array
+    {
+        $club=ManagerBridge::clubKey($managerClub);
+        $cipher=$this->q("SELECT ciphertext FROM native_private_settings WHERE club_id=? AND purpose='mail-invoices'",[$club])->fetchColumn();
+        if(!$cipher)return [];
+        $shared=$this->guardBox->open('mail-invoices:'.$club,$cipher);
+        // Aliases may differ. The authenticated IMAP account and folder identify the inbox.
+        foreach(['imap_host','imap_user','folder'] as $field)
+            if(empty($config[$field])||$config[$field]!==($shared[$field]??null))return [];
+        return Guard::rules($this->db,$this->guardBox,$club,'invoices',$shared['binding']);
+    }
     public function fetch(?callable $read=null):array{
         $a=$this->access(false);$r=$this->q('SELECT * FROM invoice_mailboxes WHERE club_id=?',[$a['club_id']])->fetch();$result=['new'=>0,'existing'=>0,'failed'=>0,'messages'=>0,'mail_only'=>0];if(!$r||empty(json_decode($r['config'],true)['enabled']))return $result+['status'=>'disabled'];
         if(!MailPolicy::allowed((string)getenv('APP_URL')))return $result+['status'=>'local_disabled'];
@@ -126,7 +142,21 @@ final class InvoiceMailbox
             $batch=($read??[InvoiceMailboxTransport::class,'read'])($config,(int)$r['uidvalidity'],(int)$r['last_uid']);
             if(!is_array($batch)||!is_array($batch['messages']??null)||count($batch['messages'])>25)throw new DomainException('Ungültiger Postfachabruf.');
             $docs=new Documents($this->db,$this->actor);$last=($batch['uidvalidity']==$r['uidvalidity'])?(int)$r['last_uid']:0;
+            $rules=$batch['messages']?$this->guardRules($a['club_id'],$config):[];
             foreach($batch['messages'] as $mail){$purgedAttachment=false;++$result['messages'];$this->access(false);if($this->q('SELECT 1 FROM invoice_mailboxes WHERE club_id=? AND version=? AND lock_until=? AND lock_until>?',[$a['club_id'],$r['version'],$lease,time()])->fetchColumn()===false)throw new DomainException('Abruf abgelaufen.');$uid=(int)$mail['uid'];$eventMail=$mail;$eventMail['uid']=$batch['uidvalidity'].':'.$uid;if($uid<1||$uid<=$last)throw new DomainException('Postfachreihenfolge prüfen.');
+                if(empty($mail['error'])&&(!is_string($mail['original']??null)||$mail['original']==='')){
+                    ++$result['failed'];$this->event($r,'failed',$eventMail,'','Originalmail fehlt. Kein automatischer Import.');$last=$uid;continue;
+                }
+                if(empty($mail['error'])){
+                    $raw=$mail['original'];
+                    [$decision,$reason]=Guard::assess($raw,Mime::mailbox($raw),$rules);
+                    unset($raw);
+                    if(Guard::held($decision)){
+                        $label=$decision==='risk'?'Betrugsverdacht':'Spam';
+                        $this->event($r,'failed',$eventMail,'',$label.': '.$reason.' Kein Import. Original im Postfach prüfen. Echte Belege bei Bedarf manuell hochladen.');
+                        ++$result['failed'];$last=$uid;continue;
+                    }
+                }
                 foreach($mail['attachments'] as $file){if($this->q('SELECT 1 FROM invoice_mailboxes WHERE club_id=? AND version=? AND lock_until=? AND lock_until>?',[$a['club_id'],$r['version'],$lease,time()])->fetchColumn()===false)throw new DomainException('Abruf abgelaufen.');try{
                     if(!in_array(strtolower(pathinfo($file['name'],PATHINFO_EXTENSION)),['pdf','xml','png','jpg','jpeg','heic','heif'],true))throw new DomainException('Nur Rechnungs-PDF, XML und Bilder werden übernommen.');
                     [$name,,$hash]=Documents::inspectFile($file['name'],$file['bytes']);$requestKey=substr(hash('sha256','invoice-mail:'.$a['club_id'].':'.$hash),0,32);if($docs->purgedUploadRequest($requestKey)){$purgedAttachment=true;++$result['existing'];continue;}

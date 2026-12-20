@@ -37,7 +37,7 @@ final class ManagerNavigation
   if($id=FinanceNavigation::active($route))return 'finance:'.$id;
   if($view==='documents'&&$tab==='activity-reports')return 'organisation:activity-reports';
   if($people=PeopleNavigation::groupFor($route))return 'people:'.$people;
-  if(in_array($view,['social','newsletter'],true))return 'communication:editorial';
+  if(in_array($view,['social','newsletter'],true))return $view.':contents';
   if($view==='press')return 'press:contents';
   if($view==='website')return 'website:'.(in_array($tab,['design','automation','module-settings','press','technical'],true)?$tab:'contents');
   return match($view){'help'=>'help','inventory','material'=>'organisation:inventory','documents'=>'organisation:documents','gema'=>'organisation:gema','free'=>'organisation:lists','calendar'=>'portal:calendar','minutes'=>'portal:minutes','chat'=>'portal:chat','messages'=>'portal:messages','portal'=>$tab==='vouchers'?'portal:vouchers':($tab==='safety'?'portal:safety':'portal:own'),default=>'home'};
@@ -72,7 +72,8 @@ final class ManagerNavigation
    ['id'=>'communication','label'=>'Kommunikation','icon'=>'mail','items'=>[
     $item('portal:chat','Chat',[['view'=>'chat']]),
     $item('portal:messages','E-Mails & Briefe',[['view'=>'messages']]),
-    $item('communication:editorial','Social & Newsletter',[['view'=>'social','section'=>'planning'],['view'=>'newsletter','section'=>'planning']]),
+    $item('social:contents','Social Media',[['view'=>'social','section'=>'planning']]),
+    $item('newsletter:contents','Newsletter',[['view'=>'newsletter','section'=>'contents']]),
     $item('press:contents','Presse',[['view'=>'press']]),
    ]],
    ['id'=>'settings','label'=>'Einstellungen','icon'=>'settings','items'=>array_map(static fn($g)=>$item('settings:'.$g['id'],$g['label'],array_column($g['routes'],1)),self::settings())],
@@ -94,7 +95,7 @@ final class ManagerNavigation
   foreach(ActivityReportReview::KINDS as $kind=>$label)$entries[]=[$label,['view'=>'documents','tab'=>'activity-reports','report_kind'=>$kind]];
   $entries[]=['Mitglieder · Datenänderungen prüfen',['view'=>'members','tab'=>'changes']];
   $entries[]=['Hilfe · Bank, Rechnungen und Mitglieder',['view'=>'help']];
-  $out=[];foreach($entries as [$label,$route]){if(in_array($route['view']??'', ['social','newsletter'],true)&&!isset($route['section'])&&(!isset($route['tab'])||in_array($route['tab'],['social','newsletter'],true))){if(self::destination($access,['view'=>'social','section'=>'planning']))$route=['view'=>'social','section'=>'planning'];elseif(self::destination($access,['view'=>'newsletter','section'=>'planning']))$route=['view'=>'newsletter','section'=>'planning'];$label='Social & Newsletter';}if(!self::destination($access,$route))continue;$keyRoute=$route;ksort($keyRoute);$key=http_build_query($keyRoute);$out[$key]=['label'=>$label,'route'=>$route];}$out=array_values($out);return $languageCatalog?\Kulturhus\Native\Language\ManagerLabels::search($out,$languageCatalog->messages()):$out;
+  $out=[];foreach($entries as [$label,$route]){if(in_array($route['view']??'', ['social','newsletter'],true)&&!isset($route['section'])&&(!isset($route['tab'])||in_array($route['tab'],['social','newsletter'],true))){$module=$route['view'];$route=['view'=>$module,'section'=>$module==='social'?'planning':'contents'];$label=EditorialModules::LABELS[$module];}if(!self::destination($access,$route))continue;$keyRoute=$route;ksort($keyRoute);$key=http_build_query($keyRoute);$out[$key]=['label'=>$label,'route'=>$route];}$out=array_values($out);return $languageCatalog?\Kulturhus\Native\Language\ManagerLabels::search($out,$languageCatalog->messages()):$out;
  }
  public static function sections(array $definitions,WorkspaceAccess $access):array
  {

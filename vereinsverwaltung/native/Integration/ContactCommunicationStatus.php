@@ -17,7 +17,7 @@ final class ContactCommunicationStatus
         $email=mb_strtolower(trim((string)$contact['email']));
         if($email==='')return ['state'=>'no-address','matches'=>[],'press'=>[]];
         $club=ManagerBridge::clubKey($actor['club_id']);
-        $matches=Db::run($this->db,'SELECT status,confirmed_at,unsubscribed_at FROM khn_newsletter_subscribers WHERE club_id=? AND email=? LIMIT 1',[$club,$email])->fetchAll();
+        $matches=Db::run($this->db,'SELECT status,confirmed_at,unsubscribed_at FROM khn_newsletter_subscribers WHERE club_id=? AND email=? AND '.\Kulturhus\Native\Communication\NewsletterExpiry::visible().' LIMIT 1',[$club,$email])->fetchAll();
         $press=Db::run($this->db,'SELECT outlet,active FROM khn_press_contacts WHERE club_id=? AND email=? LIMIT 1',[$club,$email])->fetchAll();
         $count=(int)Db::run($this->db,'SELECT COUNT(*) FROM contacts WHERE club_id=? AND archived_at IS NULL AND lower(trim(email))=?',[$actor['club_id'],$email])->fetchColumn();
         return ['state'=>$count>1?'ambiguous':'available','matches'=>$matches,'press'=>$press,'shared_address_profiles'=>$count];

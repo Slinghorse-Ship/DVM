@@ -9,16 +9,38 @@ $filters=$context===null?[]:array_filter(['mailing_q'=>$context['query'],'mailin
 $link=static fn(array $extra=[]):string=>MailingForm::url($extra+$filters);
 $states=['draft'=>'Entwurf','queued'=>'Im Postausgang','sent'=>'An Mailserver übergeben','cancelled'=>'Abgebrochen','pending'=>'Ausstehend','sending'=>'Versand läuft','uncertain'=>'Ergebnis prüfen','blocked'=>'Gesperrt'];
 ?>
-<div class="page-heading"><div><h1><?= e($t('Rundmails & Briefe')) ?></h1><p><?= e($t('Entwurf vorbereiten, Vorschau prüfen und anschließend in den Postausgang stellen.')) ?></p></div><?php foreach(\Kulturhus\Verein\Communication\Mailbox::ACCOUNTS as$mailboxId=>$mailboxLabel): ?><a class="btn btn-outline theme-secondary" href="<?= e('?'.http_build_query(['view'=>'messages','tab'=>'inbox','mailbox_account'=>$mailboxId])) ?>"><?= e($t('Postfach').' · '.$t($mailboxLabel)) ?></a><?php endforeach ?><a class="btn btn-outline theme-secondary" href="?view=messages&amp;tab=letter"><?= e($t('Einzelbrief')) ?></a></div>
-<div class="content" data-mailing-page data-mailing-mode="<?= e($s['mode']) ?>">
+<link rel="stylesheet" href="mailbox-workflows.css?v=20261220-4">
+<section data-mailbox-workspace>
+<div class="mx-shell mx-send" data-mailbox>
+<div class="mx-head">
+ <h1><?= e($t('Rundmails & Briefe')) ?></h1>
+ <nav class="mx-accounts" aria-label="<?= e($t('Postfach')) ?>">
+ <?php foreach(\Kulturhus\Verein\Communication\Mailbox::ACCOUNTS as$mailboxId=>$mailboxLabel): ?>
+  <a aria-label="<?= e($t('Postfach').' · '.$t($mailboxLabel)) ?>" href="<?= e('?'.http_build_query(['view'=>'messages','tab'=>'inbox','mailbox_account'=>$mailboxId])) ?>"><?= e($t($mailboxLabel)) ?></a>
+ <?php endforeach ?>
+ </nav>
+ <a class="mx-out" href="?view=messages&amp;tab=letter"><?= e($t('Einzelbrief')) ?></a>
+</div>
+<div data-mailing-page data-mailing-mode="<?= e($s['mode']) ?>">
 <?php if($s['error']!==''): ?><div class="error" role="alert" tabindex="-1"><?= e($t($s['error'])) ?></div><?php endif ?>
 <?php if($s['notice']!==''): ?><p class="notice" role="status"><?= e($t($s['notice'])) ?></p><?php endif ?>
-<?php if($s['mode']!=='list'): ?><p><a href="<?= e($link()) ?>"><?= e($t('Zur Sendungsübersicht')) ?></a></p><?php endif ?>
+<?php if($s['mode']!=='list'): ?><a class="mx-back" href="<?= e($link()) ?>">← <?= e($t('Zur Sendungsübersicht')) ?></a><?php endif ?>
 <?php if($s['mode']==='list'):$catalogue=$s['catalogue']; ?>
-<section class="card"><div class="section-heading"><h2><?= e($t('Sendungen & Postausgang')) ?></h2><a class="btn btn-solid theme-primary" href="<?= e($link(['new_mailing'=>'1'])) ?>"><?= e($t('Neue Sendung')) ?></a></div>
-<form method="get" data-mailing-search><?= hidden('view','messages') ?><label><?= e($t('Betreff suchen')) ?><input class="form-control" type="search" name="mailing_q" value="<?= e($catalogue['query']) ?>" maxlength="200"></label><label><?= e($t('Status')) ?><select class="form-select" name="mailing_state"><option value=""><?= e($t('Alle Status')) ?></option><?php foreach(MailingForm::STATES as$status): ?><option value="<?= e($status) ?>" <?= $catalogue['state']===$status?'selected':'' ?>><?= e($t($states[$status])) ?></option><?php endforeach ?></select></label><button class="btn btn-outline theme-secondary"><?= e($t('Sendungen suchen')) ?></button></form>
+<section class="mx-list"><div class="mx-send-heading"><h2><?= e($t('Sendungen & Postausgang')) ?></h2><a class="btn btn-solid theme-primary mx-new" href="<?= e($link(['new_mailing'=>'1'])) ?>"><span aria-hidden="true">＋ </span><?= e($t('Neue Sendung')) ?></a></div>
+<form method="get" role="search" data-mailing-search><?= hidden('view','messages') ?><label><span class="mx-sr"><?= e($t('Betreff suchen')) ?></span><input placeholder="<?= e($t('Betreff suchen')) ?>" class="form-control" type="search" name="mailing_q" value="<?= e($catalogue['query']) ?>" maxlength="200"></label><label><span class="mx-sr"><?= e($t('Status')) ?></span><select class="form-select" name="mailing_state"><option value=""><?= e($t('Alle Status')) ?></option><?php foreach(MailingForm::STATES as$status): ?><option value="<?= e($status) ?>" <?= $catalogue['state']===$status?'selected':'' ?>><?= e($t($states[$status])) ?></option><?php endforeach ?></select></label><button class="mx-find" title="<?= e($t('Sendungen suchen')) ?>"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span class="mx-sr"><?= e($t('Sendungen suchen')) ?></span></button></form>
 <?php if(!$catalogue['rows']): ?><p><?= e($t($catalogue['total']===0&&$catalogue['query']===''&&$catalogue['state']===''?'Noch keine Sendungen. Wähle „Neue Sendung“, um Empfänger und Nachricht vorzubereiten.':'Keine Sendungen für diese Auswahl.')) ?></p><?php else: ?>
-<div class="table-scroll"><table class="table"><thead><tr><th><?= e($t('Betreff')) ?></th><th><?= e($t('Erstellt')) ?></th><th><?= e($t('Status')) ?></th></tr></thead><tbody><?php foreach($catalogue['rows']as$row): ?><tr><td><a href="<?= e($link(['mailing'=>$row['id']])) ?>"><strong><?= e($row['subject']) ?></strong></a></td><td><?= e(dateDe(substr(localDateTime($row['created_at']),0,10))) ?></td><td><?= e($t($states[$row['state']]??$row['state'])) ?></td></tr><?php endforeach ?></tbody></table></div><?php endif ?>
+<table class="mx-mailings">
+<thead class="mx-sr"><tr><th><?= e($t('Betreff')) ?></th><th><?= e($t('Erstellt')) ?></th><th><?= e($t('Status')) ?></th><th><?= e($t('Entwurf weiterbearbeiten')) ?></th></tr></thead>
+<tbody>
+<?php foreach($catalogue['rows'] as $row): ?>
+<tr>
+ <td><a href="<?= e($link(['mailing'=>$row['id']])) ?>"><strong><?= e($row['subject']) ?></strong></a></td>
+ <td><time><?= e(dateDe(substr(localDateTime($row['created_at']),0,10))) ?></time></td>
+ <td><span class="mx-state" data-state="<?= e($row['state']) ?>"><?= e($t($states[$row['state']]??$row['state'])) ?></span></td>
+ <td><?php if($row['state']==='draft'): ?><a href="<?= e($link(['mailing'=>$row['id'],'edit_mailing'=>'1'])) ?>" aria-label="<?= e($t('Entwurf weiterbearbeiten').' · '.$row['subject']) ?>"><?= e($t('Bearbeiten')) ?></a><?php endif ?></td>
+</tr>
+<?php endforeach ?>
+</tbody></table><?php endif ?>
 <nav aria-label="<?= e($t('Seite')) ?>"><p><?= e($t('Seite {page} von {pages} · {total} Sendungen',$catalogue)) ?></p><div class="doc-actions"><?php if($catalogue['page']>1): ?><a class="btn btn-outline theme-secondary" href="<?= e($link(['mailing_page'=>(string)($catalogue['page']-1)])) ?>"><?= e($t('Zurück')) ?></a><?php endif ?><?php if($catalogue['page']<$catalogue['pages']): ?><a class="btn btn-outline theme-secondary" href="<?= e($link(['mailing_page'=>(string)($catalogue['page']+1)])) ?>"><?= e($t('Weiter')) ?></a><?php endif ?></div></nav></section>
 <?php endif ?>
 <?php if($s['mode']==='edit'&&$s['retry']&&$f!==null):$mailingPeople=$f['people'];$mailingAttachments=$f['attachments']; ?>
@@ -55,3 +77,4 @@ foreach($_POST as$key=>$value){if(in_array($key,['csrf','mailing_recheck'],true)
 <?php endif ?></section><?php endif ?>
 <?php if($s['originals']!==null): ?><details data-mailing-originals><summary><?= e($t('Übermittelte Angaben zur Korrektur')) ?></summary><pre class="mailing-original-text"><?= e(json_encode($s['originals'],JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE)) ?></pre></details><?php endif ?>
 </div>
+</div></section>

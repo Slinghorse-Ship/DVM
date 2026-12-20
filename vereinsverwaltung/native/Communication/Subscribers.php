@@ -17,13 +17,13 @@ final class Subscribers
     public function list(): array
     {
         $this->access->require('newsletter','manage');
-        return array_map($this->decode(...), Db::run($this->db,'SELECT '.self::PUBLIC_FIELDS.' FROM khn_newsletter_subscribers WHERE club_id=? ORDER BY email LIMIT 1000',[$this->access->club()])->fetchAll(PDO::FETCH_ASSOC));
+        return array_map($this->decode(...), Db::run($this->db,'SELECT '.self::PUBLIC_FIELDS.' FROM khn_newsletter_subscribers WHERE club_id=? AND '.NewsletterExpiry::visible().' ORDER BY email LIMIT 1000',[$this->access->club()])->fetchAll(PDO::FETCH_ASSOC));
     }
 
     public function get(string $id): array
     {
         $this->access->require('newsletter','manage');
-        return $this->read($id);
+        return $this->read($id,false,true);
     }
 
     /** Editing a profile never supplies or expands consent. */
@@ -34,7 +34,7 @@ final class Subscribers
         $purposes = $this->purposes($purposes);
         return Db::atomic($this->db,function () use ($id,$expectedVersion,$name,$purposes): array {
             $this->access->require('newsletter','manage');
-            $old = $this->read($id,true);
+            $old = $this->read($id,true,true);
             if ($old['version'] !== $expectedVersion) throw new DomainException('Empfänger inzwischen geändert. Aktuellen Stand öffnen.');
             if (array_diff($purposes,$old['purposes'])) throw new DomainException('Neue Themen benötigen eine neue dokumentierte Einwilligung.');
             if ($old['name'] === $name && $old['purposes'] === $purposes) return $old;
@@ -45,17 +45,17 @@ final class Subscribers
     }
 
     /** One bounded atomic operation; every selected original must still have its shown version. */
-    public function unsubscribeSelected(array $selection, string $reason, bool $confirmed): int
+    public function unsubscribeSelected(array $selection, string $reason, bool $confirmed, ?\Kulturhus\Native\Shared\SecretBox $box=null): int
     {
         $this->access->require('newsletter','manage');
         $selection = SubscriberSelection::versions($selection);
         if (!$selection || !$confirmed) throw new DomainException('Empfänger auswählen und Abmeldung bestätigen.');
         $reason = Content::text($reason,500,true);
-        return Db::atomic($this->db,function () use ($selection,$reason): int {
+        return Db::atomic($this->db,function () use ($selection,$reason,$box): int {
             $this->access->require('newsletter','manage');
             $rows = [];
             foreach ($selection as $id=>$version) {
-                $row = $this->read($id,true);
+                $row = $this->read($id,true,true);
                 if ($row['version'] !== $version) throw new DomainException('Auswahl inzwischen geändert. Betroffene Empfänger neu auswählen.');
                 $rows[] = $row;
             }
@@ -67,6 +67,7 @@ final class Subscribers
                 $this->event($row['id'],'admin_unsubscribed',$reason);
                 ++$count;
             }
+            if ($box && $count) NewsletterExpiry::run($this->db,$box,$this->access->club(),array_keys($selection));
             return $count;
         });
     }
@@ -89,10 +90,10 @@ final class Subscribers
         return $row;
     }
 
-    private function read(string $id, bool $lock = false): array
+    private function read(string $id, bool $lock = false, bool $visibleOnly = false): array
     {
         Content::id($id);
-        $row = Db::run($this->db,'SELECT '.self::PUBLIC_FIELDS.' FROM khn_newsletter_subscribers WHERE club_id=? AND id=?'.($lock?' FOR UPDATE':''),[$this->access->club(),$id])->fetch(PDO::FETCH_ASSOC);
+        $row = Db::run($this->db,'SELECT '.self::PUBLIC_FIELDS.' FROM khn_newsletter_subscribers WHERE club_id=? AND id=?'.($visibleOnly?' AND '.NewsletterExpiry::visible():'').($lock?' FOR UPDATE':''),[$this->access->club(),$id])->fetch(PDO::FETCH_ASSOC);
         return $row ? $this->decode($row) : throw new DomainException('Empfänger nicht verfügbar.');
     }
 

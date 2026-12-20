@@ -348,6 +348,13 @@ final class Worker
                     ++$publications[$publication["status"]];
                 }
             }
+            if ($nativeClub !== null && $canSend) {
+                try {
+                    \Kulturhus\Native\Communication\NewsletterExpiry::run($db,$box,$nativeClub);
+                } catch (\Throwable $error) {
+                    error_log('newsletter_expiry_failed: '.get_class($error));
+                }
+            }
             $reminders = \Kulturhus\Native\Communication\ConfirmationReminders::run(
                 $db,
                 $box,

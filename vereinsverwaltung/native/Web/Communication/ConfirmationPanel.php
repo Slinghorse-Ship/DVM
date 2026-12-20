@@ -30,7 +30,7 @@ final class ConfirmationPanel extends Workspace
             " erreichbar</summary>";
         if ($subscriber === "") {
             $h .=
-                "<p>Diese Aktion umfasst alle erreichbaren unbestätigten Anmeldungen des Vereins, unabhängig von Suche und aktueller Seite.</p>";
+                "<p>Nur noch gültige Anmeldungen werden berücksichtigt. Die Auswahl gilt für alle Seiten und ist unabhängig von der Suche.</p>";
         }
         $h .=
             "<p>" .
@@ -43,7 +43,7 @@ final class ConfirmationPanel extends Workspace
             $counts["invalid"] .
             " nicht erneut anzuschreiben.</p>";
         $h .=
-            "<p>Ein neuer Link gilt ab Verarbeitung 48 Stunden. Das Einplanen bestätigt keine Einwilligung. Pro Hintergrundlauf werden höchstens 20 erneute Anfragen verarbeitet; unklare Zustellungen werden nicht automatisch wiederholt.</p>";
+            "<p>Ein neuer Link gilt 48 Stunden. Ohne Bestätigung wird die Anmeldung danach gelöscht.</p>";
         if ($counts["eligible"] > 0) {
             $h .=
                 $this->start("newsletter-renew-confirmation") .

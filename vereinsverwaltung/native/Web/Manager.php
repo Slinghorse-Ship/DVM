@@ -35,8 +35,8 @@ final class Manager extends Workspace
         "website" => "Website",
         "news" => "Beiträge",
         "media" => "Galerie",
-        "newsletter" => "Social Media & Newsletter",
-        "social" => "Social Media & Newsletter",
+        "newsletter" => "Newsletter",
+        "social" => "Social Media",
         "press" => "Presse",
         "chat" => "Chat",
         "model" => "Felder & Vorlagen",
@@ -610,9 +610,7 @@ final class Manager extends Workspace
             '<main id="workspace" class="workspace" data-view="' .
             $e($view) .
             '" data-interface-locale="'.$e($this->interfaceLocale).'"'.$this->appearanceAttributes().'><nav class="sidebar" aria-label="' . $e($t('Redaktion')) . '"><small>' . $e($t('Arbeitsbereiche')) . '</small>';
-        $editorialListed=false;
         foreach (self::MODULES as $key => $label) {
-            if(in_array($key,['social','newsletter'],true)){if($editorialListed)continue;$socialAllowed=$this->can('social','read');$newsletterAllowed=$this->can('newsletter','read');if(!$socialAllowed&&!$newsletterAllowed)continue;$key=$socialAllowed?'social':'newsletter';$label='Social & Newsletter';$editorialListed=true;}
             if (
                 $this->can(
                     in_array(
@@ -638,9 +636,9 @@ final class Manager extends Workspace
                 $html .=
                     '<a data-nav href="/?view=' .
                     $key .
-                    (in_array($key,['social','newsletter'],true)?'&amp;section=planning':'') .
+                    match($key){'social'=>'&amp;section=planning','newsletter'=>'&amp;section=contents',default=>''} .
                     '"' .
-                    (($view === $key || (in_array($view,['social','newsletter'],true)&&in_array($key,['social','newsletter'],true))) ? ' aria-current="page"' : "") .
+                    ($view === $key ? ' aria-current="page"' : "") .
                     ">" .
                     $e($t($label)) .
                     "</a>";

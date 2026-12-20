@@ -19,11 +19,12 @@ final class EditorialMonth
     {
         try{return$access->require($module,'read');}catch(DomainException){return null;}
     }
-    public function listing(Access $access,array $input=[],?\DateTimeImmutable $now=null):array
+    public function listing(Access $access,array $input=[],?\DateTimeImmutable $now=null,?string $workspace=null):array
     {
         $now??=new \DateTimeImmutable();$q=self::query($input,$now);
-        return Db::atomic($this->db,function()use($access,$input,$q,$now):array{
-            $social=self::allowed($access,'social');$newsletter=self::allowed($access,'newsletter');
+        return Db::atomic($this->db,function()use($access,$input,$q,$now,$workspace):array{
+            $social=$workspace===null||$workspace==='social'?self::allowed($access,'social'):null;
+            $newsletter=$workspace===null||$workspace==='newsletter'?self::allowed($access,'newsletter'):null;
             if(!$social&&!$newsletter)throw new DomainException('Keine Berechtigung für den Redaktionskalender.',403);
             $club=($social??$newsletter)['club_id'];foreach([$social,$newsletter]as$scope)if($scope!==null&&$scope['club_id']!==$club)throw new DomainException('Vereinszuordnung während Planung geändert.',409);
             if(($q['channel']==='newsletter'&&!$newsletter)||(in_array($q['channel'],['facebook','instagram','stadtlandfunk'],true)&&!$social))throw new DomainException('Für diesen Kanal fehlt die Leseberechtigung.',403);

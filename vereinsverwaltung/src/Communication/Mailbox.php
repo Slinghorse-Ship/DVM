@@ -1,6 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein\Communication;
 
+use Kulturhus\Native\Communication\Mail\Guard;
 use PDO;
 use DomainException;
 use Kulturhus\Verein\{BoardAccess,ContactArchive,InvoiceMailbox,MailChannelSettings};
@@ -104,14 +105,17 @@ final class Mailbox
             return Db::atomic($this->db,function()use($club,$config,$binding,$cursor,$batch,$cursorPurpose,&$external):array{
                 $a=$this->actor();$now=$this->config();if($now['version']!==$config['version']||!$now['data']['enabled'])throw new DomainException('Postfach oder Berechtigung inzwischen geändert.');
                 $last=$batch['uidvalidity']===($cursor['uidvalidity']??0)?($cursor['last_uid']??0):0;$new=0;$existing=0;$bytes=0;
+                $rules=$batch['messages']?Guard::rules($this->db,$this->box,$club,$this->mailbox,$binding):[];
                 foreach($batch['messages']as$entry){
                     if(!is_array($entry)||!is_int($entry['uid']??null)||$entry['uid']<=$last||!is_string($entry['original']??null))throw new DomainException('Originalnachrichten oder Abrufreihenfolge prüfen.');
                     $last=$entry['uid'];$raw=$entry['original'];$bytes+=strlen($raw);if($bytes>Mime::MAX_BATCH_BYTES)throw new DomainException('Postfachergebnis überschreitet 40 MB.');
                     $envelope=Mime::mailbox($raw);$hash=hash('sha256',$raw);
                     $old=Db::run($this->db,'SELECT original_hash FROM native_mailbox_messages WHERE club_id=? AND binding=? AND uidvalidity=? AND message_uid=? FOR UPDATE',[$club,$binding,$batch['uidvalidity'],$last])->fetchColumn();
                     if($old!==false){if(!hash_equals($old,$hash))throw new DomainException('Ein ursprünglicher Mailserver-Bezug enthält andere Bytes. Abruf gestoppt.');++$existing;continue;}
-                    $id=bin2hex(random_bytes(16));$original=MailboxOriginalStorage::seal($raw,$this->key,$club,$id,$hash);$external[$id]=$original;
-                    Db::run($this->db,"INSERT INTO native_mailbox_messages VALUES(?,?,?,?,?,?,?,?,'active',NULL,1,UTC_TIMESTAMP(6))",[$club,$id,$binding,$batch['uidvalidity'],$last,$hash,$this->box->seal('general-mail-message:'.$club.':'.$id,$envelope),$original]);++$new;
+                    $id=bin2hex(random_bytes(16));[$state,$reason]=Guard::assess($raw,$envelope,$rules);
+                    if($reason!=='')$envelope['filter_reason']=$reason;
+                    $original=MailboxOriginalStorage::seal($raw,$this->key,$club,$id,$hash);$external[$id]=$original;
+                    Db::run($this->db,"INSERT INTO native_mailbox_messages VALUES(?,?,?,?,?,?,?,?,?,NULL,1,UTC_TIMESTAMP(6))",[$club,$id,$binding,$batch['uidvalidity'],$last,$hash,$this->box->seal('general-mail-message:'.$club.':'.$id,$envelope),$original,$state]);++$new;
                 }
                 $cursor=['binding'=>$binding,'uidvalidity'=>$batch['uidvalidity'],'last_uid'=>$last];
                 Db::run($this->db,"INSERT INTO native_private_settings(club_id,purpose,version,ciphertext,updated_by) VALUES(?,?,1,?,?) ON DUPLICATE KEY UPDATE version=version+1,ciphertext=VALUES(ciphertext),updated_by=VALUES(updated_by)",[$club,$cursorPurpose,$this->box->seal($cursorPurpose.':'.$club,$cursor),$a['id']]);
@@ -123,11 +127,13 @@ final class Mailbox
     {
         Content::id($id);$a=$this->actor();[$scope,$bindings]=$this->bindingScope();$row=Db::run($this->db,'SELECT club_id,id,binding,original_hash,envelope_cipher,state,assigned_to,version,received_at FROM native_mailbox_messages WHERE club_id=? AND id=? AND '.$scope.($lock?' FOR UPDATE':''),[$a['club_id'],$id,...$bindings])->fetch();
         if(!$row)throw new DomainException('Nachricht nicht verfügbar.');$row['envelope']=$this->box->open('general-mail-message:'.$a['club_id'].':'.$id,$row['envelope_cipher']);unset($row['envelope_cipher']);
-        if(($row['envelope']['from']??'')==='Unbekannter Absender')$row['envelope']=Mime::mailbox($this->openOriginal($row));return $row;
+        if(($row['envelope']['from']??'')==='Unbekannter Absender'&&!Guard::held($row['state']))$row['envelope']=Mime::mailbox($this->openOriginal($row))+$row['envelope'];return $row;
     }
     public function original(string $id):string
     {
-        return $this->openOriginal($this->get($id));
+        $row=$this->get($id);
+        if(Guard::held($row['state']))throw new DomainException('Diese Nachricht ist gesperrt. Bitte zuerst die Herkunft prüfen.',403);
+        return $this->openOriginal($row);
     }
     private function openOriginal(array $row):string
     {
@@ -156,7 +162,7 @@ final class Mailbox
     }
     public function listing(string $state='active',string $assigned='all',int $page=1,string $query=''):array
     {
-        $a=$this->actor();$page=self::page($page);$query=self::searchQuery($query);if(!in_array($state,['active','archived','trashed','all'],true)||!in_array($assigned,['all','mine','unassigned'],true))throw new DomainException('Postfachfilter prüfen.');
+        $a=$this->actor();$page=self::page($page);$query=self::searchQuery($query);if(!in_array($state,['active','archived','trashed','spam','risk','all'],true)||!in_array($assigned,['all','mine','unassigned'],true))throw new DomainException('Postfachfilter prüfen.');
         [$scope,$bindings]=$this->bindingScope();$where='club_id=? AND '.$scope;$args=[$a['club_id'],...$bindings];if($state!=='all'){$where.=' AND state=?';$args[]=$state;}
         if($assigned==='mine'){$where.=' AND assigned_to=?';$args[]=$a['id'];}elseif($assigned==='unassigned')$where.=' AND assigned_to IS NULL';
         return Db::atomic($this->db,function()use($where,$args,$page,$query):array{
@@ -201,7 +207,7 @@ final class Mailbox
     /** Folder totals use the same own-account scope and selected responsibility filter as the list. */
     public function counts(string $assigned='all'):array
     {
-        $a=$this->actor();if(!in_array($assigned,['all','mine','unassigned'],true))throw new DomainException('Postfachfilter prüfen.');[$scope,$bindings]=$this->bindingScope();$where='club_id=? AND '.$scope;$args=[$a['club_id'],...$bindings];if($assigned==='mine'){$where.=' AND assigned_to=?';$args[]=$a['id'];}elseif($assigned==='unassigned')$where.=' AND assigned_to IS NULL';$out=['active'=>0,'archived'=>0,'trashed'=>0];foreach(Db::run($this->db,'SELECT state,COUNT(*) AS total FROM native_mailbox_messages WHERE '.$where.' GROUP BY state',$args)as$row)if(array_key_exists($row['state'],$out))$out[$row['state']]=(int)$row['total'];return$out;
+        $a=$this->actor();if(!in_array($assigned,['all','mine','unassigned'],true))throw new DomainException('Postfachfilter prüfen.');[$scope,$bindings]=$this->bindingScope();$where='club_id=? AND '.$scope;$args=[$a['club_id'],...$bindings];if($assigned==='mine'){$where.=' AND assigned_to=?';$args[]=$a['id'];}elseif($assigned==='unassigned')$where.=' AND assigned_to IS NULL';$out=['active'=>0,'archived'=>0,'trashed'=>0,'spam'=>0,'risk'=>0];foreach(Db::run($this->db,'SELECT state,COUNT(*) AS total FROM native_mailbox_messages WHERE '.$where.' GROUP BY state',$args)as$row)if(array_key_exists($row['state'],$out))$out[$row['state']]=(int)$row['total'];return$out;
     }
     public function people():array
     {
@@ -213,8 +219,63 @@ final class Mailbox
     public function change(string $id,int $version,string $assigned,string $state):array
     {
         if(!in_array($state,['active','archived','trashed'],true))throw new DomainException('Nachrichtenstatus prüfen.');
-        return Db::atomic($this->db,function()use($id,$version,$assigned,$state):array{
+        return $this->transition($id,$version,$assigned,$state);
+    }
+
+    public function feedback(string $id,int $version,bool $spam):array
+    {
+        return $this->transition($id,$version,null,$spam?'spam':'active','feedback');
+    }
+
+    /** Explicit, bounded review of the most recent inbox items. Never override a release. */
+    public function review():array
+    {
+        $club=$this->actor()['club_id'];
+        [$scope,$bindings]=$this->bindingScope();
+        $rows=Db::run($this->db,"SELECT id FROM native_mailbox_messages WHERE club_id=? AND state='active' AND ".$scope." ORDER BY received_at DESC,id DESC LIMIT 25",[$club,...$bindings])->fetchAll();
+        $config=$this->config()['data'];
+        $rules=Guard::rules($this->db,$this->box,$club,$this->mailbox,$config['binding']);
+        $result=['checked'=>0,'held'=>0,'skipped'=>0];$bytes=0;
+        foreach($rows as $item){
+            try{
+                $row=$this->get($item['id']);
+                if($row['state']!=='active'||!empty($row['envelope']['filter_released'])||$bytes>=Mime::MAX_BATCH_BYTES){
+                    ++$result['skipped'];continue;
+                }
+                $raw=$this->openOriginal($row);$bytes+=strlen($raw);
+                [$state,$reason]=Guard::assess($raw,$row['envelope'],$row['binding']===$config['binding']?$rules:[]);
+                unset($raw);
+                if(Guard::held($state)){
+                    $this->transition($row['id'],(int)$row['version'],null,$state,'review',$reason);
+                    ++$result['held'];
+                }
+                ++$result['checked'];
+            }catch(DomainException){++$result['skipped'];}
+        }
+        return $result;
+    }
+
+    private function transition(string $id,int $version,?string $assigned,string $state,string $mode='normal',string $reason=''):array
+    {
+        return Db::atomic($this->db,function()use($id,$version,$assigned,$state,$mode,$reason):array{
             $row=$this->get($id,true);$a=$this->actor();if((int)$row['version']!==$version)throw new MailboxConflict('Nachricht inzwischen bearbeitet. Aktuellen Stand öffnen.');
+            $assigned??=$row['assigned_to']??'';
+            $held=Guard::held($row['state']);
+            if($mode==='normal'&&$held)throw new DomainException('Bitte die Nachricht zuerst ausdrücklich freigeben.',403);
+            if($mode==='feedback'){
+                if(($state==='active')!==$held||$row['state']==='trashed')throw new MailboxConflict('Bitte die Nachricht erneut öffnen.');
+                if($row['binding']===$this->config()['data']['binding'])
+                    Guard::feedback($this->db,$this->box,$a,$this->mailbox,$row,$state==='spam');
+                $reason=$state==='spam'?'Manuell als Spam gemeldet.':'';
+            }
+            if($mode!=='normal'){
+                $envelope=$row['envelope'];
+                unset($envelope['filter_reason'],$envelope['filter_released']);
+                if($state==='active')$envelope['filter_released']=true;
+                else $envelope['filter_reason']=$reason;
+                Db::run($this->db,'UPDATE native_mailbox_messages SET envelope_cipher=? WHERE club_id=? AND id=?',
+                    [$this->box->seal('general-mail-message:'.$a['club_id'].':'.$id,$envelope),$a['club_id'],$id]);
+            }
             if($assigned!==''&&$assigned!==($row['assigned_to']??'')&&!in_array($assigned,array_column($this->people(),'id'),true))throw new DomainException('Eine aktuell berechtigte Person auswählen.');
             if(($row['assigned_to']??'')===$assigned&&$row['state']===$state)return $row;
             $event=['before'=>['assigned'=>$row['assigned_to'],'state'=>$row['state']],'after'=>['assigned'=>$assigned?:null,'state'=>$state]];
@@ -229,7 +290,7 @@ final class Mailbox
     }
     private function replyContext(string $id):array
     {
-        $row=$this->get($id);$config=$this->config()['data'];
+        $row=$this->get($id,$this->db->inTransaction());$config=$this->config()['data'];
         if(!$config['enabled']||!in_array($row['state'],['active','archived'],true)||$row['binding']!==$config['binding'])throw new DomainException('Postfach ausgeschaltet, geändert oder Nachricht im Papierkorb.');
         if($row['envelope']['reply_to']==='')throw new DomainException('Antwortadresse nicht eindeutig. Originalmail prüfen.');
         $account=($this->account)($this->actor()['manager_club']);if(strtolower($account['from'])!==strtolower($config['email']))throw new DomainException('Das Versandpostfach für Vereinsnachrichten muss dieselbe Adresse wie das empfangende Postfach verwenden.');
@@ -295,7 +356,7 @@ final class Mailbox
         if($stamp!==$this->threadStamp){
             $nodes=[];$identities=[];$references=[];$cursor='';
             do{
-                $batch=Db::run($this->db,'SELECT id,binding,envelope_cipher FROM native_mailbox_messages WHERE club_id=? AND '.$scope.' AND id>? ORDER BY id LIMIT 100',[$club,...$bindings,$cursor])->fetchAll();
+                $batch=Db::run($this->db,'SELECT id,binding,envelope_cipher FROM native_mailbox_messages WHERE state NOT IN (\'spam\',\'risk\') AND club_id=? AND '.$scope.' AND id>? ORDER BY id LIMIT 100',[$club,...$bindings,$cursor])->fetchAll();
                 foreach($batch as$row){
                     $cursor=$row['id'];$envelope=$this->box->open('general-mail-message:'.$club.':'.$cursor,$row['envelope_cipher']);if(($envelope['from']??'')==='Unbekannter Absender')$envelope=$this->get($cursor)['envelope'];$nodes[$cursor]=$row['binding'];
                     if(($envelope['message_id']??'')!=='')$identities[$row['binding']."\0".$envelope['message_id']][]=$cursor;
@@ -324,7 +385,7 @@ final class Mailbox
     public function conversationPage(string $message,int $page=1):array
     {
         $source=$this->get($message);$ids=$this->conversationIds($message);$placeholders=implode(',',array_fill(0,count($ids),'?'));
-        $visible="club_id=? AND id IN ($placeholders) AND (state<>'trashed' OR id=?)";$args=[$source['club_id'],...$ids,$message];
+        $visible="club_id=? AND id IN ($placeholders) AND state NOT IN ('spam','risk') AND (state<>'trashed' OR id=?)";$args=[$source['club_id'],...$ids,$message];
         $replyWhere="club_id=? AND message_id IN (SELECT id FROM native_mailbox_messages WHERE $visible)";$replyArgs=[$source['club_id'],...$args];
         $total=(int)Db::run($this->db,"SELECT COUNT(*) FROM native_mailbox_messages WHERE $visible",$args)->fetchColumn()+(int)Db::run($this->db,"SELECT COUNT(*) FROM native_mailbox_replies WHERE $replyWhere",$replyArgs)->fetchColumn();
         $pages=max(1,(int)ceil($total/12));$page=min(self::page($page),$pages);

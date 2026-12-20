@@ -40,8 +40,8 @@ final class ConfirmationReminders
             $this->access->require('newsletter','manage');$club=$this->access->club();
             $s=(new Subscribers($this->db,$this->access))->get($subscriber);
             // Match the subscription and token under the same lock order as public confirmation.
-            $s=Db::run($this->db,'SELECT email,status FROM khn_newsletter_subscribers WHERE club_id=? AND id=? FOR UPDATE',[$club,$s['id']])->fetch();
-            if(!$s||$s['status']!=='pending')throw new DomainException('Empfänger wartet nicht auf Bestätigung.');
+            $s=Db::run($this->db,'SELECT email,status,name FROM khn_newsletter_subscribers WHERE club_id=? AND id=? FOR UPDATE',[$club,$s['id']])->fetch();
+            if(!$s||$s['status']!=='pending'||NewsletterGateway::suspiciousName($s['name']))throw new DomainException('Empfänger wartet nicht auf Bestätigung.');
             if(Db::run($this->db,"SELECT 1 FROM native_newsletter_renewals r JOIN native_delivery_jobs j ON j.id=r.job_id WHERE r.club_id=? AND r.subscriber_id=? AND j.status IN ('pending','processing','uncertain')",[$club,$subscriber])->fetchColumn())throw new DomainException('Ein erneuter Bestätigungsauftrag ist bereits eingeplant oder zu prüfen.');
             $token=Db::run($this->db,"SELECT token_hash FROM khn_newsletter_tokens WHERE club_id=? AND subscriber_id=? AND kind='confirm' AND consumed_at IS NULL AND expires_at>UTC_TIMESTAMP() AND created_at<=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY) ORDER BY created_at DESC LIMIT 1 FOR UPDATE",[$club,$subscriber])->fetch();
             if(!$token)throw new DomainException('Erinnerung frühestens nach einem Tag und nur bei gültiger Anmeldung.');
@@ -71,9 +71,9 @@ final class ConfirmationReminders
                     $access->require('newsletter','manage');
                     if($access->club()!==$plan['club_id'])throw new DomainException('Vereinszuordnung geändert.');
                     $remaining=$limit-count($queued);
-                    $subscribers=Db::run($db,"SELECT DISTINCT s.id FROM khn_newsletter_subscribers s JOIN khn_newsletter_tokens t ON t.club_id=s.club_id AND t.subscriber_id=s.id JOIN native_delivery_jobs j ON j.club_id=t.club_id AND j.kind='confirm' AND j.status='sent' AND j.dedupe=SHA2(CONCAT('confirm:',t.token_hash),256) WHERE s.club_id=? AND s.status='pending' AND t.kind='confirm' AND t.consumed_at IS NULL AND t.expires_at>UTC_TIMESTAMP() AND t.created_at<=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY) AND NOT EXISTS(SELECT 1 FROM native_delivery_jobs r WHERE r.club_id=t.club_id AND r.dedupe=SHA2(CONCAT('reminder:',t.token_hash),256)) AND NOT EXISTS(SELECT 1 FROM native_newsletter_renewals m JOIN native_delivery_jobs d ON d.id=m.job_id WHERE m.club_id=s.club_id AND m.subscriber_id=s.id AND d.status IN ('pending','processing','uncertain')) ORDER BY s.id LIMIT ".$remaining,[$plan['club_id']])->fetchAll();
+                    $subscribers=Db::run($db,"SELECT DISTINCT s.id,s.name FROM khn_newsletter_subscribers s JOIN khn_newsletter_tokens t ON t.club_id=s.club_id AND t.subscriber_id=s.id JOIN native_delivery_jobs j ON j.club_id=t.club_id AND j.kind='confirm' AND j.status='sent' AND j.dedupe=SHA2(CONCAT('confirm:',t.token_hash),256) WHERE s.club_id=? AND s.status='pending' AND t.kind='confirm' AND t.consumed_at IS NULL AND t.expires_at>UTC_TIMESTAMP() AND t.created_at<=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY) AND NOT EXISTS(SELECT 1 FROM native_delivery_jobs r WHERE r.club_id=t.club_id AND r.dedupe=SHA2(CONCAT('reminder:',t.token_hash),256)) AND NOT EXISTS(SELECT 1 FROM native_newsletter_renewals m JOIN native_delivery_jobs d ON d.id=m.job_id WHERE m.club_id=s.club_id AND m.subscriber_id=s.id AND d.status IN ('pending','processing','uncertain')) ORDER BY s.id LIMIT ".$remaining,[$plan['club_id']])->fetchAll();
                     $service=new self($db,$access,$box);$ids=[];
-                    foreach($subscribers as $subscriber)$ids[]=$service->queue($subscriber['id']);
+                    foreach($subscribers as $subscriber)if(!NewsletterGateway::suspiciousName($subscriber['name']))$ids[]=$service->queue($subscriber['id']);
                     return $ids;
                 });
                 array_push($queued,...$jobs);

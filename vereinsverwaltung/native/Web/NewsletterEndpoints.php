@@ -72,6 +72,9 @@ final class NewsletterEndpoints
                         $purposes = $_POST['purposes'] ?? [];
                         if (!is_array($purposes) || !array_is_list($purposes)) throw new DomainException('Mindestens ein gültiges Thema wählen.');
                         foreach ($purposes as $purpose) if (!is_string($purpose)) throw new DomainException('Mindestens ein gültiges Thema wählen.');
+                        if (!isset($_SESSION['newsletter_opened']) || microtime(true)-$_SESSION['newsletter_opened']<2) {
+                            throw new DomainException('Bitte prüfe deine Angaben und sende das Formular noch einmal ab.');
+                        }
                         $signup = NewsletterGateway::signupInput($_POST['email'] ?? '', $_POST['name'] ?? '', $purposes, $values['consent']);
                         try {
                             $gateway->signup($signup['email'], $signup['name'], $signup['purposes'], (string) ($_SERVER['REMOTE_ADDR'] ?? ''), $values['consent'], $_POST['website'] ?? '');
@@ -80,7 +83,8 @@ final class NewsletterEndpoints
                             // Never log addresses, capabilities, SQL parameters or exception messages.
                             error_log('newsletter_signup_preparation_failed');
                         }
-                        $message = 'Bitte schau in dein E-Mail-Postfach und bestätige deine Anmeldung über den Link in der E-Mail. Wenn du den Newsletter bereits abonniert hast, brauchst du nichts zu tun.';
+                        unset($_SESSION['newsletter_opened']);
+                        $message = 'Prüfe dein E-Mail-Postfach. Öffne den Link und klicke auf der Website auf „Newsletter bestätigen“. Der Link gilt 48 Stunden. Wenn du schon eine E-Mail erhalten hast, verwende diesen Link. Bestehende Abos bleiben unverändert.';
                     } else {
                         $success = $gateway->redeem($token, $kind);
                         $confirmed = $kind === 'confirm' && $success;
@@ -105,6 +109,7 @@ final class NewsletterEndpoints
         $form = '';
         if (!$complete && ($kind === 'signup' || $validToken)) {
             if ($kind === 'signup') {
+                $_SESSION['newsletter_opened'] ??= microtime(true);
                 $form = Html::input('email','E-Mail-Adresse',$values['email'],'email','required maxlength="254" autocomplete="email"').Html::input('name','Name (freiwillig)',$values['name'],'text','maxlength="200" autocomplete="name"');
                 $form .= '<fieldset><legend>Was interessiert dich?</legend>';
                 foreach (['events'=>'Veranstaltungen','news'=>'Neuigkeiten'] as $purpose=>$label) $form .= '<label class="check"><input class="check" type="checkbox" name="purposes[]" value="'.$purpose.'"'.(in_array($purpose,$values['purposes'],true)?' checked':'').'><span>'.$label.'</span></label>';

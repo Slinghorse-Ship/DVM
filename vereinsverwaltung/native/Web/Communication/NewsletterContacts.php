@@ -8,7 +8,7 @@ use Kulturhus\Native\Web\{Workspace,Html};
 final class NewsletterContacts extends Workspace
 {
     use \Kulturhus\Native\Web\ContentInterfaceText;
-    private const STATUS=['all'=>'Alle','confirmed'=>'Bestätigt','pending'=>'Bestätigung ausstehend','unsubscribed'=>'Abgemeldet'];
+    private const STATUS=['all'=>'Alle','confirmed'=>'Bestätigt','pending'=>'Bestätigung ausstehend'];
     private const TOPICS=['events'=>'Veranstaltungen','news'=>'Neuigkeiten'];
 
     public static function restore(array $post): array
@@ -34,11 +34,16 @@ final class NewsletterContacts extends Workspace
     public function render(?array $state=null): string
     {
         $this->access->require('newsletter','manage');
-        $state??=['query'=>is_string($_GET['q']??null)?$_GET['q']:'','status'=>$_GET['status']??'all','page'=>$_GET['page']??1,'mode'=>'all','selected'=>[],'reason'=>'','focus'=>is_string($_GET['contact']??null)?$_GET['contact']:'','history_page'=>$_GET['contact_history_page']??1];
+        $state??=['query'=>is_string($_GET['q']??null)?$_GET['q']:'','status'=>$_GET['status']??'confirmed','page'=>$_GET['page']??1,'mode'=>'all','selected'=>[],'reason'=>'','focus'=>is_string($_GET['contact']??null)?$_GET['contact']:'','history_page'=>$_GET['contact_history_page']??1];
         $page=SubscriberCatalogue::page($this->db,$this->access,$state);$e=Html::e(...);
         $h=('<section class="panel newsletter-management" aria-label="' . Html::e($this->contentText('Newsletter-Empfänger')) . '"><h2>' . Html::e($this->contentText('Newsletter-Empfänger')) . '</h2>');
-        if(($page['focus']??'')!=='')$h.=$this->profile($page);
+        if (($page['focus']??'')!=='') {
+            $available=\Kulturhus\Native\Shared\Db::run($this->db,"SELECT 1 FROM khn_newsletter_subscribers WHERE club_id=? AND id=? AND ".\Kulturhus\Native\Communication\NewsletterExpiry::visible(),[$this->access->club(),$page['focus']])->fetchColumn();
+            if ($available) $h.=$this->profile($page);
+            else { $page['focus']=''; unset($page['profile']); }
+        }
         $h.='<details class="contact-list"'.(($page['focus']??'')===''?' open':'').('><summary>' . Html::e($this->contentText('Empfänger ·')) . ' ').$page['total'].'</summary>';
+        if ($page['status']==='pending') $h.='<p>Ohne Bestätigung wird die Anmeldung nach 48 Stunden automatisch gelöscht.</p>';
         $h.=$this->form('newsletter-contacts',$page,['query','status']);
         $h.='<div class="contact-search">'.Html::input('contact_query',$this->contentText('Name oder E-Mail suchen'),$page['query']).('<label>' . Html::e($this->contentText('Status')) . '<select name="contact_status" class="form-control">');
         foreach(self::STATUS as$key=>$label)$h.='<option value="'.$key.'"'.($page['status']===$key?' selected':'').'>'.Html::e($this->contentText($label)).'</option>';
@@ -47,13 +52,13 @@ final class NewsletterContacts extends Workspace
         $h.='</div><p role="status">'.$page['total'].' '.Html::e($this->contentText('Empfänger')).' · '.Html::e($this->contentText('Seite')).' '.$page['page'].' '.Html::e($this->contentText('von')).' '.$page['pages'].'</p>';
         foreach($page['rows']as$row){
             $id=$row['id'];$version=$page['selected'][$id]??$row['version'];
-            $h.=Html::hidden('visible['.$id.']',$version).'<article class="newsletter-contact"><label class="contact-select"><input class="check" type="checkbox" name="choice[]" value="'.$id.'"'.(isset($page['selected'][$id])?' checked':'').'><span><strong>'.$e($row['name']?:'Newsletter-Anmeldung').'</strong><span class="contact-address">'.$e($row['email']).'</span><span class="contact-status">'.Html::e($this->contentText(self::STATUS[$row['status']])).'</span></span></label><button class="btn btn-outline theme-primary" name="contact_browse" value="'.$id.('">' . Html::e($this->contentText('Bearbeiten & Verlauf')) . '</button></article>');
+            $h.=Html::hidden('visible['.$id.']',$version).'<article class="newsletter-contact"><label class="contact-select"><input class="check" type="checkbox" name="choice[]" value="'.$id.'"'.(isset($page['selected'][$id])?' checked':'').'><span><strong>'.$e($row['name']?:'Newsletter-Anmeldung').'</strong><span class="contact-address">'.$e($row['email']).'</span><span class="contact-status">'.Html::e($this->contentText(self::STATUS[$row['status']])).($row['status']==='pending'&&$row['valid_until']?' · gültig bis '.$e($this->displayTime($row['valid_until'])):'').'</span></span></label><button class="btn btn-outline theme-primary" name="contact_browse" value="'.$id.('">' . Html::e($this->contentText('Bearbeiten & Verlauf')) . '</button></article>');
         }
         if(!$page['rows'])$h.=('<p>' . Html::e($this->contentText('Keine Empfänger gefunden.')) . '</p>');
         $h.='<div class="contact-toolbar">';
         if($page['page']>1)$h.=('<button class="btn btn-outline theme-primary" name="contact_browse" value="previous">' . Html::e($this->contentText('Zurück')) . '</button>');
         if($page['page']<$page['pages'])$h.=('<button class="btn btn-outline theme-primary" name="contact_browse" value="next">' . Html::e($this->contentText('Weiter')) . '</button>');
-        $h.=('</div><details class="contact-unsubscribe"><summary>' . Html::e($this->contentText('Ausgewählte abmelden')) . '</summary>').Html::input('reason',$this->contentText('Grund der Abmeldung'),$page['reason']??'','text','maxlength="500"').('<label class="contact-confirm"><input class="check" type="checkbox" name="confirm_unsubscribe" value="1">' . Html::e($this->contentText('Ausgewählte Empfänger vom Newsletter abmelden')) . '</label><button class="btn btn-solid theme-danger" name="contact_unsubscribe" value="1">' . Html::e($this->contentText('Auswahl abmelden')) . '</button></details></form></details>');
+        $h.=('</div><details class="contact-unsubscribe"><summary>' . Html::e($this->contentText('Ausgewählte abmelden')) . '</summary>').Html::input('reason',$this->contentText('Grund der Abmeldung'),$page['reason']??'','text','maxlength="500"').('<label class="contact-confirm"><input class="check" type="checkbox" name="confirm_unsubscribe" value="1">' . Html::e($this->contentText('Ausgewählte Empfänger abmelden und aus der Liste löschen')) . '</label><button class="btn btn-solid theme-danger" name="contact_unsubscribe" value="1">' . Html::e($this->contentText('Auswahl abmelden')) . '</button></details></form></details>');
         $confirmation=new ConfirmationPanel($this->db,$this->access,$this->mediaRoot,$this->csrf);
         $h.=('<details class="contact-add"><summary>' . Html::e($this->contentText('Anmeldung & Einwilligung')) . '</summary>').$confirmation->render().$this->writtenConsent().'</details></section>';
         return $h;

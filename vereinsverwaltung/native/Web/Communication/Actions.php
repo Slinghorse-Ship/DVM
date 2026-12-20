@@ -119,8 +119,8 @@ final class Actions extends BaseWorkspace
                 $notice='Empfänger gespeichert.';
             }elseif(array_key_exists('contact_unsubscribe',$post)){
                 if($post['contact_unsubscribe']!=='1'||isset($post['contact_browse']))throw new \DomainException('Eine Empfängeraktion auswählen.');
-                $count=(new Subscribers($this->db,$this->access))->unsubscribeSelected($state['selected'],$state['reason'],($post['confirm_unsubscribe']??'')==='1');
-                $state['selected']=[];$state['reason']='';$notice=$count.' Empfänger abgemeldet.';
+                $count=(new Subscribers($this->db,$this->access))->unsubscribeSelected($state['selected'],$state['reason'],($post['confirm_unsubscribe']??'')==='1',$this->box());
+                $state['focus']='';$state['selected']=[];$state['reason']='';$notice=$count.' Empfänger abgemeldet.';
             }else{
                 $state=\Kulturhus\Native\Communication\SubscriberSelection::state($post,true);$notice='';
             }

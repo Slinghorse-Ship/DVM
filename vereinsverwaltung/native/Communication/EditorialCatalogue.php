@@ -7,19 +7,19 @@ use Kulturhus\Native\Shared\{Access,Db};
 /** Short, complete catalogue of own authored social content and newsletter editions. */
 final class EditorialCatalogue
 {
-    public static function page(PDO $db,Access $access,array $input=[]):array
+    public static function page(PDO $db,Access $access,array $input=[],?string $workspace=null):array
     {
         $query=Content::text($input['hub_query']??'',200);$type=$input['hub_type']??'all';$page=SubscriberSelection::number($input['hub_page']??'1',1000000);
         if(!is_string($type)||!in_array($type,['all','social','newsletter','news'],true))throw new DomainException('Inhaltsart prüfen.',422);
-        return Db::atomic($db,function()use($db,$access,$query,$type,$page):array{
+        return Db::atomic($db,function()use($db,$access,$query,$type,$page,$workspace):array{
             $modules=[];$club=null;
-            foreach(['social','newsletter']as$module){try{$scope=$access->require($module,'read');}catch(DomainException){continue;}if($club!==null&&$scope['club_id']!==$club)throw new DomainException('Vereinszuordnung während Planung geändert.',409);$club=$scope['club_id'];$modules[]=$module;}
+            foreach(['social','newsletter']as$module){if($workspace!==null&&$workspace!==$module)continue;try{$scope=$access->require($module,'read');}catch(DomainException){continue;}if($club!==null&&$scope['club_id']!==$club)throw new DomainException('Vereinszuordnung während Planung geändert.',409);$club=$scope['club_id'];$modules[]=$module;}
             if(!$modules)throw new DomainException('Keine Berechtigung für diese Inhalte.',403);
             if($type!=='all'&&!in_array($type==='news'?'social':$type,$modules,true))throw new DomainException('Für diesen Kanal fehlt die Leseberechtigung.',403);
             $sources=[];$params=[];$total=0;
             foreach($modules as$module){if($type!=='all'&&$type!==$module)continue;$table=Schema::table($module,'items');$where='club_id=?';$args=[$club];if($query!==''){$where.=" AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.title'))) LIKE LOWER(?) ESCAPE '!'";$args[]='%'.strtr($query,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';}$total+=(int)Db::run($db,"SELECT COUNT(*) FROM $table WHERE $where",$args)->fetchColumn();$sources[]="SELECT '$module' AS module,id,updated_at FROM $table WHERE $where";array_push($params,...$args);}
             $news=[];
-            if($type!=='newsletter'&&in_array('social',$modules,true)){
+            if(in_array($type,['all','news'],true)&&in_array('social',$modules,true)){
                 foreach(EventNewsPlan::rows($db,$access) as $key=>$entry){
                     if($query!==''&&mb_stripos('StadtLand.Funk News '.$entry['title'],$query)===false)continue;
                     $news[$key]=$entry;

@@ -78,7 +78,7 @@ final class Preparation
         if (
             !Db::run(
                 $db,
-                "SELECT 1 FROM khn_newsletter_tokens WHERE club_id=? AND subscriber_id=? AND kind='confirm' AND consumed_at IS NULL FOR UPDATE",
+                "SELECT 1 FROM khn_newsletter_tokens WHERE club_id=? AND subscriber_id=? AND kind='confirm' AND consumed_at IS NULL AND expires_at>UTC_TIMESTAMP() FOR UPDATE",
                 [$job["club_id"], $payload["subscriber"]],
             )->fetchColumn()
         ) {

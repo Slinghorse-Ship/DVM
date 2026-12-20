@@ -57,7 +57,7 @@ final class Message
             $title .
             "\n\n" .
             self::INSTRUCTION .
-            "\n\nDer Link gilt 48 Stunden. Deine bisherigen Angaben bleiben erhalten.\n" .
+            "\n\nDer Link gilt 48 Stunden. Ohne Bestätigung löschen wir deine Newsletter-Anmeldung nach Ablauf der Frist.\n" .
             $confirm .
             "\n\nAnmeldung abmelden: " .
             $unsubscribe .

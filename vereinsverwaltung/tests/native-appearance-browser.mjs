@@ -89,20 +89,29 @@ try{
    for(const [query,navSelector,expected]of[
     [{view:'settings',tab:'roles'},'nav.section-main-nav','Rollen & Rechte'],
     [{view:'finance',tab:'receipts'},'nav.finance-main-nav','Belege'],
-    [{view:'social',section:'contents'},'nav.editorial-hub-nav','Inhalte'],
+    [{view:'social',section:'contents'},'nav.edition-tabs','Inhalte'],
+    [{view:'newsletter',section:'contents'},'nav.edition-tabs','Ausgaben'],
     [{view:'documents'},'nav.document-area-nav','Dokumente'],
     [{view:'documents',tab:'workflows'},'nav.dwf-tabs','Dokumente'],
     [{view:'website',tab:'events',tickets:'1'},'nav.section-sub-nav','Tickets verwalten']
    ]){
     const response=await page.goto(origin+'/vereinsverwaltung/?'+new URLSearchParams(query));check(response.status()===200,'actual common-menu destination opens '+JSON.stringify(query));
     const nav=page.locator(navSelector).first();await nav.waitFor({state:'attached'});
-    if(js){
+    if(navSelector==='nav.edition-tabs'){
+     check(await nav.isVisible()&&await nav.locator('a[aria-current]').innerText()===expected,'active editorial area stays visible '+query.view);
+     check(await page.locator('.editorial-create').isVisible(),'creation stays visible '+query.view);
+     check(await page.locator('.edition-formats').count()===(query.view==='social'?1:0),'only social shows format filters');
+     check(await nav.locator('a[aria-current]').evaluate(el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'),'active tab is highlighted');
+     await readableAdministration(page,query.view+' tabs');
+     for(const width of[390,1440]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.documentElement.style.fontSize='32px');check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'editorial tabs at large font '+query.view+'/'+width);}
+     await page.evaluate(()=>document.documentElement.style.fontSize='');
+    }else if(js){
      const picker=nav.locator('xpath=ancestor::details[contains(@class,"module-navigation")]');await picker.waitFor();
      check(await picker.count()===1&&await picker.locator('.module-navigation').count()===0,'one unnested area picker owns '+navSelector);
      check(await picker.evaluate(node=>!node.open)&&(await picker.locator('.module-nav-current').innerText()).includes(expected),'closed picker states its current area '+expected);
      if(query.tab==='roles')check(await page.locator('nav.section-main-nav').count()===1&&await page.locator('nav.section-sub-nav').count()===1,'roles reuse the common settings navigation without duplicate rows');
      if(query.view==='finance')check(await page.locator('details.finance-area-menu').count()===0&&await picker.locator('nav.finance-sub-nav').count()===1,'finance puts the existing subpages into the same picker');
-     if(query.view==='social')check(await page.locator('.editorial-create').isVisible()&&await picker.locator('nav.editorial-hub-secondary').count()===1,'social creation stays directly available and subsection links are inside the picker');
+
      await picker.locator('summary').click();await readableAdministration(page,'shared '+query.view+' area menu');
      const current=picker.locator('a[aria-current]').last();const palette=await current.evaluate(node=>{const s=getComputedStyle(node),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');ctx.fillStyle=s.backgroundColor;ctx.fillRect(0,0,1,1);return[...ctx.getImageData(0,0,1,1).data];});check(palette[2]>palette[1],'active shared menu uses the administrator blue palette for '+query.view);
      for(const width of[390,1440]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.documentElement.style.fontSize='32px');check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'shared menu fits enlarged text '+query.view+'/'+width);}

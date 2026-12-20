@@ -50,6 +50,7 @@ final class Selection
             JSON_THROW_ON_ERROR,
         );
         return $row["status"] === "pending" &&
+            !\Kulturhus\Native\Communication\NewsletterGateway::suspiciousName($row["name"]) &&
             $row["confirmed_at"] === null &&
             $row["unsubscribed_at"] === null &&
             trim($row["consent_evidence"]) !== "" &&
@@ -84,6 +85,7 @@ final class Selection
         bool $lock = false,
     ): array {
         $where = $id === "" ? "s.status='pending'" : "s.id=?";
+        $where .= ' AND '.\Kulturhus\Native\Communication\NewsletterExpiry::visible('s');
         $parameters = $id === "" ? [$club] : [$club, $id];
         if ($lock) {
             // All subscription mutations, including redemption, take this lock first.
@@ -96,7 +98,7 @@ final class Selection
         $rows = Db::run(
             $db,
             "SELECT s.*, r.job_id, r.attempted_at, j.status AS renewal_status,
-            (SELECT MAX(t.token_hash) FROM khn_newsletter_tokens t WHERE t.club_id=s.club_id AND t.subscriber_id=s.id AND t.kind='confirm' AND t.consumed_at IS NULL) AS confirmation_token,
+            (SELECT MAX(t.token_hash) FROM khn_newsletter_tokens t WHERE t.club_id=s.club_id AND t.subscriber_id=s.id AND t.kind='confirm' AND t.consumed_at IS NULL AND t.expires_at>UTC_TIMESTAMP()) AS confirmation_token,
             EXISTS(SELECT 1 FROM khn_newsletter_tokens t JOIN native_delivery_jobs o ON o.club_id=t.club_id
                 AND o.dedupe IN (SHA2(CONCAT('confirm:',t.token_hash),256),SHA2(CONCAT('reminder:',t.token_hash),256))
                 WHERE t.club_id=s.club_id AND t.subscriber_id=s.id AND t.kind='confirm'

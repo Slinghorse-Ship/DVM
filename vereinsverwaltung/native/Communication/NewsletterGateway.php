@@ -12,11 +12,19 @@ final class NewsletterGateway
         private SecretBox $box,
         private ?string $mediaRoot = null,
     ) {}
+    public static function suspiciousName(string $name): bool
+    {
+        return preg_match('/^[A-Za-z]{16,}$/D',$name) && preg_match_all('/[a-z][A-Z]/',$name)>=3;
+    }
     /** Pure input validation; no database, brand, token or transport is accessed. */
     public static function signupInput(string $email, string $name, array $purposes, bool $consent): array
     {
         $email = Content::email($email);
         $name = Content::text($name, 200);
+        // The name is optional. Give real visitors a way to correct a false positive.
+        if (self::suspiciousName($name)) {
+            throw new \DomainException("Bitte prüfe deinen Namen oder lass das freiwillige Namensfeld leer.");
+        }
         if (!$consent) {
             throw new \DomainException("Bitte Einwilligung bestätigen.");
         }
@@ -46,8 +54,8 @@ final class NewsletterGateway
         $purposes = $input['purposes'];
         if (
             $honeypot !== "" ||
-            !$this->rate("ip:" . $ip, 8, 3600) ||
-            !$this->rate("email:" . $email, 3, 86400)
+            !$this->rate("ip:" . $ip, 5, 3600) ||
+            !$this->rate("email:" . $email, 2, 86400)
         ) {
             return;
         }
@@ -205,6 +213,17 @@ final class NewsletterGateway
                 "status" => "confirmed",
             ];
         }
+        // Repeated public requests must not revoke a delivered link or extend its deadline.
+        if ($old && $applicationRequest === null) {
+            if ($old['status']==='unsubscribed') return ['subscriber'=>$old['id'],'job'=>null,'status'=>'blocked'];
+            $live=Db::run($this->db,"SELECT 1 FROM khn_newsletter_tokens WHERE club_id=? AND subscriber_id=? AND kind='confirm' AND consumed_at IS NULL AND expires_at>UTC_TIMESTAMP() FOR UPDATE",[$this->club,$old['id']])->fetchColumn();
+            if ($live) return ['subscriber'=>$old['id'],'job'=>null,'status'=>'pending'];
+            NewsletterExpiry::run($this->db,$this->box,$this->club,[$old['id']]);
+            if (Db::run($this->db,'SELECT 1 FROM khn_newsletter_subscribers WHERE club_id=? AND id=?',[$this->club,$old['id']])->fetchColumn()) {
+                return ['subscriber'=>$old['id'],'job'=>null,'status'=>'pending'];
+            }
+            $old=null;
+        }
         $id = $old["id"] ?? bin2hex(random_bytes(16));
         $now = gmdate("Y-m-d H:i:s");
         Db::run(
@@ -357,52 +376,9 @@ final class NewsletterGateway
                 if ($s["status"] === "unsubscribed") {
                     return true;
                 }
-                $fingerprint = $this->box->fingerprint("email:" . $s["email"]);
-                Db::run(
-                    $this->db,
-                    "INSERT IGNORE INTO native_newsletter_blocks(club_id,email_hash,created_at) VALUES(?,?,UTC_TIMESTAMP())",
-                    [$this->club, $fingerprint],
-                );
-                Db::run(
-                    $this->db,
-                    "UPDATE khn_newsletter_subscribers SET email=?,name='',status='unsubscribed',purposes='[]',consent_evidence='',unsubscribed_at=UTC_TIMESTAMP(),version=version+1,updated_at=UTC_TIMESTAMP() WHERE club_id=? AND id=?",
-                    [$s["id"] . "@removed.invalid", $this->club, $s["id"]],
-                );
-                Db::run(
-                    $this->db,
-                    "UPDATE khn_newsletter_consent_events SET evidence='',actor_id='' WHERE club_id=? AND subscriber_id=?",
-                    [$this->club, $s["id"]],
-                );
-                Db::run(
-                    $this->db,
-                    "DELETE FROM khn_newsletter_tokens WHERE club_id=? AND subscriber_id=? AND kind='confirm'",
-                    [$this->club, $s["id"]],
-                );
-                // Private pending payloads also contain addresses and token links. Remove them on withdrawal.
-                $jobs = Db::run(
-                    $this->db,
-                    "SELECT id,ciphertext FROM native_delivery_jobs WHERE club_id=? FOR UPDATE",
-                    [$this->club],
-                )->fetchAll();
-                foreach ($jobs as $job) {
-                    $p = $this->box->open(
-                        "job:" . $this->club . ":" . $job["id"],
-                        $job["ciphertext"],
-                    );
-                    if (($p["subscriber"] ?? null) === $s["id"]) {
-                        Db::run(
-                            $this->db,
-                            "UPDATE native_delivery_jobs SET status=IF(status='pending','cancelled',status),reason=IF(status='pending','consent_withdrawn',reason),ciphertext=? WHERE id=?",
-                            [
-                                $this->box->seal(
-                                    "job:" . $this->club . ":" . $job["id"],
-                                    [],
-                                ),
-                                $job["id"],
-                            ],
-                        );
-                    }
-                }
+                Db::run($this->db,"UPDATE khn_newsletter_subscribers SET status='unsubscribed',unsubscribed_at=UTC_TIMESTAMP(),version=version+1,updated_at=UTC_TIMESTAMP() WHERE club_id=? AND id=?",[$this->club,$s['id']]);
+                NewsletterExpiry::run($this->db,$this->box,$this->club,[$s['id']]);
+                return true;
             }
             Db::run(
                 $this->db,

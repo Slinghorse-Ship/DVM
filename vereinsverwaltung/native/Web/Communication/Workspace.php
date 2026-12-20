@@ -30,8 +30,10 @@ final class Workspace extends BaseWorkspace
         if(array_key_exists('section',$_GET)&&!is_string($_GET['section']))throw new \DomainException('Unbekannter Arbeitsbereich.',422);
         $legacyTab=is_string($_GET['tab']??null)?$_GET['tab']:'';
         $legacySection=$isHub?match($legacyTab){'social'=>'library','newsletter'=>'compose','recipients'=>'recipients','design'=>'templates','automation'=>'planning',default=>null}:null;
-        $section=$_GET['section']??$legacySection??(($id!==''||$composeState!==null)?'compose':($isHub?'planning':'compose'));
         $legacyKeys=$module==='social'?['queue_job','queue_page','queue_provider','queue_state']:['newsletter_job','newsletter_page','newsletter_item','newsletter_kind','newsletter_state'];
+        $hasPlanning=array_intersect([...$legacyKeys,'planning_view','plan_month','plan_channel','plan_state','plan_step'],array_keys($_GET));
+        $defaultSection=match($module){'social'=>'planning','newsletter'=>$hasPlanning?'planning':'contents',default=>'compose'};
+        $section=$_GET['section']??$legacySection??(($id!==''||$composeState!==null)?'compose':$defaultSection);
         $planning=$_GET['planning_view']??($legacyTab==='automation'?'automation':(array_intersect($legacyKeys,array_keys($_GET))?'history':'month'));
         if($isHub&&(!is_string($planning)||!in_array($planning,['month','history','automation'],true)))throw new \DomainException('Planungsansicht prüfen.',422);
         if (
