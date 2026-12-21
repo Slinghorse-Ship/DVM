@@ -8368,15 +8368,15 @@
     },
     {
       "path": "vereinsverwaltung/public/cash-settlement.css",
-      "bytes": 948,
-      "sha256": "c8315021f7546e56fbc554d37761d3a478e9c6ad0749b7dbe861f198b272943d",
+      "bytes": 1564,
+      "sha256": "979fe178b59f671dc484226304a1b04c2aad89f203bdf830e9842f66041ee11e",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/public/cash-settlement.js",
-      "bytes": 5590,
-      "sha256": "e978b3a0840ff7efb10fc58fc0b90a62e42cb7b27e7058583e9ba57d3c7beb5d",
+      "bytes": 8891,
+      "sha256": "78dd585f1d12b3788b64347b9b04dd5ae9c24e8d926ae089a18d5fd73239ca13",
       "normalized_lf": true,
       "executable": false
     },
@@ -8844,8 +8844,8 @@
     },
     {
       "path": "vereinsverwaltung/public/index.php",
-      "bytes": 244541,
-      "sha256": "898ee2d4d2a0d43f2d15a73c396b27514d2ce6fd1876ae62c535dbc3f157f753",
+      "bytes": 244708,
+      "sha256": "434002e9bbc1f7e81184686b1b15113dea2c7ee136509dcc2041089b5d9cae28",
       "normalized_lf": true,
       "executable": false
     },
@@ -15879,8 +15879,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Accounting/Finance.php",
-      "bytes": 68105,
-      "sha256": "8866693acb3580a479f0cd2fe89b103388ee86abe9f6eb3cba9b2d848659480a",
+      "bytes": 68183,
+      "sha256": "5761f471ed118c0c97db1f21f3451b875925881e8a8eff2d1a31604f747ba6b0",
       "normalized_lf": true,
       "executable": false
     },
@@ -17488,6 +17488,13 @@
       "executable": false
     },
     {
+      "path": "vereinsverwaltung/src/Finance/Banking/AccountFees.php",
+      "bytes": 6071,
+      "sha256": "d24b56314fb7a42661e194e33ea3d949895ffd8478416a39a64aa32295800103",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
       "path": "vereinsverwaltung/src/Finance/Banking/AutomaticMatching.php",
       "bytes": 6907,
       "sha256": "833f8f0125981fba4ff4a1158318692a2c5a1147b9ea0ac13a99b3dfad399b74",
@@ -17517,8 +17524,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Banking/BankImport.php",
-      "bytes": 28216,
-      "sha256": "fc6a666a61071846086c7d35d0cb11484f675980cf59dd080a9cbeb721ad734a",
+      "bytes": 28723,
+      "sha256": "d2e451f7e3a1815ea1c255907ab20cac2999cc9059ab3736e3b04ffdfc52a9c9",
       "normalized_lf": true,
       "executable": false
     },
@@ -17587,8 +17594,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Banking/CashSettlement.php",
-      "bytes": 9365,
-      "sha256": "d021e9a61d5f7cdf88b681e7d6170eaf60b8bb2c67bd33421754c7f096df1f63",
+      "bytes": 11179,
+      "sha256": "aa8c215ccfccde88dea6f2535726b74fad61f5ccc57f7e37a0ccd286bdbbd5d6",
       "normalized_lf": true,
       "executable": false
     },
@@ -17603,6 +17610,13 @@
       "path": "vereinsverwaltung/src/Finance/Banking/CreditRefundSource.php",
       "bytes": 6097,
       "sha256": "ce992a019a19ac60d3f64077e4ad613cc340ab21959de5613382c910526ba313",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/src/Finance/Banking/DuesReview.php",
+      "bytes": 5093,
+      "sha256": "2412c4d3154f944cf839997b7dc4d688705934dcf0bfd33aaf6669e3752f0d3e",
       "normalized_lf": true,
       "executable": false
     },
@@ -17790,8 +17804,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Banking/PaymentMatching.php",
-      "bytes": 26037,
-      "sha256": "531720837d6e8c6505ea830269dd0e678c6d500a0d19907e958739db4eddad81",
+      "bytes": 27394,
+      "sha256": "f81aed21d3b8ec6e86a94aefe54a4e43e1d47ce1730385f8e39c28939d4c3ec1",
       "normalized_lf": true,
       "executable": false
     },
@@ -18021,8 +18035,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Donations/DonationCollections.php",
-      "bytes": 15323,
-      "sha256": "d615ecab94b0e4e16c652e5dbc9627f4c85af9b6991d11c55d07ed67e5162680",
+      "bytes": 15520,
+      "sha256": "445662eb9817d7f78bd8e69b23e5e60f2e41147b192e31b07aae9ef904be300d",
       "normalized_lf": true,
       "executable": false
     },
@@ -21236,6 +21250,13 @@
       "path": "vereinsverwaltung/start-native-publication-worker.ps1",
       "bytes": 4318,
       "sha256": "2b394c8bc225e54217c065747d1355d49b4a854c199d9e1b9f7d18742debb720",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/tests/account-charge-classification.php",
+      "bytes": 1650,
+      "sha256": "d13889f8d769c881ff113fa2c2195ff0ef98055ffc83d04cfd2a780a85540caf",
       "normalized_lf": true,
       "executable": false
     },
@@ -42626,8 +42647,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Accounting/transaction.php",
-      "bytes": 11700,
-      "sha256": "f5c0cff4f14cde6509e0aac761068221dee03af3b29a33a54beeb86df2d72ff1",
+      "bytes": 10367,
+      "sha256": "de6d596951ae1b27ac03591901dfb830536806101aafef321bd34be239675736",
       "normalized_lf": true,
       "executable": false
     },
@@ -43417,15 +43438,15 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Banking/bank.php",
-      "bytes": 21811,
-      "sha256": "fa29579d0e480dea011594e83437299187638ee972468013d65c81e5cc0154f8",
+      "bytes": 22061,
+      "sha256": "5371d1ee5374f69fac001ed30c107cd02cd02ec50a8086fec55a414c0157d635",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/views/Finance/Banking/cash-settlement.php",
-      "bytes": 6965,
-      "sha256": "35f3905eb657a708b714d461af0b59725239df13b13db40af2c4d34acc4ea72f",
+      "bytes": 9360,
+      "sha256": "0a64c82745478e329eb53d23d2e561ef02d206af041b10f05509b8684b924373",
       "normalized_lf": true,
       "executable": false
     },
@@ -43447,6 +43468,20 @@
       "path": "vereinsverwaltung/views/Finance/Banking/debit-notice-native.php",
       "bytes": 10274,
       "sha256": "e50352801a9cb955c93293cc80eb6e5634228e0ca43eb1224c8846f9e1b8a1d8",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/views/Finance/Banking/dues-payment-form.php",
+      "bytes": 2236,
+      "sha256": "62421e30f9833275db2adc029ee10de2527d5cd084c8d7e0eb836511d083fb9d",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/views/Finance/Banking/dues-review.php",
+      "bytes": 3282,
+      "sha256": "ef13bfb463ada6d5d82123199b70644a6088c2c693d1a21c4ef3a5bd8fecfdeb",
       "normalized_lf": true,
       "executable": false
     },
@@ -43690,8 +43725,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Donations/donation-collections.php",
-      "bytes": 11822,
-      "sha256": "d1d28d8528194830806b04d89ba691de8316e25c1b71aefd6027fc6ca6ef829d",
+      "bytes": 12039,
+      "sha256": "5b651117a8c412a8b788c3b413d2788a6787e51f2bdf8685b1d4266335df921d",
       "normalized_lf": true,
       "executable": false
     },

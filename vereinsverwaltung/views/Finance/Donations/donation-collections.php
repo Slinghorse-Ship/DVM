@@ -26,6 +26,7 @@ $collectionKey=input($_POST,'request_key',bin2hex(random_bytes(16)));
 <?php foreach($annualDues['groups'] as $dues): ?>
 <p><strong><?= e($dues['name']) ?> · Zahlungsjahr <?= $dues['year'] ?></strong><br>
 <?= e(implode(', ',array_keys($dues['periods']))) ?> · offen <?= e(euro($dues['available'])) ?> · bescheinigt <?= e(euro($dues['claimed'])) ?>
+<?php if($dues['senders']): ?><br><strong>Abweichender Zahlungsname</strong> · <?= e(implode(' / ',array_keys($dues['senders']))) ?>. Vor Ausstellung klären, wer den Beitrag tatsächlich getragen hat.<?php endif ?>
 <?php if($collectionCanWrite&&$annualDues['enabled']&&$dues['available']>0): ?>
 <a class="btn btn-outline theme-secondary" href="<?= e(url(['view'=>'finance','tab'=>'donation-collections','contact'=>$dues['id'],'year'=>$dues['year'],'annual_dues'=>1])) ?>">Jahresauswahl prüfen</a>
 <?php endif ?></p><?php endforeach ?></section>

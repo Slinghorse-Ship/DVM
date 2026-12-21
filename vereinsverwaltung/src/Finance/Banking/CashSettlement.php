@@ -88,13 +88,36 @@ trait CashSettlement
                 if(!$existing){
                     $recipient=$this->cashRecipient($row,$a,$created);
                     $desc=self::field($row,'description',160,true);
+                    $mode=self::field($row,'proof',12)?:'original';
+                    if(!in_array($mode,['original','own','signed'],true))throw new DomainException('Bitte Belegart prüfen.');
                     $number=self::field($row,'receipt',80,true);
-                    $duplicate=$this->db->prepare("SELECT id FROM finance_entries WHERE club_id=? AND kind='expense' AND status<>'cancelled' AND counterparty=? AND (notes=? OR (amount_cents=? AND document_date=? AND description=?)) LIMIT 1 FOR UPDATE");
-                    $duplicate->execute([$a['club_id'],$recipient['name'],'Barbeleg '.$number,$cents,$date,$event.' · '.$desc]);
+                    if(preg_match('/[\r\n]/',$number))throw new DomainException('Belegnummer prüfen.');
+                    $notes='Barbeleg '.$number;
+                    $category=self::field($row,'category',30,true);
+                    $rate=self::field($row,'tax',2,true);
+                    $position=['description'=>$desc,'amount'=>self::decimal($cents),'tax_rate'=>$rate];
+                    if($mode!=='original'){
+                        if($rate!=='0'||self::field($row,'proofConfirmed',4)!=='yes')throw new DomainException('Beleg ohne Steuerausweis und tatsächliche Barzahlung bestätigen.');
+                        $who=self::field($row,'legalName',150,true);
+                        $address=self::field($row,'legalAddress',400,true);
+                        $proof=$mode==='own'?'Eigenbeleg · Empfängerbestätigung fehlt':'Barquittung · Unterschrift laut Erfassung vorhanden';
+                        $notes.="\n".$proof."\nEmpfang durch ".$who."\nAnschrift ".$address."\nAusgezahlt von ".$person."\nErfasst am ".$this->businessDay();
+                        if($mode==='own')$notes.="\nGrund für fehlenden Fremdbeleg ".self::field($row,'reason',350,true);
+                        $position['input_tax']='none';
+                    }
+                    $sphere=self::field($row,'artistSphere',2);
+                    if($category==='artist'&&$sphere!==''){
+                        if(!in_array($sphere,['1','3','4','9'],true))throw new DomainException('Tätigkeitsbereich prüfen.');
+                        $position+=['account'=>'59000','sphere'=>$sphere];
+                    }
+                    $duplicate=$this->db->prepare("SELECT id FROM finance_entries WHERE club_id=? AND kind='expense' AND status<>'cancelled' AND
+                        ((SUBSTRING_INDEX(notes,CHAR(10),1)=? AND (counterparty=? OR ?<>'original')) OR
+                        (counterparty=? AND amount_cents=? AND document_date=? AND description=?)) LIMIT 1 FOR UPDATE");
+                    $duplicate->execute([$a['club_id'],'Barbeleg '.$number,$recipient['name'],$mode,$recipient['name'],$cents,$date,$event.' · '.$desc]);
                     if($duplicate->fetchColumn())throw new DomainException('Möglicher doppelter Beleg. Bitte vorhandene Ausgabe auswählen.');
-                    $id=$this->createEntryLocked(['kind'=>'expense','category'=>self::field($row,'category',30,true),
+                    $id=$this->createEntryLocked(['kind'=>'expense','category'=>$category,
                         'description'=>$event.' · '.$desc,'document_date'=>$date,'due_date'=>$date,'counterparty'=>$recipient['name'],
-                        'notes'=>'Barbeleg '.$number,'positions'=>[['description'=>$desc,'amount'=>self::decimal($cents),'tax_rate'=>self::field($row,'tax',2,true)]]],bin2hex(random_bytes(16)));
+                        'notes'=>$notes,'positions'=>[$position]],bin2hex(random_bytes(16)));
                     $this->db->prepare('INSERT INTO finance_supplier_contacts(club_id,entry_id,contact_id,contact_version,supplier_name,actor_id,created_at) VALUES(?,?,?,?,?,?,?)')
                         ->execute([$a['club_id'],$id,$recipient['id'],$recipient['version'],$recipient['name'],$a['id'],gmdate('c')]);
                     $this->audit($a,'finance.supplier.linked',$id,1);

@@ -4,12 +4,18 @@ $cashAccounts=array_values(array_filter($accountRows,static fn($r)=>$r['kind']==
 $cashRegistry=new Registry($db,(string)$_SESSION['actor']);
 $cashPeople=$cashRegistry->canReadProfiles()?$cashRegistry->contacts():[];
 $cashDate=Finance::today();
+$clubQuery=$db->prepare('SELECT name FROM clubs WHERE id=?');
+$clubQuery->execute([\Kulturhus\Verein\Permissions::finance($db,(string)$_SESSION['actor'],true)['club_id']]);
+$cashClub=(string)$clubQuery->fetchColumn();
+$music=static fn($c)=>str_starts_with((string)($c['notes']??''),'Musik · ');
+usort($cashPeople,static fn($a,$b)=>$music($b)<=>$music($a)?:strnatcasecmp($a['name'],$b['name']));
 $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'document_date','desc',100);
 ?>
 <link href="cash-settlement.css" rel="stylesheet">
-<div class="content" data-cash-settlement>
+<div class="content" data-cash-settlement data-club="<?= e($cashClub) ?>">
  <a href="?view=finance&amp;tab=bank">← Bank &amp; Kasse</a>
  <h1>Bargeld abrechnen</h1>
+ <button type="button" class="btn btn-outline theme-secondary" data-blank>Leere Barquittung drucken</button>
  <p>Für bereits bezahlte Ausgaben aus der Vereinskasse. Nur verwenden, wenn die Übergabe noch nicht gebucht wurde. Das Restgeld muss bereits zurückgegeben sein.</p>
  <form method="post" autocomplete="off">
   <?= csrf().hidden('request_key',bin2hex(random_bytes(16))) ?>
@@ -77,7 +83,7 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
     <label>Wer hat das Geld erhalten?<select class="form-control" data-key="contact" required>
      <option value="">Kontakt wählen</option>
      <?php if($cashRegistry->canWrite()): ?><option value="person">+ Musiker oder Person anlegen</option><option value="organisation">+ Band oder Firma anlegen</option><?php endif ?>
-     <?php foreach($cashPeople as $cp): ?><option value="<?= e($cp['id']) ?>" data-version="<?= e($cp['version']) ?>"><?= e($cp['name']) ?></option><?php endforeach ?>
+     <?php foreach($cashPeople as $cp): ?><option value="<?= e($cp['id']) ?>" data-version="<?= e($cp['version']) ?>" data-music="<?= (int)$music($cp) ?>"><?= e(($music($cp)?'Musik · ':'').$cp['name']) ?></option><?php endforeach ?>
     </select></label>
     <div class="cash-fields" data-person hidden>
      <label>Name<input class="form-control" data-key="name" maxlength="128" required></label>
@@ -87,10 +93,33 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
     <div class="cash-fields">
      <label>Wofür?<input class="form-control" data-key="description" placeholder="z. B. Gage" maxlength="160" required></label>
      <label>Belegnummer oder Kennzeichen<input class="form-control" data-key="receipt" maxlength="80" required></label>
-     <label>Art der Ausgabe<select class="form-control" data-key="category"><?php foreach(Finance::CATEGORIES as $key=>$name):if(in_array($key,['membership','donations'],true))continue; ?><option value="<?= e($key) ?>"><?= e($name) ?></option><?php endforeach ?></select></label>
+     <label>Art der Ausgabe<select class="form-control" data-key="category"><?php foreach(Finance::CATEGORIES as $key=>$name):if(in_array($key,['membership','donations','bank_fees','bank_card'],true))continue; ?><option value="<?= e($key) ?>"><?= e($name) ?></option><?php endforeach ?></select></label>
      <label>Steuer laut Beleg<select class="form-control" data-key="tax" required><option value="">Bitte wählen</option><option value="0">Keine ausgewiesen / 0 %</option><option value="7">7 %</option><option value="19">19 %</option></select></label>
     </div>
-    <p>Für Barbelege vom Zahlungstag. Das Original bitte aufbewahren. Rechnungen mit abweichendem Belegdatum vorher unter „Belege“ anlegen.</p>
+    <label>Welcher Beleg liegt vor?
+     <select class="form-control" data-key="proof">
+      <option value="original">Originalrechnung oder vorhandener Beleg</option>
+      <option value="signed">Barquittung zum Unterschreiben</option>
+      <option value="own">Eigenbeleg – kein Fremdbeleg erhältlich</option>
+     </select>
+    </label>
+    <div data-paper hidden>
+     <p>Trage ein, wer das Geld tatsächlich erhalten hat. Bei einer Band bitte auch die empfangende Person angeben.</p>
+     <label>Vollständiger Name des Empfängers<input class="form-control" data-key="legalName" maxlength="150" required></label>
+     <label>Anschrift des Empfängers<input class="form-control" data-key="legalAddress" maxlength="400" required></label>
+     <label data-reason hidden>Warum fehlt der Fremdbeleg?<input class="form-control" data-key="reason" maxlength="350" required></label>
+     <button type="button" class="btn btn-outline theme-secondary" data-print>Beleg drucken oder als PDF sichern</button>
+     <p>Der Druck bucht nichts. Unterschriebenes Original aufbewahren. Kein Vorsteuerabzug. Eigenbelege nur im Ausnahmefall verwenden und weitere Nachweise beifügen.</p>
+     <label><input type="checkbox" data-key="proofConfirmed" value="yes" required> <span data-confirm-text></span></label>
+    </div>
+    <label data-sphere hidden>Wofür wurde die selbständige künstlerische Leistung erbracht?
+     <select data-key="artistSphere" class="form-control">
+      <option value="">Noch zu prüfen</option><option value="3">Kulturelle Veranstaltung · Zweckbetrieb</option>
+      <option value="1">Ideeller Bereich</option><option value="4">Wirtschaftlicher Geschäftsbetrieb</option>
+      <option value="9">Gemischte Nutzung · später aufteilen</option>
+     </select>
+    </label>
+    <p data-original>Original bitte aufbewahren. Rechnungen mit abweichendem Belegdatum vorher unter „Belege“ anlegen.</p>
    </div>
    <button type="button" class="btn btn-outline theme-secondary" data-remove>Ausgabe entfernen</button>
   </fieldset>

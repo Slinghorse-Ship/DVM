@@ -25,7 +25,7 @@ final class Finance
     use GoodsDonationCorrections;
     use Accounting;
     public const KINDS=['income'=>'Einnahme','expense'=>'Ausgabe','donation'=>'Geldspende','contribution'=>'Beitrag'];
-    public const CATEGORIES=['general'=>'Allgemein','membership'=>'Mitgliedsbeiträge','culture'=>'Kulturveranstaltungen','donations'=>'Spenden','rooms'=>'Räume & Betrieb','office'=>'Verwaltung','gema'=>'GEMA / Musikrechte','artist'=>'Künstlerhonorare & Bands','inventory'=>'Inventaranschaffungen','insurance'=>'Versicherungen','postage'=>'Porto & Versand'];
+    public const CATEGORIES=['general'=>'Allgemein','membership'=>'Mitgliedsbeiträge','culture'=>'Kulturveranstaltungen','donations'=>'Spenden','rooms'=>'Räume & Betrieb','office'=>'Verwaltung','gema'=>'GEMA / Musikrechte','artist'=>'Künstlerhonorare & Bands','inventory'=>'Inventaranschaffungen','insurance'=>'Versicherungen','postage'=>'Porto & Versand','bank_fees'=>'Kontoführungsgebühr','bank_card'=>'Bankgebühr · Debitkarte'];
     public function __construct(private PDO $db,private string $actorId,private ?\DateTimeImmutable $clock=null){}
     /** German business dates are independent of the hosting server timezone; audit instants remain UTC. */
     public static function today(?\DateTimeImmutable $clock=null):string

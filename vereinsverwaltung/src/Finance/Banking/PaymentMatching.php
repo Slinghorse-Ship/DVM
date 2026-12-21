@@ -3,11 +3,15 @@ namespace Kulturhus\Verein;
 
 use DomainException;
 require_once __DIR__.'/StatementHistory.php';
+require_once __DIR__.'/DuesReview.php';
+require_once __DIR__.'/AccountFees.php';
 
 /** Allocation changes classify an existing movement; they never move money. */
 trait PaymentMatching
 {
     use StatementHistory;
+    use DuesReview;
+    use AccountFees;
     private function allocatedSql():string{return PaymentFunding::paidSql($this->db,'e');}
     private function transactionAllocatedSql():string{return PaymentFunding::consumedSql($this->db);}
 
@@ -145,11 +149,11 @@ trait PaymentMatching
         return $out;
     }
 
-    /** Reuse the annual entry or create and fully settle it atomically, without issuing an invoice. */
-    public function assignAnnualPayment(string $id,int $version,string $choice,string $year,string $key):void
+    /** Reuse the annual entry. A confirmed partial payment leaves the balance outstanding. */
+    public function assignAnnualPayment(string $id,int $version,string $choice,string $year,string $key,?string $amount=null,bool $partial=false):void
     {
         if(!preg_match('/^20[0-9]{2}$/D',$year))throw new DomainException('Beitragsjahr prüfen.');
-        $entry=$this->transaction(function()use($id,$version,$choice,$year,$key){
+        $entry=$this->transaction(function()use($id,$version,$choice,$year,$key,$amount,$partial){
             $this->lockMovements([$id]);$t=$this->transactionDetail($id,true);
             if((int)$t['version']!==$version||$t['cents']<=0||$t['remaining_cents']<=0||$t['reversal_of']||$t['reversed_on'])
                 throw new DomainException('Nur einen aktuellen offenen Zahlungseingang zuordnen.');
@@ -158,9 +162,22 @@ trait PaymentMatching
             $entry=$this->createAnnualContribution($payer['id'],(int)$year,$family,$t['booked_on']);
             $e=$this->currentEntry($entry);$details=json_decode($e['notes'],true);
             if(($details['payer']??null)!==$payer['id']||($details['family']??'')!==$family||(int)($details['year']??0)!==(int)$year||
-                $e['status']!=='open'||$e['remaining_cents']!==$t['remaining_cents']||$e['remaining_cents']!==(int)$payer['amount_cents'])
-                throw new DomainException('Zahler, Beitragsjahr und offener Betrag müssen übereinstimmen. Bei Teilzahlung oder abweichendem Tarif den vorhandenen Beleg prüfen.');
-            $this->insertAllocation($id,$version,$entry,(int)$e['version'],self::decimal($t['remaining_cents']),$key);
+                $e['status']!=='open'||$e['reversed_on']||(int)$e['amount_cents']!==(int)$payer['amount_cents'])
+                throw new DomainException('Jahresbeitrag bereits bezahlt, storniert oder abweichender Tarif. Bitte bestehenden Beleg prüfen.');
+            $cents=$amount===null?$t['remaining_cents']:self::cents($amount);
+            if($cents<=0||$cents>$t['remaining_cents']||$cents>$e['remaining_cents'])
+                throw new DomainException('Zu hoher oder ungültiger Betrag. Am Beitrag sind noch '.self::decimal($e['remaining_cents']).' EUR offen.');
+            if(!$partial&&($cents!==$t['remaining_cents']||$cents!==$e['remaining_cents']))
+                throw new DomainException('Bitte die Teilzuordnung ausdrücklich bestätigen.');
+            $positions=$this->positions('entry',$entry,true);
+            $pos=$positions[0]??null;
+            if(count($positions)===1&&$pos['sphere']===''&&$pos['account_code']===''&&(int)$pos['tax_rate']===0&&
+                $e['kind']==='contribution'&&$e['category']==='membership'&&!empty($this->taxAccounts(TaxCatalog::assignmentYear((int)substr($e['document_date'],0,4)))['40000']['active'])){
+                $this->updatePositionsLocked('entry',$entry,(int)$e['version'],[['description'=>$pos['description'],'amount'=>self::decimal((int)$pos['gross_cents']),
+                    'tax_rate'=>'0','sphere'=>'1','account'=>'40000']],'Bestätigter Mitgliedsbeitrag ohne Gegenleistung.');
+                $e=$this->currentEntry($entry);
+            }
+            $this->insertAllocation($id,$version,$entry,(int)$e['version'],self::decimal($cents),$key);
             return $entry;
         });
         DonationPreparation::afterSource($this->db,$this->actorId,'entry',$entry);

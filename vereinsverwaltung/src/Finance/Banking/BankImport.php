@@ -136,7 +136,14 @@ final class BankImport
        if(count($candidates)===1&&$this->sameManual($candidates[0],$v))$this->link($a,$id,$candidates[0]['id'],'reconciled');
        elseif($candidates)$reason='possible_existing_payment';
        elseif($this->possibleGroup($a['club_id'],$map['account_id'],$v))$reason='possible_grouped_payment';elseif($this->possibleShares($a['club_id'],$map['account_id'],$v))$reason='possible_partial_payment';
-       else{$tx=$this->book($f,$map,$old);$this->link($a,$id,$tx,'imported');$ids[]=$tx;}
+       else{$tx=$this->book($f,$map,$old);$this->link($a,$id,$tx,'imported');$ids[]=$tx;
+        if($map['provider']==='fints'&&(Finance::monthlyCharge($old['booked_on'],(int)$old['cents'],$old['description'])||Finance::cardCharge($old['booked_on'],(int)$old['cents'],$old['counterparty'],$old['description']))){
+            $this->db->exec('SAVEPOINT fee_assignment');
+            try{$f->assignAccountFeeLocked($tx);}
+            catch(DomainException){$this->db->exec('ROLLBACK TO SAVEPOINT fee_assignment');}
+            $this->db->exec('RELEASE SAVEPOINT fee_assignment');
+        }
+       }
       }
       if($reason!=='')$this->q('UPDATE bank_import_records SET state=?,reason=? WHERE club_id=? AND id=?',[$reason==='not_booked'?'pending':'review',$reason,$a['club_id'],$id]);
      }

@@ -1,3 +1,12 @@
+#cash-print-page {display:none}
+@media print {
+ body:has(> #cash-print-page)>*:not(#cash-print-page) {display:none!important}
+ body:has(> #cash-print-page) {display:block!important;background:white!important;overflow:visible!important;height:auto!important}
+ #cash-print-page {display:block!important;color:black;background:white;font:12pt/1.35 sans-serif;overflow-wrap:anywhere;padding:4mm}
+ #cash-print-page p {margin:0 0 4mm;white-space:pre-wrap;break-inside:avoid}
+ #cash-print-page p:nth-last-child(-n+2) {margin-top:11mm}
+}
+[data-cash-settlement] [data-paper] {border-left:4px solid currentColor;padding:1rem}
 [data-cash-settlement] {max-width:65rem;margin-inline:auto;font-size:1.05rem}
 [data-cash-settlement] [hidden] {display:none!important}
 [data-cash-settlement] .cash-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}

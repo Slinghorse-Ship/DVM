@@ -18,7 +18,7 @@ final class DonationCollections
   $enabled=($tax['membership_deductible']??'')==='yes'&&!empty($tax['receipt_authority_reviewed'])
    &&!empty($tax['notice_document_id']);
   $net=PaymentFunding::remainingSql($this->db,'l');
-  $rows=$this->q("SELECT YEAR(t.booked_on) payment_year,e.id,e.notes,i.year invoice_year,i.recipient_contact_id,
+  $rows=$this->q("SELECT YEAR(t.booked_on) payment_year,t.counterparty,e.id,e.notes,i.year invoice_year,i.recipient_contact_id,
     $net paid,c.receipt_id FROM finance_allocations l
     JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
     JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
@@ -39,11 +39,13 @@ final class DonationCollections
    if(!isset($groups[$key])){
     $name=$this->q('SELECT name FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL',[$a['club_id'],$payer])->fetchColumn();
     if(!$name)continue;
-    $groups[$key]=['id'=>$payer,'name'=>$name,'year'=>(int)$row['payment_year'],'available'=>0,'claimed'=>0,'periods'=>[]];
+    $groups[$key]=['id'=>$payer,'name'=>$name,'year'=>(int)$row['payment_year'],'available'=>0,'claimed'=>0,'periods'=>[],'senders'=>[]];
    }
    $groups[$key][$row['receipt_id']?'claimed':'available']+=(int)$row['paid'];
    $period=trim((empty($details['family'])?'Beitrag':'Familienbeitrag').' '.($details['year']??$row['invoice_year']??''));
    $groups[$key]['periods'][$period]=true;
+   $sender=trim((string)$row['counterparty']);
+   if(mb_strtolower($sender)!==mb_strtolower($groups[$key]['name']))$groups[$key]['senders'][$sender?:'unbekannt']=true;
   }
   return ['enabled'=>$enabled,'groups'=>array_values($groups),'notice'=>$tax['exemption_date']??'','scope'=>$tax['assessment']??''];
  }
