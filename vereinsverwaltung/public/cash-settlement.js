@@ -9,7 +9,15 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
  const lines=()=>Array.from(items.children);
  const sum=()=>lines().reduce((s,line)=>s+cents(field(line,'amount').value),0);
  let reviewed=null;
+ function sourceVisibility(){
+  const required=!fields.withdrawal.value||(!fields.deposit.value&&cents(fields.returned.value)!==0);
+  q('[data-source]').hidden=!required;
+  if(fields.opening)fields.opening.disabled=!required;
+  q('[data-atm-help]').hidden=!fields.withdrawal.value;
+  q('[data-deposit-help]').hidden=!fields.deposit.value;
+ }
  function update(){
+  sourceVisibility();
   reviewed=null;save.disabled=true;confirm.checked=false;q('[data-final]').hidden=true;msg.textContent='';
   const total=sum(),left=cents(fields.advance.value)-total;
   q('[data-total]').textContent='Ausgaben '+euro(total)+' · '+(left<0?'Zu viel ausgegeben '+euro(-left):'Erwartetes Rückgeld '+euro(left));
@@ -98,6 +106,11 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
  }
  function payload(){
   const data=Object.fromEntries(['source','target','holder','date','returnedOn','opening','advance','returned'].map(k=>[k,fields.namedItem(k)?.value.trim()||'']));
+  if(fields.opening?.disabled)data.opening='';
+  for(const name of ['withdrawal','deposit']){
+   const select=fields.namedItem(name);
+   data[name]=select.value;data[name+'Version']=select.selectedOptions[0].dataset.version||'';
+  }
   data.rows=lines().map(el=>{
    const row=Object.fromEntries(Array.from(el.querySelectorAll('[data-key]:enabled'),input=>[input.dataset.key,input.value.trim()]));
    if(row.proof&&row.proof!=='original'){
@@ -114,6 +127,21 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
  form.onsubmit=e=>e.preventDefault();
  form.oninput=event=>{if(event.target!==confirm)update();};
  fields.date.onchange=()=>{if(lines().length===1)field(items.firstElementChild,'date').value=fields.date.value;update();};
+ function chooseBank(select,date,amount){
+  const opt=select.selectedOptions[0],old=date.value;
+  amount.readOnly=date.readOnly=!!opt.value;
+  amount.value=opt.value?(Number(opt.dataset.amount)/100).toFixed(2).replace('.',','):'';
+  if(opt.value){
+   date.value=opt.dataset.date;
+   if(select===fields.withdrawal){
+    for(const row of lines())if(field(row,'date').value===old)field(row,'date').value=date.value;
+    if(!fields.deposit.value)fields.returnedOn.value=date.value;
+   }
+  }
+  update();
+ }
+ fields.withdrawal.onchange=()=>chooseBank(fields.withdrawal,fields.date,fields.advance);
+ fields.deposit.onchange=()=>chooseBank(fields.deposit,fields.returnedOn,fields.returned);
  confirm.onchange=()=>{save.disabled=!confirm.checked||!reviewed;};
  q('[data-add]').onclick=add;
  q('[data-review]').onclick=()=>{
@@ -124,6 +152,8 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
   }
   const list=q('[data-list]');list.replaceChildren();
   const line=text=>{const p=document.createElement('p');p.textContent=text;list.append(p);};
+  if(data.withdrawal)line('Vorhandene Abhebung · '+fields.withdrawal.selectedOptions[0].textContent);
+  if(data.deposit)line('Vorhandene Einzahlung · '+fields.deposit.selectedOptions[0].textContent);
   line(data.holder+' · '+data.date+' · '+euro(advance)+' entnommen'+(data.opening?' aus '+euro(cents(data.opening))+' Anfangsbestand':''));
   data.rows.forEach((row,i)=>{
    const el=items.children[i];

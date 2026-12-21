@@ -39,6 +39,45 @@ trait CashSettlement
         return $c;
     }
 
+    /** Existing, entirely unassigned ATM movements. No bank action or account information is requested. */
+    public function cashBankChoices():array
+    {
+        $club=$this->actor(true)['club_id'];
+        $out=['withdrawal'=>[],'deposit'=>[]];
+        if(!Database::tableExists($this->db,'bank_transaction_sources'))return $out;
+        $q=$this->db->prepare("SELECT t.id,t.version,t.cents,t.booked_on,t.account_id,a.name FROM finance_transactions t
+            JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
+            JOIN bank_transaction_sources s ON s.club_id=t.club_id AND s.transaction_id=t.id
+            JOIN bank_import_records r ON r.club_id=s.club_id AND r.id=s.record_id
+            JOIN bank_account_mappings m ON m.club_id=r.club_id AND m.id=r.mapping_id AND m.account_id=t.account_id
+            WHERE t.club_id=? AND a.kind='offline' AND t.reversal_of IS NULL AND t.cents<>0 AND t.booked_on<=?
+            AND r.state='imported' AND r.bank_status='BOOK' AND r.currency='EUR' AND r.cents=t.cents AND r.booked_on=t.booked_on
+            AND r.description=t.description AND (r.description LIKE '%girocard GA %' OR r.description LIKE '%Geldautomat%')
+            AND NOT EXISTS(SELECT 1 FROM finance_transactions x WHERE x.club_id=t.club_id AND x.reversal_of=t.id)
+            AND NOT EXISTS(SELECT 1 FROM finance_allocations l WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL)
+            AND NOT EXISTS(SELECT 1 FROM finance_internal_movements i WHERE i.club_id=t.club_id AND i.voided_at IS NULL AND (i.outgoing_id=t.id OR i.incoming_id=t.id))
+            ORDER BY t.booked_on DESC,t.id");
+        $q->execute([$club,$this->businessDay()]);
+        $active=array_column($this->paymentAccounts(),'id');
+        foreach($q as $r)if(in_array($r['account_id'],$active,true))$out[$r['cents']<0?'withdrawal':'deposit'][$r['id']]=$r;
+        return $out;
+    }
+
+    private function settleAtm(array $input,string $kind,string $cash,string $date,int $amount,string $label,string $key):void
+    {
+        $id=self::field($input,$kind,64,true);
+        $this->lockMovements([$id]);
+        $t=$this->transactionDetail($id,true);
+        if(!isset($this->cashBankChoices()[$kind][$id])||(int)$t['version']!==(int)($input[$kind.'Version']??0)||
+            $t['booked_on']!==$date||(int)$t['cents']!==($kind==='withdrawal'?-$amount:$amount)||
+            $t['remaining_cents']!==$amount||$amount<=0||$t['reversal_of']||$t['reversed_on'])
+            throw new DomainException('Bitte den noch offenen Bankumsatz, das Datum und den Betrag prüfen.');
+        $this->assertUnclosed($t['account_id'],$date);
+        $other=$this->insertTransaction(['account'=>$cash,'booked_on'=>$date,'direction'=>$kind==='withdrawal'?'income':'expense',
+            'amount'=>self::decimal($amount),'description'=>$label,'counterparty'=>$t['account_name']],$key,null,false);
+        $this->insertInternalMovement($id,(int)$t['version'],$other,1,self::decimal($amount),$label,bin2hex(random_bytes(16)));
+    }
+
     public function settleCash(array $input,string $key):array
     {
         self::requestKey($key);
@@ -56,7 +95,10 @@ trait CashSettlement
             $lock=$this->db->prepare('SELECT id FROM clubs WHERE id=? FOR UPDATE NOWAIT');
             $lock->execute([$a['club_id']]);
             if(!$lock->fetchColumn())throw new DomainException('Verein prüfen.');
-            $source=self::field($input,'source',64,true);
+            $withdrawal=self::field($input,'withdrawal',64);
+            $deposit=self::field($input,'deposit',64);
+            $needSource=$withdrawal===''||($back>0&&$deposit==='');
+            $source=$needSource?self::field($input,'source',64,true):'';
             $target=self::field($input,'target',64,true);
             $reference='Bargeld · '.$person;
             $prior=$this->db->prepare('SELECT id FROM finance_transactions WHERE club_id=? AND (request_key=? OR (description=? AND booked_on=? AND cents=?)) LIMIT 1 FOR UPDATE');
@@ -65,15 +107,17 @@ trait CashSettlement
             if($source==='first'){
                 $q=$this->db->prepare("SELECT id FROM finance_accounts WHERE club_id=? AND kind='cash' FOR UPDATE");
                 $q->execute([$a['club_id']]);
-                if($q->fetchColumn())throw new DomainException('Bitte die vorhandene Kasse auswählen.');
+                $current=$q->fetchAll(\PDO::FETCH_COLUMN);
+                if($current&&$current!==[$target])throw new DomainException('Bitte die vorhandene Kasse auswählen.');
                 $source=$this->createAccountLocked('Vereinskasse','cash',self::field($input,'opening',20,true),$first);
             }
             if($target==='new')$target=$this->createAccountLocked('Veranstaltungskasse','cash','0',$first);
-            foreach([$source,$target] as $id){
+            foreach($needSource?[$source,$target]:[$target] as $id){
                 $this->lockMovementAccount($id);
                 if($source===$target||$this->requireActiveAccount($id)['kind']!=='cash')throw new DomainException('Zwei unterschiedliche aktive Barkassen wählen.');
             }
-            $this->cashPair($source,$target,$first,$amount,$reference,$key);
+            if($withdrawal!=='')$this->settleAtm($input,'withdrawal',$target,$first,$amount,$reference,$key);
+            else $this->cashPair($source,$target,$first,$amount,$reference,$key);
             $total=0;$created=[];$receipts=[];$seen=[];
             foreach($rows as $row){
                 if(!is_array($row))throw new DomainException('Ausgaben prüfen.');
@@ -139,8 +183,9 @@ trait CashSettlement
                 $receipts[]=$e['display_number'];
             }
             if($amount!==$total+$back)throw new DomainException('Ausgaben und tatsächlich zurückgegebenes Geld stimmen nicht mit der Entnahme überein.');
-            if($back)$this->cashPair($target,$source,$last,$back,'Rückgabe · '.$person,bin2hex(random_bytes(16)));
-            return ['account'=>$source,'paid'=>$total,'receipts'=>$receipts,'returned'=>$back];
+            if($deposit!=='')$this->settleAtm($input,'deposit',$target,$last,$back,'Rückgabe · '.$person,bin2hex(random_bytes(16)));
+            elseif($back)$this->cashPair($target,$source,$last,$back,'Rückgabe · '.$person,bin2hex(random_bytes(16)));
+            return ['account'=>$withdrawal!==''?$target:$source,'paid'=>$total,'receipts'=>$receipts,'returned'=>$back];
         });
     }
 }

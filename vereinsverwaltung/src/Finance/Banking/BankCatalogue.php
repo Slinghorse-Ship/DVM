@@ -37,6 +37,37 @@ trait BankCatalogue
         return $run?$run+BankImport::statementInfo($run):null;
     }
 
+    /** Bank flows include transfers. Only the unused part of a split payment is outstanding. */
+    public function bankYears(string $id):array
+    {
+        return $this->bankCatalogueRead(function()use($id){
+            $club=$this->actor()['club_id'];
+            $account=array_column($this->paymentAccounts(),null,'id')[$id]??null;
+            if(!$account||$account['kind']!=='offline')throw new DomainException('Bitte ein aktives Bankkonto wählen.');
+            $today=$this->businessDay();
+            $q=$this->db->prepare('SELECT YEAR(booked_on) yr,COUNT(*) n,MIN(booked_on) first_day,
+                SUM(GREATEST(cents,0)) incoming,SUM(GREATEST(-cents,0)) outgoing,
+                SUM(unused>0) pending,SUM(IF(cents>0,unused,0)) pending_in,SUM(IF(cents<0,unused,0)) pending_out
+                FROM (SELECT t.booked_on,t.cents,CASE WHEN t.reversal_of IS NOT NULL OR r.id IS NOT NULL THEN 0
+                    ELSE GREATEST(0,ABS(t.cents)-('.$this->transactionAllocatedSql().')) END unused
+                    FROM finance_transactions t LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id
+                    WHERE t.club_id=? AND t.account_id=? AND t.booked_on<=?) flows
+                GROUP BY YEAR(booked_on) ORDER BY yr');
+            $q->execute([$club,$id,$today]);
+            $balance=(int)$account['opening_cents'];$years=[];
+            foreach($q as $r){
+                $yr=(int)$r['yr'];
+                $r['from']=min($r['first_day'],max($yr.'-01-01',$account['opened_on']));
+                $r['to']=min($today,$yr.'-12-31');
+                $r['opening']=$balance;
+                $balance+=(int)$r['incoming']-(int)$r['outgoing'];
+                $r['closing']=$balance;
+                $years[$yr]=$r;
+            }
+            return array_reverse($years,true);
+        });
+    }
+
     /** Display projection only; closing and CSV retain the complete original cashbook contract. */
     public function cashbookPage(string $id,string $from,string $to,mixed $page=1):array
     {

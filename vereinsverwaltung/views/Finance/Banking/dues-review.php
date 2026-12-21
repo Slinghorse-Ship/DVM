@@ -8,7 +8,7 @@ $base=['view'=>'finance','tab'=>'bank','dues_review'=>1,'account'=>$bank,'dues_s
 <div class="content">
 <a href="?view=finance&amp;tab=bank">← Bank &amp; Kasse</a>
 <h1>Beiträge prüfen</h1>
-<p>Auch ohne richtige Mitgliedsnummer werden Namen, Verwendungszweck und Beitragshöhe verglichen. Vorschläge vor der Zuordnung prüfen.</p>
+<p>Auch ohne richtige Mitgliedsnummer werden Namen, Verwendungszweck und Beitragshöhe verglichen. Vorschläge vor der Zuordnung prüfen. Einzahlungen am Geldautomaten sind nur unter „Alle offenen Eingänge“ sichtbar.</p>
 <form method="get" class="card">
 <?= hidden('view','finance').hidden('tab','bank').hidden('dues_review','1') ?>
 <label>Konto <select class="form-control" name="account"><option value="">Alle Bankkonten</option>
@@ -19,7 +19,7 @@ $base=['view'=>'finance','tab'=>'bank','dues_review'=>1,'account'=>$bank,'dues_s
 <button class="btn btn-solid theme-primary">Suchen</button>
 </form>
 <h2><?= $review['total'] ?> offene Eingänge</h2>
-<p><?= $review['counts']['text'] ?> mit Beitragstext · <?= $review['counts']['rate'] ?> weitere mit passendem Betrag</p>
+<p><?= $review['counts']['text'] ?> mit Beitragstext · <?= $review['counts']['rate'] ?> weitere mit passendem Betrag · <?= $review['counts']['name'] ?> mit Namenshinweis und abweichendem Betrag</p>
 <?php foreach($review['rows'] as $t):$hint=$t['hints']; ?>
 <section class="card">
 <h3><?= e(($t['counterparty']?:'Zahlungseingang').' · '.euro((int)$t['remaining_cents']).' offen') ?></h3>

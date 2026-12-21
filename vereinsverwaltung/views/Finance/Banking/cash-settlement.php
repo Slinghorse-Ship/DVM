@@ -4,6 +4,11 @@ $cashAccounts=array_values(array_filter($accountRows,static fn($r)=>$r['kind']==
 $cashRegistry=new Registry($db,(string)$_SESSION['actor']);
 $cashPeople=$cashRegistry->canReadProfiles()?$cashRegistry->contacts():[];
 $cashDate=Finance::today();
+$cashBank=$finance->cashBankChoices();
+$onlyEvent=count($cashAccounts)===1&&$cashAccounts[0]['name']==='Veranstaltungskasse';
+$atmOptions=static function(array $choices):void{foreach($choices as $r): ?>
+<option value="<?= e($r['id']) ?>" data-date="<?= e($r['booked_on']) ?>" data-version="<?= (int)$r['version'] ?>" data-amount="<?= abs((int)$r['cents']) ?>"><?= e(dateDe($r['booked_on']).' · '.euro(abs((int)$r['cents'])).' · '.$r['name']) ?></option>
+<?php endforeach;};
 $clubQuery=$db->prepare('SELECT name FROM clubs WHERE id=?');
 $clubQuery->execute([\Kulturhus\Verein\Permissions::finance($db,(string)$_SESSION['actor'],true)['club_id']]);
 $cashClub=(string)$clubQuery->fetchColumn();
@@ -16,23 +21,28 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
  <a href="?view=finance&amp;tab=bank">← Bank &amp; Kasse</a>
  <h1>Bargeld abrechnen</h1>
  <button type="button" class="btn btn-outline theme-secondary" data-blank>Leere Barquittung drucken</button>
- <p>Für bereits bezahlte Ausgaben aus der Vereinskasse. Nur verwenden, wenn die Übergabe noch nicht gebucht wurde. Das Restgeld muss bereits zurückgegeben sein.</p>
+ <p>Für schon bezahlte Ausgaben. Wähle eine vorhandene Bankabhebung oder eine bisher nicht gebuchte Übergabe aus der Vereinskasse. Das Restgeld muss schon zurückgegeben sein.</p>
  <form method="post" autocomplete="off">
   <?= csrf().hidden('request_key',bin2hex(random_bytes(16))) ?>
   <section class="card">
-   <h2>1. Wer hat das Geld mitgenommen?</h2>
+   <h2>1. Woher kam das Bargeld?</h2>
+   <label>Geldquelle<select name="withdrawal" class="form-control">
+    <option value="">Aus der Vereinskasse</option>
+    <?php if($cashBank['withdrawal']): ?><optgroup label="Vorhandene Bankabhebungen"><?php $atmOptions($cashBank['withdrawal']); ?></optgroup><?php endif ?>
+   </select></label>
+   <p data-atm-help hidden>Die ausgewählte Abhebung wird mit der Veranstaltungskasse verbunden. Den Bankumsatz nur einmal verwenden. Eine Barabhebung allein ist noch keine Ausgabe.</p>
    <div class="cash-fields">
     <label>Name<input class="form-control" name="holder" maxlength="100" required></label>
     <label>Übergeben am<input class="form-control" type="date" name="date" value="<?= e($cashDate) ?>" max="<?= e($cashDate) ?>" required></label>
     <label>Übergeben in €<input class="form-control" name="advance" inputmode="decimal" placeholder="z. B. 1500" required></label>
    </div>
-   <?php if(!$cashAccounts): ?>
-    <p>Noch keine Barkasse vorhanden. Beim Speichern werden die Vereinskasse und eine leere Veranstaltungskasse angelegt.</p>
-    <input type="hidden" name="source" value="first"><input type="hidden" name="target" value="new">
-    <label>Gezählter Kassenbestand vor der Übergabe in €<input class="form-control" name="opening" inputmode="decimal" required></label>
+   <?php if(!$cashAccounts||$onlyEvent): ?>
+    <p><?= $onlyEvent?'Die Veranstaltungskasse ist bereits angelegt.':'Die Veranstaltungskasse startet bei der ersten Abrechnung mit 0 €.' ?></p>
+    <input type="hidden" name="source" value="first"><input type="hidden" name="target" value="<?= $onlyEvent?e($cashAccounts[0]['id']):'new' ?>">
+    <label data-source>Gezählter Bestand der Vereinskasse vor der Übergabe oder Rückgabe in €<input class="form-control" name="opening" inputmode="decimal" required></label>
    <?php else: ?>
    <div class="cash-fields">
-    <label>Entnommen aus<select name="source" class="form-control"><?php foreach($cashAccounts as $ca): ?>
+    <label data-source>Vereinskasse für Entnahme oder Rückgabe<select name="source" class="form-control"><?php foreach($cashAccounts as $ca): ?>
      <option value="<?= e($ca['id']) ?>" <?= $ca['name']==='Vereinskasse'?'selected':'' ?>><?= e($ca['name'].' · '.euro($ca['balance_cents'])) ?></option>
     <?php endforeach ?></select></label>
     <label>Abgerechnet über<select name="target" class="form-control">
@@ -49,6 +59,11 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
   </section>
   <section class="card">
    <h2>3. Wie viel kam zurück?</h2>
+   <label>Rückgabe<select name="deposit" class="form-control">
+    <option value="">An die Vereinskasse oder kein Restgeld</option>
+    <?php if($cashBank['deposit']): ?><optgroup label="Bereits eingezahlt"><?php $atmOptions($cashBank['deposit']); ?></optgroup><?php endif ?>
+   </select></label>
+   <p data-deposit-help hidden>Nur auswählen, wenn die gesamte Einzahlung genau das Restgeld dieser Abrechnung ist. Eintrittsgelder und andere Einnahmen getrennt erfassen.</p>
    <div class="cash-fields">
     <label>Abgerechnet am<input class="form-control" name="returnedOn" type="date" value="<?= e($cashDate) ?>" max="<?= e($cashDate) ?>" required></label>
     <label>Tatsächlich zurückgegeben in €<input class="form-control" inputmode="decimal" name="returned" required></label>

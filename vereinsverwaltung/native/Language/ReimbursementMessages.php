@@ -139,6 +139,8 @@ final class ReimbursementMessages
         'Diese Zuordnung belegt eine bezahlte private Erstattung. Erstattungsfall und ursprüngliche Zahlungsnachweise zuerst gesondert klären.'=>'This assignment proves a paid private reimbursement. Resolve the reimbursement case and its original payment evidence separately first',
 
         'Private Vorleistung'=>'Private advance',
+        'Zahlung zugeordnet · Erstattung prüfen'=>'Payment linked · Review reimbursement',
+        'Die Ausgabe ist vollständig bezahlt. Vorhandene Zuordnung und Empfänger prüfen. Keine zweite Auszahlung veranlassen.'=>'The expense is fully paid. Check the existing match and payee. Do not issue a second payment.',
         'Erstattung offen'=>'Reimbursement open',
         'Erstattung freigegeben'=>'Reimbursement approved',
         'Erstattung bezahlt'=>'Reimbursement paid',

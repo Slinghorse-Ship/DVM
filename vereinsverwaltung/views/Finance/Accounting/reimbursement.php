@@ -27,10 +27,13 @@ $reimbursementRecheck=static function()use($reimbursementFormError,$reimbursemen
 $reimbursementReadLink=static function(string $key)use($reimbursementBase,$reimbursementText):void{?><a class="btn btn-outline" target="_blank" rel="noopener" href="<?=e(url($reimbursementBase+['reimbursement_saved'=>$key]).'#reimbursement')?>"><?=e($reimbursementText('Gespeicherten Ausgang in neuem Tab lesen'))?></a><?php };
 $reimbursementStatus=$reimbursement?match($reimbursement['state']){'open'=>'Erstattung offen','approved'=>'Erstattung freigegeben','paid'=>'Erstattung bezahlt','waived'=>'Anspruch aufgegeben','cancelled'=>'Erstattung verworfen',default=>'Status prüfen'}:'Noch nicht erfasst';
 if($reimbursement&&$reimbursement['state']==='approved'&&$reimbursementCurrent['payment_state']==='partial')$reimbursementStatus='Erstattung teilweise zugeordnet';
+$reimbursementSettled=$reimbursement&&in_array($reimbursement['state'],['open','approved'],true)&&$reimbursementCurrent['payment_state']==='paid';
+if($reimbursementSettled)$reimbursementStatus='Zahlung zugeordnet · Erstattung prüfen';
 ?>
 <link rel="stylesheet" href="finance-reimbursement.css?v=2">
 <section class="card reimbursement-card" id="reimbursement" data-reimbursement-entry="<?=e($r['id'])?>">
  <div class="section-heading"><h2><?=e($reimbursementText('Private Vorleistung'))?></h2><strong><?=e($reimbursementText($reimbursementStatus))?></strong></div>
+ <?php if($reimbursementSettled):?><p class="notice" role="status"><?=e($reimbursementText('Die Ausgabe ist vollständig bezahlt. Vorhandene Zuordnung und Empfänger prüfen. Keine zweite Auszahlung veranlassen.'))?></p><?php endif ?>
  <p><?=e($reimbursementText('Privat bezahlte Vereinsausgaben werden dem Mitglied erstattet. Keine Spende.'))?></p>
  <?php if($reimbursementCredit):?><p class="notice"><?=e($reimbursementText('Frühere Auslagenzuordnung dieser Gutschrift'))?>. <?=e($reimbursementText('Eine Gutschrift ist keine private Auslage. Ursprünglichen Beleg prüfen.'))?></p><?php endif?>
  <?php if($reimbursement):?>

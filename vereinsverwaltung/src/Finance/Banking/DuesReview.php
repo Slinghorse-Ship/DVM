@@ -30,8 +30,11 @@ trait DuesReview
         foreach($choices as $key=>$payer){
             $parts=self::duesWords($payer['name']);
             $matched=array_intersect($parts,$words);
+            // A shared first name alone is too weak to suggest a payer.
+            if(count($matched)===1&&count($parts)>1&&isset($matched[0]))$matched=[];
             $full=count($matched)>1&&count($matched)===count($parts);
-            $family=$payer['family_id']&&array_intersect(self::duesWords((string)$payer['family_name']),$words);
+            $familyWords=$payer['family_id']?self::duesWords((string)$payer['family_name']):[];
+            $family=$familyWords&&!array_diff($familyWords,$words);
             $relative=false;
             if(!$full&&$payer['family_id'])foreach($families[$payer['family_id']]??[] as $person){
                 if(count($person)>=2&&!array_diff($person,$words)){$relative=true;break;}
@@ -58,6 +61,8 @@ trait DuesReview
         $banks=array_filter($this->paymentAccounts(),static fn($a)=>$a['kind']==='offline');
         if($account!==''&&!in_array($account,array_column($banks,'id'),true))throw new DomainException('Aktives Bankkonto wählen.');
         if($year!==''&&!preg_match('/^20\d\d$/D',$year))throw new DomainException('Jahr prüfen.');
+        // A depositor's name on an ATM slip is not evidence of a membership payment.
+        $deposits=$all?[]:$this->cashBankChoices()['deposit'];
         $items=[];$counts=['text'=>0,'rate'=>0,'name'=>0,'other'=>0];
         foreach($banks as $bank){
             if($account!==''&&$bank['id']!==$account)continue;
@@ -65,10 +70,13 @@ trait DuesReview
             do{
                 $data=$this->transactionsPage(['account'=>$bank['id'],'assignment'=>'pending','direction'=>'income','q'=>$search],$p,100);
                 foreach($data['rows'] as $t){
+                    if(isset($deposits[$t['id']]))continue;
                     $info=$this->duesHints($t,$choices,$families);
                     if($year!==''&&$info['year']!==$year)continue;
                     $type=$info['text']?'text':($info['rate']?'rate':($info['names']?'name':'other'));
-                    if(!$all&&in_array($type,['name','other'],true))continue;
+                    // A payer can send more or less than the annual fee without any reference.
+                    $strongName=$info['names']&&max(array_column($info['names'],'score'))>=5;
+                    if(!$all&&($type==='other'||($type==='name'&&(!$strongName||(int)$t['remaining_cents']!==(int)$t['cents']))))continue;
                     ++$counts[$type];
                     $items[]=$t+['hints'=>$info,'reason'=>$type];
                 }
