@@ -16,6 +16,65 @@ window.KulturhusPage.register('invoice-supplier', pageContext => {
    name.value=select.value?option.dataset.name:'';
    status.textContent=select.value?t('Firma ausgewählt.'):t('Firma auswählen.');updateBankStatus();
   });
+  const chooser=box.querySelector('[data-invoice-choice="company"]');
+  if(chooser){
+   const input=chooser.querySelector('input[type=search]'), submit=chooser.querySelector('[value=choice_company_search]');
+   const summary=chooser.querySelector('[role=status]'), page=chooser.querySelector('input[type=number]');
+   if(input&&submit&&summary&&page){
+    const hits=document.createElement('div');hits.className='invoice-draft-controls';summary.after(hits);
+    const more=page.closest('.invoice-draft-controls'), hint=chooser.querySelector('p:last-child');
+    let timer, pending, sequence=0;
+    function stop(){clearTimeout(timer);pending?.abort();sequence++;}
+    pageContext.cleanup(stop);
+    function options(companies){
+     hits.replaceChildren();
+     for(const company of companies){
+      const choice=document.createElement('button');choice.type='button';choice.className='btn btn-outline theme-secondary';
+      choice.textContent=company.name;
+      choice.addEventListener('click',()=>{
+       stop();let option=[...select.options].find(o=>o.value===company.id);
+       if(!option){option=new Option(company.name,company.id);select.append(option);}
+       option.dataset.name=company.name;option.dataset.version=String(company.version);
+       option.dataset.iban=company.iban||'';option.dataset.bic=company.bic||'';
+       select.value=company.id;select.dispatchEvent(new Event('change',{bubbles:true}));
+       input.value='';showSelection();select.focus();
+      });hits.append(choice);
+     }
+    }
+    function showSelection(){
+     hits.replaceChildren();summary.textContent=select.value?'Ausgewählt · '+select.selectedOptions[0].textContent:'Firmenname eingeben oder unten aus der Liste wählen.';
+    }
+    async function lookup(number=1){
+     stop();const current=sequence,query=input.value.trim();proposalRead++;
+     if(!query){showSelection();return;}
+     pending=new AbortController();const endpoint=new URL(box.dataset.optionsUrl,location.href);
+     endpoint.searchParams.set('q',query);endpoint.searchParams.set('page',String(number));
+     summary.textContent='Suche läuft …';hits.replaceChildren();
+     try{
+      const response=await fetch(endpoint.href,{credentials:'same-origin',headers:{Accept:'application/json'},signal:pending.signal});
+      const result=await response.json();if(sequence!==current)return;
+      if(!response.ok||!Array.isArray(result.suppliers)||!Number.isInteger(result.total))throw Error('lookup');
+      summary.textContent=result.total?result.total+' Treffer · Zum Auswählen auf die Firma tippen.':'Keine Firma gefunden. Schreibweise prüfen oder eine neue Firma anlegen.';
+      options(result.suppliers);
+      for(const [label,target] of [['← Zurück',number-1],['Weiter →',number+1]]){
+       if(target<1||target>result.pages)continue;
+       const button=document.createElement('button');button.type='button';button.className='btn btn-outline';button.textContent=label;
+       button.addEventListener('click',()=>lookup(target));hits.append(button);
+      }
+     }catch{
+      if(current!==sequence)return;
+      summary.textContent='Firmensuche fehlgeschlagen. Die bisherige Auswahl bleibt erhalten. Bitte erneut suchen oder die Firmenliste aktualisieren.';
+     }
+    }
+    if(more)more.hidden=true;if(hint)hint.hidden=true;
+    input.placeholder='Firmenname eingeben';
+    input.addEventListener('input',()=>{stop();proposalRead++;hits.replaceChildren();timer=setTimeout(()=>lookup(),250);});
+    input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();lookup();}});
+    submit.addEventListener('click',event=>{event.preventDefault();lookup();});
+    select.addEventListener('change',()=>{stop();showSelection();});
+    if(input.value.trim())lookup();else showSelection();
+   }
+  }
   // Refresh submits the complete original form to the read-only server path.
 
   box.addEventListener('invoice-supplier-proposal',async event=>{

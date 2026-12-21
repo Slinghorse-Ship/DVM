@@ -58,7 +58,13 @@ final class InvoiceRecognition
   if(!in_array($mode,['recognize','preview','embedded_xml'],true)||($mode==='embedded_xml'&&$mime!=='application/pdf')||($mode==='preview'&&!in_array($mime,['image/heic','image/heif'],true)))throw new DomainException('Ungültiger Bildvorgang.');
   if(strlen($bytes)>10485760||!in_array($mime,['application/pdf','application/xml','image/jpeg','image/png','image/heic','image/heif'],true))throw new DomainException('Dateigröße oder Dateityp für Texterkennung nicht zulässig.');
   if($mime==='application/xml'){if($mode!=='recognize')throw new DomainException('Ungültiger XML-Vorgang.');return self::structured($bytes,'xml');}
-  $config=getenv('VEREIN_OCR_RUNTIME')?:dirname(dirname(__DIR__, 2),2).'/.local/vereinsverwaltung/ocr-runtime.json';$runtime=self::runtime($config);
+  $config=getenv('VEREIN_OCR_RUNTIME');
+  if(!$config){
+   $root=getenv('VEREIN_PRIVATE_ROOT');
+   $installed=$root?rtrim($root,'/').'/runtime-config/ocr.json':'';
+   $config=$installed!==''&&is_file($installed)?$installed:dirname(dirname(__DIR__, 2),2).'/.local/vereinsverwaltung/ocr-runtime.json';
+  }
+  $runtime=self::runtime($config);
   $lock=@fopen(dirname($config).'/invoice-recognition.lock','c');if($lock===false)throw new DomainException('Texterkennung kann derzeit nicht sicher gestartet werden.');@chmod(dirname($config).'/invoice-recognition.lock',0600);
   if(!flock($lock,LOCK_EX|LOCK_NB)){fclose($lock);throw new DomainException('Es wird gerade eine Rechnung ausgelesen. Bitte kurz warten und erneut starten.');}
   $dir=sys_get_temp_dir().'/kulturhus-ocr-'.bin2hex(random_bytes(16));$process=null;$pipes=[];

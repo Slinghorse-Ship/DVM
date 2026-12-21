@@ -41,6 +41,31 @@ final class FinanceTaxContext
         if((int)$page>$pages)throw new DomainException('Vollständige verfügbare Bescheidseite auswählen.',422);
         return ['rows'=>array_slice($rows,((int)$page-1)*6,6),'total'=>$total,'pages'=>$pages,'page'=>(int)$page,'page_input'=>(string)$page,'query'=>$query];
     }
+    /** File storage and draft selection only. An accepted notice stays unchanged. */
+    public static function uploadNotice(PDO $db,string $actor,array $raw,string $name,string $bytes):array
+    {
+        (new GeneralRequests($db,$actor))->assertAccess('tax',true);
+        $input=FinanceTaxInput::capture($raw);
+        [$name,$mime,$hash]=Documents::inspectFile($name,$bytes);
+        if($mime!=='application/pdf')throw new DomainException('Bitte den vollständigen Freistellungsbescheid als PDF auswählen.',422);
+        return \Kulturhus\Verein\Infrastructure\Database\Transactions::run($db,static function()use($db,$actor,$input,$name,$bytes,$hash):array{
+            $a=Permissions::finance($db,$actor,true);
+            $documents=new Documents($db,$actor);
+            $key=substr(hash('sha256','tax-notice:'.$a['club_id'].':'.$hash),0,32);
+            $q=$db->prepare('SELECT document_id FROM document_requests WHERE club_id=? AND request_key=? FOR SHARE NOWAIT');
+            $q->execute([$a['club_id'],$key]);$id=$q->fetchColumn();
+            if($id===false){
+                $folder=\Kulturhus\Verein\DocumentCatalog::folder($db,$a['club_id'],['Finanzen','Freistellungsbescheide'],'finance');
+                $id=$documents->uploadWithinTransaction($name,$bytes,[
+                    'folder'=>$folder,'scope'=>'finance','kind'=>'other','title'=>'Freistellungsbescheid · '.mb_substr(pathinfo($name,PATHINFO_FILENAME),0,220),
+                    'notes'=>'Dokumentdatum ist der Tag der Ablage. Bescheiddatum und Geltungszeitraum am Original prüfen.',
+                ],$key);
+            }
+            $source=$documents->taxNotice($id);
+            if(!hash_equals($hash,$source['file']['sha256']))throw new DomainException('Die gespeicherte Datei wurde geändert. Bitte das Original prüfen.',409);
+            return self::select($db,$actor,$input,'choose:'.$id);
+        });
+    }
     public static function select(PDO $db,string $actor,array $input,string $intent):array
     {
         $input=FinanceTaxInput::capture($input);

@@ -9222,8 +9222,8 @@
     },
     {
       "path": "vereinsverwaltung/public/invoice-supplier.js",
-      "bytes": 13219,
-      "sha256": "d4248824a89350a97d53df08d9cbf03caf9cbfffac2a675ea384f0accc87ab1f",
+      "bytes": 17018,
+      "sha256": "1c64c8ed1f4283e6379afd00df193325a61c8d8c408417c6e142b5469e639d2c",
       "normalized_lf": true,
       "executable": false
     },
@@ -18231,8 +18231,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Invoices/InvoiceInbox.php",
-      "bytes": 20034,
-      "sha256": "c38c18ca9f22fdccb57fed45cd97f10e9d59d6808b1ab2048190a005f15fd3ee",
+      "bytes": 21363,
+      "sha256": "40639067e235a67938c719f53a4eaa9ceed3acc452910314e434e563bbaf00de",
       "normalized_lf": true,
       "executable": false
     },
@@ -18336,8 +18336,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Invoices/InvoiceRecognition.php",
-      "bytes": 12923,
-      "sha256": "5aabcc79673bcfe2216f23916bf6e42b416ca39d20aff9117558505eb3dcf955",
+      "bytes": 13113,
+      "sha256": "35b2492e9fc71d3e02402886761fb7a64460d207ffb823fda890fa7297b67631",
       "normalized_lf": true,
       "executable": false
     },
@@ -19659,8 +19659,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Settings/FinanceTaxContext.php",
-      "bytes": 3485,
-      "sha256": "d7c2537e6126ba957646443f539030cbba32ee55ada0bc9d96cbe38c2d0639ef",
+      "bytes": 5387,
+      "sha256": "44622667eaa6df0965a86d3340b260d41092de150d75772eb03260f581e4483f",
       "normalized_lf": true,
       "executable": false
     },
@@ -20961,8 +20961,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Web/finance-tax-controller.php",
-      "bytes": 8263,
-      "sha256": "09a52933f796bc244d248f0a52bf97f6cc8cdb26f42072b19d3e8e8861dbed50",
+      "bytes": 9767,
+      "sha256": "9d1d1df5bde3e8a0c769e8302cf353895fda083ffb4e6ec1bbde0933092bb44f",
       "normalized_lf": true,
       "executable": false
     },
@@ -27928,6 +27928,13 @@
       "path": "vereinsverwaltung/tests/invoice-supplier-prefill-browser.cjs",
       "bytes": 9208,
       "sha256": "b4b03cf91487245c04ddffdf0ee1cdfaaf9597da2677e894b0594c8185595f45",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/tests/invoice-supplier-search.cjs",
+      "bytes": 2460,
+      "sha256": "04a59d894f86ef3f606556cc348c3c16adbe3c56927cbac867e0dc7f1dc12a1a",
       "normalized_lf": true,
       "executable": false
     },
@@ -43949,8 +43956,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Invoices/invoice-inbox-create.php",
-      "bytes": 27438,
-      "sha256": "ae2e5402899bfe4d7f91bf8878c82f58cb9a6d03269a6524b4946ad2179e090f",
+      "bytes": 27533,
+      "sha256": "48343f01e812c92203880f805075258bda715e3cf9b1512f13b1cc22c4492050",
       "normalized_lf": true,
       "executable": false
     },
@@ -43998,8 +44005,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Invoices/invoice-inbox.php",
-      "bytes": 7264,
-      "sha256": "a538c05becce4461350fc16c768f90f889577e3485c90c61d57bc2d9861a3503",
+      "bytes": 7933,
+      "sha256": "6fcaf25dc2f828325d4a40fbd3c26ddf6a40bf020ce2b5441576cd95e4379b89",
       "normalized_lf": true,
       "executable": false
     },
@@ -45223,8 +45230,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Settings/finance-tax-native.php",
-      "bytes": 18061,
-      "sha256": "45b677f9504ad5c596dfe7e6391f6efc1b26c4aefeadaed083edf6cdbb25e411",
+      "bytes": 19358,
+      "sha256": "1d35ae0f3bbd9df54cb58ffeeb458d3c4637c1c1486b88968ab2494889dc4905",
       "normalized_lf": true,
       "executable": false
     },

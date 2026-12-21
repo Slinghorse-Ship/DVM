@@ -114,6 +114,21 @@ final class InvoiceInbox
   if($rate!=='')$out['classification_vat_rate']=$rate;
   return $out;
  }
+ public function existingReceipt(string $document,?string $exclude=null):?array
+ {
+  $a=Permissions::finance($this->db,$this->actor,false);
+  $source=$this->document($document);
+  if(empty($source['sha256'])||($source['mime']??'')!=='application/pdf')return null;
+  $q=$this->db->prepare("SELECT e.id,e.display_number,e.status,e.paid_on FROM document_files f
+   JOIN document_links l ON l.club_id=f.club_id AND l.document_id=f.document_id AND l.source_type='entry'
+   JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.source_id
+   WHERE f.club_id=? AND f.sha256=? AND f.document_id<>? AND e.id<>? AND e.kind='expense'
+   AND e.status<>'cancelled' AND NOT EXISTS(SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)
+   AND f.revision=(SELECT MAX(v.revision) FROM document_files v WHERE v.club_id=f.club_id AND v.document_id=f.document_id)
+   ORDER BY e.number LIMIT 1".($exclude!==null?' FOR SHARE NOWAIT':''));
+  $q->execute([$a['club_id'],$source['sha256'],$document,$exclude??'']);
+  return $q->fetch(PDO::FETCH_ASSOC)?:null;
+ }
  public function create(string $document,int $version,array $data,string $key,string $purpose,string $reference,?Registry $registry=null):string
  {
   $finance=new Finance($this->db,$this->actor);if(!$finance->canWrite())throw new DomainException('Finanzschreibrecht erforderlich.');
@@ -147,6 +162,9 @@ final class InvoiceInbox
    if($paymentSource==='private_advance')(new ExpenseReimbursements($this->db,$this->actor))->createForEntry($entry,$reimbursementContact,$invoiceRecipient,$key);
    InvoiceAcquisitionLinks::assertCurrent($this->db,$this->actor,$document,$acquisitionLinks);
    $documents=new Documents($this->db,$this->actor);$before=$documents->document($document);$alreadyLinked=(bool)array_filter($before['links'],fn($link)=>$link['source_type']==='entry'&&$link['source_id']===$entry);
+   if(!$alreadyLinked&&($prior=$this->existingReceipt($document,$entry))){
+    throw new DomainException('Dieses PDF ist bereits als '.$prior['display_number'].' erfasst. Bitte den vorhandenen Beleg öffnen. Es wurde keine zweite Ausgabe gespeichert.',409);
+   }
    if(!$alreadyLinked&&$items){$inventory=new Inventory($this->db,$this->actor);if(!$inventory->canWrite())throw new DomainException('Inventar-Schreibrecht für die Gegenstandszuordnung erforderlich.');foreach($items as $id=>$itemVersion){$item=$inventory->item($id);if(!(int)$item['active']||(int)$item['version']!==$itemVersion)throw new DomainException('Ein ausgewählter Gegenstand wurde geändert oder archiviert. Bitte neu öffnen.');}}
    $extra=$type==='item'?[['type'=>'item','id'=>$parts[1]]]:[];
    if(!$alreadyLinked&&in_array($type,['appointment','artist','gema'],true)){
