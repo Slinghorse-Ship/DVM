@@ -15,6 +15,7 @@ $pdQuery=['view'=>'portal','tab'=>'documents']+$pdState['query'];$pdTitles=['inv
 <?php if((new \Kulturhus\Verein\VolunteerForm($db,(string)$_SESSION['actor']))->canUse()):?><p><a class="btn btn-outline theme-secondary dwf-button" href="?view=portal&amp;tab=safety&amp;volunteer=1&amp;volunteer_kind=general"><?= e($pdI('Mitgliedschaft & Mitarbeit bestätigen')) ?></a></p><?php endif ?>
 <nav class="dwf-tabs" aria-label="<?= e($pdI('Persönliche Belegbereiche')) ?>"><?php foreach($pdTitles as$pdSection=>$pdTitle):?><a href="#personal-<?= e($pdSection) ?>"><?= e($pdI($pdTitle)) ?></a><?php endforeach ?></nav>
 <?php if($pdState['profile_error']!==''):?><p class="dwf-alert" role="status"><?= e($pdI($pdState['profile_error'])) ?></p><?php endif ?>
+<?php if($pdState['profile_error']==='')require __DIR__.'/portal-annual-dues.php'; ?>
 <?php foreach($pdTitles as$pdSection=>$pdTitle):$pdPage=$pdState['pages'][$pdSection];[$pdSearch,$pdPageName]=\Kulturhus\Verein\Documents\PersonalDocumentState::FIELDS[$pdSection];?>
 <section class="dwf-card personal-document-section" id="personal-<?= e($pdSection) ?>" data-personal-section="<?= e($pdSection) ?>"><h2><?= e($pdI($pdTitle)) ?></h2>
 <?php if($pdState['profile_error']===''):?>

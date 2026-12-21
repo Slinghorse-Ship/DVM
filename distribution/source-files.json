@@ -15220,6 +15220,13 @@
       "executable": false
     },
     {
+      "path": "vereinsverwaltung/src/Documents/AnnualDuesPortal.php",
+      "bytes": 9066,
+      "sha256": "f3b83e2e666075014f652b1e5b9bcc404dc0cdcdd93b1353a02d4c010872690c",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
       "path": "vereinsverwaltung/src/Documents/DocumentActions.php",
       "bytes": 8250,
       "sha256": "a747db218a5fbbfe4b30619c4192a03abd61b1059476e72891552378dd80b920",
@@ -15515,8 +15522,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Documents/personal-document-downloads.php",
-      "bytes": 1408,
-      "sha256": "869196f59be49ad4d94a38945e87ed23fef96e80689ea5762f281b2e3ce94360",
+      "bytes": 2181,
+      "sha256": "c7a7ae1424548b8d0fd5e2806457d909683f63a6361b1bce330e252ba9bd7fb8",
       "normalized_lf": true,
       "executable": false
     },
@@ -17985,6 +17992,13 @@
       "executable": false
     },
     {
+      "path": "vereinsverwaltung/src/Finance/Donations/AnnualDuesRelease.php",
+      "bytes": 6016,
+      "sha256": "84a754605fce036b23efa5c62c3740457e221f64536f25a7ceb8ab2c7e982705",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
       "path": "vereinsverwaltung/src/Finance/Donations/Cover/CoverContext.php",
       "bytes": 6494,
       "sha256": "37b397cdf341a3afb111183759abbab06ddf63b184c55833f9813ecbddc31131",
@@ -18035,8 +18049,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Donations/DonationCollections.php",
-      "bytes": 15520,
-      "sha256": "445662eb9817d7f78bd8e69b23e5e60f2e41147b192e31b07aae9ef904be300d",
+      "bytes": 15873,
+      "sha256": "2e915e7f350012d319be7a2cbfe2d14736c33bd900cfa941024707222719a7fc",
       "normalized_lf": true,
       "executable": false
     },
@@ -18091,8 +18105,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Donations/donation-collections-controller.php",
-      "bytes": 2721,
-      "sha256": "bfd1d61f40f44b86b894f0089d7c5ae0c1a10a04103aa29fee5a43953c348050",
+      "bytes": 3588,
+      "sha256": "c9fbf354e7e0b5746b42a151ae1def23a947d70223d4915305a435002978ef66",
       "normalized_lf": true,
       "executable": false
     },
@@ -20149,8 +20163,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Web/DonationCollectionState.php",
-      "bytes": 2063,
-      "sha256": "1c218d73915c65a157f699e92692bce5c5de51f64356084fbf8a853861ab3c4d",
+      "bytes": 2129,
+      "sha256": "529b15da808d0530e13ef12810a18bb2031c29ac0f04346adb0f81c57d5ef662",
       "normalized_lf": true,
       "executable": false
     },
@@ -41723,8 +41737,8 @@
     },
     {
       "path": "vereinsverwaltung/tools/render-donation-collection.py",
-      "bytes": 7732,
-      "sha256": "056ad9e24dfe563d896b2241c7051fa1e6508ad5fe99d5cad13af28606214cf2",
+      "bytes": 10218,
+      "sha256": "3aef46f280a3962d600b03b629d5708a0578520a00841cb91472c43ab9b1159a",
       "normalized_lf": true,
       "executable": false
     },
@@ -42072,9 +42086,16 @@
       "executable": false
     },
     {
+      "path": "vereinsverwaltung/views/Documents/portal-annual-dues.php",
+      "bytes": 1567,
+      "sha256": "fe807a06146984ec88f32c18e94beccea162b23fa03694df24866dfa0596d30d",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
       "path": "vereinsverwaltung/views/Documents/portal-documents.php",
-      "bytes": 6627,
-      "sha256": "6f4a19c33e730e8a3be4e3c66d896f2a492cbbf4191de9b32ce196be4c33c139",
+      "bytes": 6713,
+      "sha256": "779cfaba3b9f2db88370ff40072512589b053a7d98d17d35317052875b2ff822",
       "normalized_lf": true,
       "executable": false
     },
@@ -43725,8 +43746,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Donations/donation-collections.php",
-      "bytes": 12039,
-      "sha256": "5b651117a8c412a8b788c3b413d2788a6787e51f2bdf8685b1d4266335df921d",
+      "bytes": 14607,
+      "sha256": "87ca3e5dfc462cf6071acc5d723fb4de688de2b730db007c316790a6554a26be",
       "normalized_lf": true,
       "executable": false
     },

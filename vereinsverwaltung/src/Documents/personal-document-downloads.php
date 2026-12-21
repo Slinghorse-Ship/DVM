@@ -1,4 +1,15 @@
 <?php declare(strict_types=1);
+if(isset($_GET['dues_certificate'])&&input($_GET,'view')==='portal'&&input($_GET,'tab')==='documents'){
+ header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
+ try{
+  require_once __DIR__.'/AnnualDuesPortal.php';
+  $personalAnnual=(new \Kulturhus\Verein\AnnualDuesPortal($db,(string)$_SESSION['actor']))->file(input($_GET,'dues_payment_year'),input($_GET,'dues_certificate'));
+  header('Content-Type: application/pdf');header('Content-Disposition: attachment; filename="'.$personalAnnual['name'].'"');
+  echo $personalAnnual['bytes'];
+ }catch(DomainException){http_response_code(403);echo 'Persönlicher Jahresnachweis nicht verfügbar.';}
+ catch(Throwable){http_response_code(503);echo 'Jahresnachweis derzeit nicht verfügbar.';}
+ exit;
+}
 if(isset($_GET['portal_document'])||isset($_GET['personal_voucher_file'])){
  $personalDownloadMessages=isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[];
  $personalDownloadText=static fn(string $source):string=>\Kulturhus\Verein\Documents\HseInterfaceText::text($source,$personalDownloadMessages);
