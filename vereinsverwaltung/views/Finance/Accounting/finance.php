@@ -59,12 +59,18 @@ if($new):
 <?php require __DIR__.'/../../Help/manual-finance.php';return;endif;
 if($financeEntry):$r=$financeEntry;$receiptIsCredit=$r['kind']==='expense'&&(new \Kulturhus\Verein\ExpenseReimbursements($db,(string)$_SESSION['actor']))->isCredit($r['id']);$dueDateMissing=$r['kind']==='expense'&&str_contains((string)($r['notes']??''),'Zahlbar bis nicht auf Rechnung angegeben.'); ?>
 <link rel="stylesheet" href="finance-receipt.css?v=4">
-<?php require __DIR__.'/receipt-summary.php'; ?>
+<?php
+$receiptAdvance=null;
+if($r['kind']==='expense'){
+    ob_start();
+    try{require __DIR__.'/reimbursement.php';$claimPanel=ob_get_contents();}finally{ob_end_clean();}
+    if(!$receiptIsCredit&&in_array($reimbursement['state']??'',['open','approved'],true)&&in_array($r['payment_state'],['open','partial','paid'],true))$receiptAdvance=$reimbursement;
+}
+require __DIR__.'/receipt-summary.php'; ?>
 <?php require __DIR__.'/../Invoices/outgoing-einvoice-status.php'; ?>
 <?php require __DIR__.'/../Contributions/contribution-invoice-status.php'; ?>
 <?php if($r['kind']==='contribution')require __DIR__.'/../Contributions/contribution-receipt-status.php';if($r['kind']==='donation'&&!in_array($r['payment_state'],['cancelled','reversed'],true)): ?><p data-receipt-donation><a class="btn btn-outline theme-secondary button secondary" href="<?= e(url(['view'=>'settings','tab'=>'donation-forms','kind'=>'money','source_id'=>$r['id']])) ?>"><?= e($financeFrameText($finance->canWrite()?'Zuwendungsbescheinigung erstellen / verwalten':'Zuwendungsformular und Bestätigungen ansehen')) ?></a></p><?php endif; if($r['kind']==='donation'){$donorType='entry';require __DIR__.'/../Donations/donation-contact.php';}if($r['kind']==='expense'){
-    ob_start();
-    try{require __DIR__.'/reimbursement.php';$claimPanel=ob_get_contents();}finally{ob_end_clean();}
+
     require __DIR__.'/../Invoices/invoice-approval.php';
     echo $claimPanel;
 }documentPanel($documents,'entry',$r['id']);if($r['kind']==='expense'){require __DIR__.'/finance-einvoice.php';$positionType='entry';$positionId=$r['id'];$positionEditable=!in_array($r['payment_state'],['cancelled','reversed'],true);$positionRoute=$base+['entry'=>$r['id']];$positionCompact=true;require __DIR__.'/../../Settings/positions-detail.php';$inventorySource='expense';$inventorySourceId=$r['id'];require __DIR__.'/../../Inventory/inventory-links.php';require __DIR__.'/../Banking/transfer-order.php';}if($r['kind']!=='expense'){$positionType='entry';$positionId=$r['id'];$positionKind=$r['kind'];$positionEditable=!in_array($r['payment_state'],['cancelled','reversed'],true);$positionRoute=$base+['entry'=>$r['id']];$positionCompact=true;require __DIR__.'/../../Settings/positions-detail.php';}require __DIR__.'/entry-payments.php'; ?></div><?php return;endif;

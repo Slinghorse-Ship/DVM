@@ -342,6 +342,23 @@ final class Finance
             if($afterCreate)$afterCreate($id);return$id;
         });
     }
+    /** Read pending private advances for one visible receipt page, without contact details beyond the name. */
+    public function receiptAdvances(array $rows):array
+    {
+        $ids=[];
+        foreach($rows as $row){
+            if($row['kind']==='expense'&&in_array($row['payment_state'],['open','partial','paid'],true)&&empty($row['past_settled']))$ids[]=$row['id'];
+        }
+        if(!$ids)return [];
+        if(count($ids)>100)throw new DomainException('Belegseite prüfen.');
+        $club=$this->actor()['club_id'];
+        $q=$this->db->prepare("SELECT r.entry_id,r.state,c.name AS contact_name
+            FROM finance_reimbursement_claims r JOIN contacts c ON c.club_id=r.club_id AND c.id=r.contact_id
+            WHERE r.club_id=? AND r.state IN ('open','approved') AND r.entry_id IN (".implode(',',array_fill(0,count($ids),'?')).")");
+        $q->execute([$club,...$ids]);
+        return array_column($q->fetchAll(),null,'entry_id');
+    }
+
     /** Compact sort/payment facts for all matches; only selected whole originals. */
     public function entriesPage(array $filter=[],mixed $page=1,mixed $sort='document_date',mixed $order='desc',mixed $size=6):array
     {

@@ -4966,8 +4966,8 @@
     },
     {
       "path": "vereinsverwaltung/native/Language/FinanceReceiptMessages.php",
-      "bytes": 16566,
-      "sha256": "e500da609e0c0fcacd9c8f57796f77d66dc7a1831fbc36cfedf3a5b3570fecbe",
+      "bytes": 17041,
+      "sha256": "ba180bca0ced85121261ff4ac55be90a929a1ad2cd6d5b769e44a4bb77485fb1",
       "normalized_lf": true,
       "executable": false
     },
@@ -15907,8 +15907,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Accounting/Finance.php",
-      "bytes": 71033,
-      "sha256": "cca3e7c2a076eb4f6c97643bdbb4bf39f19897758392bad3f2e9ffa7c8b8c829",
+      "bytes": 71993,
+      "sha256": "74da74dec14eac477fa617e9f570edbc6e094f08b564b3fb4d7ef273c5b0fdb9",
       "normalized_lf": true,
       "executable": false
     },
@@ -25217,8 +25217,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/expense-reimbursements.php",
-      "bytes": 2714,
-      "sha256": "42679318f53584344b53b5880e4040d8eb6b33c4fefbff3ad8437697acf70a73",
+      "bytes": 4020,
+      "sha256": "51ba8677d0b5483bb09920535e5e994b268ba388fe647c7e1e1319fc60351bec",
       "normalized_lf": true,
       "executable": false
     },
@@ -30230,7 +30230,7 @@
     {
       "path": "vereinsverwaltung/tests/native-finance-catalogue.php",
       "bytes": 8929,
-      "sha256": "52a97ed1d8992f841908d48b64a2c83e6164ad0e88e444b1155ffa60c9e46079",
+      "sha256": "87b06de4650d8fbd6eed11d67406735e2ac20d178cd9d39a99bfef0b75234219",
       "normalized_lf": true,
       "executable": false
     },
@@ -42640,15 +42640,15 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Accounting/finance-table.php",
-      "bytes": 13028,
-      "sha256": "0b0c32e24099aeea9df56627468d25351d0d75e8c423111d0aa94c93fea78ab0",
+      "bytes": 13902,
+      "sha256": "0931e7f2a5f6cc69912c2d6b1e5ec8890fa139566a09e17e6156ef807ef0d5e2",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/views/Finance/Accounting/finance.php",
-      "bytes": 11053,
-      "sha256": "a85926b1a31d174283471bb2e02b9a0ebf54aa1e6febda0c117d1e49f77c1e5b",
+      "bytes": 11289,
+      "sha256": "b2c795c25ffde264d83e553084f5ea85d25ca16cdeb27813282d6d9c0f6c80e0",
       "normalized_lf": true,
       "executable": false
     },
@@ -42675,8 +42675,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Accounting/receipt-summary.php",
-      "bytes": 2420,
-      "sha256": "42185af1406136866c9782cfa57c8c61e1a4a3a0e3cdc1d5fa378bfb3372dbe2",
+      "bytes": 2944,
+      "sha256": "f755151a4d5eb4b4bf7f4dad1b02ddda9f2a8eee1e2ceecbd6eddac5f1b42b36",
       "normalized_lf": true,
       "executable": false
     },
