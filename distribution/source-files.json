@@ -5827,8 +5827,8 @@
     },
     {
       "path": "vereinsverwaltung/native/Shared/Qr.php",
-      "bytes": 1015,
-      "sha256": "5bcde0b243914ef7abd57ad8c0a0cc960c2210338367ec8b3ec372e7d5be6656",
+      "bytes": 1127,
+      "sha256": "0024c0c1a6b0daa5d19f4f8f68df3db33e62042421f46dd7c02d48eed2979479",
       "normalized_lf": true,
       "executable": false
     },
@@ -9705,8 +9705,8 @@
     },
     {
       "path": "vereinsverwaltung/public/settings.css",
-      "bytes": 9777,
-      "sha256": "cfb5c13f861d1ca6289506ff4bd72c5454d0e482921be6384c1a8776856a62ea",
+      "bytes": 10154,
+      "sha256": "2906d6dec4cf6cd8856bd382b375954423a86e908cf84e9d98f13a3f65c48deb",
       "normalized_lf": true,
       "executable": false
     },
@@ -15312,8 +15312,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Documents/DocumentPreview.php",
-      "bytes": 7078,
-      "sha256": "ce529bc6732d7f556c50ed5d94ac799e570a9641bf2197f84098555496b75ea5",
+      "bytes": 8938,
+      "sha256": "948b907aed0209e3e7be1688053c2c373b63d8e379e765cf94ef57f3996b08ad",
       "normalized_lf": true,
       "executable": false
     },
@@ -40595,6 +40595,13 @@
       "executable": false
     },
     {
+      "path": "vereinsverwaltung/tests/transfer-sample.php",
+      "bytes": 2517,
+      "sha256": "1d93f4e60d8571a797720627f58276139a3c47eadc4ccc165c918d98c977e261",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
       "path": "vereinsverwaltung/tests/transfer-settlements-browser.mjs",
       "bytes": 11490,
       "sha256": "4a91811e488b9fc09040b510f7c5cf9f7a35e24878c8fee6d9a9985a67cc50ae",
@@ -42101,8 +42108,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Documents/document-preview.php",
-      "bytes": 3298,
-      "sha256": "51c2135ba906a0a6524c419d1f199a81af61747e39ea6448c6615c0b217d3736",
+      "bytes": 4172,
+      "sha256": "8ed91605b7cd27a4036b176a71a9e275df1d4ed1d98a2a6c7f91d775d60f13f8",
       "normalized_lf": true,
       "executable": false
     },
@@ -45560,7 +45567,7 @@
     {
       "path": "vereinsverwaltung/views/Shell/layout.php",
       "bytes": 30711,
-      "sha256": "15cbdf230da7952527479ad9b79df5ebcd33166ab4e558744c414bdbf8004ce0",
+      "sha256": "b61aaf07f74f827d4da84be388bae6988fa387a0a1abe7e700fea14597f8e345",
       "normalized_lf": true,
       "executable": false
     },

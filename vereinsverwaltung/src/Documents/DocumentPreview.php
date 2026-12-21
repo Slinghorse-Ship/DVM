@@ -20,6 +20,32 @@ final class DocumentPreview
         $assets=[];foreach(['logo'] as $kind)if($paper[$kind]!==''){$asset=$settings->asset($paper[$kind]);$assets[$kind]=['mime'=>$asset['mime'],'base64'=>base64_encode($asset['bytes'])];}
         return ['payment_reference'=>$group!=='texts_donations'&&$template!=='debit'?$values['RECHNUNGSNUMMER']:'','preview_group'=>$group,'preview_template'=>$template,'preview_style'=>in_array($template,['reminder','debit','donation','collective'],true)?'message':'positions','paper'=>$paper,'values'=>$values,'text'=>$text,'assets'=>$assets,'title'=>match($template){'reminder'=>$contribution?'Beitragserinnerung':'Rechnungserinnerung','debit'=>$contribution?'Lastschriftvorankündigung zum Vereinsbeitrag':'Lastschriftvorankündigung','donation'=>'Spendenbegleitschreiben','collective'=>'Sammelspendenbegleitschreiben',default=>$contribution?'Beitragsrechnung':'Rechnung'},'positions'=>[['description'=>$values['BEZEICHNUNG'],'quantity'=>'1','unit'=>'Stück','tax'=>'0 %','gross'=>'120,00 €']],'net'=>'120,00 €','tax'=>'0,00 €','gross'=>'120,00 €'];
     }
+    /** Settings only. Use the same amount-free EPC sample as the PDF.
+     * Prepare the hidden block too when the editor starts on a debit notice.
+     */
+    public static function transferSample(array $document):?array
+    {
+        if(array_key_exists('kind',$document)||array_key_exists('draft',$document)
+            ||!in_array($document['preview_group']??'', ['texts_invoices','texts_contributions'],true)
+            ||!in_array($document['preview_template']??'', ['invoice','reminder','debit'],true))return null;
+        $v=$document['values']??[];
+        if(($v['RECHNUNGSNUMMER']??'')!=='VORSCHAU'||($document['gross']??'')!=='120,00 €'||($v['ZAHLBETRAG']??'')!==$document['gross'])return null;
+        if(($document['preview_template']!=='debit')&&($document['payment_reference']??'')!=='VORSCHAU')return null;
+        $holder=trim($v['KONTOINHABER']??'');
+        if($holder===''||mb_strlen($holder)>70||preg_match('/[\p{Cc}\x{2028}\x{2029}]/u',$holder))return null;
+        try{$iban=Iban::normalize($v['VEREINS_IBAN']??'');}catch(DomainException){return null;}
+        if($iban==='')return null;
+        $country=substr($iban,0,2);
+        $bic=strtoupper(trim($v['VEREINS_BIC']??''));
+        if(!preg_match('/^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/D',$bic)||substr($bic,4,2)!==$country)$bic='';
+        if($bic===''&&!in_array($country,explode(' ','AT BE BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE'),true))return null;
+        $payload=implode("\n",['BCD','002','1','SCT',$bic,$holder,$iban,'','','','VORSCHAU']);
+        if(strlen($payload)>331)return null;
+        require_once dirname(__DIR__,2).'/native/Shared/Qr.php';
+        return ['holder'=>$holder,'iban'=>implode(' ',str_split($iban,4)),
+                'image'=>base64_encode(\Kulturhus\Native\Shared\Qr::png($payload,5,true))];
+    }
+
     public static function protectedDonation(string $bytes):string
     {
         return self::render([], $bytes);
