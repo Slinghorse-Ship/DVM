@@ -27940,8 +27940,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/invoice-transfer-qr.py",
-      "bytes": 3491,
-      "sha256": "2e43510c0fe55e515caefb43785d68f0a52781d81ffe95940eecd5502ac64b66",
+      "bytes": 4991,
+      "sha256": "2696f9b33d7127fa5b20dc1572d006e461a2c36b65320d0a75f74d6909892998",
       "normalized_lf": true,
       "executable": false
     },
@@ -41821,8 +41821,8 @@
     },
     {
       "path": "vereinsverwaltung/tools/render-document.py",
-      "bytes": 14286,
-      "sha256": "62388464a2714f6b9812416f47a975b45dd32c64fdce115a660ea2482bbc6f53",
+      "bytes": 15175,
+      "sha256": "306bbf8047ec034f299488c759637cf3ecd68ff9ae0ba73b9526c742ad69c04d",
       "normalized_lf": true,
       "executable": false
     },

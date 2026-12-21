@@ -32,9 +32,18 @@ def markup(text):
 def literal(text):
     return escape(str(text)).replace('\n', '<br/>')
 
+def transfer_preview(data):
+    # Settings samples only. Ordinary drafts and letters never enable transfers.
+    return ('kind' not in data and 'draft' not in data
+            and data.get('preview_group') in ('texts_invoices', 'texts_contributions')
+            and data.get('preview_template') in ('invoice', 'reminder')
+            and data.get('payment_reference') == 'VORSCHAU')
+
+
 def sepa_transfer(data):
     """EPC069-12, v002, UTF-8. Never shorten a field or change the payment."""
-    if data.get('kind') != 'invoice' or data.get('draft', True) or not data.get('payment_reference'):
+    preview = transfer_preview(data)
+    if not preview and (data.get('kind') != 'invoice' or data.get('draft', True) or not data.get('payment_reference')):
         return None
     values = data['values']
     reference = data['payment_reference']
@@ -61,7 +70,9 @@ def sepa_transfer(data):
     amount = gross[:-2].replace('.', '').replace(',', '.')
     if amount == '0.00' or values.get('RECHNUNGSNUMMER') != reference:
         return None
-    payload = '\n'.join(['BCD', '002', '1', 'SCT', bic, holder, iban, 'EUR' + amount, '', '', reference]).encode('utf-8')
+    # Leave the optional amount empty so a scan never pre-fills the sample sum.
+    payment = '' if preview else 'EUR' + amount
+    payload = '\n'.join(['BCD', '002', '1', 'SCT', bic, holder, iban, payment, '', '', reference]).encode('utf-8')
     return (payload, holder, iban) if len(payload) <= 331 else None
 
 
@@ -95,14 +106,15 @@ class TransferCode(Flowable):
 
 def transfer_box(transfer, data, body):
     payload, holder, iban = transfer
+    preview = transfer_preview(data)
     line = ParagraphStyle('transfer', parent=body, fontSize=8.5, leading=12, spaceAfter=2)
     details = [
         Paragraph('<b>Mit der Banking-App überweisen</b>', line),
         Paragraph('Empfänger: ' + literal(holder), line),
         Paragraph('IBAN: ' + ' '.join(iban[i:i+4] for i in range(0, len(iban), 4)), line),
-        Paragraph('Betrag: <b>' + literal(data['gross']) + '</b>', line),
+        Paragraph('Vorschau ohne Zahlbetrag im QR-Code' if preview else 'Betrag: <b>' + literal(data['gross']) + '</b>', line),
         Paragraph('Verwendungszweck bei Überweisung: ' + literal(data['payment_reference']), line),
-        Paragraph('QR-Code scannen, Angaben prüfen und in der App freigeben.', line),
+        Paragraph('<b>Muster · Bitte nicht überweisen.</b>' if preview else 'QR-Code scannen, Angaben prüfen und in der App freigeben.', line),
     ]
     box = Table([[details, TransferCode(payload)]], colWidths=[132*mm, 38*mm], hAlign='LEFT')
     box.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
@@ -215,6 +227,8 @@ def render(data):
     elif data.get('payment_reference'):
         story.append(Spacer(1,4*mm))
         story.append(Paragraph('Verwendungszweck bei Überweisung: ' + escape(data['payment_reference']), body))
+        if transfer_preview(data):
+            story.append(Paragraph('Für den QR-Code müssen Kontoinhaber und gültige IBAN hinterlegt und für dich sichtbar sein.', body))
     # The signature is stored separately for a future approved certificate workflow; never placed on a draft automatically.
     doc.build(story)
     return out.getvalue()

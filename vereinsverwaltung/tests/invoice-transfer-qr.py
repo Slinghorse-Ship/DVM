@@ -50,6 +50,19 @@ def render(data):
     return subprocess.check_output([sys.executable, str(renderer)], input=json.dumps(data).encode())
 
 
+def preview(group='texts_invoices', template='invoice'):
+    data = fixture()
+    for key in ('kind', 'draft', 'general_invoice', 'recipient'):
+        del data[key]
+    data.update(preview_group=group, preview_template=template, payment_reference='VORSCHAU',
+                preview_style='message' if template != 'invoice' else 'positions',
+                title='Rechnung' if group == 'texts_invoices' else 'Beitragsrechnung', gross='120,00 €')
+    data['values'].update(ZAHLBETRAG=data['gross'], RECHNUNGSNUMMER='VORSCHAU')
+    data['positions'][0]['gross'] = data['gross']
+    data['text']['message'] = 'Guten Tag,'
+    return data
+
+
 if __name__ == '__main__':
     for general in (False, True):
         data = fixture(general)
@@ -65,5 +78,20 @@ if __name__ == '__main__':
         if field == 'gross':
             data['values']['ZAHLBETRAG'] = value
         (data if field in data else data['values'])[field] = value
+        verify(render(data), [])
+    sample = expected_payload().replace(b'EUR35.00', b'').replace(b'RE-2026-123', b'VORSCHAU')
+    for group in ('texts_invoices', 'texts_contributions'):
+        for template in ('invoice', 'reminder'):
+            pdf = render(preview(group, template))
+            verify(pdf, [sample])
+            with pymupdf.open(stream=pdf, filetype='pdf') as pages:
+                assert 'Bitte nicht überweisen' in pages[-1].get_text()
+        verify(render(preview(group, 'debit')), [])
+    for change in (dict(draft=True), dict(payment_reference='RE-2026-123'),
+                   dict(kind='letter', recipient='Test', date='01.01.2026', text=dict(message='Test'))):
+        verify(render({**preview(), **change}), [])
+    for field in ('VEREINS_IBAN', 'KONTOINHABER'):
+        data = preview()
+        data['values'][field] = ''
         verify(render(data), [])
     print('Invoice QR checks passed')
