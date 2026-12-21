@@ -13,6 +13,17 @@ final class DonationForms
         if(!in_array($a['finance_access'],$write?['write']:['read','write'],true))throw new DomainException('Finanzberechtigung erforderlich.');
         return $a;
     }
+    /** Split a single postal line only when a street and postal code are both present. */
+    public static function donorAddress(array $person):string
+    {
+        $raw=trim((string)$person['address']);
+        if(!preg_match('/\R/u',$raw)){
+            $parts=VolunteerForm::postalAddress($raw);
+            if($parts['street']!==''&&$parts['city']!=='')$raw=$parts['street']."\n".$parts['city'];
+        }
+        return $person['name']."\n".$raw;
+    }
+
     /** The invoice recipient is fixed; a shared email or another covered family member is not the payer. */
     public function contributionPayer(string $id):?array
     {
@@ -39,7 +50,7 @@ final class DonationForms
             if($payment!==''&&!$allocations)throw new DomainException('Zahlungszuordnung nicht mehr verfügbar.');
             $dates=array_unique(array_column($allocations,'booked_on'));$r['payment_amount']=array_sum(array_column($allocations,'cents'));$r['payment_date']=count($dates)===1?reset($dates):'';$r['payment_ids']=array_column($allocations,'id');
         }
-        if($kind==='goods'||$r['kind']==='donation'){$person=$finance->donationContact($kind==='goods'?'goods':'entry',$id);if($person){$r['linked_donor']=$person['name']."\n".$person['address'];$r['linked_donor_id']=$person['id'];}}
+        if($kind==='goods'||$r['kind']==='donation'){$person=$finance->donationContact($kind==='goods'?'goods':'entry',$id);if($person){$r['linked_donor']=self::donorAddress($person);$r['linked_donor_id']=$person['id'];}}
         elseif($r['kind']==='contribution'&&($person=$this->contributionPayer($id))){$address=VolunteerForm::postalAddress($person['address']);$r['linked_donor']=implode("\n",array_filter([$person['name'],$address['street'],$address['city']],fn($v)=>$v!==''));}
         return $r;
     }

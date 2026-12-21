@@ -28,7 +28,7 @@ final class SettingsSchema
           'exemption_date'=>['Datum Freistellungsbescheid / Anlage zum Körperschaftsteuerbescheid','date',10,''],'assessment_date'=>['Datum Feststellungsbescheid','date',10,''],
           'assessment_no_prior_notice'=>['Nur § 60a: Bisher wurde kein Freistellungsbescheid und keine Anlage zum Körperschaftsteuerbescheid erteilt','checkbox',1,false],
           'notice_document_id'=>['Hinterlegter Steuerbescheid (PDF aus Dokumente)','text',100,''],'receipt_signatory'=>['Zeichnungsberechtigte Person für Zuwendungsbescheinigungen','text',180,''],'receipt_authority_reviewed'=>['Aktueller Bescheid und Zeichnungsberechtigung geprüft','checkbox',1,false],
-          'membership_deductible'=>['Mitgliedsbeiträge laut steuerlicher Einordnung abziehbar','select',[''=>'Noch nicht geprüft','no'=>'Nein','yes'=>'Ja'],''],
+          'membership_deductible'=>['Mitgliedsbeiträge laut steuerlicher Einordnung abziehbar','select',[''=>'Noch nicht geprüft','no'=>'Nein','yes_pending_notice'=>'Ja, vom Finanzamt bestätigt · berichtigter Bescheid steht noch aus','yes'=>'Ja'],''],
           'accounting_basis'=>['Jahresabschlussart','select',['euer'=>'Einnahmenüberschussrechnung (EÜR)','balance'=>'Bilanzierung'],'euer'],
           'small_business'=>['Kleinunternehmerregelung','checkbox',1,false],
           'depreciation_enabled'=>['Abschreibungen auch bei EÜR hier verwalten','checkbox',1,false],

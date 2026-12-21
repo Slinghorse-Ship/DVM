@@ -46,7 +46,7 @@ final class DonationReceipts
         if($d['kind']==='money'){
             $source=$finance->entry($snapshot['source_id']);
             $deductible=$tax['membership_deductible']??'';
-            if(!in_array($deductible,['yes','no'],true))throw new DomainException('Abziehbarkeit der Mitgliedsbeiträge zuerst in den Steuereinstellungen prüfen.');
+            if(!in_array($deductible,['yes','yes_pending_notice','no'],true))throw new DomainException('Abziehbarkeit der Mitgliedsbeiträge zuerst in den Steuereinstellungen prüfen.');
             if($source['kind']==='contribution'&&$deductible!=='yes')throw new DomainException('Für steuerlich nicht abziehbare Mitgliedsbeiträge darf keine Zuwendungsbestätigung ausgestellt werden.');
             if($source['kind']==='contribution'){
                 if(!$forms->contributionPayer($snapshot['source_id']))throw new DomainException('Beitragszahler eindeutig über die Jahresbeitragszuordnung oder Beitragsrechnung hinterlegen.');
@@ -60,7 +60,7 @@ final class DonationReceipts
             if($d['goods_origin']!=='business'&&!$d['goods_evidence'])throw new DomainException('Unterlagen zur Wertermittlung der Sachspende fehlen.');
         }
         $person=($d['kind']==='money'&&$source['kind']==='contribution')?null:$finance->donationContact($d['kind']==='goods'?'goods':'entry',$snapshot['source_id']);
-        if($person&&$d['donor']!==$person['name']."\n".$person['address'])throw new DomainException('Zuwenderdaten müssen zum zugeordneten Spender passen. Bitte Kontaktanschrift berichtigen.');
+        if($person&&$d['donor']!==DonationForms::donorAddress($person))throw new DomainException('Zuwenderdaten müssen zum zugeordneten Spender passen. Bitte Kontaktanschrift berichtigen.');
         $snapshot['kind']='donation_receipt';$snapshot['signature_mode']='handwritten';
         $snapshot['donation_form']['signature_place_date']=$club['city'].', '.date('d.m.Y');
         $snapshot['issued_by']=$a['id'];$snapshot['issued_on']=date('Y-m-d');

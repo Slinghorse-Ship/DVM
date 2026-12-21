@@ -10,6 +10,15 @@ $collectionData=$collectionState['data'];$collectionContact=$collectionState['co
 if($collectionContact!==''&&$collectionState['valid_year'])try{$collectionChoices=$collectionService->choices($collectionContact,(int)$collectionYear);}catch(DomainException $e){$collectionError=$collectionError?:$e->getMessage();}
 if(!$collectionState['valid_year'])$collectionError=$collectionError?:$collectionText('Jahr prüfen.');
 $annualDues=$collectionService->annualContributions();
+require_once __DIR__.'/../../../src/Documents/AnnualDonations.php';
+$annualGifts=(new \Kulturhus\Verein\AnnualDonations($db,(string)$_SESSION['actor']))->finance();
+if(!$_POST&&input($_GET,'annual_gifts')==='1'&&isset($annualGifts[$collectionContact.'/'.$collectionYear])){
+ $until=min($collectionYear.'-12-31',\Kulturhus\Verein\Finance::today());
+ foreach($collectionChoices['payments'] as $payment)
+  if($payment['kind']==='donation'&&!$payment['receipt_id']&&$payment['booked_on']<=$until)$collectionState['selected']['payment_ids'][]=$payment['id'];
+ foreach($collectionChoices['waivers'] as $waiver)
+  if(!$waiver['receipt_id']&&$waiver['waived_on']<=$until)$collectionState['selected']['waiver_ids'][]=$waiver['id'];
+}
 if(!$_POST&&$annualDues['enabled']&&input($_GET,'annual_dues')==='1'){
  foreach($collectionChoices['payments'] as $payment)
   if($payment['kind']==='contribution'&&!$payment['receipt_id'])$collectionState['selected']['payment_ids'][]=$payment['id'];
@@ -18,6 +27,28 @@ $collectionKey=input($_POST,'request_key',bin2hex(random_bytes(16)));
 ?>
 <link rel="stylesheet" href="donation-form.css?v=1"><div class="donation-form-workspace" data-collection-workspace data-donation-workspace><div class="page-heading"><h1><?= $ct('Sammelbestätigung und Aufwandsverzicht') ?></h1></div><div class="content">
 <?php if($collectionError!==''): ?><p class="error" role="alert"><?= $ct($collectionError) ?></p><?php endif ?>
+<section class="card" id="spenden">
+<h2>Spenden und abziehbare Beiträge nach Person und Jahr</h2>
+<p>Die Jahresübersicht umfasst zugeordnete Geldspenden, Sachspenden und Aufwandsverzichte bis zum Stichtag. Abziehbare Mitgliedsbeiträge zählen mit ihrem tatsächlich bezahlten Betrag. Familienbeiträge werden nur beim Beitragszahler berücksichtigt.</p>
+<?php if(!$annualGifts): ?><p>Keine zugeordneten Spenden oder abziehbaren Beiträge vorhanden.</p><?php endif ?>
+<?php foreach($annualGifts as $g): ?>
+<details>
+ <summary><?= e($g['name'].' · '.$g['year'].' · '.euro($g['total'])) ?></summary>
+ <p>Stand <?= e(dateDe($g['as_of'])) ?> · Spenden <?= e(euro($g['total']-$g['dues'])) ?> · Abziehbare Beiträge <?= e(euro($g['dues'])) ?></p>
+ <a class="btn btn-outline theme-secondary" href="<?= e(url(['view'=>'finance','tab'=>'donation-collections','donation_overview'=>$g['contact'],'year'=>$g['year']])) ?>">Jahresübersicht als PDF</a>
+ <?php foreach($g['documents']??[] as $number=>$doc): ?>
+  <p><a href="<?= e(url(['view'=>'documents','doc'=>$doc])) ?>">Bestätigung <?= e($number) ?> öffnen</a></p>
+ <?php endforeach ?>
+ <?php if($collectionCanWrite): foreach($g['unclaimed']??[] as $giftItem): ?>
+  <p><a href="<?= e(url(['view'=>'settings','tab'=>'donation-forms','kind'=>$giftItem['kind'],'source_id'=>$giftItem['source_id'],'payment_id'=>$giftItem['payment_id']])) ?>">Einzelbestätigung prüfen · <?= e(dateDe($giftItem['day']).' · '.euro($giftItem['amount'])) ?></a></p>
+ <?php endforeach;endif ?>
+ <?php if($collectionCanWrite&&$g['pending']): ?>
+ <a class="btn btn-outline theme-secondary" href="<?= e(url(['view'=>'finance','tab'=>'donation-collections','contact'=>$g['contact'],'year'=>$g['year'],'annual_gifts'=>1]).'#gift-selection') ?>">Offene Geldspenden und Verzichte prüfen · <?= e(euro($g['pending'])) ?></a>
+ <?php elseif(!$g['pending']&&($g['money']||$g['waiver'])): ?><p>Keine unbescheinigten Geldspenden oder Aufwandsverzichte.</p><?php endif ?>
+ <?php if($g['goods']): ?><p>Sachspenden werden einzeln bestätigt.</p><?php endif ?>
+</details>
+<?php endforeach ?>
+</section>
 <section class="card"><h2>Jahresbestätigungen für Mitgliedsbeiträge</h2>
 <p>Zahlungen werden nach Zahlungseingang und zahlender Person zusammengefasst. Ein Familienbeitrag zählt einmal. Rückzahlungen und bereits bescheinigte Beträge sind abgezogen.</p>
 <p>Hinterlegter Zeitraum <?= e($annualDues['scope']) ?> · Bescheiddatum <?= e($annualDues['notice']) ?></p>
@@ -36,7 +67,7 @@ $collectionKey=input($_POST,'request_key',bin2hex(random_bytes(16)));
 <section class="card"><h2><?= $ct('1. Zuwender und Jahr auswählen') ?></h2><p><?= $ct('Eine andere Person oder ein anderes Jahr öffnet eine neue Auswahl.') ?></p><p><?= $ct('Eine Sammelbestätigung fasst tatsächliche Zuwendungen derselben Person zusammen. Bereits bescheinigte Zahlungen sind gesperrt. Ein Aufwandsverzicht benötigt eigene Anspruchs- und Verzichtsnachweise.') ?></p>
 <form method="get"><?= hidden('view','finance').hidden('tab','donation-collections') ?><label><?= $ct('Zuwender') ?><select class="form-control" name="contact" required><option value=""><?= $ct('Bitte auswählen') ?></option><?php foreach($collectionDonors as $person): ?><option value="<?= e($person['id']) ?>" <?= $person['id']===$collectionContact?'selected':'' ?>><?= e($person['name']) ?></option><?php endforeach ?></select></label><label><?= $ct('Kalenderjahr') ?><input class="form-control" type="number" name="year" min="2000" max="<?= date('Y') ?>" value="<?= e($collectionYear) ?>" required></label><button class="btn btn-solid theme-primary"><?= $ct('Zuwendungen anzeigen') ?></button></form><p><?= $ct('Fehlt eine Person, ordne sie zuerst dem tatsächlichen Spendenbeleg zu.') ?></p></section>
 <?php if($collectionContact!==''&&$collectionCanWrite&&in_array($collectionContact,array_column($collectionDonors,'id'),true)): ?><form method="post" class="card" data-collection-review><?= csrf().hidden('action','donation-collection-preview').hidden('data[contact_id]',$collectionContact).hidden('collection_year',$collectionYear).hidden('request_key',$collectionKey) ?><h2><?= $ct('2. Zuwendungen prüfen') ?></h2><div class="form-grid"><label><?= $ct('Von') ?><input class="form-control" type="date" name="data[from]" value="<?= e(input($collectionData,'from',$collectionYear.'-01-01')) ?>" required></label><label><?= $ct('Bis') ?><input class="form-control" type="date" name="data[to]" max="<?= date('Y-m-d') ?>" value="<?= e(input($collectionData,'to',min(date('Y-m-d'),$collectionYear.'-12-31'))) ?>" required></label></div>
-<fieldset><legend><?= $ct('Geldzuwendungen / abziehbare Beiträge') ?></legend><?php foreach($collectionChoices['payments'] as $row): ?><label class="check"><input class="check" type="checkbox" name="data[payment_ids][]" value="<?= e($row['id']) ?>" <?= in_array($row['id'],$collectionState['selected']['payment_ids'],true)?'checked':($row['receipt_id']?'disabled':'') ?>><?= e($row['booked_on'].' · '.$row['description'].' · '.number_format($row['cents']/100,2,',','.').' €'.($row['receipt_id']?' · '.$collectionText('Bereits bescheinigt'):'')) ?></label><?php endforeach ?><?php foreach(\Kulturhus\Verein\Web\DonationCollectionState::missing($collectionState['selected']['payment_ids'],$collectionChoices['payments'])as$missing): ?><label class="check" data-collection-missing><input type="checkbox" name="data[payment_ids][]" value="<?= e($missing) ?>" checked><?= $ct('Ursprüngliche Auswahl – aktuell nicht verfügbar oder mehrfach gewählt:') ?> <?= e($missing) ?></label><?php endforeach ?></fieldset>
+<fieldset id="gift-selection"><legend><?= $ct('Geldzuwendungen / abziehbare Beiträge') ?></legend><?php foreach($collectionChoices['payments'] as $row): ?><label class="check"><input class="check" type="checkbox" name="data[payment_ids][]" value="<?= e($row['id']) ?>" <?= in_array($row['id'],$collectionState['selected']['payment_ids'],true)?'checked':($row['receipt_id']?'disabled':'') ?>><?= e($row['booked_on'].' · '.$row['description'].' · '.number_format($row['cents']/100,2,',','.').' €'.($row['receipt_id']?' · '.$collectionText('Bereits bescheinigt'):'')) ?></label><?php endforeach ?><?php foreach(\Kulturhus\Verein\Web\DonationCollectionState::missing($collectionState['selected']['payment_ids'],$collectionChoices['payments'])as$missing): ?><label class="check" data-collection-missing><input type="checkbox" name="data[payment_ids][]" value="<?= e($missing) ?>" checked><?= $ct('Ursprüngliche Auswahl – aktuell nicht verfügbar oder mehrfach gewählt:') ?> <?= e($missing) ?></label><?php endforeach ?></fieldset>
 <fieldset><legend><?= $ct('Nachgewiesener Aufwandsverzicht') ?></legend><?php foreach($collectionChoices['waivers'] as $row): ?><label class="check"><input class="check" type="checkbox" name="data[waiver_ids][]" value="<?= e($row['id']) ?>" <?= in_array($row['id'],$collectionState['selected']['waiver_ids'],true)?'checked':($row['receipt_id']?'disabled':'') ?>><?= e($row['waived_on'].' · '.number_format($row['amount_cents']/100,2,',','.').' €'.($row['receipt_id']?' · '.$collectionText('Bereits bescheinigt'):'')) ?></label><?php endforeach ?><?php foreach(\Kulturhus\Verein\Web\DonationCollectionState::missing($collectionState['selected']['waiver_ids'],$collectionChoices['waivers'])as$missing): ?><label class="check" data-collection-missing><input type="checkbox" name="data[waiver_ids][]" value="<?= e($missing) ?>" checked><?= $ct('Ursprüngliche Auswahl – aktuell nicht verfügbar oder mehrfach gewählt:') ?> <?= e($missing) ?></label><?php endforeach ?></fieldset>
 <?php if($annualDues['enabled']&&(new \Kulturhus\Verein\BoardSignature($db,(string)$_SESSION['actor']))->canUse()): ?>
 <details <?= input($collectionData,'digital')==='1'?'open':'' ?>><summary>Mit Vorstandsunterschrift im Beitragszahlerkonto ablegen</summary>

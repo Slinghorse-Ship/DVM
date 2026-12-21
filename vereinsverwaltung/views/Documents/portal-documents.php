@@ -15,7 +15,24 @@ $pdQuery=['view'=>'portal','tab'=>'documents']+$pdState['query'];$pdTitles=['inv
 <?php if((new \Kulturhus\Verein\VolunteerForm($db,(string)$_SESSION['actor']))->canUse()):?><p><a class="btn btn-outline theme-secondary dwf-button" href="?view=portal&amp;tab=safety&amp;volunteer=1&amp;volunteer_kind=general"><?= e($pdI('Mitgliedschaft & Mitarbeit bestätigen')) ?></a></p><?php endif ?>
 <nav class="dwf-tabs" aria-label="<?= e($pdI('Persönliche Belegbereiche')) ?>"><?php foreach($pdTitles as$pdSection=>$pdTitle):?><a href="#personal-<?= e($pdSection) ?>"><?= e($pdI($pdTitle)) ?></a><?php endforeach ?></nav>
 <?php if($pdState['profile_error']!==''):?><p class="dwf-alert" role="status"><?= e($pdI($pdState['profile_error'])) ?></p><?php endif ?>
-<?php if($pdState['profile_error']==='')require __DIR__.'/portal-annual-dues.php'; ?>
+<?php if($pdState['profile_error']===''):
+ require_once __DIR__.'/../../src/Documents/AnnualDonations.php';
+ try{$ownGifts=(new \Kulturhus\Verein\AnnualDonations($db,(string)$_SESSION['actor']))->own();}
+ catch(Throwable){$ownGifts=[];echo '<p role="status">Die persönliche Spendenübersicht ist derzeit nicht verfügbar.</p>';}
+ if($ownGifts): ?>
+ <section class="dwf-card personal-document-section" id="personal-gifts">
+  <h2>Spenden und abziehbare Beiträge</h2>
+  <p>Die Jahresübersicht zählt Spenden und abziehbare Mitgliedsbeiträge nach Zahlungseingang. Familienbeiträge erscheinen einmal beim Beitragszahler.</p>
+  <?php foreach($ownGifts as $g): ?>
+  <article class="personal-document-item">
+   <h3><?= e($g['year'].' · '.$pdMoney($g['total'])) ?></h3>
+   <p>Stand <?= e($pdDate($g['as_of'])) ?> · Spenden <?= e($pdMoney($g['total']-$g['dues'])) ?> · Beiträge <?= e($pdMoney($g['dues'])) ?></p>
+   <a class="btn btn-outline theme-secondary dwf-button" href="<?= e(url(['view'=>'portal','tab'=>'documents','donation_overview'=>$g['year']])) ?>">Spendenübersicht <?= e($g['year']) ?> als PDF</a>
+  </article>
+  <?php endforeach ?>
+ </section>
+ <?php endif;
+ require __DIR__.'/portal-annual-dues.php';endif ?>
 <?php foreach($pdTitles as$pdSection=>$pdTitle):$pdPage=$pdState['pages'][$pdSection];[$pdSearch,$pdPageName]=\Kulturhus\Verein\Documents\PersonalDocumentState::FIELDS[$pdSection];?>
 <section class="dwf-card personal-document-section" id="personal-<?= e($pdSection) ?>" data-personal-section="<?= e($pdSection) ?>"><h2><?= e($pdI($pdTitle)) ?></h2>
 <?php if($pdState['profile_error']===''):?>

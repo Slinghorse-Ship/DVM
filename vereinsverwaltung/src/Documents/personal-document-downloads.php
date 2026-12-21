@@ -1,4 +1,16 @@
 <?php declare(strict_types=1);
+if(isset($_GET['donation_overview'])&&input($_GET,'view')==='portal'&&input($_GET,'tab')==='documents'){
+ header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
+ try{
+  require_once __DIR__.'/AnnualDonations.php';
+  $year=input($_GET,'donation_overview');
+  $bytes=(new \Kulturhus\Verein\AnnualDonations($db,(string)$_SESSION['actor']))->personalPdf($year);
+  header('Content-Type: application/pdf');header('Content-Disposition: attachment; filename="Spendenuebersicht-'.$year.'.pdf"');
+  echo $bytes;
+ }catch(DomainException){http_response_code(403);echo 'Persönliche Spendenübersicht nicht verfügbar.';}
+ catch(Throwable){http_response_code(503);echo 'Spendenübersicht derzeit nicht verfügbar.';}
+ exit;
+}
 if(isset($_GET['dues_certificate'])&&input($_GET,'view')==='portal'&&input($_GET,'tab')==='documents'){
  header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
  try{

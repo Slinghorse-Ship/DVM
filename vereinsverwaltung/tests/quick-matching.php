@@ -68,4 +68,19 @@ $expect($f->transactionDetail($tx)['remaining_cents']===0&&count($f->allocations
 $expect($f->entry($gift['entry'])['amount_cents']===$fee&&$f->entry($gift['entry'])['payment_state']==='paid','contribution unchanged');
 $expect($f->donationContact('entry',$donation)['id']===$member&&$f->entry($donation)['amount_cents']===100&&
     $f->positions('entry',$donation)[0]['account_code']==='40500','confirmed donor and amount');
+require_once dirname(__DIR__).'/src/Documents/AnnualDonations.php';
+$overview=new \Kulturhus\Verein\AnnualDonations($db,'quick-admin');
+$year=$overview->finance()[$member.'/2025'];
+$expect(count($year['rows'])===1&&$year['money']===100&&$year['total']===100&&$year['pending']===100,'annual overview excludes dues without a confirmed deduction');
+$expect($year['unclaimed'][0]['source_id']===$donation,'annual overview points to the exact gift');
+$taxSetting=$db->prepare("INSERT INTO club_settings VALUES('quick-test','tax',?,1,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE payload=VALUES(payload)");
+foreach(['no'=>0,'yes_pending_notice'=>$fee,'yes'=>$fee] as $status=>$expectedFee){
+    $taxSetting->execute([json_encode(['membership_deductible'=>$status],JSON_THROW_ON_ERROR)]);
+    $checked=$overview->finance()[$member.'/2025'];
+    $expect($checked['dues']===$expectedFee&&$checked['total']===$expectedFee+100&&$checked['pending']===100,'eligible dues and gift balances remain distinct');
+}
+$deny(fn()=>$overview->financePdf($member,'2024'));
+$deny(fn()=>$overview->own());
+$postal=\Kulturhus\Verein\DonationForms::donorAddress(['name'=>'Synthetic Member','address'=>'Testweg 1, 12345 Testort']);
+$expect($postal==="Synthetic Member\nTestweg 1\n12345 Testort",'postal formatting preserves contact data');
 echo "PASS\n";

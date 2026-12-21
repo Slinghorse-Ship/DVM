@@ -40,7 +40,65 @@ def date(value):
         raise ValueError('Invalid date')
     return value[8:] + '.' + value[5:7] + '.' + value[:4]
 
+def render_overview(data):
+    """Information only. No official form, claim, signature or new receipt number."""
+    c = data['collection']
+    labels = {'money': 'Geldspenden', 'goods': 'Sachspenden', 'waiver': 'Aufwandsverzichte', 'dues': 'Abziehbare Mitgliedsbeiträge'}
+    totals = dict.fromkeys(labels, 0)
+    rows = c['rows']
+    year = c['year']
+    if not re.fullmatch(r'20\d\d', year) or not rows or c['as_of'][:4] != year:
+        raise ValueError('Invalid donation year')
+    bold = ParagraphStyle('bold', parent=STYLE, fontName='CollectionBold', spaceAfter=0)
+    cell = ParagraphStyle('cell', parent=STYLE, spaceAfter=0)
+    right = ParagraphStyle('right', parent=cell, alignment=2)
+    header = ParagraphStyle('header', parent=bold, textColor=colors.white)
+    table = [[Paragraph(s, header) for s in ('Datum', 'Art', 'Belegnummer', 'Wert in EUR')]]
+    for r in rows:
+        if r['day'][:4] != year or r['day'] > c['as_of']:
+            raise ValueError('Invalid donation date')
+        kind = r['kind']
+        receipt = r.get('receipt') or '–'
+        label = {'money':'Geldspende', 'goods':'Sachspende', 'waiver':'Aufwandsverzicht', 'dues':'Mitgliedsbeitrag'}[kind]
+        if kind == 'dues':
+            if r.get('family'):
+                label = 'Familienbeitrag'
+            if r.get('period'):
+                label += ' ' + text(str(r['period']), 4)
+        table.append([Paragraph(date(r['day']), cell), Paragraph(label, cell),
+                      Paragraph(text(receipt, 80), cell), Paragraph(money(r['amount']), right)])
+        totals[kind] += r['amount']
+    if sum(totals.values()) != c['total']:
+        raise ValueError('Donation total mismatch')
+    body = Table(table, colWidths=[90, 125, 185, 98], repeatRows=1, hAlign='LEFT')
+    body.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,0),colors.HexColor('#154B49')),
+        ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor('#EFF5F4'),colors.white]),
+        ('VALIGN',(0,0),(-1,-1),'MIDDLE'), ('TOPPADDING',(0,0),(-1,-1),9),
+        ('BOTTOMPADDING',(0,0),(-1,-1),9)]))
+    story = [Paragraph(text(c['club']), bold), Spacer(1,20),
+             Paragraph('Spenden und abziehbare Beiträge ' + year, ParagraphStyle('h',parent=TITLE,fontSize=19,leading=24)),
+             Paragraph(text(c['donor']), TITLE),
+             Paragraph('01.01.' + year + ' bis ' + date(c['as_of']), STYLE), Spacer(1,8),
+             body, Spacer(1,18)]
+    end = [Paragraph(labels[k] + ' · ' + money(v) + ' EUR', STYLE) for k,v in totals.items() if v]
+    end += [Paragraph('Gesamtwert · ' + money(c['total']) + ' EUR', TITLE),
+            Paragraph('Es zählt der Zahlungseingang im Kalenderjahr. Ein abziehbarer Familienbeitrag wird einmal bei der zahlenden Person berücksichtigt.', STYLE),
+            Paragraph('Diese Übersicht dient der persönlichen Kontrolle. Sie ist keine Zuwendungsbestätigung für das Finanzamt. Eine Belegnummer verweist auf eine separat erstellte Bestätigung.', STYLE)]
+    story.append(KeepTogether(end))
+    out = io.BytesIO()
+    def footer(canvas, doc):
+        canvas.setFont('Collection',8)
+        canvas.drawString(48,28,'Spendenübersicht ' + year + '    /    Stand ' + date(c['as_of']))
+        canvas.drawRightString(547,28,'Seite ' + str(doc.page))
+    SimpleDocTemplate(out, pagesize=A4, rightMargin=48,leftMargin=48,topMargin=46,
+                      bottomMargin=52,title='Spendenübersicht ' + year, author='Vereinsverwaltung').build(
+                          story,onFirstPage=footer,onLaterPages=footer)
+    return out.getvalue()
+
 def render(data):
+    if data.get('kind') == 'annual_donation_overview':
+        return render_overview(data)
     collection = data['collection']; form = collection['form']; rows = collection['rows']
     if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
         raise ValueError('Invalid appendix length')
