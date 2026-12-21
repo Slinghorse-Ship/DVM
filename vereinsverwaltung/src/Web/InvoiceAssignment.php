@@ -30,7 +30,8 @@ final class InvoiceAssignment
         if($submitted)foreach(['doc','document_version','expense']as$key)if(array_key_exists($key,$post))$out['raw'][$key]=$post[$key];
         $own=!$db->inTransaction();
         try{
-            if($own){$db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$db->beginTransaction();}
+            if($own){$db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');// The editability check locks the original row, but this view needs no global writer lock.
+                $db->exec('START TRANSACTION');}
             $source=InvoiceInboxSource::prepare($db,$actor,$query,$submitted?$post:[],$submitted?'POST':'GET');
             if($source['state']!=='selected'){$out['state']='unavailable';$out['status']=$source['status']===200?422:$source['status'];$out['message']='Die ursprüngliche Rechnung ist für diese Ausgabenzuordnung nicht verfügbar.';return$out;}
             $doc=$source['selected'];$out['document']=$doc;$out['original']=self::originalRoute($query);$base=$out['original']+['assign_mode'=>'existing'];

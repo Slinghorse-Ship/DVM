@@ -59,11 +59,44 @@ foreach(['manager','limited'] as $actor){
             throw new RuntimeException('Unexpected help article '.$topic);
     }
 }
+$db->exec("INSERT INTO contacts(id,club_id,kind,name) VALUES('fav','a','person','Sample');
+    INSERT INTO processwire_identities(pw_user_id,actor_id,enabled) VALUES(11,'limited',0)");
+$directory=new \Kulturhus\Verein\ClubChat($db,'manager');
+$before=$count();$available=array_column($directory->directory(),'id');$directoryCost=$count()-$before;
+$check(in_array('manager',$available,true)&&!in_array('other',$available,true)&&!in_array('limited',$available,true),'chat excludes foreign and disabled accounts');
+for($i=0;$i<30;$i++)$db->exec("INSERT INTO actors(id,club_id,role) VALUES('reader$i','a','member')");
+$before=$count();$expanded=$directory->directory();
+$check(count($expanded)===count($available)+30&&$count()-$before<=$directoryCost+1,'chat directory query count remains bounded');
+$registry=new \Kulturhus\Verein\Registry($db,'manager');
+$other->beginTransaction();
+try{
+    $registry->setFavourite('fav',true);
+    $check($registry->favouriteIds()===['fav']&&!$db->inTransaction(),'independent preference does not wait on a different writer');
+    $before=$count();
+    Permissions::lockedRead($db,'manager',static function()use($db,$check):void{
+        for($i=0;$i<35;$i++)Permissions::actor($db,'manager');
+        $check(Permissions::actor($db,'other')['club_id']==='b','dashboard principal is actor specific');
+    });
+    $check($count()-$before<12&&!$db->inTransaction(),'one locked dashboard principal for repeated checks');
+}finally{$other->rollBack();}
+$db->beginTransaction();
+try{$registry->setFavourite('fav',false);}finally{$db->rollBack();}
+$check($registry->favouriteIds()===['fav'],'nested preference respects outer rollback');
+try{
+    Permissions::lockedRead($db,'manager',static function()use($db):void{
+        $db->exec("UPDATE actors SET active=0 WHERE id='manager'");
+    });
+    throw new RuntimeException('Unexpected dashboard write');
+}catch(PDOException $error){$check((int)$error->errorInfo[1]===1792&&!$db->inTransaction(),'dashboard is read only even on failure');}
+$db->exec("UPDATE actors SET active=0 WHERE id='manager'");
+try{Permissions::actor($db,'manager');throw new RuntimeException('Actor leaked after rollback');}
+catch(DomainException){$check(true,'dashboard failure never caches a revoked actor');}
+$db->exec("UPDATE actors SET active=1 WHERE id='manager'");
 $assets=\Kulturhus\Native\Integration\Assets::class;
 foreach(['members','dashboard','finance','inventory','documents'] as $route){
     $tags=$assets::tags($route);
     $check(!str_contains($tags,'native-image-studio.js')&&!str_contains($tags,'native-video-studio.js')
-        &&str_contains($tags,'native-chat.js'),'office view keeps chat without editorial studios '.$route);
+        &&!str_contains($tags,'native-typed-fields.js')&&str_contains($tags,'native-chat.js'),'office view keeps chat without editorial studios '.$route);
 }
 $check(str_contains($assets::tags('website'),'native-image-studio.js')&&str_contains($assets::tags('website'),'native-video-studio.js'),'editor still loads both studios');
 \Kulturhus\Native\TestSupport::seed($db);Schema::install($db);
@@ -73,6 +106,13 @@ $chat->send($room['id'],'Synthetic message',bin2hex(random_bytes(16)));
 $view=new ChatView($db,new Access($db,'admin'),sys_get_temp_dir());
 $badge=$view->status('',['chat_badge'=>'1']);
 $check($badge===['actor_id'=>'admin','unread_total'=>1]&&$badge['unread_total']===$view->status()['unread_total'],'badge returns only the current unread count and actor');
+$other->beginTransaction();
+try{
+    $reader=new Workspace($db,new Access($db,'admin'));
+    $reader->markRead($room['id'],999);
+    $reader->markRead($room['id'],0);
+    $check($view->status('',['chat_badge'=>'1'])['unread_total']===0,'chat read position advances monotonically under a separate writer');
+}finally{$other->rollBack();}
 $db->exec("DELETE FROM native_grants WHERE actor_id='admin' AND module='chat' AND capability='read'");
 try{$view->status('',['chat_badge'=>'1']);throw new RuntimeException('Revoked badge allowed');}
 catch(DomainException){$check(true,'revoked chat access immediately stops badge reads');}

@@ -111,7 +111,7 @@ final class TaxReviewQueue
         $actor=Permissions::actor($this->db,$this->actor);
         if(!in_array($actor['finance_access'],['read','write'],true))throw new DomainException('Finanzleserecht erforderlich.');
         if($year<2000||$year>(int)date('Y'))throw new DomainException('Ein Jahr zwischen 2000 und dem laufenden Jahr wählen.');
-        $own=!$this->db->inTransaction();if($own)$this->db->beginTransaction();
+        $own=!$this->db->inTransaction();if($own)$this->db->exec('START TRANSACTION READ ONLY');
         try{
             $report=(new TaxAnnualReport($this->db,$this->actor))->build($year);$rows=[];
             $query=$this->db->prepare("SELECT e.*,p.ordinal,p.sphere,p.account_code,p.catalog_year,p.tax_rate,p.booking_key,p.input_tax FROM finance_entries e LEFT JOIN accounting_positions p ON p.club_id=e.club_id AND p.entry_id=e.id WHERE e.club_id=? AND e.document_date>=? AND e.document_date<=? AND e.status!='cancelled' AND NOT EXISTS(SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id) ORDER BY e.document_date,e.id,p.ordinal LIMIT 20001");

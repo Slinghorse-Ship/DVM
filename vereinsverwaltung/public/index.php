@@ -126,10 +126,10 @@ if(input($_GET,'view')==='pos'){
     catch(Throwable){http_response_code(503);echo 'Kasse nicht verfügbar. Gespeicherten Zahlungsversuch prüfen; keine weitere Zahlung starten.';}
     exit;
 }
-$canAdmissions=$admissionVotes->canAccess();
-$invitations=new \Kulturhus\Verein\CalendarInvitations($db,(string)$_SESSION['actor'],$registry);$invitationPreview=null;$printPreview=null;$canCalendar=$registry->canReadCalendar();
-$website=new \Kulturhus\Verein\WebsiteWorkspace($db,(string)$_SESSION['actor']);$canWebsite=$website->canRead();
-$finance=new Finance($db,(string)$_SESSION['actor']);$canFinance=$finance->canRead();
+$invitations=new \Kulturhus\Verein\CalendarInvitations($db,(string)$_SESSION['actor'],$registry);$invitationPreview=null;$printPreview=null;
+$website=new \Kulturhus\Verein\WebsiteWorkspace($db,(string)$_SESSION['actor']);
+$finance=new Finance($db,(string)$_SESSION['actor']);
+[$canAdmissions,$canCalendar,$canWebsite,$canFinance]=\Kulturhus\Verein\Permissions::navigationRead(static fn()=>[$admissionVotes->canAccess(),$registry->canReadCalendar(),$website->canRead(),$finance->canRead()]);
 require __DIR__.'/../src/Finance/Accounting/payment-group-reversal-download.php';
 require __DIR__.'/../src/Finance/Accounting/payment-return-download.php';
 require __DIR__.'/../src/Finance/Accounting/partial-return-download.php';
@@ -286,7 +286,7 @@ if(isset($_GET['series_intent'])){
 }
 $pageData=['rows'=>[],'total'=>0,'page'=>1,'pages'=>1,'size'=>25,'filters'=>Registry::filters([])];
 $seriesRuleInput=['frequency'=>input($_POST,'series_frequency','once'),'every'=>input($_POST,'series_every','1'),'until'=>input($_POST,'series_until'),'skip'=>input($_POST,'series_skip')];
-$filters=Registry::filters([]);$form=[];$eventForm=[];$canRead=$registry->canRead();$canWrite=$registry->canWrite();
+$filters=Registry::filters([]);$form=[];$eventForm=[];[$canRead,$canWrite]=\Kulturhus\Verein\Permissions::navigationRead(static fn()=>[$registry->canRead(),$registry->canWrite()]);
 require __DIR__.'/../src/Events/event-voucher-management-controller.php';
 require __DIR__.'/../src/Events/event-voucher-mail-controller.php';
 require __DIR__.'/../src/Web/mailing-controller.php';
@@ -1334,7 +1334,7 @@ $period=input($_GET,'period','6');if(!in_array($period,['3','6','12'],true))$per
 $reportEnd=\Kulturhus\Verein\Finance::today();$reportStart=(new DateTimeImmutable($reportEnd,new DateTimeZone('Europe/Berlin')))->modify('first day of this month')->modify('-'.((int)$period-1).' months')->format('Y-m-d');
 $overview=['months'=>[],'income'=>0,'expense'=>0,'donations'=>0,'receivables'=>0,'payables'=>0];
 if($canFinance&&$view!=='dashboard'&&!$taxLocalRead){try{
- $accountRows=$finance->paymentAccounts();$overview=$finance->overview($reportStart,$reportEnd);
+ if(in_array($view,['finance','donations'],true)&&!($view==='finance'&&$tab==='inbox'))$preloadedFinanceAccounts=$accountRows=$finance->paymentAccounts();
  if(in_array($view,['finance','donations'],true)&&!($view==='finance'&&$tab==='inbox')){
   $ff=scalarFields($_GET,['kind','status','from','to','q','account','direction']);
   if($view==='donations')$ff['kind']='donation';if($tab==='contributions')$ff['kind']='contribution';

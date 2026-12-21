@@ -23,7 +23,7 @@ final class FinanceReports
 
     private function snapshot(callable $read):array
     {
-        $own=!$this->db->inTransaction();if($own){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->beginTransaction();}
+        $own=!$this->db->inTransaction();if($own){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION READ ONLY');}
         try{$result=$read();if($own)$this->db->commit();return $result;}
         catch(Throwable $e){if($own&&$this->db->inTransaction())$this->db->rollBack();throw $e;}
     }
@@ -52,7 +52,7 @@ final class FinanceReports
         if($account!=='')(new Finance($this->db,$this->actorId))->account($account);
         $tags=array_key_exists('tags',$input)?$input['tags']:[];if($tags==='')$tags=[];
         if(!is_array($tags)||!array_is_list($tags)||count($tags)>PaymentTags::MAX_SELECTION)throw new DomainException('Ursprüngliche Zahlungstag-Auswahl prüfen.',422);
-        $known=array_column($this->availableTags(),null,'id');$selected=[];
+        $known=$tags?array_column($this->availableTags(),null,'id'):[];$selected=[];
         foreach($tags as$tag){if(!is_string($tag)||!preg_match('/\A[a-f0-9]{32}\z/D',$tag)||!isset($known[$tag]))throw new DomainException('Gewählter Zahlungstag nicht verfügbar.',422);$selected[$tag]=true;}
         $tags=array_keys($selected);sort($tags,SORT_STRING);
         return ['from'=>$from,'to'=>$to,'resolution'=>$resolution,'compare'=>(bool)$compare,'account'=>$account,'tags'=>$tags];

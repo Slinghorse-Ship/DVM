@@ -22,7 +22,11 @@ trait MemberOverview
     }
     public function setFavourite(string $id,bool $enabled):void
     {
-        $this->transaction(function()use($id,$enabled){$a=$this->actor(true);$this->contact($id);
+        \Kulturhus\Verein\Infrastructure\Database\Transactions::preference($this->db,function()use($id,$enabled){
+            $a=$this->actor(true);
+            $contact=$this->db->prepare("SELECT id FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL AND (?='members' OR id=?) FOR SHARE");
+            $contact->execute([$a['club_id'],$id,$a['role'],$a['contact_id']]);
+            if($contact->fetchColumn()===false)throw new DomainException('Profil nicht verfügbar.');
             $q=$this->db->prepare($enabled?'INSERT IGNORE INTO contact_favourites(club_id,actor_id,contact_id) VALUES(?,?,?)':'DELETE FROM contact_favourites WHERE club_id=? AND actor_id=? AND contact_id=?');$q->execute([$a['club_id'],$a['id'],$id]);
             if($q->rowCount())$this->audit($a,$enabled?'favourite.added':'favourite.removed',$id,1);
         });

@@ -190,7 +190,7 @@ final class Workspace
     public function markRead(string $id, int $through): void
     {
         if ($through < 0) throw new DomainException('Ungültiger Lesestand.');
-        Db::atomic($this->db, function () use ($id, $through): void {
+        \Kulturhus\Verein\Infrastructure\Database\Transactions::preference($this->db, function () use ($id, $through): void {
             $thread = $this->locked($id);
             $maximum = (int)Db::run($this->db, 'SELECT seq FROM native_chat_messages WHERE club_id=? AND thread_id=? ORDER BY seq DESC LIMIT 1 FOR UPDATE', [$thread['club_id'],$id])->fetchColumn();
             Db::run($this->db, 'UPDATE native_chat_people SET last_read=GREATEST(last_read,?) WHERE club_id=? AND thread_id=? AND actor_id=?', [min($maximum,$through),$thread['club_id'],$id,$this->access->user()['id']]);

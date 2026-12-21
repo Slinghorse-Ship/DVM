@@ -15,7 +15,7 @@ final class TaxAnnualReport
     public function build(int $year):array
     {
         $own=!$this->db->inTransaction();
-        if($own)$this->db->beginTransaction();
+        if($own)$this->db->exec('START TRANSACTION READ ONLY');
         try{
             $actor=Permissions::actor($this->db,$this->actor);
             if(!in_array($actor['finance_access'],['read','write'],true))throw new DomainException('Finanz-Leserecht für die Jahresauswertung erforderlich.');

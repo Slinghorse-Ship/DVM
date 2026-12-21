@@ -126,11 +126,6 @@ final class FintsScheduledSync
         $head=(int)$this->q('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')->fetchColumn();if($head!==Database::SCHEMA_VERSION)throw new DomainException('Vor dem geplanten Bankabruf den aktuellen Paketstand ausdrücklich warten.',503);
     }
 
-    private function alreadyRun(string $mappingId, string $window): bool
-    {
-        return (bool)$this->q('SELECT 1 FROM fints_sync_runs WHERE club_id=? AND mapping_id=? AND window_key=?', [$this->access()['club_id'], $mappingId, $window])->fetchColumn();
-    }
-
     /**
      * Run the current five-minute slot once for every enabled mapping.
      * A failed or authentication-required slot is not retried in a loop; the
@@ -141,11 +136,17 @@ final class FintsScheduledSync
         $this->requireCurrentBankSchema();
         $now = self::now($now);
         $result = ['checked_at' => $now->format('c'), 'started' => 0, 'complete' => 0, 'needs_auth' => 0, 'needs_setup' => 0, 'failed' => 0, 'skipped' => 0, 'runs' => []];
-        foreach ($this->overview() as $row) {
-            if (!(int)$row['enabled']) continue;
-            $slot = intdiv($now->getTimestamp(), self::INTERVAL_SECONDS);
-            $window = 'slot-'.$slot;
-            if ($this->alreadyRun((string)$row['id'], $window)) continue;
+        $window = 'slot-'.intdiv($now->getTimestamp(), self::INTERVAL_SECONDS);
+        $actor = $this->access();
+        // An idle tick needs no history, credentials or per-account queries.
+        $due = $this->q("SELECT m.id FROM bank_account_mappings m
+            JOIN finance_accounts a ON a.club_id=m.club_id AND a.id=m.account_id
+            LEFT JOIN fints_sync_settings s ON s.club_id=m.club_id AND s.mapping_id=m.id
+            WHERE m.club_id=? AND m.provider='fints' AND COALESCE(s.enabled,1)=1
+            AND NOT EXISTS (SELECT 1 FROM fints_sync_runs r
+                WHERE r.club_id=m.club_id AND r.mapping_id=m.id AND r.window_key=?)
+            ORDER BY a.name,m.label", [$actor['club_id'], $window])->fetchAll();
+        foreach ($due as $row) {
             ++$result['started'];
             $run = $this->runOne((string)$row['id'], $window, $now);
             $result['runs'][] = $run;
@@ -167,7 +168,11 @@ final class FintsScheduledSync
         try {
             $this->q('INSERT INTO fints_sync_runs(club_id,id,mapping_id,window_key,state,started_at) VALUES(?,?,?,?,?,?)', [$a['club_id'], $id, $mappingId, $window, 'failed', $now->format('c')]);
         } catch (\PDOException $e) {
-            if (str_contains(strtolower($e->getMessage()), 'unique')) return ['state' => 'skipped', 'mapping_id' => $mappingId, 'window' => $window];
+            if ((int)($e->errorInfo[1] ?? 0) === 1062 &&
+                $this->q('SELECT 1 FROM fints_sync_runs WHERE club_id=? AND mapping_id=? AND window_key=?',
+                    [$a['club_id'], $mappingId, $window])->fetchColumn()) {
+                return ['state' => 'skipped', 'mapping_id' => $mappingId, 'window' => $window];
+            }
             throw $e;
         }
         try {

@@ -24,6 +24,8 @@ final class FinanceNavigation
  }
  public static function visible(WorkspaceAccess $access):array
  {
-  $out=[];foreach(self::groups() as $group){$group['children']=array_values(array_filter($group['children'],static fn(array $item):bool=>$access->allows($item['route'])));if(!$group['children'])continue;$group['route']=$group['children'][0]['route'];$out[]=$group;}return $out;
+  return Permissions::navigationRead(static function()use($access):array{
+    $out=[];foreach(self::groups() as $group){$group['children']=array_values(array_filter($group['children'],static fn(array $item):bool=>$access->allows($item['route'])));if(!$group['children'])continue;$group['route']=$group['children'][0]['route'];$out[]=$group;}return $out;
+  });
  }
 }

@@ -18,8 +18,29 @@ final class Permissions
         self::$navigationActors=new \WeakMap();
         try{return $read();}finally{self::$navigationActors=null;}
     }
+    /** Reuse one locked principal only inside the fresh read-only transaction owned here. */
+    private static ?array $readPrincipal=null;
+    public static function lockedRead(PDO $db,string $id,callable $read):mixed
+    {
+        if($db->inTransaction())throw new \LogicException('A fresh read transaction is required.');
+        $previous=self::$readPrincipal;
+        $db->exec('START TRANSACTION READ ONLY');
+        try{
+            self::$readPrincipal=[$db,$id,self::readActor($db,$id)];
+            $result=$read();
+            $db->commit();
+            return $result;
+        }catch(\Throwable $error){
+            if($db->inTransaction())$db->rollBack();
+            throw $error;
+        }finally{
+            self::$readPrincipal=$previous;
+        }
+    }
     public static function actor(PDO $db,string $id):array
     {
+        $scope=self::$readPrincipal;
+        if($scope!==null&&$scope[0]===$db&&$scope[1]===$id&&$db->inTransaction())return $scope[2];
         if(self::$navigationActors===null||$db->inTransaction())return self::readActor($db,$id);
         $actors=self::$navigationActors[$db]??[];
         if(isset($actors[$id]))return $actors[$id];

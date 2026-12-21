@@ -4,7 +4,20 @@ use PDO;use DomainException;
 final class ClubChat {
  public function __construct(private PDO $db,private string $actor){}
  private function authority():array{$a=Permissions::actor($this->db,$this->actor);if($a['role']==='editor')throw new DomainException('Kein Chat-Zugriff.');return $a;}
- public function directory():array{$a=$this->authority();$rows=DocumentCatalog::query($this->db,"SELECT a.id,COALESCE(c.name,a.id) name FROM actors a LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id WHERE a.club_id=? AND a.active=1 AND a.role!='editor' AND (a.contact_id IS NULL OR c.archived_at IS NULL) ORDER BY name",[$a['club_id']])->fetchAll();return ActorNames::rows($this->db,$a['club_id'],array_values(array_filter($rows,function($r){try{Permissions::actor($this->db,$r['id']);return true;}catch(DomainException){return false;}})));}
+ public function directory():array
+ {
+  $a=$this->authority();
+  // Mirror the active identity check without loading roles for each display name.
+  $binding=ProductionRuntime::nativeManager()?'':' AND NOT EXISTS (SELECT 1 FROM processwire_identities i WHERE i.actor_id=a.id AND i.enabled=0)';
+  $rows=DocumentCatalog::query($this->db,"SELECT a.id,COALESCE(c.name,a.id) name FROM actors a
+    LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id
+    WHERE a.club_id=? AND a.active=1 AND a.role!='editor' AND (a.contact_id IS NULL OR c.archived_at IS NULL)"
+    .$binding." ORDER BY name",[$a['club_id']])->fetchAll();
+  if($this->db->inTransaction())$rows=array_values(array_filter($rows,function($row){
+   try{Permissions::actor($this->db,$row['id']);return true;}catch(DomainException){return false;}
+  }));
+  return ActorNames::rows($this->db,$a['club_id'],$rows);
+ }
  public function thread(string $id):array{$a=$this->authority();$r=DocumentCatalog::query($this->db,'SELECT c.* FROM club_chats c JOIN club_chat_people p ON p.chat_id=c.id WHERE c.club_id=? AND c.id=? AND p.actor_id=?',[$a['club_id'],$id,$a['id']])->fetch();if(!$r)throw new DomainException('Unterhaltung nicht verfügbar.');return $r;}
  public function listing():array{$a=$this->authority();return DocumentCatalog::query($this->db,'SELECT c.*, (SELECT COUNT(*) FROM club_chat_messages m WHERE m.chat_id=c.id AND m.seq>p.last_read AND m.actor_id!=p.actor_id) unread FROM club_chats c JOIN club_chat_people p ON p.chat_id=c.id WHERE c.club_id=? AND p.actor_id=? ORDER BY (SELECT MAX(seq) FROM club_chat_messages WHERE chat_id=c.id) DESC,c.created_at DESC',[$a['club_id'],$a['id']])->fetchAll();}
  public function create(string $title,array $people):string{$a=$this->authority();$title=trim($title);$people=array_values(array_unique([...$people,$a['id']]));if($title===''||strlen($title)>150||count($people)<2||count($people)>50||array_diff($people,array_column($this->directory(),'id')))throw new DomainException('Titel und zwei bis 50 aktive Teilnehmer wählen.');$this->db->beginTransaction();try{$this->authority();$id=bin2hex(random_bytes(16));DocumentCatalog::query($this->db,'INSERT INTO club_chats VALUES(?,?,?,?,?)',[$id,$a['club_id'],$title,$a['id'],gmdate('c')]);foreach($people as $person)DocumentCatalog::query($this->db,'INSERT INTO club_chat_people(chat_id,actor_id) VALUES(?,?)',[$id,$person]);$this->db->commit();return $id;}catch(\Throwable $e){$this->db->rollBack();throw $e;}}

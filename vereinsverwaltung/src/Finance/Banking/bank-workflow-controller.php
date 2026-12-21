@@ -3,7 +3,7 @@
 $bankWorkflowError='';$fintsStatus=[];$fintsCredentialStatus=['saved'=>false,'expires'=>0,'bank_id'=>''];$fintsDefaultBank=[];$fintsAvailable=false;$sepaPreview=null;$sepaService=null;$fintsDialog=null;
 $paypalAccount=null;
 if(input($_GET,'bank_import')==='1'||input($_POST,'action')==='bank-import-review'||input($_GET,'import_original')!==''||input($_GET,'import_correction')!==''){$isBankWorkflow=true;require __DIR__.'/bank-import-review-controller.php';return;}
-if($canFinance&&$finance->canWrite()&&(str_starts_with(input($_POST,'action'),'paypal-')||(input($_GET,'view')==='finance'&&input($_GET,'tab')==='bank'))){
+if($canFinance&&(str_starts_with(input($_POST,'action'),'paypal-')||(input($_GET,'view')==='finance'&&input($_GET,'tab')==='bank'))&&$finance->canWrite()){
  try {
   require_once dirname(dirname(__DIR__, 2)).'/native/bootstrap.php';require_once __DIR__.'/PayPalAccount.php';
   $paypalKey=getenv('KH_NATIVE_PRIVATE_KEY_FILE')?:dirname(dirname(__DIR__, 2),2).'/.local/native-cms-integration/private.key';
@@ -21,7 +21,7 @@ if($canFinance&&$finance->canWrite()&&(str_starts_with(input($_POST,'action'),'p
  }catch(DomainException|RuntimeException $ex){if(str_starts_with(input($_POST,'action'),'paypal-'))$bankWorkflowError='PayPal-Kontoabruf nicht abgeschlossen. Verbindung, Berechtigung und Zeitraum prüfen.';}
 }
 $bankWorkflowAction=input($_POST,'action');$isBankWorkflow=str_starts_with($bankWorkflowAction,'fints-')||str_starts_with($bankWorkflowAction,'sepa-order-')||$bankWorkflowAction==='bank-import-review';
-if(($canFinance&&$finance->canWrite())&&($isBankWorkflow||(input($_GET,'view')==='finance'&&in_array(input($_GET,'tab'),['bank','debit'],true)))){
+if($canFinance&&($isBankWorkflow||(input($_GET,'view')==='finance'&&in_array(input($_GET,'tab'),['bank','debit'],true)))&&$finance->canWrite()){
  try{
   if($isBankWorkflow&&($_SERVER['REQUEST_METHOD']!=='POST'||!hash_equals($_SESSION['csrf'],input($_POST,'csrf'))))throw new DomainException('Bankformular abgelaufen. Bitte neu öffnen.');
   $showSavedBankImport=static function(array $run,string $account):never{

@@ -210,7 +210,7 @@ trait InventoryAssignments
         $field=match($source){'expense'=>'source_entry','goods'=>'source_goods','cash'=>'cash_account',default=>throw new DomainException('Finanzquelle für die Inventarzuordnung prüfen.',422)};
         $owned=!$this->db->inTransaction();
         try{
-            if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->beginTransaction();}
+            if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION READ ONLY');}
             $fresh=Permissions::actor($this->db,$this->actorId);if($fresh['club_id']!==$a['club_id']||!in_array($fresh['finance_access'],['read','write'],true))throw new DomainException('Finanzzugang geändert. Inventarzuordnung neu öffnen.',403);$a=$fresh;
             $finance=new Finance($this->db,$this->actorId);
             if($source==='expense'&&$finance->entry($id)['kind']!=='expense')throw new DomainException('Finanzquelle für die Inventarzuordnung prüfen.',422);
@@ -229,7 +229,7 @@ trait InventoryAssignments
     public function assetsPage(array $filters=[],mixed $page=1):array
     {
         $a=Permissions::actor($this->db,$this->actorId);if($a['finance_access']==='none')throw new DomainException('Finanzberechtigung für die Vermögensübersicht erforderlich.');
-        if((!is_int($page)&&!is_string($page))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$page)||(int)$page>1000000)throw new DomainException('Vermögensseite prüfen.');$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->beginTransaction();}
+        if((!is_int($page)&&!is_string($page))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$page)||(int)$page>1000000)throw new DomainException('Vermögensseite prüfen.');$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION READ ONLY');}
         try{$overview=$this->assetsOverviewData($filters,true);$count=count($overview['rows']);$pages=max(1,(int)ceil($count/6));$page=min((int)$page,$pages);$selected=array_slice($overview['rows'],($page-1)*6,6);$ids=array_column($selected,'id');$rows=[];
             if($ids){$q=$this->query('SELECT * FROM inventory_items WHERE club_id=? AND id IN ('.implode(',',array_fill(0,count($ids),'?')).')',[$a['club_id'],...$ids]);$originals=[];while($r=$q->fetch())$originals[$r['id']]=$r;foreach($selected as$r)$rows[]=array_replace($originals[$r['id']],$r);}
             $overview['rows']=$rows;$overview['count']=$count;$overview['page']=$page;$overview['pages']=$pages;if($owned)$this->db->commit();$now=Permissions::actor($this->db,$this->actorId);if($now['club_id']!==$a['club_id']||$now['finance_access']==='none')throw new DomainException('Finanzzugang geändert.');return$overview;

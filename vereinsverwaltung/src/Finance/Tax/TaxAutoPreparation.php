@@ -68,13 +68,17 @@ final class TaxAutoPreparation
     }
     public function preview(int $year):array
     {
-        $own=!$this->db->inTransaction();if($own)$this->db->beginTransaction();
-        try{
+        if($this->db->inTransaction())return $this->readPreview($year);
+        return Permissions::lockedRead($this->db,$this->actor,fn():array=>$this->readPreview($year));
+    }
+
+    private function readPreview(int $year):array
+    {
             $case=$this->get($year);$in=$case['input'];$club=$case['club_id'];
             $preparation=new TaxPreparation($this->db,$this->actor);
             // Old snapshots may reference archived, reassigned or unavailable evidence.
             // Keep those selections unchanged and block completion, but let users open the form.
-            $available=array_column($preparation->attachments(),'id');
+            $available=$in['tax_documents']?array_column($preparation->attachments(),'id'):[];
             $missing=array_values(array_diff($in['tax_documents'],$available));
             $selected=array_values(array_intersect($in['tax_documents'],$available));
             $bundle=$preparation->build((int)$in['from_year'],$year,$in['activity_report'],$selected,$in['tax_year_notes'],$in['tax_guide']);
@@ -98,9 +102,7 @@ final class TaxAutoPreparation
             catch(DomainException $e){$mapped['issues'][]=$e->getMessage();}
             $mapped['issues']=array_values(array_unique($mapped['issues']));$mapped['ready']=!$mapped['issues'];
             $hash=self::hash(['bundle'=>$bundle['hash'],'extra'=>$extra,'scope'=>$scope,'version'=>(int)$case['version'],'input'=>$in,'mapping'=>$mapped]);
-            if($own)$this->db->commit();
             return ['case'=>$case,'bundle'=>$bundle,'mapping'=>$mapped,'scope'=>$scope,'extra'=>$extra,'hash'=>$hash];
-        }catch(\Throwable $e){if($own&&$this->db->inTransaction())$this->db->rollBack();throw $e;}
     }
     public function createFiling(int $year,int $version,string $expectedHash,string $environment,bool $synthetic=false):string
     {

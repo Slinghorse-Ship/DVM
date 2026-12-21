@@ -199,7 +199,7 @@ trait PaymentMatching
         $sql="SELECT c.id,c.name,f.id family_id,f.name family_name FROM contacts c
           LEFT JOIN member_families f ON f.club_id=c.club_id AND f.payer_contact_id=c.id
           WHERE c.club_id=? AND c.archived_at IS NULL AND (f.id IS NOT NULL OR
-          (EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id)
+          (EXISTS(SELECT 1 FROM memberships m FORCE INDEX (membership_contact) WHERE m.club_id=c.club_id AND m.contact_id=c.id)
           AND NOT EXISTS(SELECT 1 FROM member_family_people p WHERE p.club_id=c.club_id AND p.contact_id=c.id)))
           ORDER BY c.name,c.id,f.id";
         $q=$this->db->prepare($sql.($lock?' FOR SHARE NOWAIT':''));

@@ -8,6 +8,17 @@ final class Transactions
 {
     public static function run(PDO $db, callable $operation): mixed
     {
+        return self::execute($db, $operation, false);
+    }
+
+    /** Only for independent preferences with explicit row locks. Never bypass an outer transaction. */
+    public static function preference(PDO $db, callable $operation): mixed
+    {
+        return self::execute($db, $operation, true);
+    }
+
+    private static function execute(PDO $db, callable $operation, bool $preference): mixed
+    {
         if ($db->inTransaction()) {
             $savepoint = "kulturhus_" . bin2hex(random_bytes(8));
             $db->exec("SAVEPOINT " . $savepoint);
@@ -23,7 +34,11 @@ final class Transactions
                 throw $error;
             }
         }
-        $db->beginTransaction();
+        if ($preference && $db instanceof \Kulturhus\Verein\MySqlDatabaseConnection) {
+            $db->exec('START TRANSACTION');
+        } else {
+            $db->beginTransaction();
+        }
         try {
             $result = $operation();
             $db->commit();

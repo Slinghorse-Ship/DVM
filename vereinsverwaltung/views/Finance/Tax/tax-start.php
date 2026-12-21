@@ -5,12 +5,13 @@ use Kulturhus\Verein\{Settings,TaxFilings,TaxPreparation,WorkspaceAccess};
 $startYearRaw=$_GET['tax_year']??(string)((int)date('Y')-1);
 $startYearValid=is_string($startYearRaw)&&preg_match('/\A[0-9]{4}\z/D',$startYearRaw)&&(int)$startYearRaw>=2000&&(int)$startYearRaw<=(int)date('Y');
 $startYear=$startYearValid?(int)$startYearRaw:null;$startError='';
+$previewMode=input($_GET,'tax_preview');$isAnnualPreview=in_array($previewMode,['annual','return'],true);
 if($startYearValid){try{
  $startFilings=new TaxFilings($db,(string)$_SESSION['actor']);$startProfile=$startFilings->profile($startYear);
- $startTax=(new Settings($db,(string)$_SESSION['actor']))->section('tax')['data'];$startBasis=$startProfile['scope']['answers']['accounting'];
+ $startTax=$isAnnualPreview?[]:(new Settings($db,(string)$_SESSION['actor']))->section('tax')['data'];$startBasis=$startProfile['scope']['answers']['accounting'];
  $startRoute=['view'=>'finance','tab'=>'tax','tax_year'=>(string)$startYear];
  $startNext=$startRoute+($startBasis==='balance'?['balance'=>'1','balance_year'=>(string)$startYear]:($startYear===2025?['tax_auto'=>'1']:['tax_workpapers'=>'1']));
- $startRecent=$startFilings->recent($startYear);
+ $startRecent=$isAnnualPreview?[]:$startFilings->recent($startYear);
 }catch(DomainException $ex){$startError=$ex->getMessage();}}
 else{$startError='Ein gültiges Kalenderjahr zwischen 2000 und dem laufenden Jahr eingeben.';http_response_code(422);}
 ?>
@@ -19,7 +20,7 @@ else{$startError='Ein gültiges Kalenderjahr zwischen 2000 und dem laufenden Jah
 <div class="content tax-preparation annual-tax-native" data-annual-tax data-tax-guided>
 <form method="get" class="card"><?= hidden('view','finance').hidden('tab','tax') ?><label><?= e($taxText('Für welches Jahr?')) ?><input class="form-control" type="text" inputmode="numeric" name="tax_year" maxlength="20" value="<?= e(is_string($startYearRaw)?$startYearRaw:'') ?>" required></label><button class="btn btn-outline theme-secondary secondary"><?= e($taxText('Jahr anzeigen')) ?></button></form>
 <?php if($startError!==''):?><section class="notice" role="alert" data-annual-year-error><strong><?=e($taxText($startError))?></strong><details><summary><?=e($taxText('Bekannte ursprüngliche Jahresangaben'))?></summary><pre><?=e(json_encode(['tax_year'=>$startYearRaw],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE))?></pre></details></section></div><?php return;endif?>
-<?php $previewMode=input($_GET,'tax_preview');if(in_array($previewMode,['annual','return'],true)):require __DIR__.'/tax-year-preview.php';echo '</div>';return;endif ?>
+<?php if($isAnnualPreview):require __DIR__.'/tax-year-preview.php';echo '</div>';return;endif ?>
 <section class="card"><h2><?=e($taxText('Jahresabschluss {year}',['year'=>$startYear]))?></h2>
 <p><?= e($taxText('Abschlussart:')) ?> <strong><?= e($taxText(match($startBasis){'balance'=>'Bilanz und Gewinn- und Verlustrechnung','euer'=>'Einnahmenüberschussrechnung (EÜR)',default=>'Noch zu klären'})) ?></strong></p>
 <p><?=e($taxText((int)$startProfile['version']>0?'Aus den gespeicherten Jahresangaben.':'Die Vorschläge aus den Vereinseinstellungen für dieses Jahr bitte noch prüfen.'))?></p>

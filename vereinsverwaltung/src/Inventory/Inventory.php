@@ -230,7 +230,7 @@ final class Inventory
         if($timed)$this->requireLoanWindows();$capacity=$timed?$this->windowCapacitySql():'s.shelf-s.reserved';
         $where="s.club_id=? AND i.deleted_at IS NULL AND i.active=1 AND i.kind='reusable' AND COALESCE(i.cash_account,'')='' AND l.active=1 AND ".$capacity.">0 AND instr(lower(CONCAT(i.name,' ',i.code,' ',i.serial_number,' ',l.name)),lower(?))>0";
         $join=' FROM inventory_stock s JOIN inventory_items i ON i.club_id=s.club_id AND i.id=s.item_id JOIN inventory_locations l ON l.club_id=s.club_id AND l.id=s.location_id WHERE ';$params=[$a['club_id'],$search];$owned=!$this->db->inTransaction();
-        if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->beginTransaction();}
+        if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION READ ONLY');}
         try{$total=(int)$this->query('SELECT COUNT(*)'.$join.$where,$params)->fetchColumn();$pages=max(1,(int)ceil($total/6));$page=max(1,min($page,$pages));$rows=$this->query('SELECT s.item_id,s.location_id,'.$capacity.' available,i.name item_name,i.code,i.unit,i.content_quantity,i.content_unit,i.stock_version,l.name location_name'.$join.$where.' ORDER BY l.name,i.name,i.id,l.id LIMIT 6 OFFSET '.(($page-1)*6),$params)->fetchAll();if($owned)$this->db->commit();if($this->actor(true,true)['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.');return compact('rows','total','page','pages');}catch(\Throwable$e){if($owned&&$this->db->inTransaction())$this->db->rollBack();throw$e;}
     }
     public function loanStockSelection(string $value,bool $timed=false):?array
@@ -337,7 +337,7 @@ final class Inventory
     }
     public function loansPage(string $state='',string $contact='',string $search='',mixed $page=1):array
     {
-        if((!is_int($page)&&!is_string($page))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$page)||(int)$page>1000000)throw new DomainException('Ausleihseite prüfen.');[$where,$params]=$this->loanListWhere($state,$contact,$search);$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->beginTransaction();}
+        if((!is_int($page)&&!is_string($page))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$page)||(int)$page>1000000)throw new DomainException('Ausleihseite prüfen.');[$where,$params]=$this->loanListWhere($state,$contact,$search);$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION READ ONLY');}
         try{$total=(int)$this->query('SELECT COUNT(*) FROM inventory_loans l JOIN contacts c ON c.club_id=l.club_id AND c.id=l.contact_id WHERE '.$where,$params)->fetchColumn();$pages=max(1,(int)ceil($total/6));$page=min((int)$page,$pages);$offset=($page-1)*6;$rows=$this->query($this->loanListSelect().$where.self::LOAN_LIST_ORDER.' LIMIT 6 OFFSET '.$offset,$params)->fetchAll();if($owned)$this->db->commit();if($this->actor(false,true)['club_id']!==$params[0])throw new DomainException('Vereinszugang geändert.');return compact('rows','total','page','pages');}
         catch(\Throwable$e){if($owned&&$this->db->inTransaction())$this->db->rollBack();throw$e;}
     }

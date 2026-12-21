@@ -6,7 +6,7 @@ $assignmentMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))-
 $error=\Kulturhus\Native\Language\AssignmentMessages::text($error,$assignmentMessages);
 $assignmentReadOwn=!$db->inTransaction();
 try{
-    if($assignmentReadOwn)$db->beginTransaction();
+    if($assignmentReadOwn)$db->exec('START TRANSACTION READ ONLY');
     $assignmentRepository??=new AssignmentRepository($db,(string)$_SESSION['actor']);$assignmentActor=$assignmentRepository->actor();$assignmentRequests??=new AssignmentRequests($db,(string)$_SESSION['actor']);
     $assignmentState=['actor'=>$assignmentActor,'can_write'=>$assignmentActor['finance_access']==='write'&&$assignmentActor['members_access']==='write','can_finance_write'=>$assignmentActor['finance_access']==='write','receipt'=>null,'current'=>null,'list'=>null,'history'=>null,'revisions'=>null,'revision'=>null,'quote'=>null,'quote_input'=>['id'=>$_GET['pricing_assignment']??'','date'=>$_GET['pricing_date']??date('Y-m-d'),'day'=>$_GET['pricing_day']??'','mode'=>$_GET['pricing_mode']??'full'],'selected_catalog'=>null,'selected_contact'=>null,'catalog_choices'=>null,'contact_choices'=>null,'review_readable'=>false,'previous_readable'=>[],'errors'=>[]];
     $assignmentProblem=static function(string $field,DomainException $failure)use(&$assignmentState):void{

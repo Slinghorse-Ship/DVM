@@ -34,7 +34,19 @@ final class DashboardState
     {
         $owned=!$this->db->inTransaction();$state=['access'=>null,'personal'=>true,'profile'=>null,'members'=>null,'birthdays'=>[],'anniversaries'=>[],'default_anniversaries'=>false,'calendar'=>null,'finance'=>null,'inventory'=>null,'checks'=>null,'reviews'=>null,'setup'=>null,'quick'=>[],'personal_links'=>[],'errors'=>[],'http_status'=>0,'period'=>is_string($query['period']??'6')?($query['period']??'6'):''];
         try{
-            if($owned)$this->db->exec('START TRANSACTION');$actor=Permissions::actor($this->db,$this->actorId);if($actor['role']==='editor')throw new DomainException('Keine Berechtigung für dieses Dashboard.',403);$state['access']=$actor;
+            if($owned)Permissions::lockedRead($this->db,$this->actorId,function()use(&$state,$query):void{
+                $this->populate($query,$state,true);
+            });
+            else $this->populate($query,$state,false);
+        }catch(\Throwable $failure){
+            if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))$failure=new DomainException('Dashboard wird gerade bearbeitet. Bitte erneut öffnen.',503,$failure);$state['access']=null;$state['profile']=null;$state['members']=null;$state['finance']=null;$state['calendar']=null;$state['inventory']=null;$state['setup']=null;$state['checks']=null;$state['reviews']=null;$state['birthdays']=[];$state['anniversaries']=[];$state['quick']=[];$state['personal_links']=[];
+            $state['errors']['dashboard']=$failure instanceof DomainException?$failure->getMessage():'Dashboard konnte nicht geladen werden.';$state['http_status']=$failure instanceof DomainException?(in_array($failure->getCode(),[403,422,503],true)?$failure->getCode():403):500;
+        }
+        return$state;
+    }
+    private function populate(array $query,array &$state,bool $owned):void
+    {
+            $actor=Permissions::actor($this->db,$this->actorId);if($actor['role']==='editor')throw new DomainException('Keine Berechtigung für dieses Dashboard.',403);$state['access']=$actor;
             $registry=new Registry($this->db,$this->actorId,$this->website);$finance=new Finance($this->db,$this->actorId);$settings=new Settings($this->db,$this->actorId);$inventory=new Inventory($this->db,$this->actorId);$documents=new Documents($this->db,$this->actorId);$access=new WorkspaceAccess($this->db,$this->actorId);
             $state['personal']=$actor['members_access']==='none'&&$actor['finance_access']==='none'&&!$actor['settings_access'];
             if($actor['contact_id']!==null)$state['profile']=\Kulturhus\Native\Shared\Db::run($this->db,"SELECT id,name FROM contacts WHERE club_id=? AND id=? AND kind='person' AND archived_at IS NULL FOR SHARE NOWAIT",[$actor['club_id'],$actor['contact_id']])->fetch()?:null;
@@ -88,11 +100,5 @@ final class DashboardState
             ]as[$allowed,$label,$description,$route])if($allowed&&$allowLink($route))$state['personal_links'][]=['label'=>$label,'description'=>$description,'route'=>$route];
             $vouchers=new EventVouchers($this->db,$this->actorId,$this->website);
             if($vouchers->canRead())$state['personal_links'][]=['label'=>'Gutscheine ansehen','description'=>'Eigene Veranstaltungsgutscheine oder ausdrücklich zugewiesene Ausgabe öffnen.','route'=>['view'=>'portal','tab'=>'vouchers','voucher_scope'=>$state['profile']===null?'manage':'own']];
-            if($owned)$this->db->commit();
-        }catch(\Throwable $failure){
-            if($owned&&$this->db->inTransaction())$this->db->rollBack();if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))$failure=new DomainException('Dashboard wird gerade bearbeitet. Bitte erneut öffnen.',503,$failure);$state['access']=null;$state['profile']=null;$state['members']=null;$state['finance']=null;$state['calendar']=null;$state['inventory']=null;$state['setup']=null;$state['checks']=null;$state['reviews']=null;$state['birthdays']=[];$state['anniversaries']=[];$state['quick']=[];$state['personal_links']=[];
-            $state['errors']['dashboard']=$failure instanceof DomainException?$failure->getMessage():'Dashboard konnte nicht geladen werden.';$state['http_status']=$failure instanceof DomainException?(in_array($failure->getCode(),[403,422,503],true)?$failure->getCode():403):500;
-        }
-        return$state;
     }
 }

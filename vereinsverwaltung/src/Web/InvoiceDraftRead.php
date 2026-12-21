@@ -49,7 +49,8 @@ final class InvoiceDraftRead
             if(($post['action']??null)!=='create-entry'||($post['inbox_guided']??null)!=='1')return$out;
             if($move&&!InvoiceEntryDraft::operation($post['invoice_read']??null))return$out;
             try{InvoiceEntryDraft::assertComplete($post);}catch(DomainException$failure){$out['state']='incomplete';$out['status']=422;$out['message']=$failure->getMessage();return$out;}
-            if($own){$db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$db->beginTransaction();}
+            if($own){$db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');// The editability check locks the original row, but this view needs no global writer lock.
+                $db->exec('START TRANSACTION');}
             $source=InvoiceInboxSource::prepare($db,$actor,$query,$post,'POST');$out['source']=$source;
             if($source['state']!=='selected'){$out['status']=$source['status'];$out['message']=$source['message'];return$out;}
             $doc=$source['selected'];$out['document']=$doc;

@@ -27,14 +27,29 @@ trait BankCatalogue
 
     public function latestStatement(string $account):?array
     {
+        return $this->latestStatements([$account])[$account]??null;
+    }
+
+    /** Fetch just one completed import per visible bank account, regardless of history size. */
+    public function latestStatements(array $accounts):array
+    {
         $club=$this->actor()['club_id'];
-        $q=$this->db->prepare("SELECT b.*, (SELECT MIN(r.booked_on) FROM bank_import_records r WHERE r.club_id=b.club_id AND r.mapping_id=b.mapping_id AND r.bank_status='BOOK') AS earliest,
+        if(!$accounts)return [];
+        $marks=implode(',',array_fill(0,count($accounts),'?'));
+        $q=$this->db->prepare("SELECT a.id AS selected_account,b.*,
+          (SELECT MIN(r.booked_on) FROM bank_import_records r WHERE r.club_id=b.club_id AND r.mapping_id=b.mapping_id AND r.bank_status='BOOK') AS earliest,
           (SELECT COUNT(*) FROM bank_import_records r WHERE r.club_id=b.club_id AND r.mapping_id=b.mapping_id AND r.state IN ('review','conflict')) AS outstanding
-          FROM bank_account_mappings m JOIN bank_import_runs b ON b.club_id=m.club_id AND b.mapping_id=m.id
-          WHERE m.club_id=? AND m.account_id=? AND m.provider='fints' AND m.environment='PRODUCTION' AND b.state='complete'
-          ORDER BY b.started_at DESC,b.id DESC LIMIT 1");
-        $q->execute([$club,$account]);$run=$q->fetch();
-        return $run?$run+BankImport::statementInfo($run):null;
+          FROM finance_accounts a JOIN bank_import_runs b ON b.club_id=a.club_id AND b.id=(
+            SELECT h.id FROM bank_account_mappings m JOIN bank_import_runs h ON h.club_id=m.club_id AND h.mapping_id=m.id
+            WHERE m.club_id=a.club_id AND m.account_id=a.id AND m.provider='fints' AND m.environment='PRODUCTION' AND h.state='complete'
+            ORDER BY h.started_at DESC,h.id DESC LIMIT 1)
+          WHERE a.club_id=? AND a.id IN ($marks)");
+        $q->execute([$club,...array_values($accounts)]);$statements=[];
+        foreach($q as $run){
+            $id=$run['selected_account'];unset($run['selected_account']);
+            $statements[$id]=$run+BankImport::statementInfo($run);
+        }
+        return $statements;
     }
 
     /** Bank flows include transfers. Only the unused part of a split payment is outstanding. */

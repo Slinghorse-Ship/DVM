@@ -3,7 +3,7 @@
 $enableError='';$enableClient=null;$enableData=null;$enableStatus=null;$enableBanks=[];$enableConnections=[];
 $enableEnvironment=input($_POST,'bank_environment',input($_GET,'bank_environment','PRODUCTION'));
 $enableAction=input($_POST,'action');
-if(($canFinance&&$finance->canWrite())&&((input($_GET,'view')==='finance'&&input($_GET,'tab')==='bank')||str_starts_with($enableAction,'enable-')||isset($_GET['enable_finish']))){
+if($canFinance&&((input($_GET,'view')==='finance'&&input($_GET,'tab')==='bank')||str_starts_with($enableAction,'enable-')||isset($_GET['enable_finish']))&&$finance->canWrite()){
     require_once __DIR__.'/EnableBanking.php';
     try{
         if(isset($_GET['enable_finish']))$enableEnvironment=str_starts_with(input($_GET,'state'),'sandbox-')?'SANDBOX':'PRODUCTION';

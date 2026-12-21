@@ -94,7 +94,11 @@ final class Assets
             // in dependency order when a later page actually requests them.
             if ($office &&
                 (str_starts_with($name,'native-image-') || str_starts_with($name,'native-video-') ||
-                 in_array($name,['native-gallery.css','native-gallery.js','native-social-calendar.css',
+                 in_array($name,['native-api.css','native-api.js','native-comments.css',
+                     'native-field-conditions.js','native-field-groups.js','native-field-groups.css',
+                     'native-typed-fields.js','native-typed-fields.css','native-content-lists.css',
+                     'native-compose-preview.js','native-compose-preview.css','native-compose-touch.css',
+                     'native-gallery.css','native-gallery.js','native-social-calendar.css',
                      'native-social-library.css','native-press-recipients.css','native-editorial-hub.css',
                      'native-page-versions.css','native-meta-webhooks.css','native-website-designs.css',
                      'native-articles.css','native-publications.css','native-cms-transfer.css',

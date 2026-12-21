@@ -19,6 +19,7 @@
   const notificationStates = new Map();
   const originalTitle = document.title;
   let current = null, busy = false, blocked = false, lastBackground = 0;
+  let failures = 0, retryAt = 0;
   function mount() {
     const root = document.querySelector('[data-native-chat]');
     if (!root || mounted.has(root)) return;
@@ -85,7 +86,7 @@
   }
   async function refresh() {
     mount(); const state = current?.root.isConnected ? current : null;
-    if (busy || blocked) return;
+    if (busy || blocked || navigator.onLine === false || Date.now() < retryAt) return;
     const notify = 'Notification' in window && Notification.permission === 'granted';
     const badgeOnly = !state && !notify;
     if (!state || document.hidden) {
@@ -95,10 +96,13 @@
     }
     busy = true;
     const root = state?.root, id = root?.dataset.thread || '';
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
     try {
-      const response = await fetch((current?.statusUrl || defaultStatusUrl) + encodeURIComponent(id) + (badgeOnly ? '&chat_badge=1' : state?.catalogue || ''), { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch((current?.statusUrl || defaultStatusUrl) + encodeURIComponent(id) + (badgeOnly ? '&chat_badge=1' : state?.catalogue || ''), { signal: controller.signal, headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok) { if ([403, 422].includes(response.status)) blocked = true; throw new Error(contentText("Der Chat konnte gerade nicht aktualisiert werden.")); }
       const data = await response.json();
+      failures = retryAt = 0;
       if (root && (!root.isConnected || current !== state)) return;
       if (badgeOnly) {
         if (!current?.root.isConnected) document.title = (data.unread_total ? '(' + data.unread_total + ') ' : '') + originalTitle;
@@ -157,8 +161,14 @@
       }
       state.stamp = data.stamp;
     } catch (error) {
-      if (root?.isConnected) { const live = root.querySelector('[data-chat-live]'); if (live) live.textContent = error instanceof TypeError ? contentText('Der Chat konnte gerade nicht aktualisiert werden.') : contentText(error.message); }
-    } finally { busy = false; }
+      failures = Math.min(failures + 1, 5);
+      retryAt = Date.now() + Math.min(300000, (state ? 10000 : 30000) * 2 ** failures);
+      if (root?.isConnected) { const live = root.querySelector('[data-chat-live]'); if (live) live.textContent = error instanceof TypeError || error.name === 'AbortError' ? contentText('Der Chat konnte gerade nicht aktualisiert werden.') : contentText(error.message); }
+    } finally {
+      clearTimeout(timeout);
+      busy = false;
+      if (current !== state && current?.root.isConnected) refresh();
+    }
   }
   window.KulturhusNativeChat = Object.freeze({ mount });
   new MutationObserver(mount).observe(document.documentElement, { subtree: true, childList: true });
@@ -172,5 +182,6 @@
   });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true }); else mount();
   setInterval(refresh, 10000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { lastBackground = 0; refresh(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  window.addEventListener('online', () => { retryAt = lastBackground = 0; refresh(); });
 })();
