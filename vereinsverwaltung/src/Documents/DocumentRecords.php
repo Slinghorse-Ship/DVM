@@ -43,6 +43,80 @@ final class DocumentRecords
         }else{$title='Terminnachweis';$fields=['Titel'=>$r['title'],'Beginn'=>$r['starts_at'],'Ende'=>$r['ends_at'],'Ort'=>$r['location'],'Beschreibung'=>$r['description']];$sections[]=$table('Termin',['Angabe','Wert'],array_map(fn($k,$v)=>[$k,(string)$v],array_keys($fields),array_values($fields)));}
         return ['source'=>$source,'snapshot'=>$r,'record'=>['title'=>$title,'club'=>(string)$club,'reference'=>$source['label'],'date'=>$source['document_date'],'created_at'=>gmdate('Y-m-d H:i:s').' UTC','warning'=>$warning,'sections'=>$sections]];
     }
+    /** Separate internal evidence from an uploaded invoice and from any payment decision. */
+    public function expenseEvidence(string $entry):array
+    {
+        $actor=Permissions::finance($this->db,$this->actorId);
+        $q=DocumentCatalog::query($this->db,"SELECT action FROM audit_events WHERE club_id=? AND object_id=?
+            AND action IN ('expense.missing','expense.self-voucher') ORDER BY sequence DESC LIMIT 1",[$actor['club_id'],$entry]);
+        $action=$q->fetchColumn();
+        if($action!=='expense.self-voucher')return ['missing'=>$action==='expense.missing','voucher'=>null];
+        $id=DocumentCatalog::query($this->db,"SELECT d.id FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id
+            JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id
+            WHERE l.club_id=? AND l.source_type='entry' AND l.source_id=? AND d.kind='record' AND d.origin='generated'
+            AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(f.snapshot),f.snapshot,'{}'),'$.kind'))='self-voucher' LIMIT 1",[$actor['club_id'],$entry])->fetchColumn();
+        if($id)(new Documents($this->db,$this->actorId))->document($id);
+        return ['missing'=>true,'voucher'=>$id?:null];
+    }
+
+    public function documentExpense(string $entry,int $version,string $choice,array $form):?string
+    {
+        $a=Permissions::finance($this->db,$this->actorId,true);
+        $f=new Finance($this->db,$this->actorId);$e=$f->entry($entry);
+        $field=static function(string $name,int $limit)use($form):string{
+            $s=$form[$name]??null;
+            if(!is_string($s)||trim($s)===''||mb_strlen($s)>$limit||preg_match('/[\x00-\x1f\x7f]/u',$s)!==0)
+                throw new DomainException('Bitte „'.match($name){'reason'=>'Grund für den fehlenden Beleg','purpose'=>'Anlass der Ausgabe','issuer'=>'Name des Ausstellers','recipient'=>'Zahlungsempfänger'}.'“ in einer Zeile mit höchstens '.$limit.' Zeichen ausfüllen.');
+            return trim($s);
+        };
+        $reason=$field('reason',300);
+        if(!in_array($choice,['missing','self-voucher'],true)||$e['kind']!=='expense'||$e['version']!=$version||
+            in_array($e['payment_state'],['cancelled','reversed'],true))throw new DomainException('Die Ausgabe wurde geändert oder storniert. Bitte öffne sie erneut und prüfe den aktuellen Stand.');
+        $check=function()use($f,$a,$entry,$version,$choice){
+            Permissions::finance($this->db,$this->actorId,true);
+            DocumentCatalog::query($this->db,'SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$a['club_id'],$entry]);
+            $current=$f->currentEntry($entry);
+            if($current['version']!=$version||$current['kind']!=='expense'||in_array($current['payment_state'],['cancelled','reversed'],true))throw new DomainException('Beleg inzwischen geändert.');
+            $review=(new InvoiceApprovals($this->db,$this->actorId))->currentState($entry);
+            if($review['original_count']||!$review['documents_readable'])throw new DomainException('Vorhandene Rechnungsdateien zuerst prüfen.');
+            $prior=DocumentCatalog::query($this->db,"SELECT action FROM audit_events WHERE club_id=? AND object_id=?
+                AND action IN ('expense.missing','expense.self-voucher') ORDER BY sequence DESC LIMIT 1 FOR SHARE NOWAIT",[$a['club_id'],$entry])->fetchColumn();
+            if($prior==='expense.self-voucher'||$prior==='expense.'.$choice)throw new DomainException('Dieser Nachweis wurde bereits erfasst.');
+            if($choice==='self-voucher'){
+                if($current['payment_state']!=='paid'||!$current['paid_on']||$current['past_settled'])throw new DomainException('Zuerst die tatsächliche Zahlung zuordnen.');
+                foreach($f->positions('entry',$entry,true) as $p)if((int)$p['tax_rate']>0&&($p['input_tax']??'')!=='none')
+                    throw new DomainException('Vorsteuerangaben zuerst prüfen. Ein Eigenbeleg weist keine Vorsteuer nach.');
+            }
+        };
+        $save=function()use($a,$choice,$reason,$entry,$version){
+            $note=($choice==='missing'?'Kein Originalbeleg vorhanden':'Eigenbeleg erstellt').' · '.$reason;
+            $changed=DocumentCatalog::query($this->db,"UPDATE finance_entries SET notes=CONCAT(COALESCE(notes,''),CHAR(10),?),version=version+1 WHERE club_id=? AND id=? AND version=?",[$note,$a['club_id'],$entry,$version]);
+            if($changed->rowCount()!==1)throw new DomainException('Ausgabe geändert. Bitte neu öffnen.');
+            DocumentCatalog::query($this->db,'INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,?,?)',
+                [$a['club_id'],$a['id'],'expense.'.$choice,$entry,$version+1,gmdate('c')]);
+        };
+        if($choice==='missing'){
+            Infrastructure\Database\Transactions::run($this->db,function()use($check,$save){$check();$save();});
+            return null;
+        }
+        if(($form['confirmed']??'')!=='1'||$e['payment_state']!=='paid'||!$e['paid_on'])throw new DomainException('Zahlung und Angaben zum Eigenbeleg bestätigen.');
+        $docs=new Documents($this->db,$this->actorId);
+        if(!$docs->canSource('entry',$entry,true))throw new DomainException('Dokument-Schreibrecht erforderlich.');
+        $day=Finance::today();$number=$e['display_number']?:sprintf('KH-%05d',$e['number']);
+        $club=DocumentCatalog::query($this->db,'SELECT name FROM clubs WHERE id=?',[$a['club_id']])->fetchColumn();
+        $rows=[['Zahlung an',$field('recipient',160)],['Betrag',self::money((int)$e['amount_cents'])],
+            ['Belegdatum',date('d.m.Y',strtotime($e['document_date']))],['Vollständig bezahlt',date('d.m.Y',strtotime($e['paid_on']))],
+            ['Vereinszweck / Anlass',$field('purpose',300)],['Original fehlt, weil',$reason],['Erstellt von',$field('issuer',120)],
+            ['Ort, Datum und Unterschrift',"\n\n_________________________________"]];
+        $record=['title'=>'Eigenbeleg','club'=>$club,'reference'=>'Ausgabe '.$number,'created_at'=>'Erstellt am '.date('d.m.Y',strtotime($day)),
+            'warning'=>'Interner Nachweis für eine bereits bezahlte Ausgabe. Keine Lieferantenrechnung. Kein Vorsteuerausweis. Zahlungsnachweis und weitere Unterlagen zusammen aufbewahren.',
+            'sections'=>[['title'=>'Angaben zur Ausgabe','columns'=>['Angabe','Bestätigter Wert'],'rows'=>$rows]]];
+        $pdf=DocumentPreview::pdf(['record'=>$record]);
+        $key=substr(hash('sha256','self-voucher:'.$a['club_id'].':'.$entry),0,32);
+        return $docs->generated('Eigenbeleg-'.substr($entry,0,10).'.pdf',$pdf,['title'=>'Eigenbeleg · '.$number,'kind'=>'record','document_date'=>$day,
+            'links'=>['entry:'.$entry]],$key,['kind'=>'self-voucher','entry'=>$entry,'record'=>$record],$check,$save);
+    }
+
     public function generate(string $type,string $id,string $key):string
     {
         $doc=$this->build($type,$id);$pdf=DocumentPreview::pdf($doc);$s=$doc['source'];$name=$doc['record']['title'].'-'.$s['document_date'].'-'.substr($id,0,8).'.pdf';

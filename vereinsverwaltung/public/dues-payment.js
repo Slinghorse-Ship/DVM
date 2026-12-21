@@ -5,6 +5,15 @@ for (const form of document.querySelectorAll('form[data-dues-payment]')) {
  const amount=fields.dues_amount, partial=fields.partial_dues, confirm=fields.confirm_dues;
  const note=form.querySelector('[data-dues-note]'), remaining=Number(form.dataset.duesPayment);
  const euro=n=>(n/100).toLocaleString('de-DE',{style:'currency',currency:'EUR'});
+ function filterYear(){
+  for(const opt of payer.options){
+   if(!opt.value)continue;
+   const valid=!year.value || JSON.parse(opt.dataset.periods).some(([a,b])=>a<=Number(year.value)&&b>=Number(year.value));
+   opt.hidden=opt.disabled=!valid;
+   if(!valid&&opt.selected)payer.value='';
+  }
+ }
+ filterYear();
  function check(suggest) {
   const choice=payer.selectedOptions[0], rate=Number(choice?.dataset.rate);
   const known=choice && year.value===form.dataset.hintYear && choice.dataset.open!==undefined;
@@ -27,7 +36,7 @@ for (const form of document.querySelectorAll('form[data-dues-payment]')) {
   ].join(' ');
  }
  payer.addEventListener('change',()=>check(true));
- year.addEventListener('input',()=>check(true));
+ year.addEventListener('input',()=>{filterYear();check(true);});
  amount.addEventListener('input',()=>check(false));
  partial.addEventListener('change',()=>{confirm.checked=false;});
  if(payer.value)check(false);

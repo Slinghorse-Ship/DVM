@@ -104,7 +104,7 @@ $sourceFields=static fn(string $action,?int $cents=null)=>csrf().hidden('action'
   </section>
   <?php endforeach; ?>
  <?php elseif(!$offer&&!$gift): ?><p>Kein offener Einnahmen- oder Ausgabenbeleg mit genau diesem Restbetrag gefunden.</p><?php endif ?>
- <?php if($choices&&!$gift): $reviewList=false;require __DIR__.'/dues-payment-form.php';endif ?>
+ <?php if($incoming&&!$gift): $reviewList=false;require __DIR__.'/dues-payment-form.php';endif ?>
  <?php if($incoming&&!$gift): ?><a href="<?= e(url(array_replace($bankContext,['tab'=>'receipts','new_entry'=>1,'kind'=>'donation','source_transaction'=>$t['id']]))) ?>">Geldspende mit eigenen Angaben erfassen</a><?php endif ?>
  <section class="card">
   <h2><?= $options||$offer||$gift?'Etwas anderes?':'Was möchtest du tun?' ?></h2>

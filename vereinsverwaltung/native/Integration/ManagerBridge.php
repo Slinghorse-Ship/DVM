@@ -56,6 +56,17 @@ final class ManagerBridge
     public function access(): Access
     {
         if ($this->db->inTransaction()) throw new \LogicException('Manager-Anbindung vor dem fachlichen Speichervorgang herstellen.');
+        // A clean projection is a comparison, not a write. Never use projected grants as authority.
+        $this->current();
+        $this->db->exec('START TRANSACTION READ ONLY');
+        try{
+            $clean=$this->projectClub(true)!==null;
+            $this->db->commit();
+        }catch(\Throwable $error){
+            if($this->db->inTransaction())$this->db->rollBack();
+            throw $error;
+        }
+        if($clean){$this->current();return new ManagerAccess($this->db,$this);}
         for($attempt=0;;++$attempt){
             try{
                 Db::atomic($this->db,function(): void { $this->current(); $this->projectClub(); });
@@ -112,25 +123,41 @@ final class ManagerBridge
     /** Current locking reads also see revocations after an earlier repeatable-read snapshot. */
     private function source(string $id): array
     {
-        $lock=$this->db->inTransaction()?' FOR SHARE':'';
-        $a=Db::run($this->db,'SELECT * FROM actors WHERE id=?'.$lock,[$id])->fetch();
-        if (!$a||!(int)$a['active']) throw new DomainException('Vereinszugang nicht aktiv.');
-        $binding=$this->provider==='legacy'?Db::run($this->db,'SELECT pw_user_id,enabled FROM processwire_identities WHERE actor_id=?'.$lock,[$a['id']])->fetch():false;
-        if ($this->provider==='legacy' && $binding && !(int)$binding['enabled']) throw new DomainException('Anmeldezuordnung gesperrt.');
-        $assignment=Db::run($this->db,'SELECT role_id FROM settings_role_assignments WHERE actor_id=? AND club_id=?'.$lock,[$a['id'],$a['club_id']])->fetchColumn();
-        $role=$assignment?Db::run($this->db,'SELECT website_access,settings_access,press_access FROM settings_roles WHERE club_id=? AND id=?'.$lock,[$a['club_id'],$assignment])->fetch():false;
-        // Same editorial inputs and explicit overrides as Permissions::actor; other
-        // manager permissions (finance, members, documents) never enter this adapter.
-        $a['website_access']=$role['website_access']??null;
-        $a['settings_access']=$role['settings_access']??($a['role']==='members'?1:0);
-        $a['press_access']=$role['press_access']??$a['press_access'];
-        if ($a['role']==='editor') $a['settings_access']=0;
-        elseif (!empty($a['is_superuser'])) {$a['settings_access']=1;$a['press_access']='write';}
-        $contact=$a['contact_id']?Db::run($this->db,'SELECT name,archived_at FROM contacts WHERE club_id=? AND id=?'.$lock,[$a['club_id'],$a['contact_id']])->fetch():false;
-        $a['_name']=\Kulturhus\Verein\ActorNames::name($this->db,$a['club_id'],$a['id'],(string)($contact['name']??$a['id']));
-        $a['_directory_visible']=!$a['contact_id']||($contact&&$contact['archived_at']===null);
-        $a['_pw_id']=(int)($binding['pw_user_id']??0);
-        return $a;
+        $rows=$this->sourceRows($id,$this->db->inTransaction());
+        return $rows[0]??throw new DomainException('Vereinszugang nicht aktiv.');
+    }
+
+    /** Apply the same role and contact visibility rules for a single actor and a complete club. */
+    private function sourceRows(?string $id,bool $lock):array
+    {
+        $legacy=$this->provider==='legacy';
+        $sql='SELECT a.*,r.website_access AS _website,r.settings_access AS _settings,r.press_access AS _press,
+                c.name AS _contact,c.archived_at AS _archived,c.id AS _contact_id'.
+                ($legacy?',pw.pw_user_id AS _pw_id,pw.enabled AS _enabled':'').'
+            FROM actors a
+            LEFT JOIN settings_role_assignments x ON x.actor_id=a.id AND x.club_id=a.club_id
+            LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=a.club_id
+            LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id '.
+            ($legacy?'LEFT JOIN processwire_identities pw ON pw.actor_id=a.id ':'').
+            'WHERE '.($id!==null?'a.id=?':'a.club_id=?').' ORDER BY a.id'.($lock?' FOR SHARE':'');
+        $rows=[];
+        foreach(Db::run($this->db,$sql,[$id??$this->club]) as $a){
+            if(!(int)$a['active']||($legacy&&$a['_pw_id']!==null&&!(int)$a['_enabled']))continue;
+            $a['website_access']=$a['_website'];
+            $a['settings_access']=$a['_settings']??($a['role']==='members'?1:0);
+            $a['press_access']=$a['_press']??$a['press_access'];
+            if($a['role']==='editor')$a['settings_access']=0;
+            elseif(!empty($a['is_superuser'])){$a['settings_access']=1;$a['press_access']='write';}
+            $a['_directory_visible']=!$a['contact_id']||($a['_contact_id']!==null&&$a['_archived']===null);
+            $a['_pw_id']=(int)($a['_pw_id']??0);
+            $a['name']=($a['_contact']??'')!==''?$a['_contact']:$a['id'];
+            $rows[]=$a;
+        }
+        if(!$rows)return [];
+        $rows=\Kulturhus\Verein\ActorNames::rows($this->db,$rows[0]['club_id'],$rows);
+        foreach($rows as &$a)$a['_name']=$a['name'];
+        unset($a);
+        return $rows;
     }
 
     private function capabilities(array $actor): array
@@ -171,46 +198,58 @@ final class ManagerBridge
     }
 
     /** Update only bridge-owned reference rows. Legacy tables and native demo users stay unchanged. */
-    private function projectClub(): array
+    private function projectClub(bool $compareOnly=false):?array
     {
-        if (!$this->db->inTransaction())throw new \LogicException('Identitätsprojektion benötigt eine Transaktion.');
-        $ids=Db::run($this->db,'SELECT id FROM actors WHERE club_id=? ORDER BY id FOR SHARE',[$this->club])->fetchAll(PDO::FETCH_COLUMN);
-        $actors=[];$active=[];
-        foreach ($ids as $id) {
-            try {$a=$this->source($id);}catch(DomainException){continue;}
-            $u=$this->nativeUser($a);$active[]=$u['id'];$actors[]=$a;
-            $binding=Db::run($this->db,'SELECT manager_actor_id,manager_club_id FROM native_manager_identities WHERE native_id=? FOR SHARE',[$u['id']])->fetch();
-            $projected=Db::run($this->db,'SELECT club_id,name,active FROM native_users WHERE id=? FOR SHARE',[$u['id']])->fetch();
-            if (!$binding&&$projected)throw new DomainException('Native Benutzerkennung bereits anderweitig vergeben.');
-            if ($binding&&($binding['manager_actor_id']!==$a['id']||$binding['manager_club_id']!==$a['club_id']))throw new DomainException('Ungültige native Identitätszuordnung.');
-            if (!$projected){
-                Db::run($this->db,'INSERT INTO native_users(id,club_id,name,active) VALUES(?,?,?,1)',[$u['id'],$u['club_id'],$u['name']]);
-            }elseif($projected['name']!==$u['name']||(int)$projected['active']!==1){
-                Db::run($this->db,'UPDATE native_users SET name=?,active=1 WHERE id=?',[$u['name'],$u['id']]);
-            }
-            if (!$binding)Db::run($this->db,'INSERT INTO native_manager_identities(native_id,manager_actor_id,manager_club_id) VALUES(?,?,?)',[$u['id'],$a['id'],$a['club_id']]);
-            $this->projectGrants($u['id'],$this->capabilities($a));
+        if(!$this->db->inTransaction())throw new \LogicException('Identitätsprojektion benötigt eine Transaktion.');
+        $lock=$compareOnly?'':' FOR SHARE';
+        $actors=$this->sourceRows(null,!$compareOnly);
+        $old=Db::run($this->db,'SELECT native_id FROM native_manager_identities WHERE manager_club_id=? ORDER BY native_id'.$lock,[$this->club])->fetchAll(PDO::FETCH_COLUMN);
+        $active=array_map(fn($a)=>$this->nativeUser($a)['id'],$actors);
+        $ids=array_values(array_unique([...$old,...$active]));
+        sort($ids,SORT_STRING);
+        $bindings=[];$users=[];$grants=[];
+        foreach(array_chunk($ids,200) as $chunk){
+            $marks=implode(',',array_fill(0,count($chunk),'?'));
+            foreach(Db::run($this->db,"SELECT native_id,manager_actor_id,manager_club_id FROM native_manager_identities WHERE native_id IN ($marks) ORDER BY native_id".$lock,$chunk) as $r)$bindings[$r['native_id']]=$r;
+            foreach(Db::run($this->db,"SELECT id,club_id,name,active FROM native_users WHERE id IN ($marks) ORDER BY id".$lock,$chunk) as $r)$users[$r['id']]=$r;
+            foreach(Db::run($this->db,"SELECT actor_id,module,capability FROM native_grants WHERE actor_id IN ($marks) ORDER BY actor_id,module,capability".$lock,$chunk) as $r)$grants[$r['actor_id']][]=$r['module'].':'.$r['capability'];
         }
-        $old=Db::run($this->db,'SELECT native_id FROM native_manager_identities WHERE manager_club_id=? ORDER BY native_id FOR SHARE',[$this->club])->fetchAll(PDO::FETCH_COLUMN);
-        foreach (array_diff($old,$active) as $id) {
-            $enabled=Db::run($this->db,'SELECT active FROM native_users WHERE id=? FOR SHARE',[$id])->fetchColumn();
-            if((int)$enabled===1)Db::run($this->db,'UPDATE native_users SET active=0 WHERE id=?',[$id]);
-            $this->projectGrants($id,[]);
+        foreach($actors as $a){
+            $u=$this->nativeUser($a);$id=$u['id'];
+            $binding=$bindings[$id]??null;$projected=$users[$id]??null;
+            if(!$binding&&$projected)throw new DomainException('Native Benutzerkennung bereits anderweitig vergeben.');
+            if(($binding&&($binding['manager_actor_id']!==$a['id']||$binding['manager_club_id']!==$a['club_id']))||
+                ($projected&&$projected['club_id']!==$u['club_id']))throw new DomainException('Ungültige native Identitätszuordnung.');
+            if($compareOnly&&(!$binding||!$projected||$projected['name']!==$u['name']||(int)$projected['active']!==1))return null;
+            if(!$projected){
+                Db::run($this->db,'INSERT INTO native_users(id,club_id,name,active) VALUES(?,?,?,1)',[$id,$u['club_id'],$u['name']]);
+            }elseif($projected['name']!==$u['name']||(int)$projected['active']!==1){
+                Db::run($this->db,'UPDATE native_users SET name=?,active=1 WHERE id=?',[$u['name'],$id]);
+            }
+            if(!$binding)Db::run($this->db,'INSERT INTO native_manager_identities(native_id,manager_actor_id,manager_club_id) VALUES(?,?,?)',[$id,$a['id'],$a['club_id']]);
+            if(!$this->projectGrants($id,$this->capabilities($a),$grants[$id]??[],$compareOnly))return null;
+        }
+        foreach(array_diff($old,$active) as $id){
+            if((int)($users[$id]['active']??0)===1){
+                if($compareOnly)return null;
+                Db::run($this->db,'UPDATE native_users SET active=0 WHERE id=?',[$id]);
+            }
+            if(!$this->projectGrants($id,[],$grants[$id]??[],$compareOnly))return null;
         }
         return $actors;
     }
 
-    private function projectGrants(string $id,array $capabilities):void
+    private function projectGrants(string $id,array $capabilities,array $current,bool $compareOnly):bool
     {
-        $current=Db::run($this->db,"SELECT CONCAT(module,':',capability) FROM native_grants
-            WHERE actor_id=? ORDER BY module,capability FOR SHARE",[$id])->fetchAll(PDO::FETCH_COLUMN);
         $expected=[];
         foreach($capabilities as $module=>$caps)foreach($caps as $cap)$expected[]=$module.':'.$cap;
         sort($current,SORT_STRING);
         sort($expected,SORT_STRING);
-        if($current===$expected)return;
+        if($current===$expected)return true;
+        if($compareOnly)return false;
         Db::run($this->db,'DELETE FROM native_grants WHERE actor_id=?',[$id]);
         foreach($capabilities as $module=>$caps)foreach($caps as $cap)
             Db::run($this->db,'INSERT INTO native_grants(actor_id,module,capability) VALUES(?,?,?)',[$id,$module,$cap]);
+        return true;
     }
 }

@@ -76,7 +76,7 @@ final class Assets
         $sources["native-video-studio.js"] = $web . "video-studio.js";
         return $sources;
     }
-    public static function tags(): string
+    public static function tags(string $view = ''): string
     {
         $html = "";
         foreach (self::sources() as $name => $path) {
@@ -84,6 +84,16 @@ final class Assets
             if (
                 isset(\Kulturhus\Native\Web\BootstrapAssets::sources()[$name]) || isset(\Kulturhus\Native\Web\PhotoImportAssets::scripts()[$name])
             ) {
+                continue;
+            }
+            // The navigation loader keeps the full registry and mounts these studios
+            // in dependency order when a later page actually requests them.
+            if (in_array($view, ['members','members-extra'], true) &&
+                (str_starts_with($name,'native-image-') || str_starts_with($name,'native-video-') ||
+                 in_array($name,['native-gallery.css','native-gallery.js','native-social-calendar.css',
+                     'native-social-library.css','native-press-recipients.css','native-editorial-hub.css',
+                     'native-page-versions.css','native-meta-webhooks.css','native-website-designs.css',
+                     'native-articles.css','native-publications.css','native-cms-transfer.css'],true))) {
                 continue;
             }
             $attrs =

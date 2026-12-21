@@ -259,7 +259,7 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
     }
     public function entry(string $id):array
     {
-        $a=$this->actor();$q=$this->db->prepare('SELECT e.*,r.reversed_on,r.reason,'.$this->allocatedSql().' AS allocated_cents FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.club_id=? AND e.id=?');$q->execute([$a['club_id'],$id]);$row=$q->fetch();if(!$row)throw new DomainException('Beleg nicht verfügbar.');return $this->paymentState($row);
+        $a=$this->actor();$q=$this->db->prepare('SELECT e.*,'.self::pastSettledSql().' past_settled,r.reversed_on,r.reason,'.$this->allocatedSql().' AS allocated_cents FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.club_id=? AND e.id=?');$q->execute([$a['club_id'],$id]);$row=$q->fetch();if(!$row)throw new DomainException('Beleg nicht verfügbar.');return $this->paymentState($row);
     }
     /** Current source for a financial decision, including a caller with an older read view. */
     public function currentEntry(string $id):array
@@ -267,7 +267,7 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
         $own=!$this->db->inTransaction();
         try{
             if($own)$this->db->exec('START TRANSACTION');$a=$this->actor();
-            $q=$this->db->prepare('SELECT e.*,r.reversed_on,r.reason FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.club_id=? AND e.id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);$row=$q->fetch();
+            $q=$this->db->prepare('SELECT e.*,'.self::pastSettledSql(true).' past_settled,r.reversed_on,r.reason FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.club_id=? AND e.id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);$row=$q->fetch();
             if(!$row)throw new DomainException('Beleg nicht verfügbar.');
             $q=$this->db->prepare('SELECT l.id,l.cents,l.voided_at,returned.id AS return_id FROM finance_allocations l LEFT JOIN finance_transactions returned ON returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id WHERE l.club_id=? AND l.entry_id=? ORDER BY l.id,returned.id FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);
             $row['allocated_cents']=0;foreach($q as$allocation)if($allocation['voided_at']===null&&$allocation['return_id']===null)$row['allocated_cents']+=(int)$allocation['cents'];
@@ -287,7 +287,8 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
             if($status==='partial')$where[]="e.status='open' AND ".$this->allocatedSql().'>0';
             elseif($status==='reversed')$where[]='r.entry_id IS NOT NULL';
             elseif($status==='archive')$where[]="(e.status='cancelled' OR r.entry_id IS NOT NULL)";
-            else{$where[]='e.status=?';$params[]=$status;if($status==='paid')$where[]='r.entry_id IS NULL';}
+            elseif($status==='paid')$where[]="(e.status='paid' OR ".self::pastSettledSql().") AND r.entry_id IS NULL";
+            else{$where[]='e.status=?';$params[]=$status;if($status==='open')$where[]='NOT '.self::pastSettledSql();}
         }else $where[]="e.status!='cancelled' AND r.entry_id IS NULL";
         foreach(['from'=>'>=','to'=>'<='] as $key=>$op){if(($filter[$key]??'')!==''){self::date($filter[$key]);$where[]='e.document_date'.$op.'?';$params[]=$filter[$key];}}
         if(!empty($filter['from'])&&!empty($filter['to'])&&$filter['from']>$filter['to'])throw new DomainException('Von-Datum liegt nach Bis-Datum.');
@@ -295,7 +296,7 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
         if(($filter['q']??'')!==''){$term=self::field($filter,'q',150);$where[]='(instr(lower(e.description),lower(?))>0 OR instr(lower(e.counterparty),lower(?))>0 OR instr(lower(COALESCE(e.notes,\'\')),lower(?))>0 OR instr(lower(COALESCE(e.display_number,\'\')),lower(?))>0)';array_push($params,$term,$term,$term,$term);}
         return [implode(' AND ',$where),$params];
     }
-    private function entrySelect():string{return 'SELECT e.*,'.$this->allocatedSql().' AS allocated_cents,(SELECT group_concat(DISTINCT a.name) FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL) AS account_name,r.reversed_on,r.reason FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE ';}
+    private function entrySelect():string{return 'SELECT e.*,'.self::pastSettledSql().' past_settled,'.$this->allocatedSql().' AS allocated_cents,(SELECT group_concat(DISTINCT a.name) FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL) AS account_name,r.reversed_on,r.reason FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE ';}
     public function entries(array $filter=[]):array
     {
         [$where,$params]=$this->entryWhere($filter);$q=$this->db->prepare($this->entrySelect().$where.' ORDER BY e.document_date DESC,e.number DESC LIMIT 1001');$q->execute($params);$rows=$q->fetchAll();
@@ -314,9 +315,9 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
     public function entriesPage(array $filter=[],mixed $page=1,mixed $sort='document_date',mixed $order='desc',mixed $size=6):array
     {
         if((!is_int($page)&&!is_string($page))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$page)||(int)$page>1000000||!is_string($sort)||!in_array($sort,['number','document_date','counterparty','amount_cents'],true)||!is_string($order)||!in_array($order,['asc','desc'],true)||!is_int($size)||!in_array($size,[6,20,40,100],true))throw new DomainException('Belegseite oder Sortierung prüfen.');
-        [$where,$params]=$this->entryWhere($filter);$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->beginTransaction();}
+        [$where,$params]=$this->entryWhere($filter);$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION');}
         try{
-            $q=$this->db->prepare('SELECT e.id,e.number,e.document_date,e.counterparty,e.amount_cents,e.kind,e.status,r.reversed_on,'.$this->allocatedSql().' AS allocated_cents FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE '.$where.' ORDER BY e.document_date DESC,e.number DESC');$q->execute($params);$index=[];while($r=$q->fetch())$index[]=$this->paymentState($r);$q->closeCursor();
+            $q=$this->db->prepare('SELECT e.id,e.number,e.document_date,e.counterparty,e.amount_cents,e.kind,e.status,'.self::pastSettledSql().' past_settled,r.reversed_on,'.$this->allocatedSql().' AS allocated_cents FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE '.$where.' ORDER BY e.document_date DESC,e.number DESC');$q->execute($params);$index=[];while($r=$q->fetch())$index[]=$this->paymentState($r);$q->closeCursor();
             $total=count($index);$totals=self::entryTotals($index);usort($index,fn($a,$b)=>(($a[$sort]<=>$b[$sort])?:($a['number']<=>$b['number']))*($order==='desc'?-1:1));$pages=max(1,(int)ceil($total/$size));$page=min((int)$page,$pages);$ids=array_column(array_slice($index,($page-1)*$size,$size),'id');$rows=[];
             if($ids){$q=$this->db->prepare($this->entrySelect().$where.' AND e.id IN ('.implode(',',array_fill(0,count($ids),'?')).')');$q->execute([...$params,...$ids]);$byId=[];while($r=$q->fetch())$byId[$r['id']]=$this->paymentState($r);foreach($ids as$id)$rows[]=$byId[$id];}
             if($owned)$this->db->commit();if($this->actor()['club_id']!==$params[0])throw new DomainException('Vereinszugang geändert.');return compact('rows','total','totals','page','pages','sort','order','size');
@@ -446,6 +447,7 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
             $cents=$amount===null?$e['remaining_cents']:self::cents($amount);
             if($cents<=0||$cents>$e['remaining_cents'])throw new DomainException('Der Zahlungsbetrag muss größer als null sein und darf den offenen Rechnungsbetrag nicht überschreiten.');
             $amount=self::decimal($cents);
+            $this->checkManualCopy($e,$accountId,$date,$cents);
             $tx=$this->insertTransaction(['account'=>$accountId,'booked_on'=>$date,'direction'=>$e['kind']==='expense'?'expense':'income','amount'=>$amount,'counterparty'=>$e['counterparty'],'description'=>$e['description']],bin2hex(random_bytes(16)));
             $this->insertAllocation($tx,1,$id,$version,$amount,bin2hex(random_bytes(16)));
             $this->audit($a,'finance.payment.recorded',$id,$version+1);
@@ -466,7 +468,7 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
                 if($q->fetchColumn()!==false)throw new DomainException('Den privaten Erstattungsfall zuerst berichtigen oder ausdrücklich als irrtümlich verwerfen. Der Anspruch bleibt sonst bestehen.',409);
                 UnpaidExpenseChanges::assertIdle($this->db,$this->actorId,$id);
             }
-            if($e['allocated_cents']>0)throw new DomainException('Zuerst bestehende Zuordnungen aufheben.');$q=$this->db->prepare("UPDATE finance_entries SET status='cancelled',version=version+1 WHERE club_id=? AND id=? AND status='open' AND version=?");$q->execute([$a['club_id'],$id,$version]);if($q->rowCount()!==1)throw new DomainException('Nur unveränderte offene Belege können verworfen werden.');$this->audit($a,'finance.entry.cancelled',$id,$version+1);
+            if($e['allocated_cents']>0||$e['past_settled'])throw new DomainException('Zuerst bestehende Zuordnungen oder Altbelegbestätigung aufheben.');$q=$this->db->prepare("UPDATE finance_entries SET status='cancelled',version=version+1 WHERE club_id=? AND id=? AND status='open' AND version=?");$q->execute([$a['club_id'],$id,$version]);if($q->rowCount()!==1)throw new DomainException('Nur unveränderte offene Belege können verworfen werden.');$this->audit($a,'finance.entry.cancelled',$id,$version+1);
         });}catch(\PDOException$failure){if(in_array((int)($failure->errorInfo[1]??0),[1205,1213,3572],true))throw new DomainException('Beleg oder Erstattungsfall wird gerade bearbeitet. Aktuellen Stand erneut lesen.',503,$failure);throw$failure;}
         DonationPreparation::afterSource($this->db,$this->actorId,'entry',$id);
     }
@@ -479,7 +481,7 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
         $sql="SELECT t.booked_on AS day,l.cents FROM finance_allocations l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id WHERE l.club_id=? AND l.voided_at IS NULL AND e.kind='donation' UNION ALL SELECT r.booked_on,-l.cents FROM finance_allocations l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id JOIN finance_transactions r ON r.club_id=l.club_id AND r.reversal_of=l.transaction_id WHERE l.club_id=? AND l.voided_at IS NULL AND e.kind='donation'";
         $q=$this->db->prepare("SELECT substr(day,1,7) AS month,SUM(cents) AS donations FROM ($sql) AS donation_movements WHERE day>=? AND day<=? GROUP BY month");$q->execute([$a['club_id'],$a['club_id'],$from,$to]);foreach($q->fetchAll() as $r)$months[$r['month']]['donations']=(int)$r['donations'];
         $remaining='e.amount_cents-'.$this->allocatedSql();
-        $q=$this->db->prepare("SELECT COALESCE(SUM(CASE WHEN e.kind='expense' THEN 0 ELSE $remaining END),0) AS receivables,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $remaining ELSE 0 END),0) AS payables FROM finance_entries e WHERE e.club_id=? AND e.status='open'");$q->execute([$a['club_id']]);$open=array_map('intval',$q->fetch());ksort($months);$months=array_values($months);
+        $q=$this->db->prepare("SELECT COALESCE(SUM(CASE WHEN e.kind='expense' THEN 0 ELSE $remaining END),0) AS receivables,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $remaining ELSE 0 END),0) AS payables FROM finance_entries e WHERE e.club_id=? AND e.status='open' AND NOT ".self::pastSettledSql());$q->execute([$a['club_id']]);$open=array_map('intval',$q->fetch());ksort($months);$months=array_values($months);
         $funds=(int)array_sum(array_column($this->paymentAccounts(),'balance_cents'));
         return ['funds'=>$funds,'projected'=>$funds+(int)$open['receivables']-(int)$open['payables'],'months'=>$months,'income'=>array_sum(array_column($months,'income')),'expense'=>array_sum(array_column($months,'expense')),'donations'=>array_sum(array_column($months,'donations'))]+$open;
     }

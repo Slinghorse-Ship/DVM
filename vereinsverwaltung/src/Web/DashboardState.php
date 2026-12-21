@@ -46,9 +46,8 @@ final class DashboardState
             };
             $now=new DateTimeImmutable('now',new DateTimeZone('Europe/Berlin'));$today=$now->format('Y-m-d');
             if($actor['members_access']!=='none'){
-                $state['members']=$part('members',fn():array=>$registry->memberOverview($today));
-                $state['birthdays']=$part('birthdays',fn():array=>array_slice($registry->birthdayAgenda($today),0,3))??[];
-                $state['anniversaries']=$part('anniversaries',fn():array=>array_slice($registry->anniversaries($now->modify('-7 days')->format('Y-m-d'),$now->modify('+1 year')->format('Y-m-d')),0,3))??[];
+                $figures=$part('members',fn():array=>$registry->dashboardFigures($today,$now->modify('-7 days')->format('Y-m-d'),$now->modify('+1 year')->format('Y-m-d'),$part));
+                if($figures!==null)$state=array_replace($state,$figures);
                 $rules=$part('anniversaries',fn():array=>$registry->anniversaryRules());$state['default_anniversaries']=($rules['version']??-1)===0;
             }
             if($registry->canReadCalendar())$state['calendar']=$part('calendar',fn():array=>$registry->dashboardAppointments($today,$now->modify('+3 months')->format('Y-m-d')));

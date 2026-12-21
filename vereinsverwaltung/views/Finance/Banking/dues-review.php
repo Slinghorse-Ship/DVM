@@ -2,7 +2,7 @@
 $reviewList=true;
 $bank=input($_GET,'account');$search=input($_GET,'dues_search');$year=input($_GET,'dues_filter');$all=input($_GET,'dues_all')==='1';
 $review=$finance->possibleDues($bank,$search,$year,$all,input($_GET,'dues_page','1'));
-$choices=$review['choices'];
+$choices=$review['choices'];$stateCache=$review['states'];
 $base=['view'=>'finance','tab'=>'bank','dues_review'=>1,'account'=>$bank,'dues_search'=>$search,'dues_filter'=>$year,'dues_all'=>(int)$all];
 ?>
 <div class="content">
@@ -19,13 +19,17 @@ $base=['view'=>'finance','tab'=>'bank','dues_review'=>1,'account'=>$bank,'dues_s
 <button class="btn btn-solid theme-primary">Suchen</button>
 </form>
 <h2><?= $review['total'] ?> offene Eingänge</h2>
-<p><?= $review['counts']['text'] ?> mit Beitragstext · <?= $review['counts']['rate'] ?> weitere mit passendem Betrag · <?= $review['counts']['name'] ?> mit Namenshinweis und abweichendem Betrag</p>
-<?php foreach($review['rows'] as $t):$hint=$t['hints']; ?>
-<section class="card">
+<p><?= $review['counts']['text'] ?> mit Beitragstext · <?= $review['counts']['rate'] ?> nur mit passendem Betrag · <?= $review['counts']['name'] ?> mit Namenshinweis</p>
+<?php foreach([true,false] as $certain):
+$group=array_filter($review['rows'],static fn($row)=>$row['certain']===$certain);
+if(!$group)continue; ?>
+<h2><?= $certain?'Name und Beitrag passen':'Bitte einzeln prüfen' ?></h2>
+<?php foreach($group as $t):$hint=$t['hints']; ?>
+<section class="card" id="dues-<?= e($t['id']) ?>">
 <h3><?= e(($t['counterparty']?:'Zahlungseingang').' · '.euro((int)$t['remaining_cents']).' offen') ?></h3>
 <p><?= e(dateDe($t['booked_on']).' · '.$t['account_name'].' · '.$t['description']) ?></p>
 <p><strong><?= $hint['multiple']?'Mehrere Jahre':e($hint['year'].($hint['explicit']?' im Verwendungszweck':' nach Buchungsdatum')) ?></strong>
- · <?= e(['text'=>'Beitragstext','rate'=>'Betrag passt','name'=>'Namenshinweis','other'=>'Manuell prüfen'][$t['reason']]) ?></p>
+ · <?= e(['text'=>'Beitragstext','rate'=>'Nur Betrag passt · kein Namensnachweis','name'=>'Namenshinweis','other'=>'Manuell prüfen'][$t['reason']]) ?></p>
 <?php foreach(array_slice($hint['names'],0,3,true) as $key=>$match): ?><p><?= e($match['reason'].' · '.$choices[$key]['name'].($choices[$key]['family_id']?' (Familie)':'')) ?>
 <?php if(($match['state']??'')==='paid'): ?><strong> · <?= e($hint['year']) ?> bereits bezahlt. Jahr und Zahlung prüfen.</strong>
 <?php elseif(($match['state']??'')==='partial'): ?><strong> · Bereits teilweise bezahlt.</strong><?php endif ?></p><?php endforeach ?>
@@ -36,10 +40,12 @@ if(!$hint['multiple']&&count($named)===1&&!$t['allocated_cents']):
  <p>Der Eingang ist <?= e(euro($diff)) ?> höher als der Jahresbeitrag. Kläre den Rest nach der Beitragszuordnung.</p>
  <a class="btn btn-solid theme-primary" href="<?= e(url(['view'=>'finance','tab'=>'bank','transaction'=>$t['id'],'quick_match'=>1])) ?>">Beitrag und Rest getrennt prüfen</a>
  <?php endif;endif ?>
-<?php if($choices)require __DIR__.'/dues-payment-form.php'; ?>
+<?php if(input($_GET,'dues_choose')===$t['id']): require __DIR__.'/dues-payment-form.php';else: ?>
+<a class="btn btn-solid theme-primary" href="<?= e(url($base+['dues_page'=>$review['page'],'dues_choose'=>$t['id']]).'#dues-'.$t['id']) ?>">Beitrag zuordnen oder Ehemalige erfassen</a>
+<?php endif ?>
 <a href="<?= e(url(['view'=>'finance','tab'=>'bank','transaction'=>$t['id']])) ?>">Umsatz öffnen</a>
 </section>
-<?php endforeach ?>
+<?php endforeach;endforeach ?>
 <nav><?php foreach([-1=>'Zurück',1=>'Weiter'] as $step=>$label):$next=$review['page']+$step;if($next>=1&&$next<=$review['pages']): ?>
 <a class="btn btn-outline theme-secondary" href="<?= e(url($base+['dues_page'=>$next])) ?>"><?= e($label) ?></a>
 <?php endif;endforeach ?></nav>

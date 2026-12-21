@@ -85,7 +85,7 @@ trait BankCatalogue
                 $q=$this->db->prepare('SELECT id,cents,SUM(cents) OVER (ORDER BY booked_on,(cents<0),id ROWS UNBOUNDED PRECEDING) AS running_cents FROM finance_transactions WHERE club_id=? AND account_id=? AND booked_on BETWEEN ? AND ? ORDER BY booked_on,(cents<0),id LIMIT '.$size.' OFFSET '.(($page-1)*$size));
                 $q->execute([$a['club_id'],$id,$from,$to]);$positions=$q->fetchAll();$ids=array_column($positions,'id');$marks=implode(',',array_fill(0,count($ids),'?'));
                 $q=$this->db->prepare('SELECT t.id,t.id AS transaction_id,t.booked_on AS day,t.counterparty,t.description,t.cents,t.reversal_of IS NOT NULL AS reversal,r.booked_on AS reversed_on,'.$this->transactionAllocatedSql().' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents FROM finance_transactions t LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE t.club_id=? AND t.account_id=? AND t.id IN ('.$marks.')');
-                $q->execute([$a['club_id'],$id,...$ids]);$byId=[];foreach($q as $row){$row['remaining_cents']=abs((int)$row['cents'])-(int)$row['allocated_cents'];$row['receipts']=[];$byId[$row['id']]=$row;}
+                $q->execute([$a['club_id'],$id,...$ids]);$byId=[];foreach($q as $row){$row['remaining_cents']=($row['reversal']||$row['reversed_on'])?0:abs((int)$row['cents'])-(int)$row['allocated_cents'];$row['receipts']=[];$byId[$row['id']]=$row;}
                 // Typed original receipt identities; never parse, translate or truncate GROUP_CONCAT output.
                 $q=$this->db->prepare('SELECT DISTINCT t.id AS transaction_id,e.id,e.display_number FROM finance_transactions t JOIN '.PaymentFunding::rows($this->db).' l ON l.club_id=t.club_id AND l.transaction_id=COALESCE(t.reversal_of,t.id) AND l.voided_at IS NULL JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id WHERE t.club_id=? AND t.account_id=? AND t.id IN ('.$marks.') ORDER BY t.id,e.display_number,e.id');
                 $q->execute([$a['club_id'],$id,...$ids]);foreach($q as $receipt)$byId[$receipt['transaction_id']]['receipts'][]=['id'=>$receipt['id'],'number'=>$receipt['display_number']];
@@ -106,7 +106,7 @@ trait BankCatalogue
     private function bankCatalogueRead(callable $read):array
     {
         $own=!$this->db->inTransaction();
-        if($own){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->beginTransaction();}
+        if($own){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION');}
         try{$club=$this->actor()['club_id'];$result=$read();if($own)$this->db->commit();if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');return $result;}
         catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();throw $failure;}
     }
@@ -147,7 +147,7 @@ trait BankCatalogue
                 $q=$this->db->prepare('SELECT id FROM ('.$facts.') catalogue'.$stateWhere.' ORDER BY '.$order.'booked_on DESC,id DESC LIMIT '.$size.' OFFSET '.(($page-1)*$size));
                 $q->execute([...$args,...$states,...$sortArgs]);$ids=$q->fetchAll(\PDO::FETCH_COLUMN);
                 $q=$this->db->prepare('SELECT t.*,a.name AS account_name,a.kind AS account_kind,r.booked_on AS reversed_on,'.$this->transactionAllocatedSql().' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents'.$this->transactionSourceColumns().$joins.' AND t.id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
-                $q->execute([...$args,...$ids]);$byId=[];foreach($q as $row){$row['allocated_cents']=(int)$row['allocated_cents'];$row['remaining_cents']=abs((int)$row['cents'])-$row['allocated_cents'];$row['transaction_id']=$row['id'];$row['day']=$row['booked_on'];$row['reversal']=$row['reversal_of']!==null;$byId[$row['id']]=$row;}
+                $q->execute([...$args,...$ids]);$byId=[];foreach($q as $row){$row['allocated_cents']=(int)$row['allocated_cents'];$row['remaining_cents']=($row['reversal_of']||$row['reversed_on'])?0:abs((int)$row['cents'])-$row['allocated_cents'];$row['transaction_id']=$row['id'];$row['day']=$row['booked_on'];$row['reversal']=$row['reversal_of']!==null;$byId[$row['id']]=$row;}
                 foreach($ids as $id)$rows[]=$byId[$id];$rows=$this->bankProofRows($rows,$a['club_id']);
             }
             if($this->actor()['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.');

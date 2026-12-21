@@ -72,6 +72,37 @@ final class TaxReviewQueue
         return [$dated,$undated];
     }
 
+    /** One row per receipt, independent of payment and of the bank work list. */
+    public function pendingEntries():array
+    {
+        $a=Permissions::finance($this->db,$this->actor,false);
+        $q=$this->db->prepare("SELECT e.id,e.display_number,e.number,e.document_date,e.kind,e.counterparty,e.amount_cents,
+            p.ordinal,p.account_code,p.sphere,p.catalog_year,p.tax_rate,p.booking_key,p.input_tax
+            FROM finance_entries e LEFT JOIN accounting_positions p ON p.club_id=e.club_id AND p.entry_id=e.id
+            WHERE e.club_id=? AND e.status<>'cancelled' AND NOT EXISTS
+            (SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)
+            ORDER BY e.document_date DESC,e.number DESC,p.ordinal LIMIT 50001");
+        $q->execute([$a['club_id']]);
+        $rows=[];$n=0;
+        foreach($q as $d){
+            if(++$n>50000)throw new DomainException('Über 50.000 Positionen. Bitte die Kassenprüfung nach Jahr öffnen.');
+            $year=(int)substr($d['document_date'],0,4);
+            $issues=self::reasons((string)$d['sphere'],(string)$d['account_code'],isset($d['catalog_year'])?(int)$d['catalog_year']:null,$year)+self::inputTaxReasons($d);
+            if(!$issues)continue;
+            $id=$d['id'];
+            $rows[$id]??=['id'=>$id,'number'=>$d['display_number']?:sprintf('KH-%05d',$d['number']),
+                'year'=>$year,'date'=>$d['document_date'],'amount'=>(int)$d['amount_cents'],'who'=>$d['counterparty'],'issues'=>[]];
+            $rows[$id]['issues']+=$issues;
+        }
+        foreach($rows as &$item){
+            $issues=$item['issues'];
+            $item['group']=array_intersect(['missing_account','missing_sphere','unknown_sphere'],array_keys($issues))?'missing':
+                (isset($issues['technical_sphere'])?'provisional':'check');
+        }
+        unset($item);
+        return ['rows'=>array_values($rows),'can_write'=>$a['finance_access']==='write'];
+    }
+
     public function build(int $year):array
     {
         $actor=Permissions::actor($this->db,$this->actor);

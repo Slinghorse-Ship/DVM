@@ -16,7 +16,49 @@ $approvalKey=static fn(string$action):string=>$approvalAction===$action?input($_
 $approvalReadButton=static function()use($approvalText):void{?><button type="submit" class="btn btn-outline theme-secondary invoice-review-read" name="approval_read" value="1" formnovalidate><?=e($approvalText('Gespeicherten Prüfschritt lesen'))?></button><?php };
 $approvalStatuses=['pending'=>'Noch nicht freigegeben','approved'=>'Freigegeben','changed'=>'Erneut prüfen','clarified'=>'Zur Klärung zurückgestellt','withdrawn'=>'Freigabe zurückgenommen','paid'=>'Bereits bezahlt','closed'=>'Abgeschlossen – keine Zahlungsfreigabe'];
 ?>
-<section class="card" id="invoice-approval"><h2><?=e($approvalText('Prüfen'))?></h2><p class="invoice-approval-status"><strong><?=e($approvalText($approvalStatuses[$approval['status']]))?></strong></p>
+<?php
+$chosenExpense=null;$bookedDebit=null;
+if(!isset($_GET['match_draft'])&&!$approvalDraft&&!isset($_GET['transfer_new'])&&empty($transferRoute)){
+ $bookedDebit=$finance->recordedDebit($r,input($_GET,'candidate'));
+ if($bookedDebit)$chosenExpense=$bookedDebit;
+}
+if(!$bookedDebit&&input($_GET,'candidate')!==''&&$r['status']==='open'&&!isset($_GET['match_draft'])){
+ try{
+  $source=$finance->transactionDetail(input($_GET,'candidate'));
+  if($source['cents']<0&&!$source['reversal_of']&&!$source['reversed_on']&&$source['remaining_cents']>0)$chosenExpense=$source;
+ }catch(DomainException){}
+}
+?>
+<section class="card" id="invoice-approval"><h2><?= $chosenExpense?'Beleg zur vorhandenen Zahlung':($approval['status']==='paid'?'Zahlung und Belege':e($approvalText('Rechnung prüfen'))) ?></h2>
+<?php if($bookedDebit):
+$activeClaim=isset($reimbursement)&&$reimbursement['state']!=='cancelled'?$reimbursement:null;
+$matchesClaim=!$activeClaim||($activeClaim['amount_cents']==$r['amount_cents']&&mb_strtolower(trim($activeClaim['contact_name']))===mb_strtolower(trim($bookedDebit['counterparty'])));
+?>
+<p><strong><?= e(euro(abs((int)$bookedDebit['cents'])).' · '.$bookedDebit['counterparty']) ?></strong>
+<br><?= e(dateDe($bookedDebit['booked_on']).' · '.$bookedDebit['account_name']) ?></p>
+<?php if(input($_POST,'booked_debit')==='1'&&!empty($error)): ?><p class="error" role="alert">Zuordnung fehlgeschlagen. <?= e($error) ?></p><?php endif ?>
+<?php if(!$finance->canWrite()): ?><p>Für die Zuordnung fehlen dir die Schreibrechte.</p>
+<?php elseif(!$matchesClaim): ?><p class="notice">Der Empfänger oder Betrag passt nicht zur privaten Erstattung. <a href="#reimbursement">Erstattung prüfen</a>.</p>
+<?php elseif($activeClaim&&!$approvalService->canApprove()): ?><p>Für die Erstattung ist die Berechtigung der Kassenführung oder des Vorstands erforderlich.</p>
+<?php else: ?>
+<p>Schon abgebucht. Die Zuordnung verändert den Buchsaldo nicht und löst keine Zahlung aus.</p>
+<form method="post"><?= csrf().hidden('action','allocate').hidden('booked_debit','1').hidden('entry_id',$r['id']).hidden('entry_version',$r['version']).hidden('transaction_id',$bookedDebit['id']).hidden('transaction_version',$bookedDebit['version']).hidden('claim_id',$activeClaim['id']??'').hidden('claim_version',$activeClaim['version']??0).hidden('request_key',bin2hex(random_bytes(16))) ?>
+<button class="btn btn-solid theme-primary">Vorhandene Zahlung zuordnen<?= $activeClaim?' und Erstattung abschließen':'' ?></button></form>
+<?php endif ?>
+<a href="<?= e(url(bankTransactionContext($bookedDebit['id'],$_GET))) ?>">Zum Bankumsatz</a>
+<?php require __DIR__.'/expense-evidence.php'; ?>
+</section><?php return;elseif($chosenExpense): ?>
+<div class="notice"><strong>Schon abgebucht · <?= e(euro(abs((int)$chosenExpense['cents']))) ?></strong>
+<p><?= e(dateDe($chosenExpense['booked_on']).' · '.$chosenExpense['counterparty'].' · '.$chosenExpense['account_name']) ?></p>
+<?php if($approval['status']!=='approved'): ?>
+<p>1. Rechnung mit der Abbuchung vergleichen und freigeben. 2. Den Beleg mit dieser Abbuchung verbinden. Es wird nichts überwiesen.</p>
+<?php elseif($chosenExpense['remaining_cents']===$r['remaining_cents']&&$finance->canWrite()): ?>
+<form method="post"><?= csrf().hidden('action','allocate').hidden('entry_id',$r['id']).hidden('entry_version',$r['version']).hidden('transaction_id',$chosenExpense['id']).hidden('transaction_version',$chosenExpense['version']).hidden('amount',\Kulturhus\Verein\Finance::decimal((int)$r['remaining_cents'])).hidden('return_to','entry').hidden('request_key',bin2hex(random_bytes(16))) ?>
+<button class="btn btn-solid theme-primary"><?= e(euro((int)$r['remaining_cents'])) ?> diesem Beleg zuordnen</button>
+<p>Der Buchsaldo bleibt gleich.</p></form>
+<?php else: ?><a href="#invoice-payment">Abweichenden Betrag einzeln zuordnen</a><?php endif ?>
+</div>
+<?php endif ?><p class="invoice-approval-status"><strong><?=e($approvalText($approvalStatuses[$approval['status']]))?></strong></p>
 <?php if($approvalRecovery):?>
 <section class="invoice-review-recovery" data-invoice-review-recovery><h3><?=e($approvalText('Prüfschritt fortsetzen'))?></h3>
 <p><?=e($approvalText('Die Angaben dieses Formulars bleiben erhalten. Den gespeicherten früheren Ausgang und den aktuellen Rechnungsstand getrennt prüfen. Lesen und Neuprüfen speichern keine Entscheidung und lösen keine Zahlung aus.'))?></p>
@@ -31,19 +73,20 @@ $approvalStatuses=['pending'=>'Noch nicht freigegeben','approved'=>'Freigegeben'
 <?php elseif(!$approvalFirst):?><button type="submit" class="btn btn-outline theme-secondary" name="approval_review" value="1" formnovalidate><?=e($approvalText('Aktuelle Originale neu prüfen'))?></button><?php endif?>
 <?php endif?></div></form></section>
 <?php endif?>
+<?php require __DIR__.'/expense-evidence.php'; ?>
 <?php if($approval['status']==='paid'):?><p><?=e($approvalText('Bereits bezahlt.'))?></p><?php elseif($approval['status']!=='closed'):?>
 <dl class="data-list invoice-approval-summary"><dt><?=e($approvalText('Empfänger'))?></dt><dd><?=e($approvalRecipient!==''?$approvalRecipient:'–')?></dd><dt>IBAN</dt><dd><?=e(($receiptIsCredit??false)?$approvalCreditText('Die gespeicherte Bankverbindung des ursprünglichen Käufers wird im Zahlungsauftrag geschützt geprüft.'):(($approvalBank['iban']??'')!==''?$approvalBank['iban']:$approvalText('Nicht hinterlegt – am Original prüfen')))?></dd><dt><?=e($approvalText('Gesamtbetrag'))?></dt><dd><?=e(euro((int)$r['amount_cents']))?></dd></dl>
 <?php if($approval['payment_state']==='partial'):?><p><?=e($approvalText('Teilzahlung: Rest prüfen.'))?></p><?php endif?>
 <?php if(!$approval['can_approve']&&$approval['status']!=='approved'):?><p class="notice"><?=e($approvalText('Du kannst den Originalbeleg und diese Angaben hier prüfen. Freigeben darf der Kassenwart oder eine dafür berechtigte Person.'))?></p><?php endif?>
 <?php if(!$approvalRecovery):?>
 <?php if($approval['can_approve']&&($approval['status']!=='approved'||($approvalFresh&&$approvalAction==='invoice-approve'))):?>
-<form method="post" class="invoice-approval-form"><?=csrf().hidden('action','invoice-approve').$approvalMarkers.hidden('request_key',$approvalKey('invoice-approve'))?><fieldset class="invoice-approval-decision"><legend><?=e($approvalText('Prüfung bestätigen'))?></legend><label class="invoice-approval-choice"><input class="check" type="checkbox" name="reviewed" value="1" required><span><strong><?=e($approvalText('Originalrechnung geprüft'))?></strong><small><?=e($approvalText('Empfänger, IBAN und Betrag stimmen'))?><?php if(!empty($reimbursement)&&!in_array($reimbursement['state'],['cancelled','waived'],true)&&!($receiptIsCredit??false)):?> · <?=e($approvalText('private Erstattung eingeschlossen'))?><?php endif?>.</small></span></label></fieldset><button class="btn btn-solid theme-primary invoice-approval-submit"><?=e($approvalText('Rechnung freigeben'))?></button><?php $approvalReadButton();?></form>
+<form method="post" class="invoice-approval-form"><?=csrf().hidden('action','invoice-approve').$approvalMarkers.hidden('request_key',$approvalKey('invoice-approve'))?><fieldset class="invoice-approval-decision"><legend><?=e($approvalText('Prüfung bestätigen'))?></legend><label class="invoice-approval-choice"><input class="check" type="checkbox" name="reviewed" value="1" required><span><strong><?=e($approvalText('Originalrechnung geprüft'))?></strong><small><?=e($approvalText('Empfänger, IBAN und Betrag stimmen'))?><?php if(!empty($reimbursement)&&!in_array($reimbursement['state'],['cancelled','waived'],true)&&!($receiptIsCredit??false)):?> · <?=e($approvalText('private Erstattung eingeschlossen'))?><?php endif?>.</small></span></label></fieldset><button class="btn btn-solid theme-primary invoice-approval-submit"><?= $chosenExpense?'Rechnung geprüft · weiter zur Zuordnung':e($approvalText('Rechnung freigeben')) ?></button><?php $approvalReadButton();?></form>
 <?php endif?>
 <?php if(($approval['can_approve']&&$approval['status']!=='approved')||($approvalFresh&&$approvalClarifyDraft&&$approval['can_withdraw'])):?>
 <details class="invoice-approval-clarify" <?=$approvalClarifyDraft?'open':''?>><summary><?=e($approvalText('Angabe stimmt nicht'))?></summary><form method="post" class="invoice-approval-form"><?=csrf().hidden('action','invoice-approval-clarify').$approvalMarkers.hidden('request_key',$approvalKey('invoice-approval-clarify'))?><label><?=e($approvalText('Was muss geklärt werden?'))?><textarea class="form-control" name="reason" required maxlength="1000" rows="3" placeholder="<?=e($approvalText('Betrag, Empfänger oder IBAN'))?>"><?=e($approvalClarifyDraft?input($_POST,'reason'):'')?></textarea></label><button type="submit" class="btn btn-outline theme-secondary secondary"><?=e($approvalText('Zurückstellen'))?></button><?php $approvalReadButton();?></form></details>
 <?php endif?>
 <?php endif?>
-<?php if($approval['status']==='approved'):?><div class="invoice-approval-next"><strong><?=e($approvalText('Freigegeben'))?></strong><p><?=e($approvalText('Zahlung unten.'))?></p><details class="invoice-payment-alternatives"><summary><?=e($approvalText('Andere Zahlungsart'))?></summary><div class="actions"><a class="btn btn-outline theme-secondary button secondary" href="<?=e(url(receiptPaymentContext($r['id'],$_GET)))?>#invoice-payment"><?=e($approvalText('Umsatz zuordnen'))?></a><a class="btn btn-outline theme-secondary button secondary" href="<?=e(url(array_replace(receiptPaymentContext($r['id'],$_GET,false),['manual_payment'=>1])))?>#manual-payment"><?=e($approvalText('Zahlung manuell erfassen'))?></a></div></details></div><?php endif?>
+<?php if(!$chosenExpense&&$approval['status']==='approved'):?><div class="invoice-approval-next"><strong><?=e($approvalText('Freigegeben'))?></strong><p><?=e($approvalText('Zahlung unten.'))?></p><details class="invoice-payment-alternatives"><summary><?=e($approvalText('Andere Zahlungsart'))?></summary><div class="actions"><a class="btn btn-outline theme-secondary button secondary" href="<?=e(url(receiptPaymentContext($r['id'],$_GET)))?>#invoice-payment"><?=e($approvalText('Umsatz zuordnen'))?></a><a class="btn btn-outline theme-secondary button secondary" href="<?=e(url(array_replace(receiptPaymentContext($r['id'],$_GET,false),['manual_payment'=>1])))?>#manual-payment"><?=e($approvalText('Zahlung suchen oder fehlenden Umsatz buchen'))?></a></div></details></div><?php endif?>
 <?php if(!$approvalRecovery&&$approval['can_withdraw']&&$approval['last']&&$approval['last']['decision']==='approved'):?>
 <details <?=$approvalWithdrawDraft?'open':''?>><summary><?=e($approvalText('Freigabe zurücknehmen'))?></summary><form method="post" class="invoice-approval-form"><?=csrf().hidden('action','invoice-approval-withdraw').$approvalMarkers.hidden('request_key',$approvalKey('invoice-approval-withdraw'))?><label><?=e($approvalText('Grund'))?><input class="form-control" name="reason" required maxlength="1000" value="<?=e($approvalWithdrawDraft?input($_POST,'reason'):'')?>"></label><button class="btn btn-outline theme-secondary secondary"><?=e($approvalText('Freigabe mit Grund zurücknehmen'))?></button><?php $approvalReadButton();?></form></details>
 <?php endif;endif?>

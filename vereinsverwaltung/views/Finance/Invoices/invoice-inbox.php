@@ -14,7 +14,9 @@ $inboxId=$invoiceInboxSourceState['id'];$inboxSelected=$invoiceInboxSourceState[
 <?php if(!$inboxSelected):require __DIR__.'/invoice-inbox-list.php';else: ?>
 <?php if(\Kulturhus\Verein\Web\InvoiceAssignment::requested($_GET,$_POST)){require __DIR__.'/invoice-assignment.php';echo '</section></div>';return;}?>
 <p><a class="btn btn-outline theme-secondary button secondary" href="<?= e(url(['view'=>'finance','tab'=>'inbox','status'=>$inboxFilter,'inbox_q'=>input($_GET,'inbox_q'),'inbox_year'=>input($_GET,'inbox_year'),'inbox_page'=>input($_GET,'inbox_page','1')])) ?>" data-invoice-inbox-back>← <?=e($invoiceOverviewText('Zurück zur Rechnungsliste'))?></a></p>
-<?php require __DIR__.'/invoice-next-step.php'; ?>
+<?php if(preg_match('/^Bar erstattet laut Verein · [^\r\n]+/mu',(string)($inboxSelected['notes']??''),$cashNote)): ?>
+<p class="notice" role="status"><?=e($cashNote[0])?></p>
+<?php else: require __DIR__.'/invoice-next-step.php'; endif ?>
 <h3><?=e($invoiceOverviewText('Rechnung prüfen'))?> · <?= e($inboxSelected['title']) ?></h3><p><strong><?= e($inboxLabels[$inboxSelected['inbox_status']]) ?></strong> · <?=e($invoiceOverviewText('Dokumentdatum'))?> <?= e(dateDe($inboxSelected['document_date'])) ?></p><p><a class="btn btn-outline theme-secondary button secondary" href="<?= e(url(['document_file'=>$inboxId,'revision'=>$inboxSelected['revision']])) ?>"><?=e($invoiceOverviewText('Originalrechnung öffnen / herunterladen'))?></a> <a href="<?= e(url(['view'=>'documents','doc'=>$inboxId])) ?>"><?=e($invoiceOverviewText('Dateiversionen und Ablage bearbeiten'))?></a></p>
 <?php require __DIR__.'/invoice-inbox-archive.php';$deleteReceipt=$inboxSelected;$deleteReturn='invoice-inbox';require __DIR__.'/../../Documents/document-delete.php'; ?>
 <?php require __DIR__.'/invoice-inbox-acquisitions.php'; ?>

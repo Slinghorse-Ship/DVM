@@ -18,7 +18,7 @@
   const put = (key, value) => { memory.set(key, value); try { localStorage.setItem(key, value); } catch { /* private browser storage may be unavailable */ } };
   const notificationStates = new Map();
   const originalTitle = document.title;
-  let current = null, busy = false, blocked = false;
+  let current = null, busy = false, blocked = false, lastBackground = 0;
   function mount() {
     const root = document.querySelector('[data-native-chat]');
     if (!root || mounted.has(root)) return;
@@ -86,6 +86,12 @@
   async function refresh() {
     mount(); const state = current?.root.isConnected ? current : null;
     if (busy || blocked) return;
+    if (!state || document.hidden) {
+      const notify = 'Notification' in window && Notification.permission === 'granted';
+      if (document.hidden && !notify) return;
+      if (lastBackground && Date.now() - lastBackground < (notify ? 30000 : 90000)) return;
+      lastBackground = Date.now();
+    }
     busy = true;
     const root = state?.root, id = root?.dataset.thread || '';
     try {
@@ -161,5 +167,5 @@
   });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true }); else mount();
   setInterval(refresh, 10000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { lastBackground = 0; refresh(); } });
 })();

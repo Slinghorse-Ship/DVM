@@ -7,7 +7,7 @@ use Kulturhus\Native\Shared\{Access,Db};
 use PDO;
 use RuntimeException;
 
-/** Scan only current public originals, retaining metadata and one payload at a time. */
+/** Scan only current public originals, with byte-limited groups of current payloads. */
 final class PublicSearch
 {
     public const PAGE_SIZE=20;
@@ -33,14 +33,27 @@ final class PublicSearch
                 [$policy,$policyParameters]=TemplatePolicy::readFilter($this->db,$this->access,'p',true);
                 $after=$cursor?' AND (p.published_at<? OR (p.published_at=? AND p.id COLLATE utf8mb4_bin>?))':'';
                 $args=$policyParameters;if($cursor)array_push($args,$cursor['published_at'],$cursor['published_at'],$cursor['id']);
-                $batch=Db::run($this->db,'SELECT p.id,p.published_revision,p.published_at FROM khcms_pages p JOIN khcms_revisions r ON r.page_id=p.id AND r.revision=p.published_revision AND r.club_id=p.club_id WHERE ('.$policy.') AND '.NewsChannels::where().$after.' ORDER BY p.published_at DESC,p.id COLLATE utf8mb4_bin LIMIT 100',$args)->fetchAll(PDO::FETCH_ASSOC);
-                foreach($batch as $meta){
+                $batch=Db::run($this->db,'SELECT p.id,p.published_revision,p.published_at,OCTET_LENGTH(r.payload_json) payload_bytes FROM khcms_pages p JOIN khcms_revisions r ON r.page_id=p.id AND r.revision=p.published_revision AND r.club_id=p.club_id WHERE ('.$policy.') AND '.NewsChannels::where().$after.' ORDER BY p.published_at DESC,p.id COLLATE utf8mb4_bin LIMIT 100',$args)->fetchAll(PDO::FETCH_ASSOC);
+                $chunk=[];$through=-1;
+                foreach($batch as $offset=>$meta){
                     if($resolver!==null){
                         $page=$resolver->project(['id'=>$meta['id'],'published_revision'=>(int)$meta['published_revision']],$locale);
                         if($page===null)continue;
                     }else{
-                        $json=Db::run($this->db,'SELECT r.payload_json FROM khcms_pages p JOIN khcms_revisions r ON r.page_id=p.id AND r.revision=p.published_revision AND r.club_id=p.club_id WHERE ('.$policy.') AND p.id=? AND p.published_revision=? AND '.NewsChannels::where(),[...$policyParameters,$meta['id'],$meta['published_revision']])->fetchColumn();
-                        if($json===false)continue;
+                        if($offset>$through){
+                            $chunk=[];$bytes=0;$terms=[];$values=$policyParameters;
+                            for($i=$offset;$i<count($batch);++$i){
+                                $row=$batch[$i];$bytes+=(int)$row['payload_bytes'];
+                                if($i>$offset&&$bytes>524288)break;
+                                $terms[]='(p.id=? AND p.published_revision=?)';
+                                array_push($values,$row['id'],$row['published_revision']);$through=$i;
+                            }
+                            $sql='SELECT p.id,r.payload_json FROM khcms_pages p JOIN khcms_revisions r ON r.page_id=p.id AND r.revision=p.published_revision AND r.club_id=p.club_id
+                                WHERE ('.$policy.') AND ('.implode(' OR ',$terms).') AND '.NewsChannels::where();
+                            $chunk=Db::run($this->db,$sql,$values)->fetchAll(PDO::FETCH_KEY_PAIR);
+                        }
+                        if(!isset($chunk[$meta['id']]))continue;
+                        $json=$chunk[$meta['id']];unset($chunk[$meta['id']]);
                         $page=json_decode($json,true,512,JSON_THROW_ON_ERROR);unset($json);
                     }
                     $page=FieldPolicy::publicSource($this->db,$club,$page);$texts=self::texts($page);$match=false;foreach($texts as$text)if(preg_match($pattern,$text)){$match=true;break;}

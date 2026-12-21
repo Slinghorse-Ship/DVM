@@ -24,6 +24,11 @@ require __DIR__.'/people-navigation.php';
 ?>
 <section class="list-page member-list-page"><div class="page-heading"><div class="heading-line"><h1><?= e($listTitle) ?></h1><span class="count"><?= $pageData['total'] ?></span></div><div class="actions"><?php if($canWrite): ?><a class="btn btn-outline theme-secondary button secondary" href="?view=members&amp;import=1"><?= e($memberText('Excel: Import & Export')) ?></a><a class="btn btn-solid theme-primary button" href="<?= e(url(['view'=>'members','new'=>'1','create_as'=>$filters['list']==='contacts'?'contact':'member'])) ?>"><?= icon('plus') ?> <?= e($memberText($filters['list']==='contacts'?'Kontakt hinzufügen':'Mitglied hinzufügen')) ?></a><?php endif ?></div></div>
 <?php if($showDues): ?>
+<?php if($duesYear<$currentYear&&($formerRows=$finance->formerDuesRows($duesYear))): ?>
+<details class="card"><summary>Ehemalige mit bestätigtem Austrittsjahr <?= $duesYear ?> (<?= count($formerRows) ?>)</summary>
+<p>Eintritt und genauer Austritt fehlen. Diese Kontakte haben keine aktive Mitgliedschaft.</p>
+<?php foreach($formerRows as $old): ?><p><?= e($old['name']) ?> · <?= $old['payment_state']==='paid'?'bezahlt':'prüfen' ?> · <a href="<?= e(url(['view'=>'finance','tab'=>'receipts','entry'=>$old['id']])) ?>"><?= e($old['display_number']) ?></a></p><?php endforeach ?></details>
+<?php endif ?>
 <form method="get" class="filter-form" data-dues-year>
  <?php foreach($base as $key=>$value)if($key!=='dues_year')echo hidden($key,(string)$value); ?>
  <label>Beitragsjahr <input type="number" class="form-control" name="dues_year" min="2000" max="<?= $currentYear+1 ?>" value="<?= $duesYear ?>" required></label>

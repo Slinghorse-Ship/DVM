@@ -48,6 +48,7 @@ try {
     $transferError = $ex->getMessage();
 }
 
+if(!empty($chosenExpense)&&!$transferOrders&&!$paymentReported&&$transferError===''&&!isset($_GET['transfer_new'])&&input($_POST,'action')!=='transfer-save')return;
 $reimbursementBankKnown = false;
 $reimbursementBankReady = false;
 if ($hasReimbursement) {

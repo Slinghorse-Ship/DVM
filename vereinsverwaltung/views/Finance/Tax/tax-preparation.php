@@ -11,7 +11,7 @@ if(input($_GET,'balance')==='1'){
  echo \Kulturhus\Verein\Web\BalanceFilingMarkup::protect($db,(string)$_SESSION['actor'],$_GET,$_POST,$balanceHtml,$_SESSION,$balanceLocalState??null,$annualTaxMessages??[]);require __DIR__.'/../Balance/balance-filing-history.php';echo '</div>';return;
 }
 if(input($_GET,'tax_filings')==='1'){require __DIR__.'/tax-filings.php';return;}
-if(input($_GET,'tax_review')==='1'){require __DIR__.'/tax-review-queue.php';return;}
+if(input($_GET,'tax_review')==='1'||input($_GET,'tax_entries')==='1'){require __DIR__.'/tax-review-queue.php';return;}
 if($_SERVER['REQUEST_METHOD']!=='POST'&&input($_GET,'tax_workpapers')!=='1'&&input($_GET,'tax_saved')===''&&input($_GET,'tax_resume')===''){require __DIR__.'/tax-start.php';return;}
 $taxPreparation=new \Kulturhus\Verein\TaxPreparation($db,(string)$_SESSION['actor']);
 $taxBasis=(new \Kulturhus\Verein\Settings($db,(string)$_SESSION['actor']))->section('tax')['data']['accounting_basis']??'euer';

@@ -34,6 +34,11 @@ final class MemberImport
   if(($mapping['name']??'')===''&&(($mapping['first']??'')===''||($mapping['last']??'')===''))throw new DomainException('Name oder Vorname und Nachname zuordnen.');
   $contacts=DocumentCatalog::query($this->db,'SELECT c.*,m.member_number,m.status membership_status,m.starts_on,m.ends_on,m.version membership_version FROM contacts c LEFT JOIN memberships m ON m.club_id=c.club_id AND m.contact_id=c.id WHERE c.club_id=? ORDER BY c.id,m.id'.($locked?' FOR SHARE NOWAIT':''),[$a['club_id']])->fetchAll();
   $norm=static fn($s)=>mb_strtolower(preg_replace('/\s+/u',' ',trim($s)));$rows=[];$seenNames=[];$seenNumbers=[];
+  $contactIndex=[];
+  foreach($contacts as $i=>$c){
+   foreach(['name'=>'name','number'=>'member_number','legacy'=>'legacy_member_number','email'=>'email'] as $field=>$column)
+    if($c[$column]!==null)$contactIndex[$field][$norm((string)$c[$column])][$i]=true;
+  }
   foreach($source['rows'] as $index=>$values){if($index<$header)continue;$raw=[];$problem='';foreach(self::FIELDS as $field=>$label){$col=$mapping[$field]??'';$raw[$field]=$col!==''?trim((string)($values[(int)$col]??'')):'';if($col!==''&&!empty($source['formulas'][$index][(int)$col]))$problem='Formel oder Excel-Fehler in zugeordneter Spalte; zuerst als Werte speichern.';}
    if(!array_filter($raw,fn($v)=>$v!==''))continue;$record=$raw;$record['name']=$raw['name']!==''?$raw['name']:trim($raw['first'].' '.$raw['last']);$state='new';$target='';$note='Neues Mitglied anlegen';$matches=[];$warnings=[];
    try{
@@ -45,7 +50,14 @@ final class MemberImport
     if($record['birthday']>date('Y-m-d')||$record['start']>date('Y-m-d'))throw new DomainException('Geburtstag und Eintritt dürfen nicht in der Zukunft liegen.');
     $record['status']=mb_strtolower($raw['status']!==''?$raw['status']:'aktiv');if(!in_array($record['status'],['aktiv','passiv','ehemalig'],true))throw new DomainException('Status muss aktiv, passiv oder ehemalig sein.');
     if($record['status']==='ehemalig'&&$record['end']==='')throw new DomainException('Austrittsdatum für ehemaliges Mitglied fehlt.');if($record['end']!==''&&($record['start']===''||$record['end']<$record['start']))throw new DomainException('Austritt liegt vor Eintritt oder Eintritt fehlt.');if($record['end']!=='')$record['status']='ehemalig';
-    $matches=[];foreach($contacts as $c){$sameName=$norm($c['name'])===$norm($record['name']);$sameNumber=($record['number']!==''&&$c['member_number']!==null&&$norm($c['member_number'])===$norm($record['number']))||($record['legacy']!==''&&$c['legacy_member_number']!==null&&$norm($c['legacy_member_number'])===$norm($record['legacy']));if($sameName||$sameNumber)$matches[$c['id']][]=$c;if($record['email']!==''&&$norm((string)$c['email'])===$norm($record['email'])&&!$sameName)$warnings[$c['id']]=['id'=>$c['id'],'name'=>$c['name']];}
+    $matches=[];$nameKey=$norm($record['name']);$byName=$contactIndex['name'][$nameKey]??[];$hits=$byName;
+    foreach(['number','legacy'] as $field)if($record[$field]!=='')$hits+=$contactIndex[$field][$norm($record[$field])]??[];
+    ksort($hits,SORT_NUMERIC);
+    foreach($hits as $i=>$_){$c=$contacts[$i];$matches[$c['id']][]=$c;}
+    if($record['email']!=='')foreach($contactIndex['email'][$norm($record['email'])]??[] as $i=>$_){
+     if(isset($byName[$i]))continue;
+     $c=$contacts[$i];$warnings[$c['id']]=['id'=>$c['id'],'name'=>$c['name']];
+    }
     if(count($matches)>1)throw new DomainException('Mehrere Profile passen zu Name oder Nummer. Manuell klären.');
     if($matches){$matched=reset($matches);$c=$matched[0];$target=$c['id'];if($norm($c['name'])!==$norm($record['name']))throw new DomainException('Die Nummer gehört zu einem anderen Namen. Keine Nummer wird ersetzt.');if($c['archived_at']!==null)throw new DomainException('Profil ist archiviert. Zuerst im Archiv prüfen.');if($record['birthday']!==''&&$c['birthday']!==null&&$c['birthday']!==$record['birthday'])throw new DomainException('Geburtstage widersprechen sich.');
      if(array_filter($matched,fn($m)=>$m['member_number']!==null)){$state='existing';$note='Mitglied bereits vorhanden; vorhandene Daten und Nummern bleiben erhalten.';if($record['number']!==''&&!in_array($record['number'],array_column($matched,'member_number'),true))throw new DomainException('Abweichende Mitgliedsnummer. Vorhandene Nummer bleibt erhalten; manuell klären.');}

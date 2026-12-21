@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 use Kulturhus\Verein\SettingsSchema;
-if($tab!=='account'){$sectionNavDefinitions=\Kulturhus\Verein\ManagerNavigation::settings();$sectionNavPrefix='settings';$sectionNavLabel=\Kulturhus\Native\Language\ContentMessages::text('Einstellungsbereiche',$managerLanguageMessages??[]);require __DIR__.'/../Shell/section-navigation.php';}
+if($tab!=='account'&&!in_array($tab,['tax-accounts','booking-keys'],true)&&!($tab===''&&input($_GET,'section')==='tax')){$sectionNavDefinitions=\Kulturhus\Verein\ManagerNavigation::settings();$sectionNavPrefix='settings';$sectionNavLabel=\Kulturhus\Native\Language\ContentMessages::text('Einstellungsbereiche',$managerLanguageMessages??[]);require __DIR__.'/../Shell/section-navigation.php';}
 if($tab==='roles'&&($roleNativeRoute??false)){require __DIR__.'/roles-native.php';return;}
 if($tab==='paper'&&($papersettingsNativeRoute??false)){require __DIR__.'/paper-native.php';return;}
 if($tab==='texts'&&($textsettingsNativeRoute??false)){require __DIR__.'/texts-native.php';return;}

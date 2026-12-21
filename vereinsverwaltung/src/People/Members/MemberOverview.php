@@ -67,9 +67,28 @@ trait MemberOverview
         self::date($date);$base=new DateTimeImmutable(substr($date,0,7).'-01',new DateTimeZone('Europe/Berlin'));$target=$base->modify('+'.$months.' months');
         return $target->format('Y-m-').str_pad((string)min((int)substr($date,8,2),(int)$target->format('t')),2,'0',STR_PAD_LEFT);
     }
+    private ?array $dashboardProfiles=null;
+    /** Share profiles only between the three dashboard calculations in this transaction. */
+    public function dashboardFigures(string $today,string $from,string $to,callable $part):array
+    {
+        return $this->overviewRead(function()use($today,$from,$to,$part){
+            $prior=$this->dashboardProfiles;
+            try{
+                $this->dashboardProfiles=$this->overviewProfiles();
+                return [
+                    'members'=>$part('members',fn():array=>$this->memberOverview($today)),
+                    'birthdays'=>$part('birthdays',fn():array=>array_slice($this->birthdayAgenda($today),0,3))??[],
+                    'anniversaries'=>$part('anniversaries',fn():array=>array_slice($this->anniversaries($from,$to),0,3))??[],
+                ];
+            }finally{$this->dashboardProfiles=$prior;}
+        });
+    }
+
     private function overviewProfiles():array
     {
-        $a=$this->actor();$q=$this->db->prepare("SELECT c.id,c.name,c.kind,c.birthday,c.email,c.phone,
+        $a=$this->actor();
+        if($this->dashboardProfiles!==null)return $this->dashboardProfiles;
+        $q=$this->db->prepare("SELECT c.id,c.name,c.kind,c.birthday,c.email,c.phone,
             m.member_number,m.status AS member_status,m.starts_on,m.ends_on,
             (SELECT MIN(s.starts_on) FROM memberships s WHERE s.club_id=c.club_id AND s.contact_id=c.id".$this->overviewLock().") AS anniversary_start,
             (SELECT s.starts_precision FROM memberships s WHERE s.club_id=c.club_id AND s.contact_id=c.id ORDER BY s.starts_on,s.id LIMIT 1".$this->overviewLock().") AS anniversary_precision,
