@@ -35,12 +35,25 @@ final class NewsletterExpiry
             " ORDER BY s.updated_at,s.id LIMIT 100",[$club])->fetchAll(PDO::FETCH_COLUMN);
     }
 
-    public static function run(PDO $db,SecretBox $box,string $club,?array $only=null): int
+    /** Leave unreadable jobs untouched. Never guess a subscriber from damaged data. */
+    private static function payload(SecretBox $box,string $club,string $id,string $cipher,int &$issues):?array
     {
+        try{
+            $payload=$box->open('job:'.$club.':'.$id,$cipher);
+            if(!array_key_exists('subscriber',$payload)||is_string($payload['subscriber']))return $payload;
+        }catch(\DomainException|\JsonException $error){}
+        ++$issues;
+        error_log('newsletter_expiry_unreadable_job '.substr(hash('sha256',$club.':'.$id),0,16));
+        return null;
+    }
+
+    public static function run(PDO $db,SecretBox $box,string $club,?array $only=null,int &$issues=0): int
+    {
+        $issues=0;
         $ids=$only??self::candidates($db,$club);
         if (!$ids) return 0;
         sort($ids,SORT_STRING);
-        return Db::atomic($db,static function()use($db,$box,$club,$ids):int{
+        return Db::atomic($db,static function()use($db,$box,$club,$ids,&$issues):int{
             $targets=[];
             foreach ($ids as $id) {
                 // Subscriber first, then tokens, as in redemption and renewal. Recheck after locking.
@@ -78,7 +91,8 @@ final class NewsletterExpiry
                     AND kind IN ($kinds) ORDER BY id LIMIT 25",[$club,$cursor])->fetchAll(PDO::FETCH_ASSOC);
                 foreach ($page as $job) {
                     $cursor=$job['id'];
-                    $payload=$box->open('job:'.$club.':'.$cursor,$job['ciphertext']);
+                    $payload=self::payload($box,$club,$cursor,$job['ciphertext'],$issues);
+                    if($payload===null)continue;
                     if ($hasWithdrawal && $payload===[]) $empty[]=$cursor;
                     $id=$payload['subscriber']??'';
                     if (isset($targets[$id])) $jobs[$cursor]=$id;
@@ -87,8 +101,12 @@ final class NewsletterExpiry
             foreach ($jobs as $job=>$id) {
                 $j=Db::run($db,"SELECT kind,status,ciphertext FROM native_delivery_jobs WHERE club_id=? AND id=? FOR UPDATE",[$club,$job])->fetch();
                 if (!$j) continue;
-                $key='job:'.$club.':'.$job;
-                if (($box->open($key,$j['ciphertext'])['subscriber']??'')!==$id) throw new \RuntimeException('Versandzuordnung geändert.');
+                $locked=self::payload($box,$club,$job,$j['ciphertext'],$issues);
+                if (($locked['subscriber']??null)!==$id) {
+                    unset($targets[$id]);
+                    if($locked!==null)++$issues;
+                    continue;
+                }
                 if ($j['status']==='processing') unset($targets[$id]);
             }
             if (!$targets) return 0;
@@ -97,7 +115,7 @@ final class NewsletterExpiry
             foreach ($empty as $job) {
                 $j=Db::run($db,"SELECT ciphertext FROM native_delivery_jobs WHERE club_id=? AND id=? AND kind IN ('confirm','reminder')
                     AND status<>'processing' FOR UPDATE",[$club,$job])->fetchColumn();
-                if (is_string($j) && $box->open('job:'.$club.':'.$job,$j)===[]) {
+                if (is_string($j) && self::payload($box,$club,$job,$j,$issues)===[]) {
                     Db::run($db,"DELETE FROM native_delivery_jobs WHERE club_id=? AND id=?",[$club,$job]);
                 }
             }
@@ -132,7 +150,13 @@ final class NewsletterExpiry
             if ($removed) {
                 $batches=Db::run($db,"SELECT id,job_ids FROM native_newsletter_confirmation_batches WHERE club_id=? AND subscriber_id='' FOR UPDATE",[$club]);
                 foreach ($batches->fetchAll(PDO::FETCH_ASSOC) as $batch) {
-                    $original=json_decode($batch['job_ids'],true,16,JSON_THROW_ON_ERROR);
+                    try{$original=json_decode($batch['job_ids'],true,16,JSON_THROW_ON_ERROR);}
+                    catch(\JsonException){$original=null;}
+                    if(!is_array($original)||!array_is_list($original)||count(array_filter($original,'is_string'))!==count($original)){
+                        ++$issues;
+                        error_log('newsletter_expiry_unreadable_batch '.substr(hash('sha256',$club.':'.$batch['id']),0,16));
+                        continue;
+                    }
                     $keep=array_values(array_diff($original,array_keys($removed)));
                     if ($keep===$original) continue;
                     if (!$keep) Db::run($db,'DELETE FROM native_newsletter_confirmation_batches WHERE club_id=? AND id=?',[$club,$batch['id']]);

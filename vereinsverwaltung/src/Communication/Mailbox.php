@@ -19,6 +19,8 @@ final class Mailbox
     private \Closure $sender;
     private \Closure $account;
     private bool $realSender;
+    private ?array $listingActor=null;
+    private ?array $listingScope=null;
     private string $threadStamp='';
     private array $threadGroups=[];
     public function __construct(private PDO $db,private string $actor,#[\SensitiveParameter] ?string $serverKey=null,?callable $reader=null,?callable $sender=null,?callable $account=null,private string $mailbox='board')
@@ -44,6 +46,7 @@ final class Mailbox
     /** Current and retained original bindings, scoped before any message decryption. */
     private function bindingScope():array
     {
+        if($this->listingScope!==null)return $this->listingScope;
         $bindings=[];
         foreach($this->mailbox==='board'?['invoices','press']:[$this->mailbox]as$account){$data=$this->config($account)['data'];foreach([...($data['bindings']??[]),$data['binding']]as$binding)if(is_string($binding)&&preg_match('/\A[a-f0-9]{32}\z/D',$binding))$bindings[$binding]=true;}
         $bindings=array_keys($bindings);if(!$bindings)return[$this->mailbox==='board'?'1=1':'1=0',[]];
@@ -51,6 +54,7 @@ final class Mailbox
     }
     private function actor():array
     {
+        if($this->listingActor!==null)return $this->listingActor;
         $actor=BoardAccess::require($this->db,$this->actor);
         return array_replace($actor,['manager_actor'=>$actor['id'],'manager_club'=>$actor['club_id'],'id'=>ManagerBridge::actorKey($actor['id'],$actor['club_id']),'club_id'=>ManagerBridge::clubKey($actor['club_id'])]);
     }
@@ -165,15 +169,37 @@ final class Mailbox
         $a=$this->actor();$page=self::page($page);$query=self::searchQuery($query);if(!in_array($state,['active','archived','trashed','spam','risk','all'],true)||!in_array($assigned,['all','mine','unassigned'],true))throw new DomainException('Postfachfilter prüfen.');
         [$scope,$bindings]=$this->bindingScope();$where='club_id=? AND '.$scope;$args=[$a['club_id'],...$bindings];if($state!=='all'){$where.=' AND state=?';$args[]=$state;}
         if($assigned==='mine'){$where.=' AND assigned_to=?';$args[]=$a['id'];}elseif($assigned==='unassigned')$where.=' AND assigned_to IS NULL';
-        return Db::atomic($this->db,function()use($where,$args,$page,$query):array{
+        return Db::atomic($this->db,function()use($where,$args,$page,$query,$a,$scope,$bindings):array{
+            // Scope the snapshot to this list transaction. Every later request or action checks access again.
+            $current=$this->actor();
+            if($current['club_id']!==$a['club_id']||$current['id']!==$a['id'])throw new DomainException('Postfachzugang geändert.',403);
+            $this->listingActor=$current;
+            try{
+                $this->listingScope=$this->bindingScope();
+                if($this->listingScope!==[$scope,$bindings])throw new DomainException('Postfachauswahl geändert. Bitte neu laden.',409);
+                $result=$this->listingRows($where,$args,$page,$query);
+            }finally{
+                $this->listingActor=$this->listingScope=null;
+            }
+            $this->actor();
+            return $result;
+        });
+    }
+    private function listingRows(string $where,array $args,int $page,string $query):array
+    {
             $sources=Db::run($this->db,'SELECT id,received_at FROM native_mailbox_messages WHERE '.$where.' ORDER BY received_at DESC,id DESC',$args)->fetchAll();
             if($sources)$this->conversationIds($sources[0]['id']);$groups=[];
             $replies=Db::run($this->db,'SELECT message_id,COUNT(*) AS total,MAX(updated_at) AS stamp FROM native_mailbox_replies WHERE club_id=? GROUP BY message_id',[$this->actor()['club_id']])->fetchAll();$replyCounts=array_column($replies,'total','message_id');$replyStamps=array_column($replies,'stamp','message_id');
             foreach($sources as$source){$ids=$this->threadGroups[$source['id']]??[$source['id']];$key=min($ids);if(isset($groups[$key]))continue;$group=['id'=>$source['id'],'ids'=>$ids,'stamp'=>$source['received_at'],'count'=>count($ids)];foreach($ids as$id){$group['count']+=(int)($replyCounts[$id]??0);$group['stamp']=max($group['stamp'],$replyStamps[$id]??'');}$groups[$key]=$group;}
             if($query!==''){$matches=$this->searchMatches($where,$args,$query);$groups=array_filter($groups,static fn(array $group):bool=>(bool)array_intersect_key($matches,array_flip($group['ids'])));}
             usort($groups,static fn($a,$b)=>[$b['stamp'],$b['id']]<=>[$a['stamp'],$a['id']]);$total=count($groups);$pages=max(1,(int)ceil($total/6));$page=min($page,$pages);
-            $rows=[];foreach(array_slice($groups,($page-1)*6,6)as$group)$rows[]=$this->get($group['id'])+['conversation_ids'=>$group['ids'],'conversation_count'=>$group['count'],'conversation_updated_at'=>$group['stamp']];$this->actor();return compact('rows','total','pages','page');
-        });
+            $rows=[];
+            foreach(array_slice($groups,($page-1)*6,6) as $group){
+                $row=$this->get($group['id']);
+                $last=$group['count']>count($group['ids'])?$this->lastInGroup($row['club_id'],$group['ids']):null;
+                $rows[]=$row+['latest_reply'=>$last,'conversation_ids'=>$group['ids'],'conversation_count'=>$group['count'],'conversation_updated_at'=>$group['stamp']];
+            }
+            return compact('rows','total','pages','page');
     }
     public static function searchQuery(mixed $query):string
     {
@@ -345,7 +371,12 @@ final class Mailbox
     }
     public function latestReply(string $message):?array
     {
-        $source=$this->get($message);$ids=$this->conversationIds($message);$id=Db::run($this->db,'SELECT id FROM native_mailbox_replies WHERE club_id=? AND message_id IN ('.implode(',',array_fill(0,count($ids),'?')).') ORDER BY updated_at DESC,id DESC LIMIT 1',[$source['club_id'],...$ids])->fetchColumn();return $id===false?null:$this->reply($id);
+        $source=$this->get($message);
+        return $this->lastInGroup($source['club_id'],$this->conversationIds($message));
+    }
+    private function lastInGroup(string $club,array $ids):?array
+    {
+        $id=Db::run($this->db,'SELECT id FROM native_mailbox_replies WHERE club_id=? AND message_id IN ('.implode(',',array_fill(0,count($ids),'?')).') ORDER BY updated_at DESC,id DESC LIMIT 1',[$club,...$ids])->fetchColumn();return $id===false?null:$this->reply($id);
     }
     private function conversationIds(string $message):array
     {
@@ -356,12 +387,17 @@ final class Mailbox
         if($stamp!==$this->threadStamp){
             $nodes=[];$identities=[];$references=[];$cursor='';
             do{
-                $batch=Db::run($this->db,'SELECT id,binding,envelope_cipher FROM native_mailbox_messages WHERE state NOT IN (\'spam\',\'risk\') AND club_id=? AND '.$scope.' AND id>? ORDER BY id LIMIT 100',[$club,...$bindings,$cursor])->fetchAll();
+                $batch=Db::run($this->db,'SELECT club_id,id,binding,original_hash,envelope_cipher FROM native_mailbox_messages WHERE state NOT IN (\'spam\',\'risk\') AND club_id=? AND '.$scope.' AND id>? ORDER BY id LIMIT 100',[$club,...$bindings,$cursor])->fetchAll();
                 foreach($batch as$row){
-                    $cursor=$row['id'];$envelope=$this->box->open('general-mail-message:'.$club.':'.$cursor,$row['envelope_cipher']);if(($envelope['from']??'')==='Unbekannter Absender')$envelope=$this->get($cursor)['envelope'];$nodes[$cursor]=$row['binding'];
+                    $cursor=$row['id'];$envelope=$this->box->open('general-mail-message:'.$club.':'.$cursor,$row['envelope_cipher']);$raw=null;
+                    if(($envelope['from']??'')==='Unbekannter Absender'){
+                        $raw=$this->openOriginal($row);
+                        $envelope=Mime::mailbox($raw)+$envelope;
+                    }
+                    $nodes[$cursor]=$row['binding'];
                     if(($envelope['message_id']??'')!=='')$identities[$row['binding']."\0".$envelope['message_id']][]=$cursor;
                     $refs=$envelope['thread_references']??null;
-                    if(!is_array($refs))try{$refs=Mime::threadReferences($this->original($cursor));}catch(DomainException){$refs=[];}
+                    if(!is_array($refs))try{$refs=Mime::threadReferences($raw??$this->openOriginal($row));}catch(DomainException){$refs=[];}
                     $references[$cursor]=$refs;
                 }
             }while(count($batch)===100);

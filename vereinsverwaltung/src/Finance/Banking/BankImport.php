@@ -2,6 +2,10 @@
 namespace Kulturhus\Verein;
 use PDO;use DomainException;
 
+// The scheduled reader uses the lightweight autoloader without the web bootstrap.
+require_once __DIR__.'/BankImportCatalogue.php';
+require_once __DIR__.'/BankImportCorrections.php';
+
 /** Durable AIS ingestion. No payment initiation. No source ever deletes a local transaction. */
 final class BankImport
 {

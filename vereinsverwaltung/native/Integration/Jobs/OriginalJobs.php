@@ -2,6 +2,7 @@
 namespace Kulturhus\Native\Integration\Jobs;
 
 use PDO;
+use Kulturhus\Verein\Finance\Contributions\ContributionMailPolicy;
 use Kulturhus\Native\Integration\{ManagerBridge, ManagerClub};
 use DomainException;
 use Kulturhus\Native\Shared\{Db, Identity, SecretBox};
@@ -258,39 +259,19 @@ final class OriginalJobs
         if ($push) {
             $result["push"] = WebPushDelivery::run($db, 20, $club, $pushSend);
         }
-        if ($workerActor !== null) {
-            if ($today < $automationStart) {
-                $result["contributions"] = ["status" => "not_started"];
-            } else {
-                $worker = new ContributionReminders($db, $workerActor);
-                $result["contributions"] = self::contributions(
-                    $db,
-                    $club,
-                    $today,
-                    $worker,
-                    $enabled,
-                );
-                $result["contributions"]["sent"] = $enabled
-                    ? $worker->dispatch(
-                        $managerUrl,
-                        static fn(
-                            $email,
-                            $subject,
-                            $text,
-                            $html,
-                            $files,
-                            $purpose,
-                        ) => $send($purpose, [
-                            "to" => $email,
-                            "subject" => $subject,
-                            "text" => $text,
-                            "html" => $html,
-                            "attachments" => $files,
-                        ]),
-                        $today,
-                    )
-                    : 0;
+        $result["contributions"] = ["status"=>$enabled?"manual":"preview", "created"=>0, "queued"=>0, "sent"=>0];
+        if ($enabled) {
+            $approved=ContributionMailPolicy::approvedActor($db,$club);
+            if ($approved!==null && ($automationStart===null||$today>=$automationStart)) {
+                $policy=new ContributionMailPolicy($db,$approved);
+                $result["contributions"]=self::contributions($db,$club,$today,new ContributionReminders($db,$approved),$policy);
             }
+            $result["contributions"]["sent"]=ContributionReminders::dispatchApproved(
+                $db,$club,$managerUrl,
+                static fn($email,$subject,$text,$html,$files,$purpose)=>$send($purpose,[
+                    "to"=>$email,"subject"=>$subject,"text"=>$text,"html"=>$html,"attachments"=>$files,
+                ]),$today
+            );
         }
         return $result;
     }
@@ -300,7 +281,7 @@ final class OriginalJobs
         string $club,
         string $today,
         ContributionReminders $worker,
-        bool $execute,
+        ContributionMailPolicy $policy,
     ): array {
         $lock =
             "dvm-daily:" .
@@ -314,7 +295,6 @@ final class OriginalJobs
         }
         try {
             if (
-                $execute &&
                 Db::run(
                     $db,
                     "SELECT 1 FROM native_daily_jobs WHERE club_id=? AND job='contributions' AND day=? AND status='completed'",
@@ -327,20 +307,18 @@ final class OriginalJobs
                     "queued" => 0,
                 ];
             }
-            $run = $worker->run($today, $execute);
+            $grant=$policy->state()['version'];
+            if(!$policy->automaticAllowed($grant))return ['status'=>'paused','created'=>0,'queued'=>0];
+            $run = $worker->run($today, true, $grant);
             $summary = [
-                "status" => $execute
-                    ? (count($run["errors"])
-                        ? "failed"
-                        : "completed")
-                    : "preview",
+                "status" => count($run["errors"]) ? "failed" : "completed",
                 "created" => $run["created"],
                 "queued" => $run["queued"],
                 "blocked" => count($run["errors"]),
                 "annual_candidates" => count($run["annual_candidates"]),
                 "reminder_candidates" => count($run["reminders"]),
             ];
-            if ($execute) {
+            if ($policy->automaticAllowed($grant)) {
                 Db::run(
                     $db,
                     "INSERT INTO native_daily_jobs(club_id,job,day,status,completed_at) VALUES(?,'contributions',?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE status=VALUES(status),completed_at=VALUES(completed_at)",

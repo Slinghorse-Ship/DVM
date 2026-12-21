@@ -20,16 +20,20 @@ try{
     $contributionrunPostedDraft=ContributionRunDraft::get($_SESSION,$contributionrunActor,$_POST['contributionrun_draft']??null);
     try{$first=$contributionrunRequests->receipt($contributionrunPostedDraft['key']);$contributionrunPostedDraft=ContributionRunDraft::complete($contributionrunPostedDraft,$first['key']);ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);redirectTo($contributionrunUrl(['contributionrun_receipt'=>$first['key']]));}
     catch(DomainException$lookup){if($lookup->getCode()!==404||$contributionrunPostedDraft['accepted']!==null)throw$lookup;}
-    $intent=$_POST['contributionrun_intent']??null;if(!is_string($intent)||!in_array($intent,['preview','accept','current','discard'],true))throw new DomainException('Genau eine eigene Beitragslaufaktion auswählen.',422);
+    $intent=$_POST['contributionrun_intent']??null;if(!is_string($intent)||!in_array($intent,['annual','preview','accept','current','discard'],true))throw new DomainException('Genau eine eigene Beitragslaufaktion auswählen.',422);
     if($contributionrunPostedDraft['pending']&&$intent!=='current')throw new DomainException('Ursprünglichen Beitragsausgang zuerst lesend prüfen.',409);
     if($intent==='discard'){ContributionRunDraft::discard($_SESSION,$contributionrunPostedDraft);redirectTo($contributionrunUrl(['contributionrun_closed'=>'1']));}
     $contributionrunRequests->assertAccess(true);$input=ContributionRunInput::capture(['data'=>$_POST['data']??$contributionrunPostedDraft['input']['data']]);$review=$contributionrunPostedDraft['review'];
+    if($intent==='annual'){
+        $input=ContributionRunInput::capture(['data'=>['day'=>substr(ContributionRunInput::today(),0,4).'-01-01']]);
+        $intent='preview';
+    }
     if($intent==='current'){
         $newReview=$contributionrunRequests->prepare($input);$pending=$contributionrunPostedDraft['pending'];$originalKey=$contributionrunPostedDraft['key'];$contributionrunPostedDraft=ContributionRunDraft::replace($contributionrunPostedDraft,$input,!$pending);if($pending)$contributionrunPostedDraft['key']=$originalKey;$contributionrunPostedDraft['pending']=false;$contributionrunPostedDraft['review']=$newReview;ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);return;
     }
     if($intent==='preview'||$contributionrunPostedDraft['input']!==$input)$contributionrunPostedDraft=ContributionRunDraft::replace($contributionrunPostedDraft,$input);ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);
     if($intent==='preview'){$contributionrunPostedDraft['review']=$contributionrunRequests->prepare($input);ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);return;}
-    if(!is_array($review)||$review['input']!==$input)throw new DomainException('Geänderten ganzen Beitragsstichtag zuerst erneut prüfen.',422);
+    if(!is_array($review)||$review['input']!==$input||!is_string($_POST['contributionrun_review']??null)||!hash_equals($review['hash'],$_POST['contributionrun_review']))throw new DomainException('Geänderten ganzen Beitragsstichtag zuerst erneut prüfen.',422);
     if(($_POST['contributionrun_approved']??null)!=='1')throw new DomainException('Genau diesen geprüften Beitragslauf ausdrücklich vorbereiten.',422);
     if(!is_string($_POST['contributionrun_key']??null)||!hash_equals($contributionrunPostedDraft['key'],$_POST['contributionrun_key']))throw new DomainException('Der Beitragsentwurf wurde in einem anderen Tab geändert. Ganze Angaben erneut öffnen.',409);
     $contributionrunPostedDraft['pending']=true;ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);$contributionrunStarted=true;$first=$contributionrunRequests->accept($input,$contributionrunPostedDraft['key'],$review['hash'],true);$contributionrunPostedDraft=ContributionRunDraft::complete($contributionrunPostedDraft,$first['key']);ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);redirectTo($contributionrunUrl(['contributionrun_receipt'=>$first['key']]));

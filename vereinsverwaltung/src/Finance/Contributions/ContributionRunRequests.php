@@ -46,6 +46,7 @@ final class ContributionRunRequests
         $club=$actor['club_id'];$source=['invoices'=>[],'annual'=>[]];$seen=[];
         foreach($plan['reminders']as$row){$source['invoices'][$row['entry_id']]=$this->invoiceSource($club,$row['entry_id']);$seen[$row['entry_id']]=true;}
         if($plan['annual_due']){
+            $source['invoice_day']=ContributionRunInput::today();
             $source['settings']=Db::run($this->db,"SELECT section,version,payload FROM club_settings WHERE club_id=? AND section IN ('club','bank','paper','texts_contributions','tax','numbers') ORDER BY section FOR SHARE NOWAIT",[$club])->fetchAll();
             $source['rates']=Db::run($this->db,'SELECT r.membership_type,c.id,c.version,c.active,c.payload FROM membership_contribution_rates r JOIN settings_catalog c ON c.club_id=r.club_id AND c.id=r.catalog_id WHERE r.club_id=? ORDER BY r.membership_type FOR SHARE NOWAIT',[$club])->fetchAll();
             foreach($plan['annual_candidates']as$row){
@@ -81,10 +82,14 @@ final class ContributionRunRequests
             if($old){if($old['section']!==self::SECTION||$old['actor_id']!==$actor['id']||$old['input_json']!==$json||!hash_equals($old['input_sha256'],$inputHash))throw new DomainException('Diese Beitragslaufkennung gehört zu anderen ursprünglichen Angaben.',409);$first=$this->decode($old);if(!hash_equals($first['review']['hash'],$reviewHash))throw new DomainException('Diese Beitragslaufkennung gehört zu einer anderen ursprünglichen Prüfung.',409);return $first;}
             $this->actor(true);$review=$this->prepare($input);if(!hash_equals($review['hash'],$reviewHash))throw new DomainException('Beiträge, Zahlung oder Versandgrundlage geändert. Ganzen Beitragslauf erneut prüfen.',409);
             $day=$review['normalized']['day'];$year=(int)substr($day,0,4);$previous=Db::run($this->db,'SELECT id FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll(PDO::FETCH_COLUMN);
-            $run=(new ContributionReminders($this->db,$this->actorId))->run($day,true);$after=Db::run($this->db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll();$deliveries=array_values(array_filter($after,static fn(array$row):bool=>!in_array($row['id'],$previous,true)));
+            $run=(new ContributionReminders($this->db,$this->actorId))->run($day,true,null,ContributionRunInput::today());$after=Db::run($this->db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll();$deliveries=array_values(array_filter($after,static fn(array$row):bool=>!in_array($row['id'],$previous,true)));
             $contributions=[];foreach($review['plan']['annual_candidates']as$person){$entry=Db::run($this->db,'SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id=? AND year=? FOR SHARE NOWAIT',[$club,$person['contact_id'],$year])->fetchColumn();if($entry)$contributions[$entry]=$this->invoiceSource($club,$entry);}
             ksort($contributions);$result=['day'=>$day,'executed'=>$run['executed'],'created'=>$run['created'],'queued'=>$run['queued'],'errors'=>$run['errors'],'deliveries'=>$deliveries,'contributions'=>$contributions];
             if($result['executed']!==true||count($deliveries)!==$result['queued'])throw new DomainException('Tatsächlichen ursprünglichen Beitragsausgang bitte prüfen lassen.',503);
+            foreach($deliveries as $delivery){
+                if($delivery['actor_id']!==$actor['id'])throw new DomainException('Versandfreigabe erneut prüfen.',409);
+                Db::run($this->db,"INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,'contribution.mail.approved',?,1,?)",[$club,$actor['id'],$delivery['id'],gmdate('c')]);
+            }
             $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));$originalJson=self::json(['format'=>'dvm-contribution-run-original/1','request_key'=>$key,'club_id'=>$club,'actor_id'=>$actor['id'],'section'=>self::SECTION,'input'=>$input,'review'=>$review,'approved'=>true,'result'=>$result,'created_at'=>$now->format('Y-m-d\TH:i:s.u\Z')]);
             Db::run($this->db,'INSERT INTO native_settings_requests(club_id,request_key,actor_id,section,version,input_sha256,input_json,original_sha256,original_json,created_at)VALUES(?,?,?,?,?,?,?,?,?,?)',[$club,$key,$actor['id'],self::SECTION,1,$inputHash,$json,hash('sha256',$originalJson),$originalJson,$now->format('Y-m-d H:i:s.u')]);
             return $this->decode(Db::run($this->db,'SELECT * FROM native_settings_requests WHERE club_id=? AND request_key=?',[$club,$key])->fetch());

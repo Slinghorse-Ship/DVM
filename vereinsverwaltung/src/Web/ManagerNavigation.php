@@ -39,6 +39,7 @@ final class ManagerNavigation
   if($people=PeopleNavigation::groupFor($route))return 'people:'.$people;
   if(in_array($view,['social','newsletter'],true))return $view.':contents';
   if($view==='press')return 'press:contents';
+  if($view==='website'&&$tab==='integrations')return 'settings:connections';
   if($view==='website')return 'website:'.(in_array($tab,['design','automation','module-settings','press','technical'],true)?$tab:'contents');
   return match($view){'help'=>'help','inventory','material'=>'organisation:inventory','documents'=>'organisation:documents','gema'=>'organisation:gema','free'=>'organisation:lists','calendar'=>'portal:calendar','minutes'=>'portal:minutes','chat'=>'portal:chat','messages'=>'portal:messages','portal'=>$tab==='vouchers'?'portal:vouchers':($tab==='safety'?'portal:safety':'portal:own'),default=>'home'};
  }

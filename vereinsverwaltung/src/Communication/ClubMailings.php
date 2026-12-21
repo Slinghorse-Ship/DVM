@@ -6,7 +6,26 @@ final class ClubMailings {
  public const STATES=['draft','queued','sent','cancelled'];
  public function __construct(private PDO $db,private string $actor){}
  private function authority():array{try{return BoardAccess::require($this->db,$this->actor);}catch(DomainException $failure){throw new DomainException($failure->getMessage(),403,$failure);}}
- public function contacts():array{$a=$this->authority();$people=(new CalendarInvitations($this->db,$this->actor,new Registry($this->db,$this->actor)))->contacts();foreach($people as &$person){$person['member_number']=(string)(DocumentCatalog::query($this->db,'SELECT member_number FROM memberships WHERE club_id=? AND contact_id=? ORDER BY starts_on DESC,id DESC LIMIT 1',[$a['club_id'],$person['id']])->fetchColumn()?:'');}unset($person);foreach($people as &$person){$latest=(string)(DocumentCatalog::query($this->db,'SELECT status FROM memberships WHERE club_id=? AND contact_id=? ORDER BY starts_on DESC,id DESC LIMIT 1',[$a['club_id'],$person['id']])->fetchColumn()?:'kontakt');$person['recipient_group']=in_array($person['member_status'],['aktiv','passiv'],true)?'members':($latest==='kontakt'?'contacts':'other');}unset($person);return $people;}
+ public function contacts():array
+ {
+  $a=$this->authority();
+  $people=(new CalendarInvitations($this->db,$this->actor,new Registry($this->db,$this->actor)))->contacts();
+  $byContact=[];
+  foreach(array_chunk(array_column($people,'id'),500) as $ids){
+   $placeholders=implode(',',array_fill(0,count($ids),'?'));
+   $rows=DocumentCatalog::query($this->db,"SELECT contact_id,member_number,status FROM memberships
+    WHERE club_id=? AND contact_id IN ($placeholders) ORDER BY contact_id,starts_on DESC,id DESC",[$a['club_id'],...$ids]);
+   foreach($rows as $row)$byContact[$row['contact_id']]??=$row;
+  }
+  foreach($people as &$person){
+   $membership=$byContact[$person['id']]??[];
+   $person['member_number']=(string)(($membership['member_number']??'')?:'');
+   $latest=($membership['status']??'')?:'kontakt';
+   $person['recipient_group']=in_array($person['member_status'],['aktiv','passiv'],true)?'members':($latest==='kontakt'?'contacts':'other');
+  }
+  unset($person);
+  return $people;
+ }
  public function attachmentChoices():array{$this->authority();return array_values(array_filter((new Documents($this->db,$this->actor))->listing(),fn($d)=>$d['state']==='active'&&!$d['admission_only']&&$d['scopes']===['orga']));}
  public function get(string $id):array{$a=$this->authority();$r=DocumentCatalog::query($this->db,'SELECT * FROM club_mailings WHERE club_id=? AND id=?',[$a['club_id'],$id])->fetch();if(!$r)throw new DomainException('Sendung nicht verfügbar.',404);$r['people']=json_decode($r['recipients'],true,512,JSON_THROW_ON_ERROR);$r['merge_fields']=json_decode($r['fields'],true,512,JSON_THROW_ON_ERROR);$r['attachment_refs']=json_decode($r['attachments'],true,512,JSON_THROW_ON_ERROR);return $r;}
  public function listing():array{$a=$this->authority();return DocumentCatalog::query($this->db,'SELECT * FROM club_mailings WHERE club_id=? ORDER BY created_at DESC',[$a['club_id']])->fetchAll();}

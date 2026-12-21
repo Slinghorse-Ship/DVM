@@ -35,13 +35,19 @@ foreach(['APP_URL','APP_ENV','VEREIN_MODE','KULTURHUS_DISABLE_MAIL','KULTURHUS_L
 putenv('VEREIN_MODE=synthetic');$calls=[];$fake=static function($to,$subject,$text,$html,$attachments)use(&$calls,$db){$calls[]=compact('to','subject','text','html','attachments');return true;};
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-01-01')===0&&$calls===[],'synthetic PC never invokes transport even for pending invoices');
 putenv('VEREIN_MODE');putenv('APP_URL=http://127.0.0.1:8092');ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-01-01')===0,'local application URL blocks mail even with public delivery URL');putenv('APP_URL');
+$approve=static function()use($db){
+    $db->exec("INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at)
+        SELECT club_id,actor_id,'contribution.mail.approved',id,1,created_at FROM contribution_deliveries WHERE status='pending'");
+};
+ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-01-01')===0&&$calls===[],'pending rows alone cannot send');
+$approve();
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-01-01')===2,'fake transport receives two individually addressed annual invoices');
 ok(count(array_unique(array_column($calls,'to')))===2&&!in_array('child@example.invalid',array_column($calls,'to'),true),'family children never receive separate contribution mail');
 ok(str_starts_with($calls[0]['attachments'][0]['bytes'],'%PDF-')&&str_contains($calls[0]['html'],'Eure Beitragsrechnung'),'actual issued PDF and shared mail design supplied to fake transport');
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-01-02')===0,'sent invoice never retries automatically');
 ok($worker->preview('2026-02-01')['reminders']===[],'no reminder on the payment deadline itself');
 ok(count($worker->preview('2026-02-02')['reminders'])===2,'first overdue day offers reminders');
-$queued=$worker->run('2026-02-02',true);ok($queued['queued']===2,'first reminder cycle queues once per entry');
+$queued=$worker->run('2026-02-02',true);$approve();ok($queued['queued']===2,'first reminder cycle queues once per entry');
 ok($worker->run('2026-02-03',true)['queued']===0,'pending cycle blocks duplicate and parallel cycles');
 $account=$finance->createAccount('Synthetic bank','offline','0','2026-01-01');
 $transaction=$finance->createTransaction(['account'=>$account,'booked_on'=>'2026-02-10','direction'=>'income','amount'=>'20','description'=>'Synthetic partial payment','counterparty'=>'Test single'],$key());$finance->allocate($transaction,1,$single,(int)$finance->entry($single)['version'],'20',$key());
@@ -52,7 +58,7 @@ $last=$calls[count($calls)-1];ok(str_contains($last['text'],'Offener Betrag: 28,
 ok((int)$db->query("SELECT sent_remaining_cents FROM contribution_deliveries WHERE entry_id=".$db->quote($single)." AND type='reminder' AND status='sent'")->fetchColumn()===2800,'sent remaining amount is recorded');
 ok($worker->preview('2026-03-01')['reminders']===[],'new due-date window cannot bypass 30 days since actual late send');
 ok(count($worker->preview('2026-03-23')['reminders'])===1,'next reminder only after at least 30 actual days');
-$worker->run('2026-03-23',true);$before=count($calls);
+$worker->run('2026-03-23',true);$approve();$before=count($calls);
 ok($worker->dispatch('https://verein.example.invalid',static function(){throw new RuntimeException('ambiguous SMTP outcome');},'2026-03-23')===0,'ambiguous transport is not reported as sent');
 ok((int)$db->query("SELECT COUNT(*) FROM contribution_deliveries WHERE status='uncertain'")->fetchColumn()===1,'ambiguous SMTP outcome remains uncertain');
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-04-30')===0&&count($calls)===$before,'uncertain SMTP delivery is never retried automatically');
@@ -62,7 +68,7 @@ $late=(new Finance($db,'finance-only'))->createAnnualContribution('late',2026,''
 $queueWorker=new ContributionReminders($db,'queue');ok($queueWorker->run('2026-03-03',true)['queued']===1,'separate financial actor can queue eligible invoice reminder');
 $db->exec("DELETE FROM actor_capabilities WHERE actor_id='queue'");
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-03-03')===0,'revoked financial rights of original requester cancel queued delivery');
-ok((int)$db->query("SELECT COUNT(*) FROM contribution_deliveries WHERE actor_id='queue' AND status='skipped'")->fetchColumn()===1,'revoked delivery records skip reason');
+ok((int)$db->query("SELECT COUNT(*) FROM contribution_deliveries WHERE actor_id='queue' AND status='pending'")->fetchColumn()===1,'unauthorised queued item remains unsent');
 $worker->run('2026-04-05',true);$db->exec("UPDATE contacts SET email='changed@example.invalid' WHERE id='late'");
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-04-05')===0,'changed payer address is not silently used for already approved delivery');
 $worker->run('2026-05-06',true);$finance->recordPayment($late,(int)$finance->entry($late)['version'],$account,'2026-05-06');

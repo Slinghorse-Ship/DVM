@@ -15,7 +15,7 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
+from reportlab.platypus import Flowable, BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
 
 FONTS = Path(reportlab.__file__).parent / 'fonts'
 for name, file in [('KH', 'Vera.ttf'), ('KH-Bold', 'VeraBd.ttf'), ('KH-Italic', 'VeraIt.ttf'), ('KH-BoldItalic', 'VeraBI.ttf')]:
@@ -31,6 +31,85 @@ def markup(text):
 
 def literal(text):
     return escape(str(text)).replace('\n', '<br/>')
+
+def sepa_transfer(data):
+    """EPC069-12, v002, UTF-8. Never shorten a field or change the payment."""
+    if data.get('kind') != 'invoice' or data.get('draft', True) or not data.get('payment_reference'):
+        return None
+    values = data['values']
+    reference = data['payment_reference']
+    holder = (values.get('KONTOINHABER') or '').strip()
+    iban = (values.get('VEREINS_IBAN') or '').replace(' ', '').upper()
+    bic = (values.get('VEREINS_BIC') or '').strip().upper()
+    if not (1 <= len(holder) <= 70 and 1 <= len(reference) <= 140):
+        return None
+    if re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', holder + reference):
+        return None
+    if not re.fullmatch(r'[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}', iban):
+        return None
+    digits = ''.join(str(int(c, 36)) for c in iban[4:] + iban[:4])
+    if int(digits) % 97 != 1 or (iban.startswith('DE') and not re.fullmatch(r'DE[0-9]{20}', iban)):
+        return None
+    if not re.fullmatch(r'[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?', bic) or bic[4:6] != iban[:2]:
+        bic = ''
+    if not bic and iban[:2] not in 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE'.split():
+        return None
+    # Both invoice builders use the same German money formatter. No floats.
+    gross = data.get('gross', '')
+    if gross != values.get('ZAHLBETRAG') or not re.fullmatch(r'[0-9]{1,3}(\.[0-9]{3}){0,2},[0-9]{2} €', gross):
+        return None
+    amount = gross[:-2].replace('.', '').replace(',', '.')
+    if amount == '0.00' or values.get('RECHNUNGSNUMMER') != reference:
+        return None
+    payload = '\n'.join(['BCD', '002', '1', 'SCT', bic, holder, iban, 'EUR' + amount, '', '', reference]).encode('utf-8')
+    return (payload, holder, iban) if len(payload) <= 331 else None
+
+
+class TransferCode(Flowable):
+    """Print vector modules with a four-module clear border."""
+    def __init__(self, payload):
+        super().__init__()
+        from reportlab.graphics.barcode import qrencoder
+        qr = qrencoder.QRCode(None, qrencoder.QRErrorCorrectLevel.M)
+        qr.addData(qrencoder.QR8bitByte(payload))
+        qr.make()
+        self.rows = qr.modules
+        self.width = self.height = 34 * mm
+
+    def draw(self):
+        canvas = self.canv
+        size = len(self.rows)
+        step = self.width / (size + 8)
+        canvas.saveState()
+        canvas.setFillColor(colors.white)
+        canvas.rect(0, 0, self.width, self.height, stroke=0, fill=1)
+        canvas.setFillColor(colors.black)
+        path = canvas.beginPath()
+        for row, modules in enumerate(self.rows):
+            for run in re.finditer('1+', ''.join('1' if bit else '0' for bit in modules)):
+                path.rect((4 + run.start()) * step, (size + 3 - row) * step,
+                          (run.end() - run.start()) * step, step)
+        canvas.drawPath(path, fill=1, stroke=0)
+        canvas.restoreState()
+
+
+def transfer_box(transfer, data, body):
+    payload, holder, iban = transfer
+    line = ParagraphStyle('transfer', parent=body, fontSize=8.5, leading=12, spaceAfter=2)
+    details = [
+        Paragraph('<b>Mit der Banking-App überweisen</b>', line),
+        Paragraph('Empfänger: ' + literal(holder), line),
+        Paragraph('IBAN: ' + ' '.join(iban[i:i+4] for i in range(0, len(iban), 4)), line),
+        Paragraph('Betrag: <b>' + literal(data['gross']) + '</b>', line),
+        Paragraph('Verwendungszweck bei Überweisung: ' + literal(data['payment_reference']), line),
+        Paragraph('QR-Code scannen, Angaben prüfen und in der App freigeben.', line),
+    ]
+    box = Table([[details, TransferCode(payload)]], colWidths=[132*mm, 38*mm], hAlign='LEFT')
+    box.setStyle(TableStyle([('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+                             ('BACKGROUND', (0,0), (-1,-1), colors.HexColor('#f2f6fa')),
+                             ('LEFTPADDING', (0,0), (0,0), 3*mm)]))
+    return box
+
 
 def render(data):
     paper, values, texts = data['paper'], data['values'], data['text']
@@ -114,6 +193,7 @@ def render(data):
     doc = BaseDocTemplate(out, pagesize=A4, title=data['title'] if letter or invoice else 'DVM – Dokumentvorschau', pageCompression=1)
     frame = Frame(20*mm, 46*mm, 170*mm, body_top - 46*mm, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
     doc.addPageTemplates(PageTemplate(id='letter', frames=frame, onPage=page))
+    transfer = sepa_transfer(data)
     heading = ParagraphStyle('heading', parent=body, fontName='KH-Bold', fontSize=17, leading=22, spaceAfter=18)
     story = [Paragraph(escape(data['title']), heading)]
     if letter or data.get('preview_style') == 'message' or data['title'] == 'Spendenbegleitschreiben':
@@ -124,13 +204,15 @@ def render(data):
         rows += [[Paragraph(literal(r[k]), body if k=='description' else small) for k in ['description','quantity','unit','tax','gross']] for r in data['positions']]
         table = Table(rows, colWidths=[93*mm,14*mm,20*mm,15*mm,28*mm], repeatRows=1, hAlign='LEFT')
         table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eff3f7')),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),8),('BOTTOMPADDING',(0,0),(-1,-1),8),('LINEBELOW',(0,0),(-1,0),.5,colors.HexColor('#ced6df'))]))
-        story += [table,Spacer(1,10*mm)]
+        story += [table,Spacer(1,(4 if transfer else 10)*mm)]
         total_rows = [['Jahresmitgliedsbeitrag',data['gross']],['Gesamtbetrag',data['gross']]] if invoice and not data.get('general_invoice') else [['Nettobetrag',data['net']],['Umsatzsteuer',data['tax']],['Gesamtbetrag',data['gross']]]
         totals = Table(total_rows, colWidths=[140*mm,30*mm])
         totals.setStyle(TableStyle([('FONTNAME',(0,0),(-1,-1),'KH'),('FONTSIZE',(0,0),(-1,-1),9),('ALIGN',(0,0),(-1,-1),'RIGHT'),('FONTNAME',(0,-1),(-1,-1),'KH-Bold'),('LINEABOVE',(0,-1),(-1,-1),.5,colors.HexColor('#ced6df')),('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]))
-        story += [KeepTogether(totals), Spacer(1,9*mm)]
+        story += [KeepTogether([totals]), Spacer(1,(4 if transfer else 9)*mm)]
         if texts['closing']: story.append(Paragraph(markup(texts['closing']), body))
-    if data.get('payment_reference'):
+    if transfer:
+        story.append(transfer_box(transfer, data, body))
+    elif data.get('payment_reference'):
         story.append(Spacer(1,4*mm))
         story.append(Paragraph('Verwendungszweck bei Überweisung: ' + escape(data['payment_reference']), body))
     # The signature is stored separately for a future approved certificate workflow; never placed on a draft automatically.

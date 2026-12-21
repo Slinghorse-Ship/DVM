@@ -165,7 +165,7 @@ final class MailboxPage
   if($missing)$h.='<p role="status">'.$e($this->t('Diese Seite ist nicht mehr verfügbar.')).'</p><a class="btn btn-outline" href="'.$e(self::url(array_replace($context,['mail'=>$id,'mailbox_page'=>'1']))).'">'.$e($this->t('Zur ersten Seite')).'</a>';
   else{
    foreach($list['rows']as$row){
-    $assigned=$row['assigned_to']!==null?($people[$row['assigned_to']]??$this->t('Früher zugewiesene Person')):$this->t('Noch nicht zugewiesen');$last=$this->mailbox->latestReply($row['id']);$preview=$last&&$last['updated_at']>$row['received_at']?$last['payload']['text']:$row['envelope']['text'];
+    $assigned=$row['assigned_to']!==null?($people[$row['assigned_to']]??$this->t('Früher zugewiesene Person')):$this->t('Noch nicht zugewiesen');$last=$row['latest_reply'];$preview=$last&&$last['updated_at']>$row['received_at']?$last['payload']['text']:$row['envelope']['text'];
     if(in_array($row['state'],['spam','risk'],true))$preview=$row['envelope']['filter_reason']??$states[$row['state']];
     $sender=trim($row['envelope']['from']);
     if(preg_match('/^(.+?)\s*<([^<>]+)>$/u',$sender,$parts)){

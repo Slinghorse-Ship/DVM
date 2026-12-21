@@ -348,10 +348,14 @@ final class Worker
                     ++$publications[$publication["status"]];
                 }
             }
+            $expiry=['status'=>'disabled','removed'=>0,'issues'=>0];
             if ($nativeClub !== null && $canSend) {
                 try {
-                    \Kulturhus\Native\Communication\NewsletterExpiry::run($db,$box,$nativeClub);
+                    $issues=0;
+                    $removed=\Kulturhus\Native\Communication\NewsletterExpiry::run($db,$box,$nativeClub,null,$issues);
+                    $expiry=['status'=>$issues?'review':'ok','removed'=>$removed,'issues'=>$issues];
                 } catch (\Throwable $error) {
+                    $expiry['status']='failed';
                     error_log('newsletter_expiry_failed: '.get_class($error));
                 }
             }
@@ -504,6 +508,7 @@ final class Worker
             }
             $result = [
                 "worker" => "native-delivery",
+                "newsletter_expiry" => $expiry,
                 "drafts" => count($drafts),
                 "reminders" => count($reminders),
                 "suggestions" => $suggestions,

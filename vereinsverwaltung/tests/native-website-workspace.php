@@ -70,7 +70,12 @@ $_GET=['tickets'=>'1'];$ticketEditor=$dom($embedded->main('events',$future['id']
 $before=count($pages->list());try{(new Manager($db,$access,sys_get_temp_dir(),'test-csrf',false,true))->action('events',['csrf'=>'test-csrf','operation'=>'page-save','template'=>'standard','title'=>'Unzulässige Veranstaltung','slug'=>'denied-event','version'=>'0'],[]);$check(false,'Standardvorlage im Veranstaltungs-POST abgelehnt');}catch(DomainException){$check(count($pages->list())===$before,'Standardvorlage im Veranstaltungs-POST vor Schreibzugriff abgelehnt');}
 $check($view->query('//h1')->length===1&&$view->query('//h1')->item(0)->textContent==='Website','Integrierter Websitekopf besitzt genau eine Hauptüberschrift');
 $groups=[['id'=>'website','items'=>array_map(static fn(string $id):array=>['id'=>'website:'.$id,'label'=>$id],['contents','design','automation','module-settings','technical'])],['id'=>'finance','items'=>[['id'=>'finance:bank','label'=>'Bank']]]];
-$nativeGroups=\Kulturhus\Native\Integration\Navigation::groups($groups,$access);$check(count($nativeGroups[0]['items'])===2&&$nativeGroups[0]['items'][1]['label']==='Felder & Vorlagen','Native Website-Sidebar enthält nur implementierte Ziele mit korrektem Techniknamen');
+$groups[]=['id'=>'settings','items'=>[['id'=>'settings:club','label'=>'Verein']]];
+$nativeGroups=\Kulturhus\Native\Integration\Navigation::groups($groups,$access);
+$connection=$nativeGroups[2]['items'][1]??[];
+$check(($connection['route']??[])===['view'=>'website','tab'=>'integrations']&&$connection['anchor']==='connections','Settings links to the provider panel');
+$check(\Kulturhus\Native\Integration\Navigation::groups($groups,$reader)[2]===$groups[2],'No provider shortcut for readers');
+$check(in_array($connection,\Kulturhus\Native\Integration\Navigation::search([],$access),true),'Search includes the same provider destination');$check(count($nativeGroups[0]['items'])===2&&$nativeGroups[0]['items'][1]['label']==='Felder & Vorlagen','Native Website-Sidebar enthält nur implementierte Ziele mit korrektem Techniknamen');
 $check(\Kulturhus\Native\Integration\Navigation::groups($groups,$reader)[0]['items']===[['id'=>'website:contents','label'=>'contents']],'Technischer Sidebarpunkt folgt aktuellem nativen Recht');
 $check($nativeGroups[1]===$groups[1],'Andere Manager-Sidebarmodule bleiben erhalten');
 $search=\Kulturhus\Native\Integration\Navigation::search([['label'=>'Altgestaltung','route'=>['view'=>'website','tab'=>'design']]],$reader);$check(count($search)===6&&!in_array('technical',array_column(array_column($search,'route'),'tab'),true),'Funktionssuche listet nur implementierte erlaubte Websiteziele');

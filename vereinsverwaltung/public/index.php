@@ -569,7 +569,7 @@ try{
     $policyVersion=input($_POST,'policy_version');if(!preg_match('/\A(?:0|[1-9][0-9]{0,9})\z/D',$policyVersion)||!in_array($_POST['automatic']??'0',['0','1'],true))throw new DomainException('Versandeinstellung prüfen.',422);
     (new \Kulturhus\Verein\Finance\Contributions\ContributionMailPolicy($db,(string)$_SESSION['actor']))->save(($_POST['automatic']??'0')==='1',(int)$policyVersion);$_SESSION['notice']='Versandeinstellung gespeichert.';redirectTo(['view'=>'finance','tab'=>'contribution-mails']);
    case 'contribution-run':
-    $run=(new \Kulturhus\Verein\ContributionReminders($db,(string)$_SESSION['actor']))->run((new DateTimeImmutable('now',new DateTimeZone('Europe/Berlin')))->format('Y-m-d'),true);$_SESSION['notice']=$run['created'].' Beiträge angelegt, '.$run['queued'].' Nachrichten vorgemerkt. Lokal wurde keine E-Mail versendet.'.($run['errors']?' '.count($run['errors']).' Vorgänge konnten nicht vorbereitet werden. Bitte zurückgestellte Beiträge prüfen.':'');redirectTo(['view'=>'finance','tab'=>'contribution-mails']);
+    throw new DomainException('Bitte die Beitragsmails öffnen, Empfänger und Beträge prüfen und den Versand bestätigen.',422);
    case 'contribution-invoice':
     if(!$finance->canWrite())throw new DomainException('Finanzbearbeitung für Beitragsrechnungen erforderlich.',403);
     $contributionInvoiceSource=\Kulturhus\Verein\Web\ContributionInvoiceForm::target($_POST,$_GET);

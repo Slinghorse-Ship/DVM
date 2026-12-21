@@ -8,7 +8,21 @@ require_once dirname(__DIR__, 1).'/Communication/EditorialModuleWorkspace.php';
 final class WorkspaceAccess
 {
     public function __construct(private PDO $db,private string $actorId){}
+    private ?array $menuDecisions=null;
+
+    /** Only the short-lived sidebar copy may reuse checks for identical routes. */
+    public function forMenu():self
+    {
+        $menu=clone $this;
+        $menu->menuDecisions=[];
+        return $menu;
+    }
     public function allows(array $route):bool
+    {
+        if($this->menuDecisions===null||$this->db->inTransaction())return $this->checkRoute($route);
+        return $this->menuDecisions[serialize($route)]??=$this->checkRoute($route);
+    }
+    private function checkRoute(array $route):bool
     {
         try{
             $a=Permissions::actor($this->db,$this->actorId);$view=$route['view']??'dashboard';$tab=$route['tab']??'';

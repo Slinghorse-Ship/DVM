@@ -541,10 +541,17 @@ $annual = $run($fake, [
     "today" => "2026-01-01",
 ]);
 $check(
-    $annual["contributions"]["created"] === 1 &&
-        $annual["contributions"]["sent"] === 1,
-    "native worker issues original annual invoice and delivers PDF",
+    $annual["contributions"]["status"]==="manual" && !$annual["contributions"]["sent"] &&
+    !(int)Db::run($db,"SELECT COUNT(*) FROM finance_entries")->fetchColumn(),
+    "a worker account alone cannot create or send invoices"
 );
+$requests=new \Kulturhus\Verein\Finance\Contributions\ContributionRunRequests($db,'jobs-admin');
+$day=substr(\Kulturhus\Verein\Finance\Contributions\ContributionRunInput::today(),0,4).'-01-01';
+$input=['data'=>['day'=>$day]];
+$review=$requests->prepare($input);
+$requests->accept($input,bin2hex(random_bytes(16)),$review['hash'],true);
+$annual=$run($fake,['today'=>$day]);
+$check($annual['contributions']['sent']===1,'manually approved delivery works without bank automation');
 $invoiceMail = end($calls);
 $check(
     $invoiceMail[0] === "contributions" &&
@@ -561,13 +568,9 @@ $check(
         (new Documents($db, "jobs-admin"))->file($issued)["bytes"],
     "worker passes frozen original contribution PDF bytes",
 );
-$again = $run($fake, [
-    "workerActor" => "jobs-admin",
-    "automationStart" => "2026-01-01",
-    "today" => "2026-01-01",
-]);
+$again=$run($fake,['today'=>$day]);
 $check(
-    $again["contributions"]["status"] === "already_completed" &&
+    $again["contributions"]["sent"] === 0 &&
         (int) Db::run(
             $db,
             "SELECT COUNT(*) FROM finance_entries",
@@ -584,7 +587,7 @@ $check(
         "workerActor" => "jobs-admin",
         "automationStart" => "2026-01-01",
         "today" => "2025-12-31",
-    ])["contributions"]["status"] === "not_started",
+    ])["contributions"]["status"] === "manual",
     "configured automation start respected",
 );
 

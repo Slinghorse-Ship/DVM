@@ -5,6 +5,26 @@ namespace Kulturhus\Native\Language;
 final class ContributionMessages
 {
     public const ENGLISH=[
+        'Neue Rechnungen erhalten das heutige Datum. Bestehende Rechnungen behalten ihr Datum.'=>'New invoices use today’s date. Existing invoices retain their date.',
+        'Teilzahlung vorhanden. Bitte den Restbetrag prüfen.'=>'Partial payment received. Check the remaining balance.',
+        'FinTS ist aktuell. Jahresrechnungen und fällige Erinnerungen werden automatisch versendet.'=>'FinTS is up to date. Annual invoices and due reminders are sent automatically.',
+        'Automatischer Versand pausiert. Bitte den FinTS-Abruf, ungeklärte Geldeingänge, das Rechnungskonto und die Freigabe prüfen.'=>'Automatic delivery paused. Check FinTS, unresolved incoming payments, the invoice account and approval.',
+        'Nur bei erfolgreichem FinTS-Abruf des Rechnungskontos in den letzten 15 Minuten und ohne ungeklärte Geldeingänge im Bankimport.'=>'Requires a successful FinTS sync of the invoice account within the last 15 minutes and no unresolved imported payments.',
+        'Versandeinstellung speichern'=>'Save delivery preference',
+        'Ohne aktuellen FinTS-Abruf ist nur der manuelle Versand möglich.'=>'Without a recent FinTS sync, only manual delivery is available.',
+        'Für den automatischen Versand ist ein aktueller FinTS-Abruf des Rechnungskontos erforderlich.'=>'Automatic delivery requires a recent FinTS sync of the invoice account.',
+        'Jahresrechnungen für Einzelmitglieder und Familien'=>'Annual invoices for individual members and families',
+        'Für jede Familie erhält nur die zahlende Person eine Rechnung. Die Vorschau zeigt die Mitglieder zum 1. Januar.'=>'Only the payer receives the family invoice. This preview uses the membership list as of 1 January.',
+        'Erst wenn du die Liste geprüft und den Versand bestätigt hast, werden die Nachrichten einzeln verschickt.'=>'Messages are sent individually after you review the list and confirm sending.',
+        'Jahresrechnungen für alle prüfen'=>'Review all annual invoices',
+        'Für Zahlungserinnerungen wähle einen späteren Stichtag. Bereits bezahlte Beiträge werden übersprungen.'=>'For reminders, select a later date. Paid contributions are skipped.',
+        'Einzelbeitrag'=>'Individual contribution',
+        'Familienbeitrag'=>'Family contribution',
+        'E-Mail-Adresse fehlt'=>'Missing email address',
+        'Jahresrechnung bereits vorgemerkt oder bearbeitet.'=>'Annual invoice already queued or processed.',
+        'Beitrag bereits bezahlt oder storniert.'=>'Contribution already paid or cancelled.',
+        'Bitte die Beitragsmails öffnen, Empfänger und Beträge prüfen und den Versand bestätigen.'=>'Open contribution emails, review recipients and amounts, and confirm sending.',
+
         'Speichern noch nicht bestätigt. Prüfe den gespeicherten Stand, bevor du erneut freigibst.'=>'Saving is not yet confirmed. Check the saved result before approving again.',
         'Gespeicherten Stand prüfen'=>'Check saved result',
         'Ich habe Empfänger, Beiträge und offene Beträge geprüft und gebe die angezeigten Nachrichten zum Versand frei.'=>'I have reviewed the recipients, contributions and outstanding amounts, and approve the displayed messages for sending.',
