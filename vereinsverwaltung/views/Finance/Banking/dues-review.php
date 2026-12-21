@@ -29,6 +29,13 @@ $base=['view'=>'finance','tab'=>'bank','dues_review'=>1,'account'=>$bank,'dues_s
 <?php foreach(array_slice($hint['names'],0,3,true) as $key=>$match): ?><p><?= e($match['reason'].' · '.$choices[$key]['name'].($choices[$key]['family_id']?' (Familie)':'')) ?>
 <?php if(($match['state']??'')==='paid'): ?><strong> · <?= e($hint['year']) ?> bereits bezahlt. Jahr und Zahlung prüfen.</strong>
 <?php elseif(($match['state']??'')==='partial'): ?><strong> · Bereits teilweise bezahlt.</strong><?php endif ?></p><?php endforeach ?>
+<?php $named=array_filter($hint['names'],static fn($m)=>$m['score']>=5);
+if(!$hint['multiple']&&count($named)===1&&!$t['allocated_cents']):
+ $who=$choices[array_key_first($named)];$diff=$t['remaining_cents']-(int)$who['amount_cents'];
+ if($diff>0&&mb_strtolower(trim($t['counterparty']))===mb_strtolower(trim($who['name']))&&in_array(reset($named)['state']??null,['open','unknown'],true)): ?>
+ <p>Der Eingang ist <?= e(euro($diff)) ?> höher als der Jahresbeitrag. Kläre den Rest nach der Beitragszuordnung.</p>
+ <a class="btn btn-solid theme-primary" href="<?= e(url(['view'=>'finance','tab'=>'bank','transaction'=>$t['id'],'quick_match'=>1])) ?>">Beitrag und Rest getrennt prüfen</a>
+ <?php endif;endif ?>
 <?php if($choices)require __DIR__.'/dues-payment-form.php'; ?>
 <a href="<?= e(url(['view'=>'finance','tab'=>'bank','transaction'=>$t['id']])) ?>">Umsatz öffnen</a>
 </section>

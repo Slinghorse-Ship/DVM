@@ -4,8 +4,8 @@ $incoming=$t['cents']>0;
 $rest=(int)$t['remaining_cents'];
 $full=bankTransactionContext($t['id'],$_GET);
 $quick=$full+['quick_match'=>1];
-$sourceFields=static fn(string $action)=>csrf().hidden('action',$action).hidden('transaction_id',$t['id'])
-    .hidden('transaction_version',$t['version']).hidden('amount',Finance::decimal($rest)).hidden('request_key',bin2hex(random_bytes(16)));
+$sourceFields=static fn(string $action,?int $cents=null)=>csrf().hidden('action',$action).hidden('transaction_id',$t['id'])
+    .hidden('transaction_version',$t['version']).hidden('amount',Finance::decimal($cents??$rest)).hidden('request_key',bin2hex(random_bytes(16)));
 ?>
 <link rel="stylesheet" href="quick-match.css">
 <section class="content quick-match">
@@ -31,14 +31,19 @@ $sourceFields=static fn(string $action)=>csrf().hidden('action',$action).hidden(
   </section>
  <?php else:
  $choices=$incoming?$finance->duesPayers():[];
- $offer=null;$state=null;$count=0;
+ $offer=null;$state=null;$surplus=0;
+ $gift=$incoming?$finance->contributionRemainder($t):null;
  if($choices){
     $hint=$finance->duesHints($t,$choices);
     $matches=array_filter($hint['names'],static fn($n)=>$n['score']>=5);
     if(count($matches)===1&&!$hint['multiple']&&!$t['allocated_cents']){
         $key=array_key_first($matches);$payer=$choices[$key];
         $state=$finance->memberPaymentStates([$payer['id']],(int)$hint['year'])[$payer['id']]['state']??null;
-        if($matches[$key]['score']===7&&in_array($state,['open','unknown'],true))$offer=$key;
+        $rate=(int)$payer['amount_cents'];
+        $extra=$rate>0&&$rest>$rate&&$matches[$key]['score']===6&&mb_strtolower(trim($t['counterparty']))===mb_strtolower(trim($payer['name']));
+        if(($matches[$key]['score']===7||$extra)&&in_array($state,['open','unknown'],true)){
+            $offer=$key;$surplus=$rest-$rate;
+        }
     }
  }
  $catalog=$finance->paymentCandidatesPage($t['id']);
@@ -50,14 +55,25 @@ $sourceFields=static fn(string $action)=>csrf().hidden('action',$action).hidden(
  }
  ?>
  <p>Prüfe Name, Datum und Betrag. Die Zuordnung löst keine Zahlung aus.</p>
- <?php if($offer!==null): ?>
+ <?php if($gift): ?>
   <form method="post" class="card" action="<?= e(url($quick)) ?>">
-   <?= $sourceFields('quick-dues').hidden('payer_choice',$offer).hidden('dues_year',$hint['year']) ?>
-   <small>Name und Betrag passen</small>
-   <h2><?= $payer['family_id']?'Familienbeitrag':'Einzelbeitrag' ?> <?= e($hint['year']) ?> · <?= e(euro($rest)) ?></h2>
+   <?= $sourceFields('quick-donate-remainder').hidden('proof',$gift['proof']) ?>
+   <h2>Was passiert mit den übrigen <?= e(euro($rest)) ?>?</h2>
+   <p>Der Beitrag für <?= (int)$gift['year'] ?> ist mit <?= e(euro($gift['paid'])) ?> vollständig bezahlt.</p>
+   <label><input type="checkbox" required name="gift_intent" value="1"> <?= e($gift['name']) ?> hat den Rest ausdrücklich als freiwillige Spende ohne Gegenleistung bestimmt.</label>
+   <p>Eigener Spendenbeleg im ideellen Bereich. Keine Zuwendungsbestätigung und kein Versand.</p>
+   <button class="btn btn-solid theme-primary"><?= e(euro($rest)) ?> als Spende zuordnen</button>
+   <a href="<?= e(url($bankContext)) ?>">Ungeklärt lassen und zurück</a>
+  </form>
+ <?php elseif($offer!==null): ?>
+  <form method="post" class="card" action="<?= e(url($quick)) ?>">
+   <?= $sourceFields('quick-dues',$rate).hidden('surplus',$surplus?'1':'0').hidden('payer_choice',$offer).hidden('dues_year',$hint['year']) ?>
+   <small><?= $surplus?'Mehr als der Jahresbeitrag überwiesen':'Name und Betrag passen' ?></small>
+   <h2><?= $payer['family_id']?'Familienbeitrag':'Einzelbeitrag' ?> <?= e($hint['year']) ?> · <?= e(euro($rate)) ?></h2>
+   <?php if($surplus): ?><p>Nur <?= e(euro($rate)) ?> sind Beitrag. <?= e(euro($surplus)) ?> bleiben zur Prüfung offen. Eine Spende muss ausdrücklich bestätigt werden.</p><?php endif ?>
    <p><?= e($payer['name'].($payer['family_id']?' · Familie '.$payer['family_name']:'')) ?></p>
    <p><?= $hint['explicit']?'Jahr laut Verwendungszweck.':'Jahr aus dem Buchungsdatum. Bitte prüfen.' ?> Mitgliedsbeitrag ohne Gegenleistung im ideellen Bereich.</p>
-   <button class="btn btn-solid theme-primary" name="accept" value="1">Als Beitrag <?= e($hint['year']) ?> zuordnen</button>
+   <button class="btn btn-solid theme-primary" name="accept" value="1"><?= $surplus?e(euro($rate)).' als':'Als' ?> Beitrag <?= e($hint['year']) ?> zuordnen</button>
   </form>
  <?php elseif($state==='paid'||$state==='partial'): ?>
   <p class="notice"><?= e($payer['name'].' · '.$hint['year']) ?> ist <?= $state==='paid'?'bereits bezahlt':'teilweise bezahlt' ?>. Bitte Jahr und Restbetrag prüfen.</p>
@@ -87,10 +103,11 @@ $sourceFields=static fn(string $action)=>csrf().hidden('action',$action).hidden(
    <?php endif ?>
   </section>
   <?php endforeach; ?>
- <?php elseif(!$offer): ?><p>Kein offener Einnahmen- oder Ausgabenbeleg mit genau diesem Restbetrag gefunden.</p><?php endif ?>
- <?php if($choices): $reviewList=false;require __DIR__.'/dues-payment-form.php';endif ?>
+ <?php elseif(!$offer&&!$gift): ?><p>Kein offener Einnahmen- oder Ausgabenbeleg mit genau diesem Restbetrag gefunden.</p><?php endif ?>
+ <?php if($choices&&!$gift): $reviewList=false;require __DIR__.'/dues-payment-form.php';endif ?>
+ <?php if($incoming&&!$gift): ?><a href="<?= e(url(array_replace($bankContext,['tab'=>'receipts','new_entry'=>1,'kind'=>'donation','source_transaction'=>$t['id']]))) ?>">Geldspende mit eigenen Angaben erfassen</a><?php endif ?>
  <section class="card">
-  <h2><?= $options||$offer?'Etwas anderes?':'Was möchtest du tun?' ?></h2>
+  <h2><?= $options||$offer||$gift?'Etwas anderes?':'Was möchtest du tun?' ?></h2>
   <?php $newEntry=array_replace($bankContext,['tab'=>'receipts','new_entry'=>1,'kind'=>$incoming?'income':'expense','source_transaction'=>$t['id']]);
   if($previous): ?>
    <h3>Wie bei früheren Belegen?</h3>

@@ -87,6 +87,65 @@ trait QuickMatching
             'checks'=>$this->postingChecks($id,$from,$through)];
     }
 
+    /** Only the remainder of one fully paid annual contribution can use the shortcut. */
+    public function contributionRemainder(array $t,bool $lock=false):?array
+    {
+        $club=$this->actor(true)['club_id'];
+        if($t['cents']<=0||$t['remaining_cents']<=0||!$t['allocated_cents']||$t['reversal_of']||$t['reversed_on']||
+            !TaxCatalog::hasYear((int)substr($t['booked_on'],0,4)))return null;
+        $t['allocated_cents']=(int)$t['allocated_cents'];
+        $links=array_values(array_filter($this->allocations($t['id'],true,$lock),static fn($r)=>$r['voided_at']===null));
+        if(count($links)!==1||$links[0]['kind']!=='contribution'||(int)$links[0]['cents']!==$t['allocated_cents'])return null;
+        $entry=$lock?$this->currentEntry($links[0]['entry_id']):$this->entry($links[0]['entry_id']);
+        if($entry['status']!=='paid'||$entry['reversed_on']||$entry['remaining_cents']!==0||$entry['category']!=='membership'||
+            (int)$entry['amount_cents']!==$t['allocated_cents'])return null;
+        $notes=json_decode($entry['notes'],true);
+        if(empty($notes['payer'])||empty($notes['year']))return null;
+        $q=$this->db->prepare('SELECT c.id,c.name FROM contacts c JOIN member_dues_people d ON d.contact_id=c.id AND d.club_id=c.club_id
+            WHERE c.club_id=? AND c.id=? AND c.archived_at IS NULL AND d.entry_id=? AND d.year=?'.($lock?' FOR SHARE NOWAIT':''));
+        $q->execute([$club,$notes['payer'],$entry['id'],$notes['year']]);$payer=$q->fetch();
+        $name=static fn($n)=>mb_strtolower(trim(preg_replace('/\s+/u',' ',(string)$n)));
+        if(!$payer||$name($payer['name'])===''||$name($payer['name'])!==$name($t['counterparty']))return null;
+        $q=$this->db->prepare("SELECT id FROM contacts WHERE club_id=? AND archived_at IS NULL AND LOWER(TRIM(name))=LOWER(TRIM(?)) AND id<>? LIMIT 1".($lock?' FOR SHARE NOWAIT':''));
+        $q->execute([$club,$payer['name'],$payer['id']]);
+        if($q->fetchColumn())return null;
+        $q=$this->db->prepare("SELECT e.id FROM finance_entries e LEFT JOIN donation_contacts d ON d.club_id=e.club_id AND d.source_type='entry' AND d.source_id=e.id
+            WHERE e.club_id=? AND e.kind='donation' AND e.status<>'cancelled' AND e.amount_cents=? AND (d.contact_id=? OR LOWER(TRIM(e.counterparty))=LOWER(TRIM(?)))
+            AND (e.status='open' OR e.document_date=?) LIMIT 1".($lock?' FOR SHARE NOWAIT':''));
+        $q->execute([$club,$t['remaining_cents'],$payer['id'],$payer['name'],$t['booked_on']]);
+        if($q->fetchColumn())return null;
+        $proof=hash('sha256',json_encode([$club,$t['id'],$t['version'],$entry['id'],$entry['version'],$links[0]['id'],$payer,$t['remaining_cents']],JSON_THROW_ON_ERROR));
+        return $payer+['year'=>(int)$notes['year'],'paid'=>$t['allocated_cents'],'amount'=>$t['remaining_cents'],'proof'=>$proof,'entry'=>$entry['id']];
+    }
+
+    /** Deliberately separate from dues. Never issue or transmit a receipt from this operation. */
+    public function donateContributionRemainder(string $id,int $version,string $proof,string $key,bool $confirmed):string
+    {
+        if(!$confirmed)throw new DomainException('Bitte den freiwilligen Spendenwunsch ohne Gegenleistung bestätigen.');
+        self::requestKey($key);
+        return $this->transaction(function()use($id,$version,$proof,$key){
+            $a=$this->actor(true);$this->lockMovements([$id]);$t=$this->transactionDetail($id,true);
+            $this->checkQuickSource($t);
+            $gift=$this->contributionRemainder($t,true);
+            if(!$gift||(int)$t['version']!==$version||!hash_equals($gift['proof'],$proof))
+                throw new DomainException('Person, Beitrag oder Restbetrag hat sich geändert. Bitte Umsatz neu öffnen.');
+            $amount=self::decimal($gift['amount']);$day=$t['booked_on'];$description='Freiwillige Geldspende zusätzlich zum Mitgliedsbeitrag';
+            $created=false;
+            $entry=$this->createEntryLocked(['kind'=>'donation','category'=>'donations','description'=>$description,
+                'document_date'=>$day,'due_date'=>$day,'counterparty'=>$gift['name'],
+                'notes'=>'Spendenwunsch für den Restbetrag ausdrücklich bestätigt. Ohne Gegenleistung. Zugehöriger Beitragsbeleg '.$gift['entry'].'.',
+                'positions'=>[['description'=>$description,'amount'=>$amount,'sphere'=>'1','account'=>'40500','tax_rate'=>'0']]],
+                $key,null,$created);
+            if(!$created)throw new DomainException('Vorgang bereits verarbeitet. Bitte Umsatz neu öffnen.');
+            $this->db->prepare("INSERT INTO donation_contacts (club_id,source_type,source_id,contact_id) VALUES(?,'entry',?,?)")
+                ->execute([$a['club_id'],$entry,$gift['id']]);
+            $this->audit($a,'donation.contact.assigned','entry:'.$entry.':'.$gift['id'],1);
+            $this->insertAllocation($id,$version,$entry,1,$amount,$key);
+            $this->audit($a,'donation.remainder.confirmed',$entry,1);
+            return $entry;
+        });
+    }
+
     /** Evidence for an editable suggestion only. Never copy an old amount, invoice number or payment. */
     public function recurringPosting(array $source):?array
     {

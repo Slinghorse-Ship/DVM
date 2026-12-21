@@ -163,11 +163,14 @@ trait PaymentMatching
             $payer=$payers[$choice]??throw new DomainException('Beitragszahler oder Tarif geändert. Bitte neu auswählen.');
             if($quick){
                 $this->checkQuickSource($t);
-                if($partial||$t['allocated_cents']||$t['remaining_cents']!==(int)$payer['amount_cents'])
+                $rate=(int)$payer['amount_cents'];
+                if($t['allocated_cents']||$rate<=0||$t['remaining_cents']<$rate||$partial!==($t['remaining_cents']>$rate)||
+                    self::cents((string)$amount)!==$rate)
                     throw new DomainException('Bitte Teilzahlungen und abweichende Beträge über die Details zuordnen.');
                 $hint=$this->duesHints($t,$payers);
                 $matches=array_filter($hint['names'],static fn($n)=>$n['score']>=5);
-                if(count($matches)!==1||$hint['multiple']||$hint['year']!==$year||($hint['names'][$choice]['score']??0)<7)
+                $verified=$partial?mb_strtolower(trim($t['counterparty']))===mb_strtolower(trim($payer['name'])):true;
+                if(!$verified||count($matches)!==1||$hint['multiple']||$hint['year']!==$year||($hint['names'][$choice]['score']??0)<($partial?6:7))
                     throw new DomainException('Name und Beitragsjahr bitte in den Details prüfen.');
             }
             $family=$payer['family_id']??'';
