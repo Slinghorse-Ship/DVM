@@ -10,7 +10,7 @@ $pastList=static function()use($people){
  <?php endforeach;
 };
 ?>
-<details class="card">
+<details class="card" data-past-dues <?= $reviewList&&!empty($pastSelected)?'open':'' ?>>
 <summary><strong>Früherer Beitrag <?= $pastYear ?> · Ehemaliges Mitglied erfassen</strong></summary>
 <p>Für frühere Tarife oder eine andere Familienzusammensetzung. Prüfe zuerst die vorhandenen Namen und Jahresbelege. Es wird keine Zugangsmail verschickt.</p>
 <a href="<?= e(url(['view'=>'finance','tab'=>'bank','transaction'=>$t['id']])) ?>#open-receipts">Vorhandenen Beleg suchen</a>
@@ -19,7 +19,7 @@ $pastList=static function()use($people){
 <?= csrf().hidden('action','assign-annual-payment').hidden('transaction_id',$t['id']).hidden('transaction_version',$t['version']).hidden('request_key',bin2hex(random_bytes(16))).hidden('past_dues','1').hidden('dues_year',$pastYear) ?>
 <label>Wer hat für <?= $pastYear ?> bezahlt? <select name="past_payer" class="form-control" required><option value="">Bitte auswählen</option>
 <?php $pastList();if($canAdd): ?><option value="new">Ehemaliges Mitglied neu erfassen</option><?php endif ?></select></label>
-<?php if($canAdd): ?><details><summary>Angaben nur bei Neuanlage</summary>
+<?php if($canAdd): ?><details data-past-new><summary>Angaben nur bei Neuanlage</summary>
 <label>Vor- und Nachname <input class="form-control" name="former_name" maxlength="150"></label>
 <label>Eintritt <input class="form-control" type="date" name="former_start"></label>
 <label>Austritt <input class="form-control" type="date" name="former_end"></label>

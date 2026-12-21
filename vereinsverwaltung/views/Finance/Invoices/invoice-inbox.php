@@ -7,9 +7,16 @@ $inboxFilter=$invoiceInboxSourceState['filter'];$inboxLabels=['open'=>$invoiceOv
 $inboxId=$invoiceInboxSourceState['id'];$inboxSelected=$invoiceInboxSourceState['selected'];$inboxCatalogue=$invoiceInboxSourceState['catalogue'];$inboxCanCreate=$inboxSelected&&$inboxSelected['inbox_status']==='open'&&$finance->canWrite()&&$documents->canEdit($inboxId);
 ?>
 <link rel="stylesheet" href="finance-intake.css?v=2"><script defer src="finance-intake.js?v=1"></script>
-<p><a class="btn btn-outline theme-secondary" href="?view=documents&amp;state=trash"><?=e($invoiceOverviewText('Papierkorb'))?></a></p>
+
 <div data-invoice-overview class="content finance-intake" data-invoice-inbox-state="<?=e($invoiceInboxSourceState['state'])?>" data-invoice-inbox-selected="<?=e($inboxId)?>"><section class="card"><h2><?=e($invoiceOverviewText($inboxSelected?'Rechnung prüfen':'Eingegangene Rechnungen'))?></h2><?php if(!$inboxSelected): ?><p class="intake-intro"><?=e($invoiceOverviewText('Rechnung öffnen, prüfen und zuordnen.'))?></p><?php endif ?>
-<?php if($finance->canWrite()&&(!$inboxSelected||input($_POST,'action')==='document-upload-many')): ?><div class="doc-actions"><form method="post"><?= csrf().hidden('action','invoice-inbox-fetch') ?><button class="btn btn-solid theme-primary"><?=e($invoiceOverviewText('Neue E-Mails abrufen'))?></button></form><a class="btn btn-outline theme-secondary button secondary" href="#invoice-inbox-upload"><?=e($invoiceOverviewText('Rechnung hochladen'))?></a></div><details class="intake-secondary" id="invoice-inbox-upload" <?= input($_POST,'action')==='document-upload-many'?'open':'' ?>><summary><?=e($invoiceOverviewText('Rechnungsdateien hochladen'))?></summary><?php require __DIR__.'/invoice-inbox-upload.php'; ?></details><?php endif ?>
+<?php if($finance->canWrite()&&(!$inboxSelected||input($_POST,'action')==='document-upload-many')): ?>
+<details class="intake-secondary" id="invoice-inbox-upload" <?= input($_POST,'action')==='document-upload-many'?'open':'' ?>>
+<summary><?=e($invoiceOverviewText('Rechnung hochladen'))?></summary>
+<?php require __DIR__.'/invoice-inbox-upload.php'; ?>
+</details>
+<div class="doc-actions inbox-options"><form method="post"><?= csrf().hidden('action','invoice-inbox-fetch') ?><button class="btn btn-outline theme-secondary"><?=e($invoiceOverviewText('Neue E-Mails abrufen'))?></button></form>
+<?php else: ?><div class="doc-actions inbox-options"><?php endif ?>
+<a class="btn btn-outline theme-secondary" href="?view=documents&amp;state=trash"><?=e($invoiceOverviewText('Papierkorb'))?></a></div>
 <?php if(!$inboxSelected): ?><nav class="module-tabs" data-invoice-overview-tabs aria-label="<?=e($invoiceOverviewText('Rechnungseingang filtern'))?>"><?php foreach($inboxLabels as $state=>$label): ?><a href="<?= e(url(['view'=>'finance','tab'=>'inbox','status'=>$state,'inbox_q'=>$inboxCatalogue['query'],'inbox_year'=>$inboxCatalogue['year']])) ?>" <?= $inboxFilter===$state?'aria-current="page"':'' ?>><?= e($label) ?> · <?= $inboxCatalogue['counts'][$state] ?></a><?php endforeach ?></nav><p class="intake-count" data-invoice-overview-counter-help><?=e($invoiceOverviewText('Die Zähler zeigen alle zugänglichen Rechnungen. Suche und Jahr gelten für die Liste.'))?></p><?php endif ?>
 <?php if(!$inboxSelected):require __DIR__.'/invoice-inbox-list.php';else: ?>
 <?php if(\Kulturhus\Verein\Web\InvoiceAssignment::requested($_GET,$_POST)){require __DIR__.'/invoice-assignment.php';echo '</section></div>';return;}?>

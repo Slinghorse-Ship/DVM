@@ -197,3 +197,43 @@
 
 [data-fints-directory] .fints-directory-controls{border:0;padding:0;margin:0;min-width:0;max-width:100%}
 [data-fints-directory] form.settings-form .fints-directory-controls{display:grid;gap:1rem}
+.bank-actions[data-bank-workspace]{display:grid;gap:.45rem;margin-block:.6rem 1rem}
+.bank-shortcuts,.dues-actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.bank-shortcuts .btn,.bank-auto .btn,.dues-actions .btn,.dues-review .btn{min-height:44px;white-space:normal;line-height:1.35}
+.bank-actions details{max-width:48rem}
+.bank-actions details>summary,.dues-review summary{cursor:pointer;min-height:44px;padding:.65rem .15rem;font-weight:650}
+.bank-auto[open],.bank-more[open]{background:var(--card,#fff);padding:.5rem 1rem 1rem;border:1px solid var(--border,#cbd5e1);border-radius:.7rem}
+.bank-auto form{display:grid;gap:.7rem;justify-items:start}
+.bank-actions .bank-more a,.dues-open,.dues-back,.dues-filters a{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline;text-underline-offset:.2em;margin-right:.65rem}
+.bank-actions summary:focus-visible,.dues-review summary:focus-visible{outline:3px solid currentColor;outline-offset:2px}
+#bank-journal,#dues-results,.dues-item{scroll-margin-block-start:6.5rem}
+.dues-review{max-width:70rem;overflow-wrap:anywhere}
+.dues-review>h1{font-size:clamp(1.45rem,3vw,2rem);line-height:1.2;margin:.2rem 0 .4rem}
+.dues-review>p{margin:0 0 .9rem}
+.dues-review .dues-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(9rem,12rem) auto;align-items:end;gap:.75rem;padding:1rem}
+.dues-review .dues-filters label{margin:0;min-width:0}
+.dues-filters details{grid-column:1/-1}
+.dues-filters details[open] label{display:block;margin-bottom:.75rem}
+.dues-filters details+ a{grid-column:1/-1}
+.dues-review .dues-count{margin:1rem 0 .5rem}
+.dues-review h2{font-size:1.18rem;margin:1.1rem 0 .6rem}
+.dues-item{margin-bottom:1rem;min-width:0}
+.dues-review .dues-item>h3{font-size:1.12rem;line-height:1.4;margin:0 0 .4rem}
+.dues-review .dues-item>p{margin:.35rem 0;line-height:1.45}
+.dues-item:target{outline:2px solid var(--primary,#2355b0);outline-offset:2px}
+.dues-item>.dues-actions{margin-top:1rem}
+.dues-item details.card{padding:.75rem;margin:.5rem 0;box-shadow:none}
+[data-dues-payment] [data-dues-note]:not(:empty){border-left:4px solid #2760ab;padding:.6rem .8rem;font-weight:600;line-height:1.45}
+[data-dues-payment] [data-dues-note][data-state=error]{border-color:#b03027}
+[data-past-dues]>a{display:inline-flex;align-items:center;min-height:44px;margin-right:.8rem;text-decoration:underline;text-underline-offset:.2em}
+[data-past-dues] form,[data-dues-payment]{min-width:0;overflow-wrap:anywhere}
+[data-past-dues] label,[data-dues-payment] label{line-height:1.55}
+@media(max-width:720px){
+ .dues-review .dues-filters{grid-template-columns:minmax(0,1fr) auto;gap:.65rem}
+ .dues-filters label:first-of-type{grid-column:1/-1}
+ .bank-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+ .bank-shortcuts .btn{padding:.65rem .4rem;justify-content:center;text-align:center}
+ .dues-actions .btn{flex:1 1 11rem}
+ .dues-review .dues-item{padding:1rem}
+ .dues-review .dues-item .form-control{font-size:1rem;max-width:100%}
+}

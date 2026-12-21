@@ -1,4 +1,7 @@
 <?php declare(strict_types=1);if($tab==='contributions'){$memberRates=\Kulturhus\Verein\ContributionRates::all($db,\Kulturhus\Verein\Permissions::actor($db,(string)$_SESSION['actor'])['club_id']);$singleRate=\Kulturhus\Verein\ContributionRates::label($memberRates['single']['amount_cents']);$familyRate=\Kulturhus\Verein\ContributionRates::label($memberRates['family']['amount_cents']);}use Kulturhus\Verein\Finance; ?>
+<?php if($tab==='bank'&&input($_GET,'dues_review')==='1'&&empty($_GET['payment_order'])&&$finance->canWrite()){
+ require __DIR__.'/../Banking/bank.php';return;
+} ?>
 <div class="page-heading"><h1><?= e($title) ?></h1><div class="actions">
 <?php if($finance->canWrite()): ?><?php if($tab==='bank'): ?><a class="btn btn-solid theme-primary button" href="<?= e(url($base+['new_account'=>1])) ?>"><?= icon('plus') ?> <?= e(isset($bankLedgerText)?$bankLedgerText('Konto / Kasse'):'Konto / Kasse') ?></a>
 <?php elseif($tab==='goods'): ?><a class="btn btn-solid theme-primary button" data-goods-new href="<?= e(url($base+['new_goods'=>1])) ?>"><?= icon('plus') ?> <?=e(\Kulturhus\Native\Language\GoodsDonationMessages::text('Sachspende',$financeFrameMessages))?></a>

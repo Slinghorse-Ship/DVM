@@ -27,3 +27,10 @@
 @media(max-width:680px){[data-invoice-overview] .doc-actions{display:flex;flex-wrap:wrap;gap:.75rem}[data-invoice-overview] .doc-actions>*{max-width:100%;flex:1 1 100%}[data-invoice-overview] .doc-actions button{width:100%}[data-invoice-overview] .intake-toolbar>*{max-width:100%}}
 
 .app [data-invoice-overview] .live-upload button.live-upload-picker.btn.btn-outline{color:#183451;background-color:#fff}
+[data-invoice-overview] #invoice-inbox-upload{padding:0;margin:1rem 0 .75rem;scroll-margin-block-start:6rem}
+[data-invoice-overview] #invoice-inbox-upload>summary{padding:1rem;border-radius:.65rem;background:var(--primary,#2755b6);color:var(--on-primary,#fff);font-weight:700;cursor:pointer}
+[data-invoice-overview] #invoice-inbox-upload>summary:focus-visible{outline:3px solid #b4650a;outline-offset:3px}
+[data-invoice-overview] #invoice-inbox-upload>section{padding:1rem}
+[data-invoice-overview] .inbox-options{display:flex;gap:.65rem;align-items:center;flex-wrap:wrap;margin:.6rem 0 1rem}
+[data-invoice-overview] .inbox-options form{margin:0}
+[data-invoice-overview] .inbox-options .btn{min-height:44px;white-space:normal}

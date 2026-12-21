@@ -78,6 +78,9 @@ $sourceFields=static fn(string $action,?int $cents=null)=>csrf().hidden('action'
  <?php elseif($state==='paid'||$state==='partial'): ?>
   <p class="notice"><?= e($payer['name'].' · '.$hint['year']) ?> ist <?= $state==='paid'?'bereits bezahlt':'teilweise bezahlt' ?>. Bitte Jahr und Restbetrag prüfen.</p>
  <?php endif ?>
+ <?php if($incoming&&$offer!==null&&!$gift): $reviewList=false;$alternativeDues=true;
+    require __DIR__.'/dues-payment-form.php';unset($alternativeDues);
+ endif ?>
  <?php if($options): ?>
   <h2>Belege mit passendem Restbetrag</h2>
   <?php foreach($options as $candidate):$posting=$finance->matchPosting($candidate);
@@ -104,7 +107,7 @@ $sourceFields=static fn(string $action,?int $cents=null)=>csrf().hidden('action'
   </section>
   <?php endforeach; ?>
  <?php elseif(!$offer&&!$gift): ?><p>Kein offener Einnahmen- oder Ausgabenbeleg mit genau diesem Restbetrag gefunden.</p><?php endif ?>
- <?php if($incoming&&!$gift): $reviewList=false;require __DIR__.'/dues-payment-form.php';endif ?>
+ <?php if($incoming&&!$gift&&$offer===null): $reviewList=false;require __DIR__.'/dues-payment-form.php';endif ?>
  <?php if($incoming&&!$gift): ?><a href="<?= e(url(array_replace($bankContext,['tab'=>'receipts','new_entry'=>1,'kind'=>'donation','source_transaction'=>$t['id']]))) ?>">Geldspende mit eigenen Angaben erfassen</a><?php endif ?>
  <section class="card">
   <h2><?= $options||$offer||$gift?'Etwas anderes?':'Was möchtest du tun?' ?></h2>
@@ -123,7 +126,11 @@ $sourceFields=static fn(string $action,?int $cents=null)=>csrf().hidden('action'
    <p>Kein eindeutiger früherer Beleg als Vorlage. Bitte Bereich und Buchungskonto am Beleg prüfen.</p>
   <?php endif ?>
   <?php if($catalog['total']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($full)) ?>#open-receipts">Belege suchen oder Teilbetrag zuordnen</a><?php endif ?>
-  <a class="btn btn-outline theme-secondary" href="<?= e(url($newEntry)) ?>"><?= $incoming?'Einnahme':'Ausgabe' ?> mit Beleg erfassen</a>
+  <?php if(!$incoming): ?><p>Die Ausgabe steht schon auf dem Konto. Ist sie bereits als Beleg erfasst, verknüpfe diesen mit dem Umsatz. Der Buchsaldo bleibt gleich.</p><?php endif ?>
+  <a class="btn btn-outline theme-secondary" href="<?= e(url($newEntry)) ?>"><?= $incoming?'Neue Einnahme erfassen':'Neuen Ausgabenbeleg erfassen' ?></a>
+  <?php if(!$incoming): ?><details><summary>Kein Originalbeleg vorhanden?</summary>
+  <p>Öffne den Ausgabenbeleg oder erfasse ihn einmalig ohne Datei. Im Beleg kannst du „Kein Beleg vorhanden“ vermerken oder einen Eigenbeleg erstellen. Ordne die vorhandene Zahlung zu.</p>
+  </details><?php endif ?>
   <a class="btn btn-outline theme-secondary" href="<?= e(url($full)) ?>#own-movement">Zwischen eigenen Konten umbuchen</a>
  </section>
  <?php endif;

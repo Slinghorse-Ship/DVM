@@ -48,3 +48,12 @@
 .member-list-page .saved-lists h2{font-size:1.125rem}
 
 .member-archive :is(section,article,form,fieldset,label,dl,dt,dd,nav,div,p,h1,h2,h3,pre){min-width:0;max-width:100%;overflow-wrap:anywhere}.member-archive .card{overflow-wrap:anywhere}.member-archive .archive-search{display:flex;flex-direction:row;flex-wrap:wrap;gap:12px;align-items:end}.member-archive .archive-search>label{flex:1 1 14rem;min-width:0;max-width:100%}.member-archive input{min-width:0;max-width:100%}.member-archive .archive-results{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}.member-archive :is(button,a.btn){min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}.member-archive .archive-controls{display:flex;flex-wrap:wrap;gap:12px;margin-block:16px}.member-archive dd{margin-inline-start:0;white-space:pre-wrap}.member-archive pre{white-space:pre-wrap}.member-archive .archive-approval{display:flex;gap:12px;align-items:start;margin-block:16px}.member-archive .archive-approval input{flex:0 0 44px;min-width:44px;min-height:44px}.member-archive .archive-approval span{min-width:0;overflow-wrap:anywhere}.member-archive .archive-profile h3{overflow-wrap:anywhere}@media(max-width:600px){.member-archive .archive-search>label{flex-basis:100%}}
+form.filter-form[data-dues-year]{display:flex;flex-flow:row wrap;gap:.65rem;align-items:end;margin:.25rem 1rem 1rem;padding:1rem;background:var(--card,#fff);border:1px solid var(--border,#d4dfef);border-radius:.75rem}
+form.filter-form[data-dues-year] label{margin:0;flex:0 1 10rem}
+form.filter-form[data-dues-year] .btn{min-height:46px;white-space:normal}
+form.filter-form[data-dues-year] small{flex:1 0 100%;font-size:.92rem;line-height:1.4}
+@media(max-width:650px){
+ form.filter-form[data-dues-year]{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end}
+ form.filter-form[data-dues-year] a,form.filter-form[data-dues-year] small{grid-column:1/-1}
+ form.filter-form[data-dues-year] input{min-width:0}
+}

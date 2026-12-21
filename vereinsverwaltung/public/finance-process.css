@@ -5,4 +5,9 @@
 .finance-process .finance-process-steps strong{font-size:1rem;white-space:normal;overflow-wrap:anywhere}
 .finance-process .finance-process-number{flex:0 0 1.75rem;inline-size:1.75rem;block-size:1.75rem;font-size:1rem}
 .finance-process .finance-process-steps a:focus-visible{outline:.1875rem solid #316d9e;outline-offset:.125rem}
+@media(min-width:355px) and (max-width:680px){
+ .finance-process:not(.is-entry) .finance-process-steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem}
+ .finance-process:not(.is-entry) .finance-process-steps a{flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:.5rem .1rem;gap:.25rem}
+ .finance-process:not(.is-entry) .finance-process-steps strong{font-size:.94rem}
+}
 #receipt-overview,#invoice-payment,#invoice-approval,#invoice-transfer{scroll-margin-block-start:6rem}
