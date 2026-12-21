@@ -32,6 +32,12 @@ translate($section,'en','search-section',['content_sections'=>[str_repeat('a',32
 $home=publish(['slug'=>'start','title'=>'Home text original','home_layout'=>array_replace(\Kulturhus\Native\Cms\HomeLayout::defaults(),['hero_title'=>'ORIGINAL-HERO-ONLY'])]);translate($home,'en','home',['home_layout'=>['hero_title'=>'TRANSLATED-HERO-ONLY']]);
 $event=publish(['slug'=>'suchveranstaltung','title'=>'Event text original','template'=>'event','event_start'=>'2050-01-12T20:00','event_location'=>'ORIGINAL-LOCATION-ONLY','event_address'=>'Original address']);translate($event,'en','search-event',['event_location'=>'TRANSLATED-LOCATION-ONLY','event_address'=>'Translated address']);
 $before=originals($db);$all=[];
+$selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch(PDO::FETCH_NUM)[1];
+foreach(['de','en','fr'] as $lang){
+    $start=$selects();$feeds->searchPage('absent-search-probe',1,$lang);
+    $cost=$selects()-$start;
+    check($cost<240,'published language search reads bounded groups for '.$lang.' ('.$cost.' selects)');
+}
 foreach([1,2,3]as$number){$list=$feeds->searchPage('literal ä🙂 .* match',$number,'en');check($list['total']===43&&$list['pages']===3&&$list['page']===$number&&count($list['rows'])===($number===3?3:20),'localized count and bounded page are exact '.$number);array_push($all,...array_column($list['rows'],'id'));foreach($list['rows']as$row)if(!str_starts_with($row['slug'],'en/search-original-'))throw new RuntimeException('Invalid translated result address.');}
 check(count(array_unique($all))===43&&array_diff(array_column($sources,'id'),$all)===[],'all current translated originals remain reachable exactly once');
 $last=$feeds->searchPage('literal ä🙂 .* match',999999,'en');check($last['page']===3&&count($last['rows'])===3,'localized out-of-range page returns the complete final page');

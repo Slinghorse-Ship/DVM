@@ -18,6 +18,7 @@ final class Documents
     public const KINDS=['receipt'=>'Eingangsbeleg','invoice'=>'Ausgangsbeleg','donation'=>'Spendennachweis','certificate'=>'Zuwendungsbescheinigung','membership'=>'Mitgliederdokument','inventory'=>'Inventarnachweis','photo'=>'Foto','other'=>'Vereinsdokument','record'=>'Interner Vorgangsnachweis','export'=>'Export','preview'=>'Dokumentvorschau'];
     private ?array $readActor=null;
     private ?array $readFolders=null;
+    private ?bool $readBoard=null;
     private bool $batchUpload=false;
     public function __construct(private PDO $db,private string $actorId) {}
     private function actor(): array {return $this->readActor??Permissions::actor($this->db,$this->actorId);}
@@ -29,7 +30,7 @@ final class Documents
         try{
             $this->readFolders=array_column($this->q('SELECT * FROM document_folders WHERE club_id=?',[$this->readActor['club_id']])->fetchAll(),null,'id');
             return $read();
-        }finally{$this->readActor=null;$this->readFolders=null;}
+        }finally{$this->readActor=null;$this->readFolders=null;$this->readBoard=null;}
     }
     public function canScope(string $scope,bool $write=false): bool
     {
@@ -40,7 +41,13 @@ final class Documents
     }
     public function canRead(): bool {if(BoardAccess::allowed($this->db,$this->actorId))return true;foreach(array_keys(DocumentCatalog::SCOPES) as $scope)if($this->canScope($scope))return true;return false;}
     public function canWrite(): bool {if(BoardAccess::allowed($this->db,$this->actorId))return true;foreach(array_keys(DocumentCatalog::SCOPES) as $scope)if($this->canScope($scope,true))return true;return false;}
-    private function allow(array $scopes,bool $write=false,bool $admission=false):void {if($admission){BoardAccess::require($this->db,$this->actorId);$scopes=array_diff($scopes,['members']);}foreach($scopes as $scope)if(!$this->canScope($scope,$write))throw new DomainException('Keine ausreichende Berechtigung für dieses Dokument oder seine Zuordnungen.');}
+    private function requireReadBoard():void
+    {
+        if($this->readActor===null){BoardAccess::require($this->db,$this->actorId);return;}
+        $this->readBoard??=BoardAccess::allowed($this->db,$this->actorId);
+        if(!$this->readBoard)throw new DomainException('Dieser Bereich ist nur für den aktuellen Vorstand und Superuser freigegeben.');
+    }
+    private function allow(array $scopes,bool $write=false,bool $admission=false):void {if($admission){if($write)BoardAccess::require($this->db,$this->actorId);else $this->requireReadBoard();$scopes=array_diff($scopes,['members']);}foreach($scopes as $scope)if(!$this->canScope($scope,$write))throw new DomainException('Keine ausreichende Berechtigung für dieses Dokument oder seine Zuordnungen.');}
     private function q(string $sql,array $args=[]): \PDOStatement {return DocumentCatalog::query($this->db,$sql,$args);}
     private static function text(mixed $v,int $max=200,bool $required=false):string {if(!is_string($v)||preg_match('//u',$v)!==1||mb_strlen($v,'UTF-8')>$max||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$v))throw new DomainException('Text ungültig oder zu lang.');$v=trim($v);if($required&&$v==='')throw new DomainException('Bitte alle Pflichtfelder ausfüllen.');return $v;}
     private static function date(mixed $v):string {$v=self::text($v,10,true);$d=\DateTimeImmutable::createFromFormat('!Y-m-d',$v);if(!$d||$d->format('Y-m-d')!==$v)throw new DomainException('Dokumentdatum ist ungültig.');return $v;}
@@ -63,7 +70,7 @@ final class Documents
     public function readableFolderIds(bool $admission=false):array
     {
         return $this->readContext(function()use($admission){
-            if($admission)BoardAccess::require($this->db,$this->actorId);
+            if($admission)$this->requireReadBoard();
             $ids=[];foreach(array_keys($this->readFolders)as$id){$id=(string)$id;try{$this->path($id,$admission);$ids[]=$id;}catch(DomainException){continue;}}
             return $ids;
         });

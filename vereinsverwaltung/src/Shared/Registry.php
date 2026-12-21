@@ -241,8 +241,8 @@ final class Registry
     {
         $access="c.archived_at IS NULL AND c.club_id=? AND (?='members' OR c.id=?)";
         $params=[$actor['club_id'],$actor['role'],$actor['contact_id']];
-        if($day==='')return ["SELECT c.*, (SELECT m.member_number FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id ORDER BY m.starts_on DESC,m.id DESC LIMIT 1) AS member_number,
-            COALESCE((SELECT m.status FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id ORDER BY m.starts_on DESC,m.id DESC LIMIT 1),'kontakt') AS member_status
+        if($day==='')return ["SELECT c.*, (SELECT m.member_number FROM memberships m FORCE INDEX (membership_contact) WHERE m.club_id=c.club_id AND m.contact_id=c.id ORDER BY m.starts_on DESC,m.id DESC LIMIT 1) AS member_number,
+            COALESCE((SELECT m.status FROM memberships m FORCE INDEX (membership_contact) WHERE m.club_id=c.club_id AND m.contact_id=c.id ORDER BY m.starts_on DESC,m.id DESC LIMIT 1),'kontakt') AS member_status
             FROM contacts c WHERE ".$access,$params];
         // The old 'ehemalig' value destroyed the previous type. Only a recorded original can restore it.
         $sql="SELECT c.*,m.member_number,CASE
@@ -254,7 +254,7 @@ final class Registry
                 WHERE e.club_id=m.club_id AND e.object_id=m.id AND e.object_version<=m.version
                 AND e.action IN ('membership.ended.aktiv','membership.ended.passiv') ORDER BY e.sequence DESC LIMIT 1),'mitglied') END AS member_status
             FROM contacts c CROSS JOIN (SELECT ? AS as_of) point
-            LEFT JOIN memberships m ON m.club_id=c.club_id AND m.contact_id=c.id AND m.id=(SELECT prior.id FROM memberships prior
+            LEFT JOIN memberships m ON m.club_id=c.club_id AND m.contact_id=c.id AND m.id=(SELECT prior.id FROM memberships prior FORCE INDEX (membership_contact)
                 WHERE prior.club_id=c.club_id AND prior.contact_id=c.id AND prior.starts_on<=point.as_of ORDER BY prior.starts_on DESC,prior.id DESC LIMIT 1)
             WHERE ".$access;
         return [$sql,[$day,...$params]];

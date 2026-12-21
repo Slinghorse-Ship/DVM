@@ -46,7 +46,7 @@ final class DashboardState
             };
             $now=new DateTimeImmutable('now',new DateTimeZone('Europe/Berlin'));$today=$now->format('Y-m-d');
             if($actor['members_access']!=='none'){
-                $figures=$part('members',fn():array=>$registry->dashboardFigures($today,$now->modify('-7 days')->format('Y-m-d'),$now->modify('+1 year')->format('Y-m-d'),$part));
+                $figures=$part('members',fn():array=>$registry->dashboardFigures($today,$now->modify('-7 days')->format('Y-m-d'),$now->modify('+1 year')->format('Y-m-d'),$part,$owned));
                 if($figures!==null)$state=array_replace($state,$figures);
                 $rules=$part('anniversaries',fn():array=>$registry->anniversaryRules());$state['default_anniversaries']=($rules['version']??-1)===0;
             }

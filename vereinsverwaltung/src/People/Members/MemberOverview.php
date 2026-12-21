@@ -69,12 +69,14 @@ trait MemberOverview
     }
     private ?array $dashboardProfiles=null;
     /** Share profiles only between the three dashboard calculations in this transaction. */
-    public function dashboardFigures(string $today,string $from,string $to,callable $part):array
+    public function dashboardFigures(string $today,string $from,string $to,callable $part,bool $freshDashboard=false):array
     {
-        return $this->overviewRead(function()use($today,$from,$to,$part){
+        // Never use a caller's old repeatable-read snapshot for private contact details.
+        $snapshot=$freshDashboard||!$this->db->inTransaction();
+        return $this->overviewRead(function()use($today,$from,$to,$part,$snapshot){
             $prior=$this->dashboardProfiles;
             try{
-                $this->dashboardProfiles=$this->overviewProfiles();
+                $this->dashboardProfiles=$this->overviewProfiles($snapshot);
                 return [
                     'members'=>$part('members',fn():array=>$this->memberOverview($today)),
                     'birthdays'=>$part('birthdays',fn():array=>array_slice($this->birthdayAgenda($today),0,3))??[],
@@ -84,17 +86,19 @@ trait MemberOverview
         });
     }
 
-    private function overviewProfiles():array
+    private function overviewProfiles(bool $dashboard=false):array
     {
         $a=$this->actor();
         if($this->dashboardProfiles!==null)return $this->dashboardProfiles;
+        // The dashboard only needs committed profile data. Actor authorization is still read under lock.
+        $lock=$dashboard?'':$this->overviewLock();
         $q=$this->db->prepare("SELECT c.id,c.name,c.kind,c.birthday,c.email,c.phone,
             m.member_number,m.status AS member_status,m.starts_on,m.ends_on,
-            (SELECT MIN(s.starts_on) FROM memberships s WHERE s.club_id=c.club_id AND s.contact_id=c.id".$this->overviewLock().") AS anniversary_start,
-            (SELECT s.starts_precision FROM memberships s WHERE s.club_id=c.club_id AND s.contact_id=c.id ORDER BY s.starts_on,s.id LIMIT 1".$this->overviewLock().") AS anniversary_precision,
-            EXISTS(SELECT 1 FROM actors u WHERE u.club_id=c.club_id AND u.contact_id=c.id AND u.role='member' AND u.active=1".$this->overviewLock().") AS linked
-            FROM contacts c LEFT JOIN memberships m ON m.club_id=c.club_id AND m.id=(SELECT s.id FROM memberships s WHERE s.club_id=c.club_id AND s.contact_id=c.id ORDER BY s.starts_on DESC,s.id DESC LIMIT 1".$this->overviewLock().")
-            WHERE c.archived_at IS NULL AND c.club_id=? AND (?='members' OR c.id=?) ORDER BY c.name,c.id".$this->overviewLock());$q->execute([$a['club_id'],$a['role'],$a['contact_id']]);return $q->fetchAll();
+            (SELECT MIN(s.starts_on) FROM memberships s FORCE INDEX (membership_contact) WHERE s.club_id=c.club_id AND s.contact_id=c.id{$lock}) AS anniversary_start,
+            (SELECT s.starts_precision FROM memberships s FORCE INDEX (membership_contact) WHERE s.club_id=c.club_id AND s.contact_id=c.id ORDER BY s.starts_on,s.id LIMIT 1{$lock}) AS anniversary_precision,
+            EXISTS(SELECT 1 FROM actors u WHERE u.club_id=c.club_id AND u.contact_id=c.id AND u.role='member' AND u.active=1{$lock}) AS linked
+            FROM contacts c LEFT JOIN memberships m ON m.club_id=c.club_id AND m.id=(SELECT s.id FROM memberships s FORCE INDEX (membership_contact) WHERE s.club_id=c.club_id AND s.contact_id=c.id ORDER BY s.starts_on DESC,s.id DESC LIMIT 1{$lock})
+            WHERE c.archived_at IS NULL AND c.club_id=? AND (?='members' OR c.id=?) ORDER BY c.name,c.id{$lock}");$q->execute([$a['club_id'],$a['role'],$a['contact_id']]);return $q->fetchAll();
     }
     public function birthdayAgenda(string $today,int $days=366):array
     {

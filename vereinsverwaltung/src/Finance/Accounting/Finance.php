@@ -258,8 +258,8 @@ final class Finance
         return $this->accountRows($this->actor(),false);
     }
 
-    /** Fetch settings once per club. The dashboard only displays a snapshot. */
-    private function accountRows(array $actor,bool $dashboard):array
+    /** Fetch settings once per club. Read-only previews use the transaction snapshot. */
+    private function accountRows(array $actor,bool $snapshot):array
     {
         $club=$actor['club_id'];
         $q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SELECT SUM(t.cents) FROM finance_transactions t WHERE t.club_id=a.club_id AND t.account_id=a.id),0) AS balance_cents FROM finance_accounts a WHERE a.club_id=? ORDER BY name');
@@ -269,7 +269,7 @@ final class Finance
         if($this->hasTable('finance_account_settings')){
             $columns=Database::columns($this->db,'finance_account_settings');
             $fields=implode(',',array_intersect(array_keys($defaults),$columns));
-            $lock=!$dashboard&&$this->db->inTransaction()?' FOR UPDATE':'';
+            $lock=!$snapshot&&$this->db->inTransaction()?' FOR UPDATE':'';
             $ids=array_column($rows,'id');sort($ids,SORT_STRING);
             foreach(array_chunk($ids,200) as $chunk){
                 $marks=implode(',',array_fill(0,count($chunk),'?'));

@@ -31,6 +31,22 @@ foreach($accounts as $row){
 $summary=$finance->dashboardOverview('2025-01-01','2025-12-31');
 $check($summary['overview']===$finance->overview('2025-01-01','2025-12-31')&&$summary['overview']['funds']===11000
     &&$summary['accounts_total']===12&&$summary['accounts']===array_slice($accounts,0,6),'dashboard totals exclude inactive and foreign accounts');
+// An open account edit must not block either dues list, even with pending deposits.
+$db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,request_key,fingerprint)
+ VALUES(?,'a',?,'2025-01-01','Sample Person','Beitrag 2025',4800,'manual',?,?)")
+    ->execute([bin2hex(random_bytes(16)),$ids[0],bin2hex(random_bytes(16)),hash('sha256','sample')]);
+$other=\Kulturhus\Verein\Tests\MySqlFixture::existing(\Kulturhus\Verein\Tests\MySqlFixture::dsn($db));
+$db->exec('SET SESSION innodb_lock_wait_timeout=1');
+$other->beginTransaction();
+try{
+    $other->exec("UPDATE finance_account_settings SET active=1 WHERE club_id='a'");
+    foreach([true,false] as $all){
+        $due=$finance->possibleDues($ids[0],'','2025',$all);
+        $check($due['total']===1&&!$db->inTransaction(),'dues preview reads committed accounts without a writer lock');
+    }
+    try{$finance->possibleDues($ids[1],'','2025',true);throw new RuntimeException('Pending activation leaked');}
+    catch(DomainException){$check(true,'pending account activation remains invisible');}
+}finally{$other->rollBack();}
 foreach(['manager','limited'] as $actor){
     $access=new WorkspaceAccess($db,$actor);
     $full=Permissions::navigationRead(static fn()=>TaskHelp::prepare($access->forMenu(),true,true,[]));
@@ -43,6 +59,13 @@ foreach(['manager','limited'] as $actor){
             throw new RuntimeException('Unexpected help article '.$topic);
     }
 }
+$assets=\Kulturhus\Native\Integration\Assets::class;
+foreach(['members','dashboard','finance','inventory','documents'] as $route){
+    $tags=$assets::tags($route);
+    $check(!str_contains($tags,'native-image-studio.js')&&!str_contains($tags,'native-video-studio.js')
+        &&str_contains($tags,'native-chat.js'),'office view keeps chat without editorial studios '.$route);
+}
+$check(str_contains($assets::tags('website'),'native-image-studio.js')&&str_contains($assets::tags('website'),'native-video-studio.js'),'editor still loads both studios');
 \Kulturhus\Native\TestSupport::seed($db);Schema::install($db);
 $editor=new Access($db,'editor');$chat=new Workspace($db,$editor);
 $room=$chat->create('Sample chat',['admin']);

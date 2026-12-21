@@ -42,6 +42,12 @@ trait CashSettlement
     /** Existing, entirely unassigned ATM movements. No bank action or account information is requested. */
     public function cashBankChoices():array
     {
+        return $this->cashChoicesForAccounts(null);
+    }
+
+    /** The dues preview already knows its active banks. Posting still reads and locks them afresh. */
+    private function cashChoicesForAccounts(?array $active):array
+    {
         $club=$this->actor(true)['club_id'];
         $out=['withdrawal'=>[],'deposit'=>[]];
         if(!Database::tableExists($this->db,'bank_transaction_sources'))return $out;
@@ -58,7 +64,7 @@ trait CashSettlement
             AND NOT EXISTS(SELECT 1 FROM finance_internal_movements i WHERE i.club_id=t.club_id AND i.voided_at IS NULL AND (i.outgoing_id=t.id OR i.incoming_id=t.id))
             ORDER BY t.booked_on DESC,t.id");
         $q->execute([$club,$this->businessDay()]);
-        $active=array_column($this->paymentAccounts(),'id');
+        $active??=array_column($this->paymentAccounts(),'id');
         foreach($q as $r)if(in_array($r['account_id'],$active,true))$out[$r['cents']<0?'withdrawal':'deposit'][$r['id']]=$r;
         return $out;
     }

@@ -106,8 +106,20 @@ trait BankCatalogue
     private function bankCatalogueRead(callable $read):array
     {
         $own=!$this->db->inTransaction();
-        if($own){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION');}
-        try{$club=$this->actor()['club_id'];$result=$read();if($own)$this->db->commit();if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');return $result;}
+        $club=$this->actor()['club_id'];
+        if($own){
+            $this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            // Application beginTransaction() takes the global writer lock. This catalogue only reads.
+            if($this->db instanceof MySqlDatabaseConnection)$this->db->exec('START TRANSACTION');
+            else $this->db->beginTransaction();
+        }
+        try{
+            if($own&&$this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');
+            $result=$read();
+            if($own)$this->db->commit();
+            if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');
+            return $result;
+        }
         catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();throw $failure;}
     }
 

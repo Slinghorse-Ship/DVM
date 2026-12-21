@@ -37,7 +37,9 @@ trait DuesReview
             $family=$payer['family_id']?self::duesWords((string)$payer['family_name']):[];
             $people=$families[$payer['family_id']]??[];
             $names[$key]=[$parts,$family,$people];
-            foreach([$parts,$family,...array_values($people)] as $list)foreach($list as $word)$index[$word][$key]=true;
+            // A first name alone is rejected below. A full name always has another indexed word.
+            $payerKeys=count($parts)>1?array_slice($parts,1):$parts;
+            foreach([$payerKeys,$family,...array_values($people)] as $list)foreach($list as $word)$index[$word][$key]=true;
             $rates[(int)$payer['amount_cents']]=true;
         }
         return compact('periods','index','rates','names');
@@ -81,9 +83,11 @@ trait DuesReview
     public function possibleDues(string $account,string $search,string $year,bool $all,mixed $page=1):array
     {
         $page=self::cataloguePage($page);
-        return $this->bankCatalogueRead(function()use($account,$search,$year,$all,$page){
-            $club=$this->actor(true)['club_id'];
-            $banks=array_column(array_filter($this->paymentAccounts(),static fn($a)=>$a['kind']==='offline'),'id');
+        $snapshot=!$this->db->inTransaction();
+        return $this->bankCatalogueRead(function()use($account,$search,$year,$all,$page,$snapshot){
+            $actor=$this->actor(true);$club=$actor['club_id'];
+            // This is a preview. The matching transaction rechecks the account under lock.
+            $banks=array_column(array_filter($this->accountRows($actor,$snapshot),static fn($a)=>$a['active']&&$a['kind']==='offline'),'id');
             if($account!==''&&!in_array($account,$banks,true))throw new DomainException('Aktives Bankkonto wählen.');
             if($year!==''&&!preg_match('/^20\d\d$/D',$year))throw new DomainException('Jahr prüfen.');
             $search=self::field(['q'=>$search],'q',150);
@@ -109,7 +113,7 @@ trait DuesReview
                 foreach($q as $t){
                     if($lookup===null){
                         $choices=$this->duesPayers();$lookup=$this->duesIndex($choices);
-                        $deposits=$all?[]:$this->cashBankChoices()['deposit'];
+                        $deposits=$all?[]:$this->cashChoicesForAccounts($banks)['deposit'];
                     }
                     if(isset($deposits[$t['id']]))continue;
                     $t['remaining_cents']=(int)$t['cents']-(int)$t['allocated_cents'];

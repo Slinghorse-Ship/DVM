@@ -79,21 +79,30 @@ final class Assets
     public static function tags(string $view = ''): string
     {
         $html = "";
+        // Keep unknown and editorial routes fully equipped, including all editor dependencies.
+        $office=in_array($view,['dashboard','members','members-extra','contacts-extra','finance','donations',
+            'documents','inventory','material','chat','help','free','audit','gema'],true);
+        $core=\Kulturhus\Native\Web\BootstrapAssets::sources()+\Kulturhus\Native\Web\PhotoImportAssets::scripts();
         foreach (self::sources() as $name => $path) {
             // The core framework loads once, before the manager's own styles, in its shell.
             if (
-                isset(\Kulturhus\Native\Web\BootstrapAssets::sources()[$name]) || isset(\Kulturhus\Native\Web\PhotoImportAssets::scripts()[$name])
+                isset($core[$name])
             ) {
                 continue;
             }
             // The navigation loader keeps the full registry and mounts these studios
             // in dependency order when a later page actually requests them.
-            if (in_array($view, ['members','members-extra'], true) &&
+            if ($office &&
                 (str_starts_with($name,'native-image-') || str_starts_with($name,'native-video-') ||
                  in_array($name,['native-gallery.css','native-gallery.js','native-social-calendar.css',
                      'native-social-library.css','native-press-recipients.css','native-editorial-hub.css',
                      'native-page-versions.css','native-meta-webhooks.css','native-website-designs.css',
-                     'native-articles.css','native-publications.css','native-cms-transfer.css'],true))) {
+                     'native-articles.css','native-publications.css','native-cms-transfer.css',
+                     'native-page-live.css','native-page-live.js','native-page-media-picker.css','native-page-media-picker.js',
+                     'native-press-recipients.js','native-newsletter-save.js',
+                     'native-frontend-editor.css','native-frontend-editor.js','native-website-workspace.css',
+                     'native-template-settings.css','native-content-sections.css','native-media-library.css',
+                     'native-block-editor.css','native-block-editor.js','native-publications.js'],true))) {
                 continue;
             }
             $attrs =

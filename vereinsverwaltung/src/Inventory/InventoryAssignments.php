@@ -160,7 +160,7 @@ trait InventoryAssignments
     }
     public function people(bool $activeOnly=false): array
     {
-        $club=$this->actor()['club_id'];return $this->query("SELECT c.id,c.name,c.kind,(SELECT GROUP_CONCAT(m.member_number ORDER BY m.member_number SEPARATOR ', ') FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id) member_numbers FROM contacts c WHERE c.club_id=?".($activeOnly?' AND c.archived_at IS NULL':'')." ORDER BY c.name",[$club])->fetchAll();
+        $club=$this->actor()['club_id'];return $this->query("SELECT c.id,c.name,c.kind,(SELECT GROUP_CONCAT(m.member_number ORDER BY m.member_number SEPARATOR ', ') FROM memberships m FORCE INDEX (membership_contact) WHERE m.club_id=c.club_id AND m.contact_id=c.id) member_numbers FROM contacts c WHERE c.club_id=?".($activeOnly?' AND c.archived_at IS NULL':'')." ORDER BY c.name",[$club])->fetchAll();
     }
     /** One projection for list, profile and warehouse; shelf excludes lent quantities. */
     public function whereabouts(array $filters=[],bool $own=false): array
