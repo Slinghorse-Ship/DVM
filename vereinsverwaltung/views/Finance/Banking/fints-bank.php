@@ -76,7 +76,9 @@ $paymentBlocked = $paymentError !== '' || ($paymentOrderId !== '' && !$paymentMo
     || (($paymentTransport['pending'] ?? false) && !($fintsPaymentAuth && in_array($phase, ['tan','decoupled','poll','vop'], true)));
 
 $fintsMethodForm=\Kulturhus\Verein\Web\BankDialogFields::state($_POST,'fints-select',['mode'=>(string)($fintsStatus['selected_mode']??''),'medium'=>'']);
-$fintsStatementForm=\Kulturhus\Verein\Web\BankDialogFields::state($_POST,'fints-statement',['uid'=>'','from'=>'2000-01-01','to'=>\Kulturhus\Verein\Finance::today()]);
+$recentRead=$fintsTargetAccount!==''?$finance->latestStatement($fintsTargetAccount):null;
+$recentStart=(new DateTimeImmutable(\Kulturhus\Verein\Finance::today()))->modify('-89 days')->format('Y-m-d');
+$fintsStatementForm=\Kulturhus\Verein\Web\BankDialogFields::state($_POST,'fints-statement',['uid'=>'','from'=>($recentRead&&$recentRead['to_date']>=$recentStart?$recentStart:'2000-01-01'),'to'=>\Kulturhus\Verein\Finance::today()]);
 $fintsStep=match(true){$paymentFinished=>'Zahlung eingereicht',$phase==='interrupted'=>'Bankdialog unterbrochen',$phase==='ready'=>'Übernahme prüfen',in_array($phase,['select','tan','decoupled','poll','vop'],true)=>'Bestätigung',$phase==='accounts'=>$paymentMode?'Zahlung prüfen':'Kontoumsätze wählen',default=>'Anmeldung'};
 ?>
 <?php if ($paymentTransport['pending'] ?? false): ?><section class="card fints-pending" role="status"><p><?= e($fintsText('Der FinTS-Ausgang dieses Zahlungsauftrags ist noch offen. Ein neuer Dialog oder ein manueller Export darf denselben Auftrag nicht nochmals einreichen. Den ursprünglichen Freigabedialog fortsetzen oder den tatsächlichen Bankstatus anhand eines Nachweises klären.')) ?></p><a class="btn btn-outline theme-secondary" href="<?=e(url($paymentKind==='transfer'?['view'=>'finance','tab'=>'receipts','entry'=>$paymentOrder['entry_id'],'transfer_order'=>$paymentOrderId]:['view'=>'finance','tab'=>'debit','sepa_order'=>$paymentOrderId]))?>"><?= e($fintsText('Offenen Zahlungsauftrag anhand Banknachweis klären')) ?></a></section><?php endif ?>
@@ -129,6 +131,13 @@ $fintsStep=match(true){$paymentFinished=>'Zahlung eingereicht',$phase==='interru
     <h3><?= e($fintsText('Mit Ihrer Bank verbinden')) ?></h3>
     <?php if (!empty($fintsCredentialStatus['saved'])): ?>
         <p><?= e((string)($savedBank['name'] ?? $fintsDefaultBank['name'] ?? $fintsText('Ihr gespeicherter Bankzugang'))) ?></p>
+        <?php if(!$paymentMode&&$paymentKind===''&&$recentRead&&!$publicFinTsMock): ?>
+        <form method="post">
+         <?= csrf().hidden('action','fints-start-saved').hidden('dialog_version',(string)$version).hidden('refresh_account',$fintsTargetAccount) ?>
+         <p>Für <?= e($fintsTargetAccountName) ?> werden die letzten 90 Kalendertage gelesen und direkt abgeglichen. Die Bank kann eine Freigabe anfordern.</p>
+         <button class="btn btn-solid theme-primary">Umsätze und Saldo aktualisieren</button>
+        </form>
+        <?php endif ?>
         <form method="post"><?= csrf().hidden('action','fints-start-saved').hidden('dialog_version',(string)$version).hidden('payment_order',$paymentOrderId).hidden('payment_kind',$paymentKind) ?><button class="btn btn-solid theme-primary"><?= e($fintsText('Mit Bank verbinden')) ?></button></form>
         <details <?= input($_GET,'edit_fints')==='1'?'open':'' ?>><summary><?= e($fintsText('Bank, Benutzername oder PIN ändern')) ?></summary>
     <?php endif ?>

@@ -95,8 +95,11 @@ final class ProductionSite
         if (str_contains($relative,"\0") || str_contains($relative,'\\') || in_array('..',explode('/',$relative),true)) { http_response_code(404); return; }
         $publicRoot = realpath($root.'/vereinsverwaltung/public'); $file = realpath($publicRoot.'/'.$relative);
         $types = ['css'=>'text/css','js'=>'text/javascript','mjs'=>'text/javascript','svg'=>'image/svg+xml','png'=>'image/png','jpg'=>'image/jpeg','jpeg'=>'image/jpeg','gif'=>'image/gif','webp'=>'image/webp','ico'=>'image/x-icon','woff'=>'font/woff','woff2'=>'font/woff2','ttf'=>'font/ttf','webmanifest'=>'application/manifest+json'];
-        $type = $types[strtolower(pathinfo($relative,PATHINFO_EXTENSION))] ?? null;
+        $type = $relative==='vendor/statements/deu.traineddata.gz'?'application/octet-stream':($types[strtolower(pathinfo($relative,PATHINFO_EXTENSION))] ?? null);
         if (!$file || !is_file($file) || !str_starts_with($file,$publicRoot.'/') || !$type) { http_response_code(404); return; }
+        // Only the local OCR worker compiles the bundled WebAssembly engine.
+        if($relative==='vendor/statements/worker.js')
+            header("Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
         \Kulturhus\Native\Web\AssetResponse::send($file,$type);
     }
 

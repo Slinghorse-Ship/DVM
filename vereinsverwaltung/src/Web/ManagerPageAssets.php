@@ -29,6 +29,9 @@ final class ManagerPageAssets
   'balance-source-preview.js',
   'bank-journal.js',
   'bank-opening.js',
+  'cash-settlement.js',
+  'cash-settlement.css',
+  'statement-history.js',
   'bank-workflows.css',
   'payment-tags.css',
   'goods-catalogue.css',
@@ -247,7 +250,7 @@ final class ManagerPageAssets
   foreach(self::FILES as $file){
    $path=dirname(__DIR__, 1).'/../public/'.$file;
    if(!is_file($path))throw new \RuntimeException('Registered manager asset missing.');
-   $assets[$file]=['url'=>$file.'?v='.substr(hash_file('sha256',$path),0,16),'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>in_array($file,['application-pdf.js','preview-pan.js','system-status.js'],true)];
+   $assets[$file]=['url'=>$file.'?v='.substr(hash_file('sha256',$path),0,16),'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>in_array($file,['statement-history.js','application-pdf.js','preview-pan.js','system-status.js'],true)];
   }
   if(getenv('KH_NATIVE_MANAGER')==='1'){
    require_once dirname(__DIR__, 1).'/../native/bootstrap.php';

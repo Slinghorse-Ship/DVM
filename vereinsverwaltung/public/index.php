@@ -291,6 +291,8 @@ require __DIR__.'/../src/Events/event-voucher-management-controller.php';
 require __DIR__.'/../src/Events/event-voucher-mail-controller.php';
 require __DIR__.'/../src/Web/mailing-controller.php';
 require __DIR__.'/../src/Web/dashboard-controller.php';
+if(($_POST['action']??null)==='settle-cash')require __DIR__.'/../src/Finance/Banking/cash-settlement-controller.php';
+if(in_array($_POST['action']??null,['statement-preview','statement-commit'],true))require __DIR__.'/../src/Finance/Banking/statement-history-controller.php';
 $simpleSettingsSection=($nativeManagerEnabled??false)&&isset($nativeAccess)?\Kulturhus\Verein\Settings\SimpleEditor::section($_GET):null;
 $simpleSettingsRoute=$simpleSettingsSection!==null&&in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','HEAD','POST'],true)&&(!isset($_POST['action'])||in_array($_POST['action'],['settings-save','settings-registration'],true));
 $generalNativeRoute=$preferenceNativeRoute=$invoicebankNativeRoute=$taxsettingsNativeRoute=$papersettingsNativeRoute=$textsettingsNativeRoute=$numberingNativeRoute=false;

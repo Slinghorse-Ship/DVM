@@ -58,7 +58,17 @@ if(($canFinance&&$finance->canWrite())&&($isBankWorkflow||(input($_GET,'view')==
      $_SESSION['notice']='Zahlungsauftrag wurde von der Bank angenommen und dokumentiert. Der Beleg bleibt bis zum Umsatzimport offen.';
     }
     $targetAccount=(string)($_SESSION['fints_target_account']??'');
-    if(in_array($bankWorkflowAction,['fints-import','fints-cancel','fints-forget'],true))unset($_SESSION['fints_target_account']);
+    if(in_array($bankWorkflowAction,['fints-import','fints-cancel','fints-forget'],true))unset($_SESSION['fints_target_account'],$_SESSION['fints_refresh']);
+    if($fintsResult&&(!empty($_SESSION['fints_refresh'])||isset($_POST['refresh_account']))){
+     require_once __DIR__.'/FinTsRefresh.php';
+     $fintsStatus=\Kulturhus\Verein\FinTsRefresh::advance($_SESSION,$bankWorkflowAction,$_POST,$fintsResult,$version,$targetAccount,$finance,new \Kulturhus\Verein\BankImport($db,(string)$_SESSION['actor']),$fintsDialog);
+     if(isset($fintsStatus['refresh_complete'])){
+      $saved=$fintsStatus['refresh_complete'];
+      $_SESSION['notice']='Abgeglichen · '.(int)$saved['rows_count'].' Umsatzzeilen · '.(int)$saved['review_count'].' zur Prüfung. '.(isset($fintsStatus['balance'])?'Gebuchter Saldo vom '.$fintsStatus['balance']['date'].' abgerufen.':'Die Bank hat keinen bestätigten Saldo geliefert.');
+      unset($_SESSION['fints_target_account']);
+      redirectTo(['view'=>'finance','tab'=>'bank','account'=>$targetAccount]);
+     }
+    }
     $paymentOrder=(string)input($_POST,'payment_order',(string)($fintsStatus['payment_order']??''));$paymentKind=(string)input($_POST,'payment_kind',input($_GET,'payment'));$redirect=['view'=>'finance','tab'=>'bank','fints'=>1];
     // Keep the selected account while the multi-step dialog redirects between
     // requests. Without it, the next page would show all accounts and hide the

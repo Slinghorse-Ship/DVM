@@ -6,6 +6,25 @@ use DomainException;
 /** Complete read-only catalogues; only the requested page loads whole originals. */
 trait BankCatalogue
 {
+    /** Only a fresh bank dialog may collect a TAN. Never reuse a worker challenge. */
+    public function pendingBankApprovals():array
+    {
+        $actor=$this->actor(true);
+        if(!$this->hasTable('fints_sync_runs'))return [];
+        $q=$this->db->prepare("SELECT m.account_id,a.name,r.phase,r.started_at,
+            CASE WHEN r.message LIKE 'Saldoabfrage %' THEN 'Saldoabfrage' WHEN r.message LIKE 'Umsatzabfrage %' THEN 'Umsatzabfrage' WHEN r.message LIKE 'Anmeldung bei %' THEN 'Anmeldung' ELSE 'Bankabruf' END approval_step,
+            (SELECT MAX(b.started_at) FROM bank_import_runs b WHERE b.club_id=m.club_id AND b.mapping_id=m.id AND b.state='complete') imported
+            FROM bank_account_mappings m JOIN finance_accounts a ON a.club_id=m.club_id AND a.id=m.account_id
+            LEFT JOIN finance_account_settings s ON s.club_id=m.club_id AND s.account_id=m.account_id
+            LEFT JOIN fints_sync_settings p ON p.club_id=m.club_id AND p.mapping_id=m.id
+            JOIN fints_sync_runs r ON r.club_id=m.club_id AND r.mapping_id=m.id
+            WHERE m.club_id=? AND m.provider='fints' AND m.environment='PRODUCTION' AND COALESCE(s.active,1)=1
+            AND COALESCE(s.fints_read,1)=1 AND COALESCE(p.enabled,1)=1 AND r.state='needs_auth'
+            AND r.id=(SELECT l.id FROM fints_sync_runs l WHERE l.club_id=m.club_id AND l.mapping_id=m.id ORDER BY l.started_at DESC,l.id DESC LIMIT 1)");
+        $q->execute([$actor['club_id']]);
+        return array_filter($q->fetchAll(),static fn($r)=>!$r['imported']||strtotime($r['imported'])<=strtotime($r['started_at']));
+    }
+
     public function latestStatement(string $account):?array
     {
         $club=$this->actor()['club_id'];

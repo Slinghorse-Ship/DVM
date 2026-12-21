@@ -1,0 +1,123 @@
+<?php declare(strict_types=1);
+namespace Kulturhus\Verein;
+
+use DomainException;
+
+/** Reconcile a completed cash handover. All receipt allocations and both transfers commit together. */
+trait CashSettlement
+{
+    private function cashPair(string $from,string $to,string $date,int $amount,string $label,string $key):void
+    {
+        $base=['amount'=>self::decimal($amount),'booked_on'=>$date,'description'=>$label];
+        $out=$this->insertTransaction($base+['account'=>$from,'direction'=>'expense'],$key,null,false);
+        $in=$this->insertTransaction($base+['account'=>$to,'direction'=>'income'],bin2hex(random_bytes(16)),null,false);
+        $this->insertInternalMovement($out,1,$in,1,$base['amount'],$label,bin2hex(random_bytes(16)));
+    }
+
+    private function cashRecipient(array $row,array $a,array &$created):array
+    {
+        $registry=new Registry($this->db,$this->actorId);
+        $id=self::field($row,'contact',64,true);
+        if(in_array($id,['person','organisation'],true)){
+            if(!$registry->canWrite())throw new DomainException('Kontakt-Bearbeitungsrecht erforderlich.');
+            $name=self::field($row,'name',128,true);
+            $email=self::field($row,'email',254);
+            $address=self::field($row,'address',500);
+            $signature=json_encode([$id,$name,$email,$address],JSON_THROW_ON_ERROR);
+            if(isset($created[$signature]))return $created[$signature];
+            $q=$this->db->prepare("SELECT id FROM contacts WHERE club_id=? AND (LOWER(TRIM(name))=LOWER(?) OR (email<>'' AND LOWER(email)=LOWER(?))) LIMIT 1 FOR UPDATE");
+            $q->execute([$a['club_id'],$name,$email]);
+            if($q->fetchColumn())throw new DomainException('Kontakt bereits vorhanden. Bitte den vorhandenen Namen auswählen oder den archivierten Kontakt prüfen.');
+            $new=$registry->saveContact(null,0,$id,$name,$email,$address);
+            return $created[$signature]=$registry->contact($new);
+        }
+        $c=$registry->contact($id);
+        $q=$this->db->prepare('SELECT version FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL FOR SHARE NOWAIT');
+        $q->execute([$a['club_id'],$id]);
+        if((int)$c['version']!==(int)($row['contactVersion']??0)||(int)$q->fetchColumn()!==(int)$c['version']||mb_strlen($c['name'])>128)
+            throw new DomainException('Kontakt geändert oder Name zu lang. Bitte erneut prüfen.');
+        return $c;
+    }
+
+    public function settleCash(array $input,string $key):array
+    {
+        self::requestKey($key);
+        $first=self::field($input,'date',10,true);
+        $last=self::field($input,'returnedOn',10,true);
+        self::date($first);self::date($last);
+        if($first>$last||$last>$this->businessDay())throw new DomainException('Übergabe und Abrechnung müssen zeitlich zusammenpassen und bereits erfolgt sein.');
+        $amount=self::cents(self::field($input,'advance',20,true));
+        $back=self::cents(self::field($input,'returned',20,true));
+        $person=self::field($input,'holder',100,true);
+        $rows=$input['rows']??[];
+        if(!$amount||!is_array($rows)||!array_is_list($rows)||!$rows||count($rows)>30)throw new DomainException('Betrag und 1 bis 30 Ausgaben erfassen.');
+        return $this->transaction(function()use($first,$last,$amount,$back,$person,$rows,$key,$input){
+            $a=$this->actor(true);
+            $lock=$this->db->prepare('SELECT id FROM clubs WHERE id=? FOR UPDATE NOWAIT');
+            $lock->execute([$a['club_id']]);
+            if(!$lock->fetchColumn())throw new DomainException('Verein prüfen.');
+            $source=self::field($input,'source',64,true);
+            $target=self::field($input,'target',64,true);
+            $reference='Bargeld · '.$person;
+            $prior=$this->db->prepare('SELECT id FROM finance_transactions WHERE club_id=? AND (request_key=? OR (description=? AND booked_on=? AND cents=?)) LIMIT 1 FOR UPDATE');
+            $prior->execute([$a['club_id'],$key,$reference,$first,-$amount]);
+            if($prior->fetchColumn())throw new DomainException('Diese Übergabe ist bereits erfasst. Bitte Kassenbuch prüfen.');
+            if($source==='first'){
+                $q=$this->db->prepare("SELECT id FROM finance_accounts WHERE club_id=? AND kind='cash' FOR UPDATE");
+                $q->execute([$a['club_id']]);
+                if($q->fetchColumn())throw new DomainException('Bitte die vorhandene Kasse auswählen.');
+                $source=$this->createAccountLocked('Vereinskasse','cash',self::field($input,'opening',20,true),$first);
+            }
+            if($target==='new')$target=$this->createAccountLocked('Veranstaltungskasse','cash','0',$first);
+            foreach([$source,$target] as $id){
+                $this->lockMovementAccount($id);
+                if($source===$target||$this->requireActiveAccount($id)['kind']!=='cash')throw new DomainException('Zwei unterschiedliche aktive Barkassen wählen.');
+            }
+            $this->cashPair($source,$target,$first,$amount,$reference,$key);
+            $total=0;$created=[];$receipts=[];$seen=[];
+            foreach($rows as $row){
+                if(!is_array($row))throw new DomainException('Ausgaben prüfen.');
+                $date=self::field($row,'date',10,true);
+                self::date($date);
+                if($date<$first||$date>$last)throw new DomainException('Das Zahlungsdatum muss im Abrechnungszeitraum liegen.');
+                $event=self::field($row,'event',110,true);
+                $id=self::field($row,'entry',64);
+                $cents=self::cents(self::field($row,'amount',20,true));
+                if(!$cents||($total+=$cents)>$amount)throw new DomainException('Ausgaben und übergebenen Betrag prüfen.');
+                $existing=$id!=='';
+                if(!$existing){
+                    $recipient=$this->cashRecipient($row,$a,$created);
+                    $desc=self::field($row,'description',160,true);
+                    $number=self::field($row,'receipt',80,true);
+                    $duplicate=$this->db->prepare("SELECT id FROM finance_entries WHERE club_id=? AND kind='expense' AND status<>'cancelled' AND counterparty=? AND (notes=? OR (amount_cents=? AND document_date=? AND description=?)) LIMIT 1 FOR UPDATE");
+                    $duplicate->execute([$a['club_id'],$recipient['name'],'Barbeleg '.$number,$cents,$date,$event.' · '.$desc]);
+                    if($duplicate->fetchColumn())throw new DomainException('Möglicher doppelter Beleg. Bitte vorhandene Ausgabe auswählen.');
+                    $id=$this->createEntryLocked(['kind'=>'expense','category'=>self::field($row,'category',30,true),
+                        'description'=>$event.' · '.$desc,'document_date'=>$date,'due_date'=>$date,'counterparty'=>$recipient['name'],
+                        'notes'=>'Barbeleg '.$number,'positions'=>[['description'=>$desc,'amount'=>self::decimal($cents),'tax_rate'=>self::field($row,'tax',2,true)]]],bin2hex(random_bytes(16)));
+                    $this->db->prepare('INSERT INTO finance_supplier_contacts(club_id,entry_id,contact_id,contact_version,supplier_name,actor_id,created_at) VALUES(?,?,?,?,?,?,?)')
+                        ->execute([$a['club_id'],$id,$recipient['id'],$recipient['version'],$recipient['name'],$a['id'],gmdate('c')]);
+                    $this->audit($a,'finance.supplier.linked',$id,1);
+                }else{
+                    $q=$this->db->prepare('SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE NOWAIT');
+                    $q->execute([$a['club_id'],$id]);
+                    if(!$q->fetchColumn())throw new DomainException('Beleg nicht verfügbar.');
+                    $q=$this->db->prepare("SELECT id FROM finance_transfer_orders WHERE club_id=? AND entry_id=? AND state IN ('prepared','approved','exported','submitted') LIMIT 1 FOR UPDATE");
+                    $q->execute([$a['club_id'],$id]);
+                    if($q->fetchColumn())throw new DomainException('Für diesen Beleg gibt es bereits einen Zahlungsauftrag. Bitte einzeln prüfen.');
+                }
+                $e=$this->currentEntry($id);
+                if(isset($seen[$id])||($existing&&(int)$e['version']!==(int)($row['version']??0))||$e['kind']!=='expense'||$e['status']!=='open'||$e['remaining_cents']!==$cents||$e['reversed_on'])
+                    throw new DomainException('Offener Beleg oder Restbetrag hat sich geändert. Bitte nochmals prüfen.');
+                $seen[$id]=true;
+                $tx=$this->insertTransaction(['account'=>$target,'booked_on'=>$date,'direction'=>'expense','amount'=>self::decimal($cents),
+                    'counterparty'=>$e['counterparty'],'description'=>$reference.' · '.$event.' · '.$e['display_number']],bin2hex(random_bytes(16)),null,false);
+                $this->insertAllocation($tx,1,$id,(int)$e['version'],self::decimal($cents),bin2hex(random_bytes(16)));
+                $receipts[]=$e['display_number'];
+            }
+            if($amount!==$total+$back)throw new DomainException('Ausgaben und tatsächlich zurückgegebenes Geld stimmen nicht mit der Entnahme überein.');
+            if($back)$this->cashPair($target,$source,$last,$back,'Rückgabe · '.$person,bin2hex(random_bytes(16)));
+            return ['account'=>$source,'paid'=>$total,'receipts'=>$receipts,'returned'=>$back];
+        });
+    }
+}

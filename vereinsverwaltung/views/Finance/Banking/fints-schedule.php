@@ -10,7 +10,7 @@ $runLabels=['complete'=>['Fertig','Die Umsätze wurden gelesen und abgeglichen.'
 <section class="card fints-schedule" id="fints-schedule" data-fints-schedule>
 <h2><?= e($scheduleText('Automatischer Umsatzabruf')) ?></h2>
 <p><?= e($scheduleText('Ein aktivierter Abrufplan liest neue Umsätze alle fünf Minuten, wenn der Abrufdienst des Vereins eingerichtet ist und läuft. Die Aktivierung allein bestätigt keine Bankverbindung. Es werden keine Zahlungen ausgelöst.')) ?></p>
-<p><?= e($scheduleText('Beim ersten erfolgreichen Abruf wird der verfügbare Bankverlauf gelesen, danach werden die letzten 89 Tage überlappend abgeglichen. Eine erforderliche Bankfreigabe bleibt ein eigener Schritt.')) ?></p>
+<p><?= e($scheduleText('Nach einem vollständigen Erstabruf, auch per Hand, werden heute und die 89 Tage davor abgeglichen. Eine erforderliche Bankfreigabe bleibt ein eigener Schritt.')) ?></p>
 <?php if($schedulePosted): ?>
 <?php if($bankWorkflowError!==''): ?><p class="error" role="alert" data-fints-schedule-error><?= e($scheduleText($bankWorkflowError)) ?></p><?php endif ?>
 <details class="fints-schedule-original" <?= $scheduleBlocked?'open':'' ?>><summary><?= e($scheduleText('Abrufplan prüfen')) ?></summary><textarea readonly data-fints-schedule-original aria-label="<?= e($scheduleText('Abrufplan prüfen')) ?>"><?= e(json_encode($scheduleOriginal,JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE)) ?></textarea></details>

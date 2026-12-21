@@ -1,0 +1,10 @@
+[data-cash-settlement] {max-width:65rem;margin-inline:auto;font-size:1.05rem}
+[data-cash-settlement] [hidden] {display:none!important}
+[data-cash-settlement] .cash-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}
+[data-cash-settlement] fieldset {border:1px solid currentColor;border-radius:.75rem;padding:1rem;min-width:0;margin-block:1rem}
+[data-cash-settlement] legend {font-size:1.2rem;font-weight:bold}
+[data-cash-settlement] label {display:block;min-width:0;margin-bottom:.75rem}
+[data-cash-settlement] :is(.form-control,button) {font-size:1rem;min-height:3rem;margin-block:.35rem}
+[data-cash-settlement] .form-control {width:100%;min-width:0}
+[data-cash-settlement] .cash-total {position:sticky;bottom:.5rem;z-index:2;background:#18384b;color:white;padding:1rem;font-weight:600;line-height:1.5}
+[data-cash-settlement] [data-message]:not(:empty) {padding:1rem;background:#fff2cf;color:#502700}

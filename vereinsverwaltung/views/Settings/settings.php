@@ -6,7 +6,7 @@ if($tab==='paper'&&($papersettingsNativeRoute??false)){require __DIR__.'/paper-n
 if($tab==='texts'&&($textsettingsNativeRoute??false)){require __DIR__.'/texts-native.php';return;}
 if($tab===''&&($mailsettingsNativeRoute??false)){require __DIR__.'/mail-native.php';return;}
 if($tab===''&&($taxsettingsNativeRoute??false)){require __DIR__.'/finance-tax-native.php';return;}
-if($tab===''&&($invoicebankNativeRoute??false)){require __DIR__.'/finance-bank-native.php';return;}
+if($tab===''&&($invoicebankNativeRoute??false)){require __DIR__.'/finance-bank-native.php';require __DIR__.'/statement-history.php';return;}
 if($tab===''&&($preferenceNativeRoute??false)){require __DIR__.'/finance-preferences-native.php';return;}
 if($tab===''&&($generalNativeRoute??false)){require __DIR__.'/general-native.php';return;}
 if($tab==='numbers'&&($numberingNativeRoute??false)){require __DIR__.'/numbering-native.php';return;}
@@ -56,6 +56,7 @@ else{
   })();
  }
  if($tab===''&&in_array($section,['bank','tax'],true)){echo '<details class="card"'.(input($_POST,'action')==='settings-registration'?' open':'').'><summary>Schnittstellen &amp; Verbindungen</summary>';require __DIR__.'/settings-registrations.php';echo '</details>';}
+ if($tab===''&&$section==='bank')require __DIR__.'/statement-history.php';
  $settingHistory=$settings->history($section);if($settingHistory): ?><details class="card settings-history"><summary>Änderungsverlauf</summary><div class="table-scroll"><table class="table"><thead><tr><th>Gespeichert</th><th>Bearbeiter</th></tr></thead><tbody><?php foreach($settingHistory as $revision): ?><tr><td><?= e($revision['happened_at']) ?></td><td><?= e($revision['actor_id']) ?></td></tr><?php endforeach ?></tbody></table></div></details><?php endif;
 } ?>
 </div>

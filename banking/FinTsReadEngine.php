@@ -91,12 +91,17 @@ final class FinTsReadEngine
    if($s['task']==='accounts'){$s['accounts']=[];foreach($action->getAccounts() as $a){$row=['iban'=>$a->getIban(),'bic'=>$a->getBic(),'blz'=>$a->getBlz(),'account_number'=>$a->getAccountNumber(),'sub_account'=>$a->getSubAccount(),'name'=>'FinTS-Bankkonto'];$row['uid']=hash('sha256',json_encode($row,JSON_THROW_ON_ERROR));$s['accounts'][]=$row;}$s['phase']='accounts';return $s;}
    if(in_array($s['task']??'', ['transfer','direct-debit'],true)){$s['phase']='payment_done';$s['payment_success']=mb_substr((string)($action->successMessage??'Die Bank hat den Zahlungsauftrag angenommen.'),0,4000);if($action instanceof InstantTransfer&&$action->convertedToStandard){$s['payment_success']='Achtung: Die Bank meldet eine normale statt einer Echtzeitüberweisung. Nicht erneut senden. '.$s['payment_success'];$s['payment_reference'].=' / Bank meldet Normalüberweisung';}$f->close();return $s;}
   if($s['task']==='balance'){
-   $s['balance']=self::bookedBalance($action->getBalances(),$s['selected']);
+   $s['balance']=self::bookedBalance($action->getBalances(),$s['selected'])??($s['balance']??null);
    return $this->finishRead($f,$s);
   }
-  $s['rows']=[];foreach($action->getBookedXML() as $xml){$s['rows']=[...$s['rows'],...CamtReader::rows($xml,(string)$s['selected']['iban'])];if(count($s['rows'])>10000)throw new DomainException('Zu viele Bankumsätze. Kleineren Zeitraum wählen.');}
+  $closing=[];$s['rows']=[];foreach($action->getBookedXML() as $xml){$s['rows']=[...$s['rows'],...CamtReader::rows($xml,(string)$s['selected']['iban'],$closing)];if(count($s['rows'])>10000)throw new DomainException('Zu viele Bankumsätze. Kleineren Zeitraum wählen.');}
   // The statement is complete. Request the booked balance for this account only.
   $s['balance']=null;
+  if($closing){
+   $day=max(array_keys($closing));
+   if(count($closing[$day])===1&&$day<=$s['to']&&$day>=$s['from'])
+    $s['balance']=['date'=>$day,'cents'=>array_key_first($closing[$day]),'source'=>'CAMT'];
+  }
   try{$s['history_days']=$f->getBpd()->requireLatestSupportedParameters('HICAZS')->getParameter()->speicherzeitraum??null;}
   catch(\Throwable){$s['history_days']=null;}
   $selected=$s['selected'];

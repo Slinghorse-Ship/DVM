@@ -2,10 +2,12 @@
 namespace Kulturhus\Verein;
 
 use DomainException;
+require_once __DIR__.'/CashSettlement.php';
 
 /** Classifies actual own-account movements. Never submits a bank payment. */
 trait InternalMovements
 {
+    use CashSettlement;
     public const INTERNAL_ALLOCATED="COALESCE((SELECT SUM(m.cents) FROM finance_internal_movements m WHERE m.club_id=t.club_id AND (m.outgoing_id=t.id OR m.incoming_id=t.id) AND m.voided_at IS NULL),0)";
 
     private function lockMovements(array $ids):void

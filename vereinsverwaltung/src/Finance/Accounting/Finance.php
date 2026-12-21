@@ -90,13 +90,15 @@ final class Finance
     }
     public function createAccount(string $name,string $kind,string $opening,string $date):string
     {
-        return $this->transaction(function()use($name,$kind,$opening,$date){
+        return $this->transaction(fn()=>$this->createAccountLocked($name,$kind,$opening,$date));
+    }
+    private function createAccountLocked(string $name,string $kind,string $opening,string $date):string
+    {
             $a=$this->actor();$name=trim($name);self::date($date);$cents=self::openingCents($opening,$kind);
             if($date>$this->businessDay())throw new DomainException('Der Anfangsbestand darf nicht in der Zukunft liegen.');
             if($name===''||!mb_check_encoding($name,'UTF-8')||mb_strlen($name,'UTF-8')>150||preg_match('/[\x00-\x1f\x7f]/',$name)||!in_array($kind,['cash','offline'],true))throw new DomainException('Kontoname oder Kontoart prüfen.');
             $q=$this->db->prepare('SELECT 1 FROM finance_accounts WHERE club_id=? AND name=?');$q->execute([$a['club_id'],$name]);if($q->fetchColumn())throw new DomainException('Kontoname bereits vergeben.');
             $id=bin2hex(random_bytes(16));$this->db->prepare('INSERT INTO finance_accounts VALUES (?,?,?,?,?,?)')->execute([$id,$a['club_id'],$name,$kind,$cents,$date]);$this->audit($a,'finance.account.created',$id,1);return $id;
-        });
     }
     public function account(string $id):array
     {

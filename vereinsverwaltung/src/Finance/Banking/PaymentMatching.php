@@ -2,10 +2,12 @@
 namespace Kulturhus\Verein;
 
 use DomainException;
+require_once __DIR__.'/StatementHistory.php';
 
 /** Allocation changes classify an existing movement; they never move money. */
 trait PaymentMatching
 {
+    use StatementHistory;
     private function allocatedSql():string{return PaymentFunding::paidSql($this->db,'e');}
     private function transactionAllocatedSql():string{return PaymentFunding::consumedSql($this->db);}
 
@@ -77,7 +79,7 @@ trait PaymentMatching
         $id=$this->transaction(function()use($data,$key){$id=$this->insertTransaction($data,$key);$this->autoMatchLocked($id);return $id;});
         DonationPreparation::afterTransaction($this->db,$this->actorId,$id);return $id;
     }
-    private function insertTransaction(array $data,string $key,?string $reversalOf=null):string
+    private function insertTransaction(array $data,string $key,?string $reversalOf=null,bool $notify=true):string
     {
         $a=$this->actor();self::requestKey($key);
         $accountId=self::field($data,'account',100,true);$this->lockMovementAccount($accountId);$account=$this->account($accountId);$date=self::field($data,'booked_on',10,true);self::date($date);
@@ -93,7 +95,7 @@ trait PaymentMatching
         if($account['kind']==='cash'){$this->assertUnclosed($account['id'],$date);$this->assertCashBalance($account,$date,$cents);}
         $id=bin2hex(random_bytes(16));
         $this->db->prepare('INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,reversal_of,request_key,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$id,$a['club_id'],$account['id'],$date,$counterparty,$description,$cents,$reversalOf?'reversal':'manual',$reversalOf,$key,$fingerprint]);
-        $this->audit($a,'finance.transaction.created',$id,1);ManagerNotifications::paymentReceived($this->db,$a['club_id'],$id);return $id;
+        $this->audit($a,'finance.transaction.created',$id,1);if($notify)ManagerNotifications::paymentReceived($this->db,$a['club_id'],$id);return $id;
     }
     public function allocate(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key):string
     {
