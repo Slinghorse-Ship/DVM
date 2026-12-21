@@ -2929,15 +2929,15 @@
     },
     {
       "path": "vereinsverwaltung/native/Communication/Mail/MailboxSchema.php",
-      "bytes": 2111,
-      "sha256": "ebe5864bb680b7f0d772e00fcacfc6df1a99f5045bf4ae4810a56f770205cdb2",
+      "bytes": 2669,
+      "sha256": "fd24dc436b0d99dbcf32ce949db8278b804ca1b73c5cc2792c6de72b255637ec",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/native/Communication/Mail/Mime.php",
-      "bytes": 19635,
-      "sha256": "2afc1c3b6e0b688c3e9df18b3f0505229e143711382dfaf4bff7397cef21b908",
+      "bytes": 21242,
+      "sha256": "6bef0fbcf6136ccbb3fdf88adee9d18afbe1a114f114f0d2b357cf6753e0150f",
       "normalized_lf": true,
       "executable": false
     },
@@ -4287,8 +4287,8 @@
     },
     {
       "path": "vereinsverwaltung/native/Installer/SchemaRegistry.php",
-      "bytes": 5209,
-      "sha256": "c145a544ba6539169d8fdfc67d1ab4aa05563be01a499e4a57d7ffb50aac9b67",
+      "bytes": 5480,
+      "sha256": "871bdf5b33e25061af3b6ea6c5a7534269a9e345206fa75a6b50eeabbf235669",
       "normalized_lf": true,
       "executable": false
     },
@@ -5211,8 +5211,8 @@
     },
     {
       "path": "vereinsverwaltung/native/Language/MailboxMessages.php",
-      "bytes": 21501,
-      "sha256": "d4bf76ca9f6d336cdc274b2cf16299d6927023bf7e691582873ccef82cd6f856",
+      "bytes": 22812,
+      "sha256": "a12ad9d28c31d13eaf437aa3613655b04804b73301e2827b2ea17beb6ed25ab4",
       "normalized_lf": true,
       "executable": false
     },
@@ -8851,8 +8851,8 @@
     },
     {
       "path": "vereinsverwaltung/public/index.php",
-      "bytes": 249464,
-      "sha256": "852999f7549b6a7af59287a3fee32bcb9ca43cbdd5bb84837388bf655994cd09",
+      "bytes": 250128,
+      "sha256": "98b0c3f1b90e32da4d1382d9002af16d1ee42c3ccf5433654a97d3d91e58ef35",
       "normalized_lf": true,
       "executable": false
     },
@@ -9264,8 +9264,8 @@
     },
     {
       "path": "vereinsverwaltung/public/mailbox-workflows.css",
-      "bytes": 19177,
-      "sha256": "978a6c8abf8383ac01376c97bfcedb952cf9fb3ef0cecd92cc81cfef207544bb",
+      "bytes": 20030,
+      "sha256": "69040c4e7783ac2dc95d7cc61a29bcff663c64b60a5750d9ae1d414ccbf41f91",
       "normalized_lf": true,
       "executable": false
     },
@@ -15039,8 +15039,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Communication/Mailbox.php",
-      "bytes": 44954,
-      "sha256": "04296b645c6f14de5379491aeeb629721f8ba363bf822c68ab0120a71f35a886",
+      "bytes": 49155,
+      "sha256": "67f4a1d8e292a6a01fdd2e22194db2b9988ebc8b035a05cd6edef2689b04095f",
       "normalized_lf": true,
       "executable": false
     },
@@ -15053,8 +15053,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Communication/MailboxForm.php",
-      "bytes": 10403,
-      "sha256": "1b765b0dfb151d7527bd0fb2c123cb0da0e4c35182ff0d5dbc2eadaba3525f74",
+      "bytes": 10740,
+      "sha256": "373979e85417500171a050c9fa7b1013f82956df5107ce7544c5444c2615094c",
       "normalized_lf": true,
       "executable": false
     },
@@ -15074,8 +15074,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Communication/MailboxPage.php",
-      "bytes": 36311,
-      "sha256": "50f5880e977592598fbc98cd2fc16b5f7bba0e61dd48516844ad10e48c2ff082",
+      "bytes": 39696,
+      "sha256": "ca8a30feae41ed0fa231e469fe08cf915cac12087340de1e2bc2e29e6156ee99",
       "normalized_lf": true,
       "executable": false
     },
@@ -26666,8 +26666,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/general-mailbox-browser.mjs",
-      "bytes": 20417,
-      "sha256": "ec1d3e26423b7f64cea70a293fb50160e40d25b3a145b4c9b1453bfd44fd1203",
+      "bytes": 20468,
+      "sha256": "42f863e68186da9474a5d1a6f3caf90a4c1a61e93265d93978965a49be25574a",
       "normalized_lf": true,
       "executable": false
     },
@@ -28037,9 +28037,16 @@
       "executable": false
     },
     {
+      "path": "vereinsverwaltung/tests/mailbox-inline-images.php",
+      "bytes": 1779,
+      "sha256": "8183c4b38c93ac02d5c136df7aacf00dc547e11b0ba8632e55ebe803e69d1397",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
       "path": "vereinsverwaltung/tests/mailbox-interface-browser.mjs",
-      "bytes": 13755,
-      "sha256": "e35f49418e030700cd042c7c05b6134509595ed64d4b5df12b4777ca9c45c70b",
+      "bytes": 13915,
+      "sha256": "4916e450bf9554302229c6d7d1404c98b00c5cc71d886b4202c7d539d5f351a3",
       "normalized_lf": true,
       "executable": false
     },
@@ -31057,6 +31064,13 @@
       "path": "vereinsverwaltung/tests/native-mail-timeline-browser.mjs",
       "bytes": 4760,
       "sha256": "464494b777bd1dcd6a44deeb01a7222036085aaeb05dde8bc99b5b3d6ed8f385",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/tests/native-mailbox-outbox.php",
+      "bytes": 5059,
+      "sha256": "811afafe6736132b07ad02f67ffcada578594b5661ec0547d602f483aa4248e7",
       "normalized_lf": true,
       "executable": false
     },
@@ -37579,8 +37593,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/support/mailbox-interface-models.php",
-      "bytes": 9340,
-      "sha256": "8aa0c97c9f7f96a95c9eef470a6eb3a3cbf462aa6774cff837138d16f66ea1a2",
+      "bytes": 9387,
+      "sha256": "cb61a6a9d419a408b192e1f0dc626d8dda2f66bf3e237a70063275f3ad3f544e",
       "normalized_lf": true,
       "executable": false
     },
@@ -45265,8 +45279,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Settings/mail-native.php",
-      "bytes": 16359,
-      "sha256": "55f5c6d5e89062718b58ba95beaa6943ba223f66c588d4e76101c6e538498a8f",
+      "bytes": 16881,
+      "sha256": "483d017d81c0abb9a70a3e82615cd967705caec57a9e8780ff17661bc63f122f",
       "normalized_lf": true,
       "executable": false
     },

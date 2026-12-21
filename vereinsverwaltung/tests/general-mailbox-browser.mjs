@@ -59,7 +59,7 @@ try{
   const deniedFilePost=await c.request.post(new URL(await page.locator('.mailbox-attachment-download').first().getAttribute('href'),page.url()).href,{form:{action:'mailbox-fetch'}});check(deniedFilePost.status()===405,'attachment download refuses writes before any mailbox action');
   const stoppedFetch=await submit(page,'mailbox-fetch','Nachrichten abrufen');check(stoppedFetch.status()===422,'actual local IMAP policy blocks a provider fetch without moving the saved cursor; HTTP '+stoppedFetch.status());
   await page.getByText('Postfachabruf ist in dieser Umgebung gesperrt.',{exact:true}).waitFor();
-  await page.goto(url({mail:id}));await page.getByText('Postfach und Filter',{exact:true}).click();await page.getByText('Postfach einrichten',{exact:true}).click();const settings=form(page,'mailbox-settings');const settingsBefore=await values(settings);
+  await page.goto(url({mail:id}));check(await form(page,'mailbox-settings').count()===0,'no credentials form in inbox');await page.goto(origin+'/vereinsverwaltung/?view=settings&section=mail&mailbox_account=board');const settings=form(page,'mailbox-settings');const settingsBefore=await values(settings);
   check((await submit(page,'mailbox-settings','Postfach speichern')).status()===303,'actual settings save retains an existing private password when left empty');
   await form(page,'mailbox-settings').locator('input[name="mailbox_version"][value="'+String(Number(settingsBefore.mailbox_version)+1)+'"]').waitFor({state:'attached'});
   await form(page,'mailbox-settings').locator('input[name="mailbox[imap_user]"]').fill('Own unsaved changed mailbox user');

@@ -338,6 +338,56 @@ final class Mailbox
             Db::run($this->db,"INSERT INTO native_mailbox_replies VALUES(?,?,?,?, 'draft',?,?,NULL,UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE version=VALUES(version),state='draft',ciphertext=VALUES(ciphertext),updated_at=UTC_TIMESTAMP(6)",[$a['club_id'],$id,$message,$version+1,$this->box->seal('general-mail-reply:'.$a['club_id'].':'.$id,$payload),$a['id']]);return $this->reply($id);
         });
     }
+    /** Always restrict both sources to the current club and mailbox before decrypting. */
+    public function outbox(int $page=1,string $query=''):array
+    {
+        $a=$this->actor();$club=$a['club_id'];[$scope,$bindings]=$this->bindingScope();
+        $page=self::page($page);$query=self::searchQuery($query);
+        $source="SELECT r.id,r.message_id,r.state,r.updated_at,'reply' AS kind
+            FROM native_mailbox_replies r JOIN native_mailbox_messages m ON m.club_id=r.club_id AND m.id=r.message_id
+            WHERE r.club_id=? AND m.state NOT IN ('risk','spam') AND $scope
+            UNION ALL SELECT id,NULL,state,updated_at,'compose' AS kind
+            FROM native_mailbox_outgoing WHERE club_id=? AND mailbox=?";
+        $args=[$club,...$bindings,$club,$this->mailbox];
+        $total=(int)Db::run($this->db,"SELECT COUNT(*) FROM ($source) items",$args)->fetchColumn();
+        $size=6;$pages=max(1,(int)ceil($total/$size));
+        if($query==='')$page=min($page,$pages);
+        $start=($page-1)*$size;$offset=$query===''?$start:0;$limit=$query===''?$size:24;
+        $matches=0;$rows=[];$tail=[];
+        // Only a search requires the encrypted contents of rows outside the visible page.
+        while($offset<$total){
+            $sql="SELECT p.*,COALESCE(r.ciphertext,o.ciphertext) AS payload_cipher
+                FROM ($source ORDER BY updated_at DESC,id,kind LIMIT $limit OFFSET $offset) p
+                LEFT JOIN native_mailbox_replies r ON p.kind='reply' AND r.club_id=? AND r.id=p.id
+                LEFT JOIN native_mailbox_outgoing o ON p.kind='compose' AND o.club_id=? AND o.mailbox=? AND o.id=p.id
+                ORDER BY p.updated_at DESC,p.id,p.kind";
+            $batch=Db::run($this->db,$sql,[...$args,$club,$club,$this->mailbox])->fetchAll(PDO::FETCH_ASSOC);
+            foreach($batch as $row){
+                $context=$row['kind']==='reply'?'general-mail-reply:'.$club.':'.$row['id']:$this->outgoingContext($club,$row['id']);
+                $payload=$this->box->open($context,$row['payload_cipher']);unset($row['payload_cipher']);
+                $row+=array_intersect_key($payload,array_flip(['to','subject','text','from']));
+                if($query!==''&&mb_stripos(implode("\n",[$row['to'],$row['subject'],$row['text'],$row['from']??'']),$query)===false)continue;
+                if($matches%$size===0)$tail=[];
+                $tail[]=$row;
+                if($query===''||($matches>=$start&&$matches<$start+$size))$rows[]=$row;
+                ++$matches;
+            }
+            if($query===''||count($batch)<$limit)break;
+            $offset+=$limit;
+        }
+        if($query!==''){
+            $total=$matches;$pages=max(1,(int)ceil($total/$size));
+            if($page>$pages){$rows=$tail;$page=$pages;}
+        }
+        if($this->actor()['club_id']!==$club)throw new DomainException('Postfach nicht verfügbar.',403);
+        return compact('rows','total','pages','page');
+    }
+
+    private function outgoingContext(string $club,string $id):string
+    {
+        return 'mailbox-outgoing:'.$club.':'.$this->mailbox.':'.$id;
+    }
+
     /** Explicit single delivery, no queue or automatic retry after SMTP uncertainty. */
     public function composeNew(string $id,int $version,string $to,string $subject,string $text):void
     {
@@ -359,16 +409,25 @@ final class Mailbox
             MailboxTransport::compose($account,$message);
             if($this->realSender)MailboxTransport::ready($account);
             if(Db::run($this->db,"SELECT 1 FROM audit_events WHERE club_id=? AND object_id=? AND action='mailbox.compose.started' FOR SHARE NOWAIT",[$club,$id])->fetchColumn())
-                throw new DomainException('Versand bereits begonnen. Vor erneutem Versand den Eingang prüfen.',409);
+                throw new DomainException('Versand bereits begonnen. Vor erneutem Versand den Postausgang prüfen.',409);
             Db::run($this->db,"INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,'mailbox.compose.started',?,1,?)",[$club,$actor['manager_actor'],$id,gmdate('c')]);
+            $copy=['from'=>$account['from'],'to'=>$to,'subject'=>$subject,'text'=>$text];
+            $cipher=$this->box->seal($this->outgoingContext($actor['club_id'],$id),$copy);
+            Db::run($this->db,"INSERT INTO native_mailbox_outgoing(club_id,id,mailbox,state,ciphertext,created_by,updated_at)
+                VALUES(?,?,?,'sending',?,?,UTC_TIMESTAMP(6))",[$actor['club_id'],$id,$this->mailbox,$cipher,$actor['id']]);
             return [$actor,$account,$message];
         });
         try{
             $accepted=($this->sender)($account,$message);
             if(!is_string($accepted)||!hash_equals($message['message_id'],$accepted))throw new DomainException();
-            Db::run($this->db,"INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,'mailbox.compose.accepted',?,2,?)",[$actor['manager_club'],$actor['manager_actor'],$id,gmdate('c')]);
-        }catch(\Throwable){
-            throw new DomainException('Versand nicht eindeutig bestätigt. Bitte vor erneutem Senden den Eingang prüfen.',409);
+            Db::atomic($this->db,function()use($actor,$id):void{
+                Db::run($this->db,"INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,'mailbox.compose.accepted',?,2,?)",[$actor['manager_club'],$actor['manager_actor'],$id,gmdate('c')]);
+                Db::run($this->db,"UPDATE native_mailbox_outgoing SET state='accepted',updated_at=UTC_TIMESTAMP(6) WHERE club_id=? AND mailbox=? AND id=? AND state='sending'",[$actor['club_id'],$this->mailbox,$id]);
+            });
+        }catch(\Throwable $error){
+            $state=$error instanceof DeliveryNotStarted?'blocked':'uncertain';
+            Db::run($this->db,"UPDATE native_mailbox_outgoing SET state=?,updated_at=UTC_TIMESTAMP(6) WHERE club_id=? AND mailbox=? AND id=? AND state='sending'",[$state,$actor['club_id'],$this->mailbox,$id]);
+            throw new DomainException($state==='blocked'?'Nachricht nicht gesendet. Versandkonto prüfen.':'Versand nicht eindeutig bestätigt. Bitte vor erneutem Senden den Postausgang prüfen.',409);
         }
     }
 

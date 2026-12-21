@@ -67,6 +67,9 @@ final class SchemaRegistry
                 if ($version === false || (int)$version<$target) {
                     $install($db);
                     Db::run($db, 'INSERT INTO native_schema_versions VALUES(?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE version=VALUES(version),applied_at=VALUES(applied_at)', [$module,$target]);
+                } elseif ($module==='delivery' && $target===15) {
+                    // Older delivery-15 installations logged standalone sends without retaining their contents.
+                    \Kulturhus\Native\Communication\Mail\MailboxSchema::installOutbox($db);
                 } elseif ($module==='communication' && $target===19) {
                     // Version 19 also shipped without the reminder table. Repair only in maintenance.
                     \Kulturhus\Native\Communication\EventPreparationSchema::installEventNews($db);

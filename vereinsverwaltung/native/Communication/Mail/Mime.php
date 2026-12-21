@@ -67,6 +67,30 @@ final class Mime
     {
         return preg_match('/(?:^|;)\s*'.preg_quote($name,'/').'\s*=\s*(?:"([^"\r\n]*)"|([^;\s]+))/i',$value,$m)?(($m[1]??'')!==''?$m[1]:($m[2]??'')):null;
     }
+    /** Separate raster data URLs from the HTML budget for display only. */
+    private static function inlineImages(string $html,?array &$images=null,int &$used=0):string
+    {
+        if(stripos($html,'data:image/')===false)return $html;
+        if(strlen($html)>8388608)throw new DomainException('Mailtext zu groß.');
+        $parts=0;
+        $result=preg_replace_callback('~(\bsrc\s*=\s*)(["\'])data:(image/[\w.+-]+);base64,([a-z0-9+/=\s]*+)\2~i',
+            static function(array $m)use(&$images,&$used,&$parts):string{
+                $empty=$m[1].'""';
+                $type=strtolower($m[3]);
+                if($images===null||++$parts>64||!in_array($type,['image/png','image/jpeg','image/gif','image/webp'],true)||strlen($m[4])>3145728)return $empty;
+                $bytes=base64_decode($m[4],true);
+                if(!$bytes||strlen($bytes)>2097152||$used+strlen($bytes)>4194304)return $empty;
+                $meta=@getimagesizefromstring($bytes);
+                if(!$meta||($meta['mime']??'')!==$type||$meta[0]*$meta[1]>32000000)return $empty;
+                $cid='inline-'.bin2hex(random_bytes(16));
+                $images[$cid]='data:'.$type.';base64,'.base64_encode($bytes);
+                $used+=strlen($bytes);
+                return $m[1].'"cid:'.$cid.'"';
+            },$html);
+        if($result===null)throw new DomainException('Mailtext nicht lesbar.');
+        return $result;
+    }
+
     private static function text(array $headers,string $body,int $depth=0,bool $display=false):?array
     {
         if($depth>8)throw new DomainException('Mail zu verschachtelt.');
@@ -85,6 +109,7 @@ final class Mime
         if(!in_array($type,['text/plain','text/html'],true))return null;
         $encoding=strtolower($headers['content-transfer-encoding']??'7bit');
         $body=match($encoding){'base64'=>base64_decode(preg_replace('/\s+/','',$body),true),'quoted-printable'=>quoted_printable_decode($body),'7bit','8bit','binary'=>$body,default=>throw new DomainException('Mailkodierung prüfen.')};
+        if($display&&$type==='text/html'&&is_string($body))$body=self::inlineImages($body);
         if(!is_string($body)||strlen($body)>262144)throw new DomainException('Mailtext zu groß oder beschädigt.');
         $charset=self::parameter($headers['content-type']??'','charset')??'UTF-8';
         try{if(!mb_check_encoding($body,$charset))throw new DomainException('Mailtext beschädigt.');$body=mb_convert_encoding($body,'UTF-8',$charset);}catch(\ValueError){throw new DomainException('Mailzeichensatz unbekannt.');}
@@ -160,6 +185,7 @@ final class Mime
             if(!in_array($type,['text/plain','text/html','image/png','image/jpeg','image/gif','image/webp'],true))return null;
             $encoding=strtolower($headers['content-transfer-encoding']??'7bit');$decoded=match($encoding){'base64'=>base64_decode(preg_replace('/\s+/','',$body),true),'quoted-printable'=>quoted_printable_decode($body),'7bit','8bit','binary'=>$body,default=>throw new DomainException('Mailkodierung prüfen.')};if(!is_string($decoded))throw new DomainException('Mailtext beschädigt.');
             if(in_array($type,['text/plain','text/html'],true)){
+                if($type==='text/html')$decoded=self::inlineImages($decoded,$images,$imageBytes);
                 if(strlen($decoded)>262144)throw new DomainException('Mailtext zu groß.');$charset=self::parameter($headers['content-type']??'','charset')??'UTF-8';try{if(!mb_check_encoding($decoded,$charset))throw new DomainException('Mailtext beschädigt.');$decoded=mb_convert_encoding($decoded,'UTF-8',$charset);}catch(\ValueError){throw new DomainException('Mailzeichensatz unbekannt.');}
                 if($type==='text/plain'){$plain??=$decoded;return null;}return $decoded;
             }

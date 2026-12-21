@@ -355,6 +355,12 @@ try{
   }
   require __DIR__.'/../src/Web/invoice-inbox-source-controller.php';
   require __DIR__.'/../src/Web/invoice-mail-source-controller.php';
+  if($action==='mailbox-settings'){
+   if(!$workspaceAllowed||!$mailsettingsNativeRoute||!isset($mailsettingsActor)||array_diff(array_keys($_GET),['view','section','mailbox_account']))throw new DomainException('Postfach unter Einstellungen öffnen.',403);
+   $account=\Kulturhus\Verein\Communication\Mailbox::selection($_GET);
+   $mailboxRoute=(new \Kulturhus\Verein\Communication\MailboxPage($db,(string)$_SESSION['actor'],(string)$_SESSION['csrf']))->action($_POST,['view'=>'messages','tab'=>'inbox','mailbox_account'=>$account]);
+   $_SESSION['notice']=$mailboxRoute['notice'];redirectTo(['view'=>'settings','section'=>'mail','mailbox_account'=>$account]);
+  }
   if(str_starts_with($action,'mailbox-')){
    if(!$workspaceAllowed||$view!=='messages'||input($_GET,'tab')!=='inbox')throw new DomainException('Postfach im Bereich Sendungen öffnen.');
    $mailboxRoute=(new \Kulturhus\Verein\Communication\MailboxPage($db,(string)$_SESSION['actor'],(string)$_SESSION['csrf']))->action($_POST,$_GET);$_SESSION['notice']=$mailboxRoute['notice'];unset($mailboxRoute['notice']);redirectTo(['view'=>'messages','tab'=>'inbox']+$mailboxRoute);
