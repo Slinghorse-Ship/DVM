@@ -178,4 +178,6 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
   finally{form.inert=false;}
  };
  add();
+ if(fields.withdrawal.value)fields.withdrawal.onchange();
+ if(fields.deposit.value)fields.deposit.onchange();
 });

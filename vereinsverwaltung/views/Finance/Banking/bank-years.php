@@ -29,6 +29,7 @@ $yearAccount=$accountId!==''?$accountId:array_key_first($yearAccounts);
     <a class="btn btn-outline theme-secondary" href="<?= e(url($pending+['bank_direction'=>$direction])) ?>"><?= e($label.' prüfen · '.euro((int)$y[$k])) ?></a>
    <?php endif; endforeach; ?>
    <a class="btn btn-outline theme-secondary" href="<?= e(url($scope)) ?>">Alle Umsätze <?= (int)$yr ?></a>
+   <?php $postingChecks=$finance->postingChecks($yearAccount,$y['from'],$y['to']);require __DIR__.'/posting-checks.php'; ?>
   </section>
  <?php endforeach; endif; ?>
 </div>

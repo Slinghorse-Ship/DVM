@@ -750,6 +750,18 @@ try{
     if(input($_GET,'transaction')!==input($_POST,'transaction_id'))throw new DomainException('Ursprünglichen Kontoumsatz erneut öffnen.',409);
     $finance->releaseExcessReturn(input($_POST,'excess_return_id'),(int)input($_POST,'version'),input($_POST,'reason'));$_SESSION['notice']='Rückzahlungsbezug aufgehoben. Beide ursprünglichen Kontoumsätze und der Beleg bleiben erhalten.';redirectTo(bankTransactionContext(input($_POST,'transaction_id'),$_GET)+['_anchor'=>'excess-return-history']);
    case 'finance-match-discard':$financeMatchDiscardRoute=\Kulturhus\Verein\Web\FinanceMatchDraft::route($_GET);\Kulturhus\Verein\Web\FinanceMatchDraft::discard($_SESSION,$db,(string)$_SESSION['actor'],$financeMatchDiscardRoute,$_POST['match_draft']??null);$financeMatchDiscardQuery=array_diff_key($_GET,['match_draft'=>true]);redirectTo($financeMatchDiscardRoute['kind']==='transaction'?bankTransactionContext($financeMatchDiscardRoute['id'],$financeMatchDiscardQuery):receiptPaymentContext($financeMatchDiscardRoute['id'],$financeMatchDiscardQuery));
+   case 'quick-allocate':
+   case 'quick-dues':
+    if(input($_GET,'quick_match')!=='1'||input($_GET,'transaction')!==input($_POST,'transaction_id')||input($_POST,'accept')!=='1')
+        throw new DomainException('Bitte die Zuordnung erneut öffnen und bestätigen.');
+    if($action==='quick-dues'){
+        $finance->assignAnnualPayment(input($_POST,'transaction_id'),(int)input($_POST,'transaction_version'),input($_POST,'payer_choice'),input($_POST,'dues_year'),input($_POST,'request_key'),input($_POST,'amount'),false,true);
+        $_SESSION['notice']='Beitrag für '.input($_POST,'dues_year').' zugeordnet. Es wurde kein Geld eingezogen und keine Rechnung versandt.';
+    }else{
+        $finance->quickAllocate(input($_POST,'transaction_id'),(int)input($_POST,'transaction_version'),input($_POST,'entry_id'),(int)input($_POST,'entry_version'),input($_POST,'amount'),input($_POST,'request_key'));
+        $_SESSION['notice']='Zahlung dem Beleg zugeordnet. Umsatz und Beleg sind vollständig ausgeglichen.';
+    }
+    redirectTo(bankListContext($_GET));
    case 'assign-annual-payment':
     if(input($_POST,'confirm_dues')!=='1'||input($_GET,'transaction')!==input($_POST,'transaction_id'))throw new DomainException('Umsatz und Beitragsjahr bestätigen.');
     $finance->assignAnnualPayment(input($_POST,'transaction_id'),(int)input($_POST,'transaction_version'),input($_POST,'payer_choice'),input($_POST,'dues_year'),input($_POST,'request_key'),input($_POST,'dues_amount'),input($_POST,'partial_dues')==='1');

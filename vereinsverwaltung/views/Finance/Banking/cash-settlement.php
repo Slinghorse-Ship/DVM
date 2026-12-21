@@ -7,7 +7,7 @@ $cashDate=Finance::today();
 $cashBank=$finance->cashBankChoices();
 $onlyEvent=count($cashAccounts)===1&&$cashAccounts[0]['name']==='Veranstaltungskasse';
 $atmOptions=static function(array $choices):void{foreach($choices as $r): ?>
-<option value="<?= e($r['id']) ?>" data-date="<?= e($r['booked_on']) ?>" data-version="<?= (int)$r['version'] ?>" data-amount="<?= abs((int)$r['cents']) ?>"><?= e(dateDe($r['booked_on']).' · '.euro(abs((int)$r['cents'])).' · '.$r['name']) ?></option>
+<option value="<?= e($r['id']) ?>" <?= input($_GET,$r['cents']<0?'withdrawal':'deposit')===$r['id']?'selected':'' ?> data-date="<?= e($r['booked_on']) ?>" data-version="<?= (int)$r['version'] ?>" data-amount="<?= abs((int)$r['cents']) ?>"><?= e(dateDe($r['booked_on']).' · '.euro(abs((int)$r['cents'])).' · '.$r['name']) ?></option>
 <?php endforeach;};
 $clubQuery=$db->prepare('SELECT name FROM clubs WHERE id=?');
 $clubQuery->execute([\Kulturhus\Verein\Permissions::finance($db,(string)$_SESSION['actor'],true)['club_id']]);
@@ -140,4 +140,4 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
   </fieldset>
  </template>
 </div>
-<script src="cash-settlement.js" defer></script>
+<script src="cash-settlement.js?v=3" defer></script>

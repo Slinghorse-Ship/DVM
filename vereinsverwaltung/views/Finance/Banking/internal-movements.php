@@ -5,7 +5,7 @@ $movements=$finance->internalMovements($t['id']);
 $internalKey=bin2hex(random_bytes(16));
 ?>
 <?php if($assignable): ?>
-<section class="card internal-movements">
+<section id="own-movement" class="card internal-movements">
  <h2><?= e($financeMatchText('Abhebung, Einzahlung oder eigener Kontoübertrag')) ?></h2>
  <p><?= e($financeMatchText('Geld zwischen eigenen Konten ist kein Ertrag und kein Aufwand. Ordnen Sie den vorhandenen Gegenumsatz zu. Gebühren werden getrennt einem Ausgabebeleg zugeordnet.')) ?></p>
  <details class="matching-create" <?= input($_POST,'action')==='internal-link'||isset($_GET['own_q'])||isset($_GET['own_page'])||isset($_GET['own_account'])?'open':'' ?>><summary><?= e($financeMatchText('Vorhandenen Gegenumsatz auf eigenem Konto zuordnen')) ?></summary>

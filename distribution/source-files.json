@@ -8375,8 +8375,8 @@
     },
     {
       "path": "vereinsverwaltung/public/cash-settlement.js",
-      "bytes": 10373,
-      "sha256": "a94cd4e3ac0a56c1159b230f5bfcb9b10c9b239cc89ab1fa8bf6db1a951ac88b",
+      "bytes": 10483,
+      "sha256": "7ba01fdc27ca2ccf6c954e3258e63c0881db9ec56cdf10ff448d5d90add04c86",
       "normalized_lf": true,
       "executable": false
     },
@@ -8844,8 +8844,8 @@
     },
     {
       "path": "vereinsverwaltung/public/index.php",
-      "bytes": 244708,
-      "sha256": "434002e9bbc1f7e81184686b1b15113dea2c7ee136509dcc2041089b5d9cae28",
+      "bytes": 245768,
+      "sha256": "347e3015e5ba027d3f0cc7d2bbfc552a84b18082f84ba0a69aed7fb20ebe0416",
       "normalized_lf": true,
       "executable": false
     },
@@ -9623,6 +9623,13 @@
       "path": "vereinsverwaltung/public/push.js",
       "bytes": 10287,
       "sha256": "97c0dc1bf9e142f0c071a784e1d568bb38f480839af4c68b92e8eef7835685ba",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/public/quick-match.css",
+      "bytes": 1284,
+      "sha256": "3f3623b4e750260b5b666270c72289ccf23016ec4c799a4c20881219366bdb4b",
       "normalized_lf": true,
       "executable": false
     },
@@ -17811,8 +17818,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Banking/PaymentMatching.php",
-      "bytes": 27394,
-      "sha256": "f81aed21d3b8ec6e86a94aefe54a4e43e1d47ce1730385f8e39c28939d4c3ec1",
+      "bytes": 28648,
+      "sha256": "3e3ac217da570e1be4189881d4448fb0e7c412134086a5ebc3a1d1c3b8d11d8f",
       "normalized_lf": true,
       "executable": false
     },
@@ -17820,6 +17827,13 @@
       "path": "vereinsverwaltung/src/Finance/Banking/PaymentTags.php",
       "bytes": 14782,
       "sha256": "513ec7028d4ddb0d48a19613465eab7fc9e3a79162b345d978e2742dcc92d967",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/src/Finance/Banking/QuickMatching.php",
+      "bytes": 9753,
+      "sha256": "b7bb389005287daa698993015b8349aaa6540417b40c1a56c80459ff6bc0241c",
       "normalized_lf": true,
       "executable": false
     },
@@ -20450,8 +20464,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Web/ManagerPageAssets.php",
-      "bytes": 8301,
-      "sha256": "50b332cf5a314bd9b89e2395c17956cb5a6169efbef840da66f84071e2005591",
+      "bytes": 8322,
+      "sha256": "bad614d70ff0816e7e47a7185003416e3aa01cb8efb41a6ab91a58bca3f42c30",
       "normalized_lf": true,
       "executable": false
     },
@@ -33903,6 +33917,13 @@
       "executable": false
     },
     {
+      "path": "vereinsverwaltung/tests/quick-matching.php",
+      "bytes": 3522,
+      "sha256": "0446135288d46847bfe144f7fee6a50bce0c37ea0da377132c7b1a7e9f21c892",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
       "path": "vereinsverwaltung/tests/raster-photo-fallback-browser.mjs",
       "bytes": 12384,
       "sha256": "8c68acdd16776d76a5a618853ee1cefdf6c46aa522a77e9633e924d675c6a71e",
@@ -42668,8 +42689,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Accounting/transaction.php",
-      "bytes": 10367,
-      "sha256": "de6d596951ae1b27ac03591901dfb830536806101aafef321bd34be239675736",
+      "bytes": 10611,
+      "sha256": "6f6f4cf3eb3ab2e21e4ea0dfec5af996878cdacda5bd490e8f72223edca2c0a9",
       "normalized_lf": true,
       "executable": false
     },
@@ -43459,29 +43480,29 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Banking/bank-years.php",
-      "bytes": 2218,
-      "sha256": "65b6f442956a1c3def24c9cdbdc2a55e4c74387eb6592c1c458bace553c71d7b",
+      "bytes": 2342,
+      "sha256": "6bbbdf313a6605c1e451ef457a3ac8f7b97b60170e0c660bdc52bae716a28d95",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/views/Finance/Banking/bank.php",
-      "bytes": 22372,
-      "sha256": "6f046845875a1cf8499ca9a6db003490e221de1f057a796ff91733319441e032",
+      "bytes": 22669,
+      "sha256": "ab3e66f9404e342004c30b46ead834040bc118858e742412cc5e027479d88dd9",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/views/Finance/Banking/cash-settlement.php",
-      "bytes": 10960,
-      "sha256": "8500d5a3138f59007d720cadcc3c7135c1c76561661a53bc1a8b593500be1aa2",
+      "bytes": 11046,
+      "sha256": "90fb18ae08371404c300b8f7fc907e367867137f9ca5138a6e469c63b869b189",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/views/Finance/Banking/cashbook.php",
-      "bytes": 6616,
-      "sha256": "2dce1568525f0a8e7378a130eed1e0bc39013e0b3ba971cb4697f6def0cd4e7f",
+      "bytes": 7903,
+      "sha256": "8c2b61620ba1152b0946fb09aa75c20f3fb56c2d88fdd17a5200aab79ed6e334",
       "normalized_lf": true,
       "executable": false
     },
@@ -43564,8 +43585,22 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Banking/internal-movements.php",
-      "bytes": 9853,
-      "sha256": "964dab00f491bade20be651fe4eca9ed4e3ccf744e5f9f564ca2a8a99f2a3905",
+      "bytes": 9871,
+      "sha256": "49d479b7766759ed8fee4dee7da99518c3c763a196c3f34ab4d28dc9db4e7aba",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/views/Finance/Banking/posting-checks.php",
+      "bytes": 833,
+      "sha256": "bb819b846581fa70e09810e9b4c38f49c43e4c315a3973bffd63b782773ffbbe",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/views/Finance/Banking/quick-match.php",
+      "bytes": 7513,
+      "sha256": "94001bf0ec83f00848ec07697ab9f6ba3422d7c313c174dd9a9e95bb96a264f5",
       "normalized_lf": true,
       "executable": false
     },
@@ -44418,8 +44453,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Help/manual-finance.php",
-      "bytes": 12554,
-      "sha256": "a56bab35df7112abef9909b74bb78cc84af84ab78d9da585e311001662666c19",
+      "bytes": 13377,
+      "sha256": "be521abdd078b80baf090011eca04eda47b15651bc9d40075b4fcdf125dd7a4d",
       "normalized_lf": true,
       "executable": false
     },

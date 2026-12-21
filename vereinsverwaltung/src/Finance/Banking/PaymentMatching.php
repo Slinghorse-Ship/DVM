@@ -5,6 +5,7 @@ use DomainException;
 require_once __DIR__.'/StatementHistory.php';
 require_once __DIR__.'/DuesReview.php';
 require_once __DIR__.'/AccountFees.php';
+require_once __DIR__.'/QuickMatching.php';
 
 /** Allocation changes classify an existing movement; they never move money. */
 trait PaymentMatching
@@ -12,6 +13,7 @@ trait PaymentMatching
     use StatementHistory;
     use DuesReview;
     use AccountFees;
+    use QuickMatching;
     private function allocatedSql():string{return PaymentFunding::paidSql($this->db,'e');}
     private function transactionAllocatedSql():string{return PaymentFunding::consumedSql($this->db);}
 
@@ -150,14 +152,24 @@ trait PaymentMatching
     }
 
     /** Reuse the annual entry. A confirmed partial payment leaves the balance outstanding. */
-    public function assignAnnualPayment(string $id,int $version,string $choice,string $year,string $key,?string $amount=null,bool $partial=false):void
+    public function assignAnnualPayment(string $id,int $version,string $choice,string $year,string $key,?string $amount=null,bool $partial=false,bool $quick=false):void
     {
         if(!preg_match('/^20[0-9]{2}$/D',$year))throw new DomainException('Beitragsjahr prüfen.');
-        $entry=$this->transaction(function()use($id,$version,$choice,$year,$key,$amount,$partial){
+        $entry=$this->transaction(function()use($id,$version,$choice,$year,$key,$amount,$partial,$quick){
             $this->lockMovements([$id]);$t=$this->transactionDetail($id,true);
             if((int)$t['version']!==$version||$t['cents']<=0||$t['remaining_cents']<=0||$t['reversal_of']||$t['reversed_on'])
                 throw new DomainException('Nur einen aktuellen offenen Zahlungseingang zuordnen.');
-            $payer=$this->duesPayers(true)[$choice]??throw new DomainException('Beitragszahler oder Tarif geändert. Bitte neu auswählen.');
+            $payers=$this->duesPayers(true);
+            $payer=$payers[$choice]??throw new DomainException('Beitragszahler oder Tarif geändert. Bitte neu auswählen.');
+            if($quick){
+                $this->checkQuickSource($t);
+                if($partial||$t['allocated_cents']||$t['remaining_cents']!==(int)$payer['amount_cents'])
+                    throw new DomainException('Bitte Teilzahlungen und abweichende Beträge über die Details zuordnen.');
+                $hint=$this->duesHints($t,$payers);
+                $matches=array_filter($hint['names'],static fn($n)=>$n['score']>=5);
+                if(count($matches)!==1||$hint['multiple']||$hint['year']!==$year||($hint['names'][$choice]['score']??0)<7)
+                    throw new DomainException('Name und Beitragsjahr bitte in den Details prüfen.');
+            }
             $family=$payer['family_id']??'';
             $entry=$this->createAnnualContribution($payer['id'],(int)$year,$family,$t['booked_on']);
             $e=$this->currentEntry($entry);$details=json_decode($e['notes'],true);
@@ -176,6 +188,12 @@ trait PaymentMatching
                 $this->updatePositionsLocked('entry',$entry,(int)$e['version'],[['description'=>$pos['description'],'amount'=>self::decimal((int)$pos['gross_cents']),
                     'tax_rate'=>'0','sphere'=>'1','account'=>'40000']],'Bestätigter Mitgliedsbeitrag ohne Gegenleistung.');
                 $e=$this->currentEntry($entry);
+            }
+            if($quick){
+                $rows=$this->positions('entry',$entry,true);
+                if(count($rows)!==1||$rows[0]['sphere']!=='1'||$rows[0]['account_code']!=='40000'||(int)$rows[0]['tax_rate']!==0||
+                    (int)$rows[0]['gross_cents']!==$cents||$e['category']!=='membership')
+                    throw new DomainException('Buchungskonto und Bereich am Beitragsbeleg prüfen. Die Zuordnung wurde nicht gespeichert.');
             }
             $this->insertAllocation($id,$version,$entry,(int)$e['version'],self::decimal($cents),$key);
             return $entry;

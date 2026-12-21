@@ -1,0 +1,28 @@
+.quick-match {
+  max-width: 46rem;
+  margin-inline: auto;
+  display: grid;
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+.quick-match > * { min-width: 0 }
+.quick-match .card {
+  display: grid;
+  gap: .85rem;
+  padding: clamp(1rem, 3vw, 1.65rem);
+  margin: 0;
+}
+.quick-match .card > * { margin-block: 0; min-width: 0 }
+.quick-match .qm-source { border-inline-start: .3rem solid currentColor; gap: .45rem }
+.quick-match .qm-source > strong { font-size: 1.65rem; font-variant-numeric: tabular-nums }
+.quick-match .btn { min-height: 3rem; height: auto; white-space: normal; font-size: 1rem; text-align: center; padding: .8rem 1rem }
+.quick-match .card form .btn { width: 100% }
+.quick-match summary { cursor: pointer; min-height: 2rem; padding-block: .4rem }
+.quick-match summary:focus-visible, .quick-match a:focus-visible, .quick-match button:focus-visible { outline: 3px solid currentColor; outline-offset: 3px }
+.quick-match details.card { display: block }
+.quick-match details.card form { display: grid; gap: .8rem; margin-top: .8rem }
+.quick-match details.card form select { width: 100%; max-width: 100% }
+@media (max-width: 540px) {
+  .quick-match .card form, .quick-match .card form label { min-width: 0 }
+  .quick-match .btn { display: block; width: 100%; box-sizing: border-box }
+}

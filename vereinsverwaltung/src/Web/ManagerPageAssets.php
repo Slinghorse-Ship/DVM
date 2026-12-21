@@ -31,6 +31,7 @@ final class ManagerPageAssets
   'bank-opening.js',
   'cash-settlement.js',
   'cash-settlement.css',
+  'quick-match.css',
   'statement-history.js',
   'bank-workflows.css',
   'payment-tags.css',
