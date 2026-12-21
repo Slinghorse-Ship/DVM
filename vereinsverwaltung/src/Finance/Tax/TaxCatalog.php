@@ -6,6 +6,7 @@ require_once __DIR__.'/DatevComparisonCatalog.php';
 final class TaxCatalog
 {
     public const YEAR=2026;
+    public const HISTORICAL_REFERENCE=2025;
     /** Only editions with verified original source bytes are available. */
     public const YEARS=[2025,2026];
     public const KEY_SOURCE='https://wissensplattform.apps.datev.de/help/document/0907048';
@@ -42,12 +43,13 @@ final class TaxCatalog
     public static function hasYear(int $year):bool{return in_array($year,self::YEARS,true);}
     /**
      * Use the exact verified catalogue when available. Older receipts can
-     * still be assigned to the current verified SKR42 catalogue; the stored
+     * still be assigned to the verified SKR42 reference catalogue; the stored
      * catalogue_year keeps that fallback visible for later export review.
      */
     public static function assignmentYear(int $documentYear):int
     {
-        return $documentYear>0&&self::hasYear($documentYear)?$documentYear:self::YEAR;
+        if(self::hasYear($documentYear))return $documentYear;
+        return $documentYear>0&&$documentYear<self::HISTORICAL_REFERENCE?self::HISTORICAL_REFERENCE:self::YEAR;
     }
     public static function assignmentUsesFallback(int $documentYear):bool
     {

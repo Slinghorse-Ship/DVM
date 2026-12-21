@@ -46,7 +46,8 @@ $custom=$entry('income','11.11','2026-01-01','Eigenes Konto',[$p('Eigenes Konto'
 $f->saveTaxAccount('40401','Später umbenannt und deaktiviert',false,1);
 // Historical invoices retain their actual date while recording the real verified assignment edition.
 $historical=$entry('income','2.53','2022-04-01','Historische Zuordnung',[$p('Alter Beleg','2.53','2')]);
-check($f->entry($historical)['document_date']==='2022-04-01'&&(int)$f->positions('entry',$historical)[0]['catalog_year']===TaxCatalog::YEAR,'historical assignment records actual current edition without inventing a 2022 catalogue');
+check($f->entry($historical)['document_date']==='2022-04-01'&&(int)$f->positions('entry',$historical)[0]['catalog_year']===2025,'historical assignment records actual reference edition without inventing a 2022 catalogue');
+check(TaxCatalog::assignmentYear(2024)===2025&&TaxCatalog::assignmentYear(2025)===2025&&TaxCatalog::assignmentYear(2026)===2026&&!TaxCatalog::hasYear(2024),'historical reference preserves exact years');
 check(TaxCatalog::assignmentUsesFallback(2022)&&!TaxCatalog::hasYear(2022),'historical fallback is explicit and not a verified original edition');
 // Reports must preserve earlier stored evidence as well.
 $old=$entry('income','2.53','2026-04-01','Alter Beleg später bezahlt',[$p('Alter Beleg','2.53','2')]);

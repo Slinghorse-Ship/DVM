@@ -3,7 +3,7 @@ require_once __DIR__.'/../../../src/Finance/Tax/TaxReviewQueue.php';
 if(input($_GET,'tax_entries')==='1'){
     $result=(new \Kulturhus\Verein\TaxReviewQueue($db,(string)$_SESSION['actor']))->pendingEntries();
     $route=['view'=>'finance','tab'=>'tax','tax_entries'=>'1'];
-    $labels=['missing'=>'Steuerkonto oder Vereinsbereich fehlt','provisional'=>'Sammelposten aufteilen','check'=>'Kontenplan oder Vorsteuer prüfen'];
+    $labels=['missing'=>'Steuerkonto oder Vereinsbereich fehlt','provisional'=>'Sammelposten aufteilen','check'=>'Kontenplan oder Vorsteuer prüfen','history'=>'Historisch zugeordnet'];
     $years=array_unique(array_column($result['rows'],'year'));
     $yearFilter=input($_GET,'year');
     $search=mb_substr(trim(input($_GET,'q')),0,100);
@@ -18,8 +18,9 @@ if(input($_GET,'tax_entries')==='1'){
         $groups[$item['group']][]=$item;
     }
     $filtered=$route+['year'=>$yearFilter,'q'=>$search];
-    $total=array_sum(array_map('count',$groups));
-    $rows=$selected!==''?$groups[$selected]:array_merge(...array_values($groups));
+    $pending=array_diff_key($groups,['history'=>true]);
+    $total=array_sum(array_map('count',$pending));
+    $rows=$selected!==''?$groups[$selected]:array_merge(...array_values($pending));
     $pages=max(1,(int)ceil(count($rows)/25));$page=min($pages,max(1,(int)input($_GET,'p')));
     ?>
     <div class="page-heading"><h1>Steuer · Offene Belegzuordnung</h1></div>
@@ -31,18 +32,19 @@ if(input($_GET,'tax_entries')==='1'){
     <label>Belegnummer oder Name<input class="form-control" name="q" maxlength="100" value="<?= e($search) ?>"></label>
     <button class="btn btn-solid theme-primary">Suchen</button><a href="<?= e(url($route)) ?>">Zurücksetzen</a></form>
     <nav class="module-tabs" aria-label="Was fehlt?">
-    <?php foreach([''=>'Alle']+$labels as $key=>$label): ?><a class="nav-link <?= $selected===$key?'active':'' ?>" <?= $selected===$key?'aria-current="page"':'' ?> href="<?= e(url($filtered+['issue'=>$key])) ?>"><?= e($label) ?> (<?= $key===''?$total:count($groups[$key]) ?>)</a><?php endforeach ?>
+    <?php foreach([''=>'Alle offenen']+$labels as $key=>$label): ?><a class="nav-link <?= $selected===$key?'active':'' ?>" <?= $selected===$key?'aria-current="page"':'' ?> href="<?= e(url($filtered+['issue'=>$key])) ?>"><?= e($label) ?> (<?= $key===''?$total:count($groups[$key]) ?>)</a><?php endforeach ?>
     </nav>
+    <?php if($groups['history']): ?><p>Für <?= count($groups['history']) ?> ältere Belege ist die interne Zuordnung nach SKR42 <?= \Kulturhus\Verein\TaxCatalog::HISTORICAL_REFERENCE ?> erfasst. Den Kontenplan des jeweiligen Belegjahres vor dem Export prüfen. <a href="<?= e(url($filtered+['issue'=>'history'])) ?>">Historische Belege ansehen</a></p><?php endif ?>
     <p>Weitere offene Vorgänge findest du im <a href="<?= e(url(['view'=>'finance','tab'=>'inbox','status'=>'open'])) ?>">Rechnungseingang</a> und bei der <a href="<?= e(url(['view'=>'finance','tab'=>'bank','assignment'=>'pending'])) ?>">Bankzuordnung</a>.</p>
     </section>
-    <?php if(!$rows): ?><p role="status">Für diese Auswahl gibt es keine offenen Belege.</p>
-    <?php else: ?><section class="card"><div class="table-scroll"><table class="table"><thead><tr><th>Beleg</th><th>Betrag</th><th>Was fehlt?</th><th>Aktion</th></tr></thead><tbody>
+    <?php if(!$rows): ?><p role="status"><?= $selected==='history'?'Keine historischen Belege für diese Auswahl.':'Für diese Auswahl gibt es keine offenen Belegzuordnungen.' ?></p>
+    <?php else: ?><section class="card"><div class="table-scroll"><table class="table"><thead><tr><th>Beleg</th><th>Betrag</th><th><?= $selected==='history'?'Vergleichskonto':'Was fehlt?' ?></th><th>Aktion</th></tr></thead><tbody>
     <?php foreach(array_slice($rows,($page-1)*25,25) as $row):
         $receipt=['view'=>'finance','tab'=>'receipts','entry'=>$row['id']]; ?>
     <tr><td><a href="<?= e(url($receipt)) ?>"><?= e($row['number']) ?></a><br><?= e(dateDe($row['date']).' · '.$row['who']) ?></td>
-    <td><?= e(euro($row['amount'])) ?></td><td><?php foreach($row['issues'] as $code=>$msg): ?><div><?= e(match($code){
+    <td><?= e(euro($row['amount'])) ?></td><td><?php if($selected==='history'): foreach($row['accounts'] as $code=>$name): ?><div><?= e($code.' · '.$name) ?></div><?php endforeach;else: foreach($row['issues'] as $code=>$msg): ?><div><?= e(match($code){
         'missing_account'=>'Steuerkonto wählen','missing_sphere'=>'Vereinsbereich wählen','technical_sphere'=>'Sammelposten durch passenden Vereinsbereich ersetzen',
-        'unknown_catalog'=>'Kontenplan für das Belegjahr prüfen',default=>$msg}) ?></div><?php endforeach ?></td>
+        'unknown_catalog'=>'Kontenplan für das Belegjahr prüfen',default=>$msg}) ?></div><?php endforeach;endif ?></td>
     <td><?php if($result['can_write']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($receipt+['edit_positions'=>1])) ?>">Zuordnung bearbeiten</a><?php else: ?><a href="<?= e(url($receipt)) ?>">Ansehen</a><?php endif ?></td></tr>
     <?php endforeach ?></tbody></table></div>
     <nav><?php if($page>1): ?><a href="<?= e(url($filtered+['issue'=>$selected,'p'=>$page-1])) ?>">← Zurück</a><?php endif ?> Seite <?= $page ?> von <?= $pages ?> <?php if($page<$pages): ?><a href="<?= e(url($filtered+['issue'=>$selected,'p'=>$page+1])) ?>">Weiter →</a><?php endif ?></nav>

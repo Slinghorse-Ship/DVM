@@ -77,7 +77,7 @@ trait Accounting
     {
         self::positionColumn($type);$a=$this->actor();$table=$type==='entry'?'finance_entries':'goods_donations';$q=$this->db->prepare('SELECT * FROM '.$table.' WHERE club_id=? AND id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);$source=$q->fetch();if(!$source)throw new DomainException($type==='entry'?'Beleg nicht verfügbar.':'Sachspende nicht verfügbar.',404);if($type==='entry')$source=$this->currentEntry($id);$positions=$this->positions($type,$id,true);$q=$this->db->prepare('SELECT * FROM accounting_revisions WHERE club_id=? AND object_type=? AND object_id=? ORDER BY version DESC FOR SHARE NOWAIT');$q->execute([$a['club_id'],$type,$id]);$state=['source'=>$source,'positions'=>$positions,'history'=>$q->fetchAll()];return$state+['hash'=>hash('sha256',json_encode($state,JSON_THROW_ON_ERROR))];
     }
-    private function normalizePositions(array $input,string $kind,string $date,array $previous=[],?array $rounding=null):array
+    private function normalizePositions(array $input,string $kind,string $date,array $previous=[],?array $rounding=null,bool $refreshReference=false):array
     {
         self::date($date);
         if(!array_is_list($input)||count($input)<1||count($input)>50)throw new DomainException('Bitte 1 bis 50 Positionen erfassen.');
@@ -96,7 +96,7 @@ trait Accounting
             if($code!==''){
                 // Preserve an unchanged historical snapshot honestly; never relabel it as a different year's catalog.
                 $account=$catalog[$code]??null;
-                $unchanged=$old&&$old['account_code']===$code&&$old['sphere']===$sphere&&(int)$old['gross_cents']===$gross&&(int)$old['tax_rate']===(int)$rate&&($old['booking_key']??'')===($p['booking_key']??'')&&($old['input_tax']??'unknown')===$inputTax;
+                $unchanged=!$refreshReference&&$old&&$old['account_code']===$code&&$old['sphere']===$sphere&&(int)$old['gross_cents']===$gross&&(int)$old['tax_rate']===(int)$rate&&($old['booking_key']??'')===($p['booking_key']??'')&&($old['input_tax']??'unknown')===$inputTax;
                 if(!$account&&!$unchanged)throw new DomainException('Steuerkonto nicht im verwendeten SKR42-Katalog. Bitte ein aktives Konto auswählen oder die Zuordnung offen lassen.');
                 if($account&&!$account['active']&&!$unchanged)throw new DomainException('Deaktiviertes Steuerkonto kann keiner neuen oder geänderten Position zugewiesen werden.');
                 $accountName=$unchanged?$old['account_name']:$account['name'];$accountGroup=$unchanged?$old['account_category']:$account['category'];$year=$unchanged?$old['catalog_year']:$catalogYear;
@@ -140,7 +140,7 @@ trait Accounting
     {
         $this->transaction(fn()=>$this->updatePositionsLocked($type,$id,$version,$input,$reason));
     }
-    public function updatePositionsLocked(string $type,string $id,int $version,array $input,string $reason):void
+    public function updatePositionsLocked(string $type,string $id,int $version,array $input,string $reason,bool $refreshReference=false):void
     {
         if(!$this->db->inTransaction())throw new DomainException('Kontierungsänderung benötigt einen Speichervorgang.');
         $a=$this->actor(true);$column=self::positionColumn($type);$table=$type==='entry'?'finance_entries':'goods_donations';try{$source=$this->db->prepare('SELECT * FROM '.$table.' WHERE club_id=? AND id=? FOR UPDATE NOWAIT');$source->execute([$a['club_id'],$id]);$original=$source->fetch();}catch(\PDOException $failure){if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Beleg wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw $failure;}if(!$original)throw new DomainException($type==='entry'?'Beleg nicht verfügbar.':'Sachspende nicht verfügbar.',404);$e=$type==='entry'?$this->currentEntry($id):$original;$reason=trim($reason);
@@ -150,7 +150,7 @@ trait Accounting
                 if(in_array($e['payment_state'],['cancelled','reversed'],true))throw new DomainException('Verworfene oder gegengebuchte Belege sind unveränderlich.');
                 foreach($this->allocations($id,false,true) as $l){if($l['voided_at'])continue;$t=$this->transactionDetail($l['transaction_id'],true);$this->assertUnclosed($t['account_id'],$t['booked_on']);}
             }
-            $old=$this->positions($type,$id,true);$rows=$this->normalizePositions($input,$type==='entry'?$e['kind']:'goods',$type==='entry'?$e['document_date']:$e['received_on'],$old);
+            $old=$this->positions($type,$id,true);$rows=$this->normalizePositions($input,$type==='entry'?$e['kind']:'goods',$type==='entry'?$e['document_date']:$e['received_on'],$old,null,$refreshReference);
             InvoiceRecipientTax::assertExisting($this->db,$this->actorId,$type,$id,$rows);
             if($type==='entry'&&Database::tableExists($this->db,'outgoing_invoices')){
                 $issued=$this->db->prepare("SELECT 1 FROM outgoing_invoices WHERE club_id=? AND entry_id=? AND state IN ('issued','cancelled') FOR SHARE NOWAIT");$issued->execute([$a['club_id'],$id]);

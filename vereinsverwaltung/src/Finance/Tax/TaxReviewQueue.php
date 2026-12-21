@@ -77,7 +77,7 @@ final class TaxReviewQueue
     {
         $a=Permissions::finance($this->db,$this->actor,false);
         $q=$this->db->prepare("SELECT e.id,e.display_number,e.number,e.document_date,e.kind,e.counterparty,e.amount_cents,
-            p.ordinal,p.account_code,p.sphere,p.catalog_year,p.tax_rate,p.booking_key,p.input_tax
+            p.ordinal,p.account_code,p.account_name,p.sphere,p.catalog_year,p.tax_rate,p.booking_key,p.input_tax
             FROM finance_entries e LEFT JOIN accounting_positions p ON p.club_id=e.club_id AND p.entry_id=e.id
             WHERE e.club_id=? AND e.status<>'cancelled' AND NOT EXISTS
             (SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)
@@ -91,11 +91,14 @@ final class TaxReviewQueue
             if(!$issues)continue;
             $id=$d['id'];
             $rows[$id]??=['id'=>$id,'number'=>$d['display_number']?:sprintf('KH-%05d',$d['number']),
-                'year'=>$year,'date'=>$d['document_date'],'amount'=>(int)$d['amount_cents'],'who'=>$d['counterparty'],'issues'=>[]];
+                'year'=>$year,'date'=>$d['document_date'],'amount'=>(int)$d['amount_cents'],'who'=>$d['counterparty'],'issues'=>[],'reference'=>true,'accounts'=>[]];
+            $rows[$id]['reference']=$rows[$id]['reference']&&$year<TaxCatalog::HISTORICAL_REFERENCE&&(int)$d['catalog_year']===TaxCatalog::HISTORICAL_REFERENCE;
+            if($d['account_code']!=='')$rows[$id]['accounts'][(string)$d['account_code']]=$d['account_name'];
             $rows[$id]['issues']+=$issues;
         }
         foreach($rows as &$item){
             $issues=$item['issues'];
+            if($item['reference']&&array_keys($issues)===['unknown_catalog']){$item['group']='history';continue;}
             $item['group']=array_intersect(['missing_account','missing_sphere','unknown_sphere'],array_keys($issues))?'missing':
                 (isset($issues['technical_sphere'])?'provisional':'check');
         }

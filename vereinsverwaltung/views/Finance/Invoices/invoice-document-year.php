@@ -15,14 +15,14 @@ $invoiceCatalogOptions=static function(int $requestedYear)use($formPreferences,$
   'catalog_year'=>$catalogYear,
   'fallback'=>\Kulturhus\Verein\TaxCatalog::assignmentUsesFallback($requestedYear),
   'account_help'=>\Kulturhus\Verein\TaxCatalog::assignmentUsesFallback($requestedYear)
-    ?$invoiceEntryText('Für die Zuordnung eines historischen Belegs wird der aktuelle geprüfte SKR42-Katalog {year} verwendet. Das Rechnungsjahr bleibt unverändert.',['year'=>$catalogYear])
+    ?$invoiceEntryText('Für die Zuordnung eines historischen Belegs wird der SKR42-Vergleichsplan {year} verwendet. Das Rechnungsjahr bleibt unverändert.',['year'=>$catalogYear])
     :$invoiceEntryText('Die Auswahl enthält die häufigsten Vereinskonten. Weitere Konten können in den Finanz-Einstellungen freigeschaltet werden.')];
 };
 foreach(\Kulturhus\Verein\TaxCatalog::YEARS as $taxYear)$invoiceYearOptions[(string)$taxYear]=$invoiceCatalogOptions($taxYear);
 if($invoiceYear>0&&!\Kulturhus\Verein\TaxCatalog::hasYear($invoiceYear))$invoiceYearOptions[(string)$invoiceYear]=$invoiceCatalogOptions($invoiceYear);
 $invoiceYearOptions['fallback']=$invoiceCatalogOptions(\Kulturhus\Verein\TaxCatalog::YEAR);
 $invoiceYearMessage=$invoiceYear?$invoiceEntryText('Rechnungsjahr {year} · ',['year'=>$invoiceYear]):$invoiceEntryText('Bitte das Rechnungsdatum angeben. ');
-$invoiceYearMessage.=$invoiceYear?(\Kulturhus\Verein\TaxCatalog::hasYear($invoiceYear)?$invoiceEntryText('Steuerkonten werden aus dem geprüften SKR42-Katalog {year} angeboten.',['year'=>$invoiceYear]):$invoiceEntryText('Für die Zuordnung dieses historischen Belegs wird der aktuelle geprüfte SKR42-Katalog {year} angeboten. Das Rechnungsjahr bleibt erhalten; ein Export für dieses historische Jahr wird separat geprüft.',['year'=>\Kulturhus\Verein\TaxCatalog::YEAR])):$invoiceEntryText('Das Jahr wird automatisch übernommen.');
+$invoiceYearMessage.=$invoiceYear?(\Kulturhus\Verein\TaxCatalog::hasYear($invoiceYear)?$invoiceEntryText('Steuerkonten werden aus dem geprüften SKR42-Katalog {year} angeboten.',['year'=>$invoiceYear]):$invoiceEntryText('Für die Zuordnung dieses historischen Belegs wird der SKR42-Vergleichsplan {year} angeboten. Das Rechnungsjahr bleibt erhalten; ein Export für dieses historische Jahr wird separat geprüft.',['year'=>\Kulturhus\Verein\TaxCatalog::assignmentYear($invoiceYear)])):$invoiceEntryText('Das Jahr wird automatisch übernommen.');
 if($invoiceYear&&\Kulturhus\Verein\TaxCatalog::hasYear($invoiceYear)&&!\Kulturhus\Verein\TaxCatalog::supportedKeys($invoiceYear))$invoiceYearMessage.=$invoiceEntryText(' Für dieses Jahr sind keine geprüften BU-Schlüssel hinterlegt. Eine erforderliche Steuerbehandlung vor dem Export klären.');
 $yearTextSources=['Rechnungsjahr ','Bitte das Rechnungsdatum angeben. ','Für die Zuordnung wird der aktuelle geprüfte SKR42-Katalog ',' angeboten. Das Rechnungsjahr bleibt erhalten; ein Export für dieses historische Jahr wird separat geprüft.','Steuerkonten werden aus dem geprüften SKR42-Katalog ',' angeboten.','Das Jahr wird automatisch übernommen.',' Für dieses Jahr sind keine geprüften BU-Schlüssel hinterlegt. Eine erforderliche Steuerbehandlung vor dem Export klären.'];
 $yearClientMessages=array_intersect_key(\Kulturhus\Native\Language\InvoiceEntryMessages::client($invoiceEntryMessages),array_flip($yearTextSources));

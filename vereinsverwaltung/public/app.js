@@ -118,7 +118,7 @@ for(const editor of document.querySelectorAll('[data-positions-editor]')){
  const yearOptions=JSON.parse(editor.dataset.positionYearOptions||'{}'),dateInput=editor.closest('form').querySelector('[name=document_date],[name=received_on]');let currentYear=editor.dataset.positionYear;
  const updateYear=()=>{
   const year=dateInput?.value.slice(0,4)||currentYear;if(year===currentYear)return;
-  const exact=Object.hasOwn(yearOptions,year),config=yearOptions[year]||yearOptions.fallback||{accounts:[],keys:{}},fallback=year!==''&&year!=='0'&&(!exact||config.fallback);currentYear=year;
+  const exact=Object.hasOwn(yearOptions,year),config=yearOptions[year]||(Number(year)>0&&Number(year)<2025?yearOptions['2025']:null)||yearOptions.fallback||{accounts:[],keys:{}},fallback=year!==''&&year!=='0'&&(!exact||config.fallback);currentYear=year;
   const updateRows=[...list.querySelectorAll('[data-position]'),...editor.querySelector('[data-position-template]').content.querySelectorAll('[data-position]')];
   for(const row of updateRows)for(const[selector,entries,title]of[['[data-position-account]',config.accounts.map(a=>[a.code,a.code+' · '+a.name]),t('Noch nicht kontiert')],['[data-position-key]',Object.entries(config.keys).map(([code,k])=>[code,code+' · '+k.name]),t('Ohne gesonderten Schlüssel')]]){
    const field=row.querySelector(selector),selected=field.value;field.replaceChildren(new Option(title,''));for(const[code,name]of entries)field.append(new Option(name,code));
