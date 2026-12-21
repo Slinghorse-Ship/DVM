@@ -29,6 +29,10 @@ final class MailboxPage
    if(isset($source['reply'])&&$this->mailbox->reply($source['reply'])['message_id']!==$selected['id'])throw new DomainException('Antwort gehört zu einer anderen Nachricht.',409);
   }
   if($this->mailbox->selected()!==$source['mailbox_account'])throw new DomainException('Postfachformular gehört nicht zur ursprünglichen Auswahl.',409);$context=self::context($post);$operation=$post['action'];$id=$query!==null?($source['mail']??''):self::text($post,'mail','',32);
+  if($operation==='mailbox-compose'){
+   $this->mailbox->composeNew($post['compose_id'],(int)$post['compose_version'],$post['compose_to'],$post['compose_subject'],$post['compose_text']);
+   return $context+['notice'=>'Die neue E-Mail wurde vom Mailserver angenommen.'];
+  }
   if($operation==='mailbox-settings'){
    if(!BoardAccess::superuser($this->db,$this->actor))throw new DomainException('Postfachkonfiguration benötigt aktuelle Superuserrechte.',403);
    $this->mailbox->saveSettings($post['mailbox'],self::version($post,'mailbox_version'));return$context+['mailbox_settings'=>'1','notice'=>$this->t('Postfach gespeichert.')];
@@ -135,6 +139,16 @@ final class MailboxPage
    $h.='<a'.($state===$context['mailbox_state']?' aria-current="page"':'').' href="'.$e(self::url(array_replace($context,['mailbox_state'=>$state,'mailbox_page'=>'1']))).'">'.$e($this->t($label)).' <span>'.$counts[$state].'</span></a>';
   }
   $h.='</nav><div class="mx-tools">';
+  if($data['enabled']){
+   $editing=($post['action']??'')==='mailbox-compose';
+   $h.='<details class="mailbox-tools"'.($editing?' open':'').'><summary><strong>Neue E-Mail</strong></summary><section class="card">'
+     .$this->form('mailbox-compose',['compose_id'=>$editing?$post['compose_id']:bin2hex(random_bytes(16)),'compose_version'=>$editing?$post['compose_version']:$settings['version']],$context)
+     .'<p>Von <strong>'.$e($data['email']).'</strong></p>'
+     .Html::input('compose_to','An',$editing?$post['compose_to']:'','email','required maxlength="320"')
+     .Html::input('compose_subject','Betreff',$editing?$post['compose_subject']:'','text','required maxlength="320"')
+     .'<label>Nachricht<textarea class="form-control" rows="9" name="compose_text" maxlength="20000" required>'.$e($editing?$post['compose_text']:'').'</textarea></label>'
+     .'<label><input type="checkbox" required name="confirm_send" value="1"> Empfänger und Nachricht geprüft</label> <button class="btn btn-solid theme-primary">E-Mail senden</button></form></section></details>';
+  }
   if($context['mailbox_state']==='active'&&$counts['active']&&$context['mailbox_assigned']==='all'&&$context['mailbox_q']===''){
    $h.='<details class="mailbox-tools"><summary>Posteingang prüfen</summary><p>Die letzten 25 Nachrichten auf Spam und Betrugsverdacht prüfen und Treffer getrennt ablegen. Freigegebene Nachrichten werden übersprungen. Die Originale bleiben im E-Mail-Konto.</p>'.$this->form('mailbox-review',[],$context).'<button class="btn btn-outline theme-secondary">Jetzt prüfen und einsortieren</button></form></details>';
   }

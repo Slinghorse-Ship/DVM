@@ -29,7 +29,7 @@ final class FinanceBankContext
         $a=self::actor($db,$actor);
         if(!is_string($query)||preg_match('//u',$query)!==1||mb_strlen($query,'UTF-8')>150||preg_match('/[\x00-\x1f\x7f]/',$query))throw new DomainException('Rechnungskontensuche mit höchstens 150 Zeichen eingeben.',422);
         if((!is_string($page)&&!is_int($page))||!preg_match('/\A[1-9][0-9]{0,8}\z/D',(string)$page))throw new DomainException('Vollständige verfügbare Rechnungskontenseite auswählen.',422);
-        $rows=Db::run($db,"SELECT * FROM finance_accounts WHERE club_id=? AND kind='offline' ORDER BY name,id FOR SHARE NOWAIT",[$a['club_id']])->fetchAll();
+        $rows=Db::run($db,"SELECT a.* FROM finance_accounts a WHERE a.club_id=? AND a.kind='offline' AND NOT EXISTS(SELECT 1 FROM finance_account_settings s WHERE s.club_id=a.club_id AND s.account_id=a.id AND s.active=0) ORDER BY a.name,a.id FOR SHARE NOWAIT",[$a['club_id']])->fetchAll();
         $rows=array_values(array_filter($rows,static fn(array $row):bool=>$query===''||str_contains(mb_strtolower($row['id'].' '.$row['name'],'UTF-8'),mb_strtolower($query,'UTF-8'))));
         $total=count($rows);$pages=max(1,(int)ceil($total/6));if((int)$page>$pages)throw new DomainException('Vollständige verfügbare Rechnungskontenseite auswählen.',422);
         $out=[];

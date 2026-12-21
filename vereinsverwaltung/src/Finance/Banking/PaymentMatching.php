@@ -100,6 +100,70 @@ trait PaymentMatching
         $id=$this->transaction(fn()=>$this->insertAllocation($transactionId,$transactionVersion,$entryId,$entryVersion,$amount,$key));
         DonationPreparation::afterSource($this->db,$this->actorId,'entry',$entryId);return $id;
     }
+    /** Restricted to the displayed contacts. A family shares one allocation total. */
+    public function memberPaymentStates(array $ids,int $year):array
+    {
+        $club=$this->actor()['club_id'];
+        if(!$ids)return [];
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $sql="SELECT DISTINCT m.contact_id,e.amount_cents,e.status,e.notes,r.reversed_on,
+              ".$this->allocatedSql()." allocated_cents
+              FROM memberships m
+              LEFT JOIN member_dues_people d ON d.club_id=m.club_id AND d.contact_id=m.contact_id AND d.year=?
+              LEFT JOIN finance_entries e ON e.club_id=d.club_id AND e.id=d.entry_id AND e.kind='contribution'
+              LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
+              WHERE m.club_id=? AND m.starts_on<=? AND (m.ends_on IS NULL OR m.ends_on>=?)
+              AND m.contact_id IN ($marks)";
+        $q=$this->db->prepare($sql);
+        $q->execute([$year,$club,$year.'-12-31',$year.'-01-01',...$ids]);$out=[];
+        foreach($q as $r){
+            $details=json_decode((string)$r['notes'],true);
+            $state=$r['amount_cents']>0?$this->paymentState($r)['payment_state']:'unknown';
+            $out[$r['contact_id']]=['state'=>$state,'family'=>!empty($details['family'])];
+        }
+        return $out;
+    }
+
+    /** One option per debtor, including families with several covered members. */
+    public function duesPayers(bool $lock=false):array
+    {
+        $club=$this->actor(true)['club_id'];
+        $sql="SELECT c.id,c.name,f.id family_id,f.name family_name FROM contacts c
+          LEFT JOIN member_families f ON f.club_id=c.club_id AND f.payer_contact_id=c.id
+          WHERE c.club_id=? AND c.archived_at IS NULL AND (f.id IS NOT NULL OR
+          (EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id)
+          AND NOT EXISTS(SELECT 1 FROM member_family_people p WHERE p.club_id=c.club_id AND p.contact_id=c.id)))
+          ORDER BY c.name,c.id,f.id";
+        $q=$this->db->prepare($sql.($lock?' FOR SHARE NOWAIT':''));
+        $q->execute([$club]);$rates=ContributionRates::all($this->db,$club,$lock);$out=[];
+        foreach($q as $r){
+            $rate=$rates[$r['family_id']?'family':'single'];
+            $out[hash('sha256',json_encode([$r,$rate],JSON_THROW_ON_ERROR))]=$r+$rate;
+        }
+        return $out;
+    }
+
+    /** Reuse the annual entry or create and fully settle it atomically, without issuing an invoice. */
+    public function assignAnnualPayment(string $id,int $version,string $choice,string $year,string $key):void
+    {
+        if(!preg_match('/^20[0-9]{2}$/D',$year))throw new DomainException('Beitragsjahr prüfen.');
+        $entry=$this->transaction(function()use($id,$version,$choice,$year,$key){
+            $this->lockMovements([$id]);$t=$this->transactionDetail($id,true);
+            if((int)$t['version']!==$version||$t['cents']<=0||$t['remaining_cents']<=0||$t['reversal_of']||$t['reversed_on'])
+                throw new DomainException('Nur einen aktuellen offenen Zahlungseingang zuordnen.');
+            $payer=$this->duesPayers(true)[$choice]??throw new DomainException('Beitragszahler oder Tarif geändert. Bitte neu auswählen.');
+            $family=$payer['family_id']??'';
+            $entry=$this->createAnnualContribution($payer['id'],(int)$year,$family,$t['booked_on']);
+            $e=$this->currentEntry($entry);$details=json_decode($e['notes'],true);
+            if(($details['payer']??null)!==$payer['id']||($details['family']??'')!==$family||(int)($details['year']??0)!==(int)$year||
+                $e['status']!=='open'||$e['remaining_cents']!==$t['remaining_cents']||$e['remaining_cents']!==(int)$payer['amount_cents'])
+                throw new DomainException('Zahler, Beitragsjahr und offener Betrag müssen übereinstimmen. Bei Teilzahlung oder abweichendem Tarif den vorhandenen Beleg prüfen.');
+            $this->insertAllocation($id,$version,$entry,(int)$e['version'],self::decimal($t['remaining_cents']),$key);
+            return $entry;
+        });
+        DonationPreparation::afterSource($this->db,$this->actorId,'entry',$entry);
+    }
+
     /** Classify an existing movement inside a composed, atomic financial command. */
     public function allocateWithinTransaction(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key):string
     {

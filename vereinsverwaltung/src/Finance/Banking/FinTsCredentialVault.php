@@ -105,15 +105,23 @@ final class FinTsCredentialVault
             throw new DomainException('FinTS-Zugang konnte nicht verschlüsselt werden.');
         }
         $tmp = $this->path().'.'.bin2hex(random_bytes(6));
-        if (file_put_contents($tmp, $iv.$tag.$cipher, LOCK_EX) === false) {
+        $bytes=$iv.$tag.$cipher;
+        if (file_put_contents($tmp,$bytes,LOCK_EX)!==strlen($bytes)) {
+            @unlink($tmp);
             throw new DomainException('FinTS-Zugang konnte nicht gespeichert werden.');
         }
-        @chmod($tmp, 0600);
+        if((PHP_OS_FAMILY!=='Windows'&&!@chmod($tmp,0600))||!hash_equals($bytes,(string)@file_get_contents($tmp))){
+            @unlink($tmp);
+            throw new DomainException('Geschützten FinTS-Zugang erneut speichern.');
+        }
         if (!rename($tmp, $this->path())) {
             @unlink($tmp);
             throw new DomainException('FinTS-Zugang konnte nicht gespeichert werden.');
         }
-        @chmod($this->path(), 0600);
+        clearstatcache(true,$this->path());
+        $stored=$this->load();
+        if(!hash_equals($user,$stored['user'])||!hash_equals($pin,$stored['pin'])||$bankId!==$stored['bank_id'])
+            throw new DomainException('Gespeicherter FinTS-Zugang wurde inzwischen geändert. Bitte prüfen.',409);
     }
 
     public function delete(): void

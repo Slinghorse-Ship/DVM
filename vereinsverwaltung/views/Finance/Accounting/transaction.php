@@ -12,6 +12,23 @@ $transactionSource=['manual'=>'Manuell erfasst','legacy'=>'Aus bisheriger Buchha
 <div class="page-heading" data-finance-match-heading><a class="icon-button" aria-label="<?= e($financeMatchText('Zurück zum Konto')) ?>" href="<?= e(url($bankContext)) ?>"><?= icon('arrow') ?></a><h1><?= e($financeMatchText('Kontoumsatz zuordnen')) ?></h1><span class="status <?= !$summaryRemaining?'aktiv':'' ?>"><?=e($financeMatchText($transactionPaymentReturns?'Zahlung zurückgekommen':($t['reversal_of']||$t['reversed_on']?'Gegenbuchung':($t['remaining_cents']===0?'Zugeordnet':($t['allocated_cents']>0?'Teilweise zugeordnet':'Offen')))))?></span></div><?php if($finance->canWrite()&&input($_GET,'import_record')!==''): ?><div class="content"><a class="btn btn-outline theme-secondary" href="<?= e(url(bankImportContext($_GET))) ?>"><?= e($financeMatchText('Zur Bankübernahmeprüfung')) ?></a></div><?php endif ?>
 <?php require __DIR__.'/bank-invoice-return.php'; ?>
 <div class="content matching-layout finance-match-workspace" data-finance-match-workspace><aside><section class="card transaction-summary"><span class="muted"><?= e($t['account_name']) ?></span><h2><?= e($t['counterparty']!==''?$t['counterparty']:$financeMatchText('Kontoumsatz')) ?></h2><strong class="amount-large <?= $t['cents']<0?'negative':'positive' ?>"><?= e(euro((int)$t['cents'])) ?></strong><p><?= e($t['description']) ?></p><dl class="data-list"><dt><?= e($financeMatchText('Herkunft')) ?></dt><dd><?= e($financeMatchText($transactionSource)) ?></dd><dt><?= e($financeMatchText('Buchungsdatum')) ?></dt><dd><?= e(dateDe($t['booked_on'])) ?></dd><dt><?= e($financeMatchText('Zugeordnet')) ?></dt><dd><?= e(euro($summaryAllocated)) ?></dd><dt><?= e($financeMatchText('Am Umsatz noch zuzuordnen')) ?></dt><dd><strong data-transaction-remaining="<?= $summaryRemaining ?>"><?= e(euro($summaryRemaining)) ?></strong></dd></dl><p class="muted"><?= e($financeMatchText('Bereits erfasster Kontoumsatz. Zum Zuordnen keinen zweiten Umsatz anlegen.')) ?></p><?php if(($t['bank_proved_cents']??0)>0&&($t['bank_unproved_cents']??0)>0):?><p class="notice" data-bank-proof-partial><?=e($bankProofText('Derzeit durch Banknachweise belegt'))?>: <?=e(euro((int)$t['bank_proved_cents']))?><br><?=e($bankProofText('Noch ohne Banknachweis'))?>: <?=e(euro((int)$t['bank_unproved_cents']))?></p><?php endif ?></section></aside><section>
+<?php if($assignable&&$t['cents']>0&&!$financeMatchBody):
+try{$choices=$finance->duesPayers();}catch(DomainException){$choices=[];}
+if($choices): ?>
+<details class="card" <?= preg_match('/beitrag|mitglied/iu',$t['description'])?'open':'' ?>>
+<summary><strong>Mitgliedsbeitrag zuordnen</strong></summary>
+<form method="post">
+<?= csrf().hidden('action','assign-annual-payment').hidden('transaction_id',$t['id']).hidden('transaction_version',$t['version']).hidden('request_key',bin2hex(random_bytes(16))) ?>
+<label>Beitragsjahr <input class="form-control" type="number" min="2020" max="<?= (int)substr(Finance::today(),0,4)+1 ?>" name="dues_year" required value="<?= e(substr($t['booked_on'],0,4)) ?>"></label>
+<label>Zahlende Person und Tarif <select class="form-control" name="payer_choice" required><option value="">Bitte auswählen</option>
+<?php foreach($choices as $choice=>$payer): ?>
+<option value="<?= e($choice) ?>"><?= e($payer['name'].' · '.($payer['family_id']?'Familie '.$payer['family_name']:'Einzelbeitrag').' · '.euro((int)$payer['amount_cents'])) ?></option>
+<?php endforeach ?></select></label>
+<p>Eine Familienzahlung deckt die zugehörigen Mitglieder gemeinsam ab. Ein fehlender Jahresbeleg wird als bezahlt erfasst. Kein Einzug und kein Versand.</p>
+<label><input type="checkbox" name="confirm_dues" value="1" required> Zahler, Tarif und Familienzuordnung gelten für das gewählte Beitragsjahr.</label>
+<button class="btn btn-solid theme-primary"><?= e(euro($t['remaining_cents'])) ?> zuordnen</button>
+</form></details>
+<?php endif;endif ?>
 <?php require __DIR__.'/payment-tags.php';require __DIR__.'/finance-match-original.php';require __DIR__.'/../Banking/internal-movements.php'; ?>
 <?php require __DIR__.'/../Banking/excess-returns.php'; ?>
 <?php require __DIR__.'/transaction-group-reversal.php';require __DIR__.'/transaction-payment-return.php';require __DIR__.'/transaction-partial-return.php';require __DIR__.'/transaction-transfer-execution.php'; ?>

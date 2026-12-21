@@ -39,6 +39,8 @@ if(($canFinance&&$finance->canWrite())&&($isBankWorkflow||(input($_GET,'view')==
   }
   if(!str_starts_with($bankWorkflowAction,'bank-directory-')&&input($_GET,'directory')!=='1'&&(str_starts_with($bankWorkflowAction,'fints-')||(input($_GET,'tab')==='bank'&&input($_GET,'bank_environment','PRODUCTION')==='PRODUCTION'))){
    try{$fintsDialog=new \Kulturhus\Verein\FinTsDialog($db,(string)$_SESSION['actor'],hash('sha256',session_id()),\Kulturhus\Verein\EnableBanking::root());$fintsAvailable=true;$fintsStatus=$fintsDialog->status();$fintsCredentialStatus=$fintsDialog->credentialStatus();$fintsDefaultBank=$fintsDialog->defaultBank();}catch(DomainException $ex){$bankWorkflowError=$ex->getMessage();if(str_starts_with($bankWorkflowAction,'fints-'))throw $ex;}
+   if($bankWorkflowAction==='fints-start'&&\Kulturhus\Verein\ProductionRuntime::enabled()&&!\Kulturhus\Native\Demo\Runtime::active()&&!in_array($_POST['remember']??null,['0','1'],true))
+    throw new DomainException('Bitte wählen, ob der Bankzugang für weitere Abrufe gespeichert werden soll.',422);
    if(str_starts_with($bankWorkflowAction,'fints-')){if(!$fintsDialog)throw new DomainException('FinTS zuerst privat einrichten.');$version=\Kulturhus\Verein\Web\BankDialogFields::version($_POST);$fintsResult=[];
     if($bankWorkflowAction==='fints-import'){$run=$fintsDialog->import(input($_POST,'account_id'),$version,input($_POST,'request_key'));$showSavedBankImport($run,input($_POST,'account_id'));}
     elseif($bankWorkflowAction==='fints-forget'){if($version!==(int)($fintsStatus['version']??0))throw new DomainException('Bankdialog wurde bereits fortgesetzt. Bitte neu laden.',409);$fintsDialog->forgetCredential();$_SESSION['notice']='Gespeicherter FinTS-Zugang wurde gelöscht.';}
@@ -51,6 +53,7 @@ if(($canFinance&&$finance->canWrite())&&($isBankWorkflow||(input($_GET,'view')==
      $fintsResult=$fintsDialog->act($kind,['uid'=>$uid,'order_id'=>$payload['order_id'],'order_version'=>$payload['order_version'],'source_iban'=>$payload['source_iban'],'xml'=>$payload['xml'],'demo_auth'=>$_POST['demo_auth']??'app','demo_result'=>$_POST['demo_result']??'success'],$version);$fintsStatus=$fintsResult;
     }
     else{if(!in_array($bankWorkflowAction,['fints-start','fints-start-saved','fints-select','fints-continue','fints-statement','fints-cancel'],true))throw new DomainException('Unbekannter Bankdialogschritt.');$fintsResult=$fintsDialog->act(substr($bankWorkflowAction,6),$_POST,$version);$fintsStatus=$fintsResult;$_SESSION['notice']='Bankdialog aktualisiert.';}
+    if(in_array($bankWorkflowAction,['fints-start','fints-forget'],true))$fintsCredentialStatus=$fintsDialog->credentialStatus();
     if(($fintsStatus['phase']??'')==='payment_done'&&in_array(($fintsStatus['task']??''),['transfer','direct-debit'],true)&&($fintsStatus['payment_order']??'')!==''){
      $_SESSION['notice']='Zahlungsauftrag wurde von der Bank angenommen und dokumentiert. Der Beleg bleibt bis zum Umsatzimport offen.';
     }

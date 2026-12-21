@@ -23,6 +23,13 @@ $runLabels=['complete'=>['Fertig','Die Umsätze wurden gelesen und abgeglichen.'
 <?php foreach($scheduleRows as$row):$last=(string)($row['last_state']??'');$status=$runLabels[$last]??['Noch kein Lauf','Es liegt noch kein Abrufnachweis vor.',''];$editing=$schedulePosted&&is_string($_POST['mapping_id']??null)&&$_POST['mapping_id']===$row['id'];$choice=$editing&&is_string($_POST['enabled']??null)?$_POST['enabled']:(string)$row['enabled'];$originalVersion=$editing&&is_string($_POST['schedule_version']??null)?$_POST['schedule_version']:(string)$row['version']; ?>
 <section class="fints-schedule-row" data-fints-schedule-row="<?= e($row['id']) ?>">
 <h3><?= e($row['label']) ?></h3>
+<?php if($finance->canWrite()): ?>
+<p><strong>Konto verknüpft</strong> · <?= empty($fintsAvailable)?'Bankzugang derzeit nicht prüfbar':(!empty($fintsCredentialStatus['saved'])?'Vereinszugang gespeichert und lesbar':'Kein wiederverwendbarer Bankzugang gespeichert') ?></p>
+<?php if(!empty($fintsAvailable)&&empty($fintsCredentialStatus['saved'])): ?>
+<p><a class="btn btn-outline theme-secondary" href="<?= e(url(['view'=>'finance','tab'=>'bank','account'=>$selectedAccount['id'],'fints'=>1])) ?>#fints-manual">Bankzugang speichern</a> Bei der Anmeldung „Bankzugang verschlüsselt speichern“ wählen. Der Abrufplan allein speichert keine Zugangsdaten.</p>
+<?php endif ?>
+<?php if($row['enabled']&&$last===''): ?><p role="status">Für den gespeicherten Zeitplan wurde noch kein Hintergrundabruf protokolliert. Einrichtung des Abrufdienstes prüfen.</p><?php endif ?>
+<?php endif ?>
 <dl class="fints-schedule-current" data-fints-schedule-current><dt><?= e($scheduleText('Im Vereinsmanager gespeichert')) ?></dt><dd><?= e($scheduleText($row['enabled']?'Aktiviert':'Pausiert')) ?></dd><dt><?= e($scheduleText('Abrufintervall')) ?></dt><dd><?= e($scheduleText('Alle {minutes} Minuten',['minutes'=>$row['interval_minutes']])) ?></dd><dt><?= e($scheduleText('Letzter Abrufstatus')) ?></dt><dd><span class="status <?= e($status[2]) ?>"><?= e($scheduleText($status[0])) ?></span></dd></dl>
 <p><?= e($scheduleText($status[1])) ?></p>
 <?php if($last!==''): ?><?php if((string)($row['last_message']??'')!==''): ?><p data-fints-schedule-bank-message><?= e($row['last_message']) ?></p><?php endif ?><?php if((string)($row['last_started_at']??'')!==''): ?><p><?= e($scheduleText('Letzter Versuch')) ?>: <time datetime="<?= e($row['last_started_at']) ?>"><?= e((new DateTimeImmutable($row['last_started_at']))->setTimezone(new DateTimeZone('Europe/Berlin'))->format('d.m.Y H:i')) ?></time></p><?php endif ?><?php endif ?>

@@ -338,6 +338,40 @@ final class Mailbox
             Db::run($this->db,"INSERT INTO native_mailbox_replies VALUES(?,?,?,?, 'draft',?,?,NULL,UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE version=VALUES(version),state='draft',ciphertext=VALUES(ciphertext),updated_at=UTC_TIMESTAMP(6)",[$a['club_id'],$id,$message,$version+1,$this->box->seal('general-mail-reply:'.$a['club_id'].':'.$id,$payload),$a['id']]);return $this->reply($id);
         });
     }
+    /** Explicit single delivery, no queue or automatic retry after SMTP uncertainty. */
+    public function composeNew(string $id,int $version,string $to,string $subject,string $text):void
+    {
+        MailboxForm::id($id);
+        $to=trim(MailboxForm::text($to,320));$subject=trim(MailboxForm::text($subject,1280));
+        $text=trim(MailboxForm::text($text,80000,true));
+        if(!filter_var($to,FILTER_VALIDATE_EMAIL)||$subject===''||$text===''||mb_strlen($text)>20000)
+            throw new DomainException('Eine E-Mail-Adresse, Betreff und Nachricht mit bis zu 20.000 Zeichen eingeben.',422);
+        if($this->db->inTransaction())throw new DomainException('Postfach nach dem Speichern erneut öffnen.',409);
+        [$actor,$account,$message]=Db::atomic($this->db,function()use($id,$version,$to,$subject,$text):array{
+            $actor=$this->actor();$club=$actor['manager_club'];
+            Db::run($this->db,'SELECT id FROM clubs WHERE id=? FOR UPDATE NOWAIT',[$club])->fetchColumn();
+            $config=$this->config();$data=$config['data'];
+            if(!$data['enabled']||$config['version']!==$version)throw new DomainException('Postfach inzwischen geändert oder deaktiviert.',409);
+            $account=($this->account)($club);
+            if(strcasecmp($account['from'],$data['email'])!==0)throw new DomainException('Das Versandkonto stimmt nicht mit dem Postfach überein.',409);
+            $message=['to'=>$to,'subject'=>$subject,'text'=>$text,'html'=>'<p>'.nl2br(htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),false).'</p>',
+                'parent_id'=>'','message_id'=>'<'.$id.'@'.substr(strrchr($account['from'],'@'),1).'>'];
+            MailboxTransport::compose($account,$message);
+            if($this->realSender)MailboxTransport::ready($account);
+            if(Db::run($this->db,"SELECT 1 FROM audit_events WHERE club_id=? AND object_id=? AND action='mailbox.compose.started' FOR SHARE NOWAIT",[$club,$id])->fetchColumn())
+                throw new DomainException('Versand bereits begonnen. Vor erneutem Versand den Eingang prüfen.',409);
+            Db::run($this->db,"INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,'mailbox.compose.started',?,1,?)",[$club,$actor['manager_actor'],$id,gmdate('c')]);
+            return [$actor,$account,$message];
+        });
+        try{
+            $accepted=($this->sender)($account,$message);
+            if(!is_string($accepted)||!hash_equals($message['message_id'],$accepted))throw new DomainException();
+            Db::run($this->db,"INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,'mailbox.compose.accepted',?,2,?)",[$actor['manager_club'],$actor['manager_actor'],$id,gmdate('c')]);
+        }catch(\Throwable){
+            throw new DomainException('Versand nicht eindeutig bestätigt. Bitte vor erneutem Senden den Eingang prüfen.',409);
+        }
+    }
+
     public function send(string $id,int $version,bool $confirm):array
     {
         if(!$confirm)throw new DomainException('Die genaue Antwort und Empfängeradresse bewusst bestätigen.');

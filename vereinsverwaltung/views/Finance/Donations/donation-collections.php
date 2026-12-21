@@ -9,10 +9,26 @@ $collectionState=\Kulturhus\Verein\Web\DonationCollectionState::read($_POST,$_GE
 $collectionData=$collectionState['data'];$collectionContact=$collectionState['contact'];$collectionYear=$collectionState['year'];$collectionChoices=['payments'=>[],'waivers'=>[]];
 if($collectionContact!==''&&$collectionState['valid_year'])try{$collectionChoices=$collectionService->choices($collectionContact,(int)$collectionYear);}catch(DomainException $e){$collectionError=$collectionError?:$e->getMessage();}
 if(!$collectionState['valid_year'])$collectionError=$collectionError?:$collectionText('Jahr prüfen.');
+$annualDues=$collectionService->annualContributions();
+if(!$_POST&&$annualDues['enabled']&&input($_GET,'annual_dues')==='1'){
+ foreach($collectionChoices['payments'] as $payment)
+  if($payment['kind']==='contribution'&&!$payment['receipt_id'])$collectionState['selected']['payment_ids'][]=$payment['id'];
+}
 $collectionKey=input($_POST,'request_key',bin2hex(random_bytes(16)));
 ?>
 <link rel="stylesheet" href="donation-form.css?v=1"><div class="donation-form-workspace" data-collection-workspace data-donation-workspace><div class="page-heading"><h1><?= $ct('Sammelbestätigung und Aufwandsverzicht') ?></h1></div><div class="content">
 <?php if($collectionError!==''): ?><p class="error" role="alert"><?= $ct($collectionError) ?></p><?php endif ?>
+<section class="card"><h2>Jahresbestätigungen für Mitgliedsbeiträge</h2>
+<p>Zahlungen werden nach Zahlungseingang und zahlender Person zusammengefasst. Ein Familienbeitrag zählt einmal. Rückzahlungen und bereits bescheinigte Beträge sind abgezogen.</p>
+<p>Hinterlegter Zeitraum <?= e($annualDues['scope']) ?> · Bescheiddatum <?= e($annualDues['notice']) ?></p>
+<?php if(!$annualDues['enabled']): ?><p role="status">Beitragsbestätigungen sind gesperrt. Vor der Freigabe den gültigen Bescheid, das Bescheiddatum und den Beitragsabzug für die betroffenen Jahre in den <a href="?view=settings&amp;section=tax">Steuerdaten</a> prüfen.</p><?php endif ?>
+<?php if(!$annualDues['groups']): ?><p>Noch keine zugeordneten Beitragszahlungen. <a href="?view=finance&amp;tab=bank&amp;bank_direction=income&amp;assignment=pending">Offene Eingänge prüfen</a></p><?php endif ?>
+<?php foreach($annualDues['groups'] as $dues): ?>
+<p><strong><?= e($dues['name']) ?> · Zahlungsjahr <?= $dues['year'] ?></strong><br>
+<?= e(implode(', ',array_keys($dues['periods']))) ?> · offen <?= e(euro($dues['available'])) ?> · bescheinigt <?= e(euro($dues['claimed'])) ?>
+<?php if($collectionCanWrite&&$annualDues['enabled']&&$dues['available']>0): ?>
+<a class="btn btn-outline theme-secondary" href="<?= e(url(['view'=>'finance','tab'=>'donation-collections','contact'=>$dues['id'],'year'=>$dues['year'],'annual_dues'=>1])) ?>">Jahresauswahl prüfen</a>
+<?php endif ?></p><?php endforeach ?></section>
 <section class="card"><h2><?= $ct('1. Zuwender und Jahr auswählen') ?></h2><p><?= $ct('Eine andere Person oder ein anderes Jahr öffnet eine neue Auswahl.') ?></p><p><?= $ct('Eine Sammelbestätigung fasst tatsächliche Zuwendungen derselben Person zusammen. Bereits bescheinigte Zahlungen sind gesperrt. Ein Aufwandsverzicht benötigt eigene Anspruchs- und Verzichtsnachweise.') ?></p>
 <form method="get"><?= hidden('view','finance').hidden('tab','donation-collections') ?><label><?= $ct('Zuwender') ?><select class="form-control" name="contact" required><option value=""><?= $ct('Bitte auswählen') ?></option><?php foreach($collectionDonors as $person): ?><option value="<?= e($person['id']) ?>" <?= $person['id']===$collectionContact?'selected':'' ?>><?= e($person['name']) ?></option><?php endforeach ?></select></label><label><?= $ct('Kalenderjahr') ?><input class="form-control" type="number" name="year" min="2000" max="<?= date('Y') ?>" value="<?= e($collectionYear) ?>" required></label><button class="btn btn-solid theme-primary"><?= $ct('Zuwendungen anzeigen') ?></button></form><p><?= $ct('Fehlt eine Person, ordne sie zuerst dem tatsächlichen Spendenbeleg zu.') ?></p></section>
 <?php if($collectionContact!==''&&$collectionCanWrite&&in_array($collectionContact,array_column($collectionDonors,'id'),true)): ?><form method="post" class="card" data-collection-review><?= csrf().hidden('action','donation-collection-preview').hidden('data[contact_id]',$collectionContact).hidden('collection_year',$collectionYear).hidden('request_key',$collectionKey) ?><h2><?= $ct('2. Zuwendungen prüfen') ?></h2><div class="form-grid"><label><?= $ct('Von') ?><input class="form-control" type="date" name="data[from]" value="<?= e(input($collectionData,'from',$collectionYear.'-01-01')) ?>" required></label><label><?= $ct('Bis') ?><input class="form-control" type="date" name="data[to]" max="<?= date('Y-m-d') ?>" value="<?= e(input($collectionData,'to',min(date('Y-m-d'),$collectionYear.'-12-31'))) ?>" required></label></div>

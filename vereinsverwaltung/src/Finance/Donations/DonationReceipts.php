@@ -38,6 +38,7 @@ final class DonationReceipts
         if(in_array($d['notice_type'],['exemption','corporate'],true)&&$d['assessment_period']==='')throw new DomainException('Veranlagungszeitraum des Freistellungsbescheids ergänzen.');
         if($d['notice_type']==='assessment'&&empty($tax['assessment_no_prior_notice']))throw new DomainException('§ 60a darf nur vor dem ersten Freistellungsbescheid beziehungsweise der ersten Anlage zum Körperschaftsteuerbescheid verwendet werden. Aktenlage in den Steuereinstellungen prüfen.');
         $notice=new \DateTimeImmutable($defaults['notice_date']);$today=new \DateTimeImmutable('today');
+        if($notice>$today||$notice->format('Y-m-d')!==$defaults['notice_date'])throw new DomainException('Tatsächliches Bescheiddatum prüfen.');
         if((in_array($d['notice_type'],['exemption','corporate'],true)&&$notice<$today->modify('-5 years'))||($d['notice_type']==='assessment'&&(int)$notice->format('Y')<(int)$today->format('Y')-3))throw new DomainException('Der hinterlegte Steuerbescheid ist für die Ausstellung zu alt. Aktuellen Bescheid hinterlegen.');
         $donorLines=array_values(array_filter(array_map('trim',explode("\n",$d['donor']))));
         if(count($donorLines)<3)throw new DomainException('Vollständigen Zuwender mit Name, Straße und Postleitzahl/Ort angeben.');

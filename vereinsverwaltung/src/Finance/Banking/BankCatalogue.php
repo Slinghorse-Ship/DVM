@@ -6,6 +6,18 @@ use DomainException;
 /** Complete read-only catalogues; only the requested page loads whole originals. */
 trait BankCatalogue
 {
+    public function latestStatement(string $account):?array
+    {
+        $club=$this->actor()['club_id'];
+        $q=$this->db->prepare("SELECT b.*, (SELECT MIN(r.booked_on) FROM bank_import_records r WHERE r.club_id=b.club_id AND r.mapping_id=b.mapping_id AND r.bank_status='BOOK') AS earliest,
+          (SELECT COUNT(*) FROM bank_import_records r WHERE r.club_id=b.club_id AND r.mapping_id=b.mapping_id AND r.state IN ('review','conflict')) AS outstanding
+          FROM bank_account_mappings m JOIN bank_import_runs b ON b.club_id=m.club_id AND b.mapping_id=m.id
+          WHERE m.club_id=? AND m.account_id=? AND m.provider='fints' AND m.environment='PRODUCTION' AND b.state='complete'
+          ORDER BY b.started_at DESC,b.id DESC LIMIT 1");
+        $q->execute([$club,$account]);$run=$q->fetch();
+        return $run?$run+BankImport::statementInfo($run):null;
+    }
+
     /** Display projection only; closing and CSV retain the complete original cashbook contract. */
     public function cashbookPage(string $id,string $from,string $to,mixed $page=1):array
     {
@@ -107,7 +119,7 @@ trait BankCatalogue
             [$where,$args]=$this->entryWhere($filter);$where.=' AND r.entry_id IS NULL AND e.amount_cents>'.$this->allocatedSql();
             $joins=' FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE '.$where;
             $q=$this->db->prepare('SELECT COUNT(*)'.$joins);$q->execute($args);$total=(int)$q->fetchColumn();$size=20;$pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);
-            $q=$this->db->prepare($this->entrySelect().$where.' ORDER BY e.document_date DESC,e.number DESC,e.id DESC LIMIT '.$size.' OFFSET '.(($page-1)*$size));$q->execute($args);$rows=array_map($this->paymentState(...),$q->fetchAll());
+            $q=$this->db->prepare($this->entrySelect().$where.' ORDER BY (e.amount_cents-'.$this->allocatedSql().'=?) DESC,e.document_date DESC,e.number DESC,e.id DESC LIMIT '.$size.' OFFSET '.(($page-1)*$size));$q->execute([...$args,$t['remaining_cents']]);$rows=array_map($this->paymentState(...),$q->fetchAll());
             return compact('rows','total','page','pages','size','filter');
         });
     }

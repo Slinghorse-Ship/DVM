@@ -83,6 +83,9 @@ $fintsStep=match(true){$paymentFinished=>'Zahlung eingereicht',$phase==='interru
 <section class="content">
 <section class="card fints-workspace<?= $fintsImportPosted||(!$paymentMode&&$phase==='ready')?' fints-import-workspace':'' ?>" id="fints-manual" data-fints-workspace>
 <h2><?= e($paymentMode ? ($paymentKind === 'transfer' ? $fintsText('Überweisung') : $fintsText('Lastschrift')) : $fintsText('Bankzugang (FinTS)')) ?></h2>
+<?php if(!$publicFinTsMock&&!$paymentMode&&!empty($fintsAvailable)): ?>
+<p role="status"><?= !empty($fintsCredentialStatus['saved'])?'Vereinszugang verschlüsselt gespeichert und lesbar.':'Kein gespeicherter Vereinszugang für spätere Abrufe. Die Kontoverknüpfung bleibt erhalten.' ?></p>
+<?php endif ?>
 <p class="fints-stage" data-fints-stage role="status"><?= e($fintsText('Bankdialog: {step}',['step'=>$fintsText($fintsStep)])) ?></p>
 <?php if(!$paymentMode&&$fintsTargetAccountName!==''): ?><p><a href="<?= e(url(['view'=>'finance','tab'=>'bank','account'=>$fintsTargetAccount,'edit_account'=>1])) ?>"><?= e($fintsText('Konto bearbeiten')) ?></a></p><?php endif ?>
 <?php if (\Kulturhus\Verein\LocalRuntime::demo()): ?><p class="notice"><strong><?= e($fintsText('Demo: kein echtes Geld.')) ?></strong> <?= e($fintsText('Test-TAN: 123456.')) ?></p><?php endif ?>
@@ -138,7 +141,11 @@ $fintsStep=match(true){$paymentFinished=>'Zahlung eingereicht',$phase==='interru
         <?php else: ?><p><?= e((string)($fintsDefaultBank['name'] ?? $fintsText('Hinterlegte Bank'))) ?></p><?php endif ?>
         <label><?= e($fintsText('Benutzername bei Ihrer Bank')) ?><input class="form-control" name="user" required maxlength="200" <?= $publicFinTsMock?'value="demo" readonly autocomplete="off"':'autocomplete="username"' ?>></label>
         <label><?= e($fintsText('Onlinebanking-PIN')) ?><input class="form-control" type="password" name="pin" required maxlength="200" <?= $publicFinTsMock?'value="demo" readonly autocomplete="off"':'autocomplete="current-password"' ?>></label>
-        <?php if($publicFinTsMock): ?><p><?= e($fintsText('FinTS-Mockup: Nur fiktive Zugangsdaten demo / demo. Keine echte Bankverbindung.')) ?></p><?php else: ?><label class="check"><input class="check" type="checkbox" name="remember" value="1"> <?= e($fintsText('Bankzugang verschlüsselt speichern')) ?></label><?php endif ?>
+        <?php if($publicFinTsMock): ?><p><?= e($fintsText('FinTS-Mockup: Nur fiktive Zugangsdaten demo / demo. Keine echte Bankverbindung.')) ?></p><?php else: ?><fieldset><legend>Bankzugang für weitere Abrufe</legend>
+        <label class="check"><input type="radio" name="remember" value="1" required> <?= e($fintsText('Bankzugang verschlüsselt speichern')) ?></label>
+        <p>Bankkennung und PIN werden geschützt für den Verein hinterlegt. TANs werden nicht gespeichert. Die Bank kann eine erneute Freigabe verlangen.</p>
+        <label class="check"><input type="radio" name="remember" value="0" required> Nur für diese Sitzung verwenden</label>
+        </fieldset><?php endif ?>
         <button class="btn btn-solid theme-primary"><?= e($fintsText('Mit Bank verbinden')) ?></button>
     </form>
     <?php if (!empty($fintsCredentialStatus['saved'])): ?>
@@ -212,6 +219,8 @@ $fintsStep=match(true){$paymentFinished=>'Zahlung eingereicht',$phase==='interru
         </fieldset>
     </form>
 <?php elseif ($phase === 'ready'): ?>
+    <p><?= isset($fintsStatus['balance'])?'Gebuchter Banksaldo am '.e($fintsStatus['balance']['date']).' · '.e(euro($fintsStatus['balance']['cents'])):'Kein bestätigter Banksaldo für diesen Abruf.' ?>
+    <?php if(!empty($fintsStatus['history_days'])): ?> · Von der Bank gemeldeter Speicherzeitraum <?= (int)$fintsStatus['history_days'] ?> Tage<?php endif ?></p>
     <h3><?= e($fintsText('{count} Umsätze gefunden',['count'=>(string)$fintsStatus['row_count']])) ?></h3>
     <?php $fintsImportAccounts=array_values(array_filter($finance->paymentAccounts(),static fn(array $account):bool=>$account['kind']==='offline'));
     if($fintsImportPosted):$savedBankContext=bankImportContext($_GET);$savedBankContext=array_replace($savedBankContext,['account'=>$fintsTargetAccountName!==''?$fintsTargetAccount:'','import_state'=>'','import_q'=>'','import_from'=>(string)($fintsStatus['from']??''),'import_to'=>(string)($fintsStatus['to']??'')]); ?>

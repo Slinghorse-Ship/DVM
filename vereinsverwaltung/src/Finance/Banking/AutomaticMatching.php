@@ -53,6 +53,15 @@ trait AutomaticMatching
         }
         if(count($matches)!==1)return false;
         $e=$this->entry($matches[0]);
+        if($e['kind']==='contribution'){
+            $dues=json_decode($e['notes'],true);
+            if(!is_array($dues)||empty($dues['payer'])||empty($dues['year']))return false;
+            preg_match_all('/(?<!\d)20\d{2}(?!\d)/u',$t['description'],$years);
+            $years=array_unique($years[0]);
+            if(count($years)>1||($years&&reset($years)!==(string)$dues['year']))return false;
+            if($people&&!isset($people[$dues['payer']]))return false;
+            if(!$years&&substr($t['booked_on'],0,4)!==(string)$dues['year'])return false;
+        }
         if($e['payment_state']!=='open'||$e['allocated_cents']||$e['remaining_cents']!==$t['remaining_cents']||(($t['cents']<0)!==($e['kind']==='expense')))return false;
         $key=substr(hash('sha256','auto-allocation:'.$a['club_id'].':'.$id.':'.$e['id']),0,32);
         $allocation=$this->insertAllocation($id,(int)$t['version'],$e['id'],(int)$e['version'],self::decimal($t['remaining_cents']),$key);

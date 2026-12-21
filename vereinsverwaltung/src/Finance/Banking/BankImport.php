@@ -31,6 +31,45 @@ final class BankImport
   })['run'];
  }
  private function audit(array $a,string $action,string $id,int $version=1):void{$this->q('INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,?,?)',[$a['club_id'],$a['id'],$action,$id,$version,(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP')]);}
+ /** One private snapshot per mapping. Only the exact completed run may display it. */
+ private static function statementFile(string $root,array $run):string{
+  return $root.'/statement-'.hash('sha256',implode('|',[$run['club_id'],$run['mapping_id']])).'.json';
+ }
+ public static function saveStatementInfo(string $root,array $run,array $state):void{
+  if(($run['state']??'')!=='complete'||empty($run['id'])||empty($run['club_id'])||empty($run['mapping_id']))return;
+  $info=['run'=>$run['id'],'started'=>$run['started_at'],'balance'=>$state['balance']??null,'history_days'=>$state['history_days']??null];
+  if(!$info['balance']&&!$info['history_days'])return;
+  $path=self::statementFile($root,$run);
+  $lock=@fopen($path.'.lock','c');
+  if(!$lock)return;
+  try{
+   if(!flock($lock,LOCK_EX))return;
+   if(is_file($path)){
+    $old=json_decode((string)@file_get_contents($path),true);
+    if(($old['started']??'')>$info['started'])return;
+   }
+   $bytes=json_encode($info,JSON_THROW_ON_ERROR);
+   $tmp=$path.'.'.bin2hex(random_bytes(6));
+   $handle=@fopen($tmp,'xb');
+   if(!$handle)return;
+   try{$complete=@chmod($tmp,0600)&&fwrite($handle,$bytes)===strlen($bytes);}
+   finally{fclose($handle);}
+   if(!$complete||!@rename($tmp,$path))@unlink($tmp);
+  }finally{fclose($lock);}
+ }
+ public static function statementInfo(array $run):array{
+  try{
+   $path=self::statementFile(EnableBanking::root(),$run);
+   if(!is_file($path)||filesize($path)>1024)return [];
+   $info=json_decode((string)@file_get_contents($path),true,5,JSON_THROW_ON_ERROR);
+   if(($info['run']??null)!==$run['id'])return [];
+   $out=[];$days=$info['history_days']??0;
+   if(is_int($days)&&$days>0)$out['history_days']=$days;
+   $balance=$info['balance']??null;
+   if(is_int($balance['cents']??null)&&self::date($balance['date']))$out['balance']=$balance;
+   return $out;
+  }catch(\Throwable){return [];}
+ }
  public static function identity(array $account):string{
   $iban=$account['account_id']['iban']??$account['iban']??'';
   if(is_string($iban)&&$iban!=='')return hash('sha256','iban:'.Iban::normalize($iban));

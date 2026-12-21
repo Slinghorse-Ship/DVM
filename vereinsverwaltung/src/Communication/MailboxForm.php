@@ -4,7 +4,7 @@ use DomainException;
 /** Exact private inbox context; no selected message or draft is substituted after rejection. */
 final class MailboxForm
 {
- public const ACTIONS=['mailbox-settings','mailbox-fetch','mailbox-review','mailbox-change','mailbox-trash','mailbox-restore','mailbox-spam','mailbox-release','mailbox-reply-save','mailbox-reply-save-send','mailbox-reply-send'];
+ public const ACTIONS=['mailbox-compose','mailbox-settings','mailbox-fetch','mailbox-review','mailbox-change','mailbox-trash','mailbox-restore','mailbox-spam','mailbox-release','mailbox-reply-save','mailbox-reply-save-send','mailbox-reply-send'];
  private const QUERY=['view','tab','mailbox_account','mailbox_state','mailbox_assigned','mailbox_page','mailbox_q','mail','reply','edit_reply','mailbox_settings','reply_page','history_page'];
  public static function text(mixed $value,int $limit=80000,bool $multiline=false):string
  {
@@ -39,7 +39,7 @@ final class MailboxForm
  {
   $action=$post['action']??null;if(!in_array($action,self::ACTIONS,true))throw new DomainException('Unbekannte ursprüngliche Postfachaktion.',422);
   $shared=['action','csrf','mailbox_account','mailbox_state','mailbox_assigned','mailbox_page','mailbox_q'];
-  $fields=match($action){'mailbox-settings'=>['mailbox','mailbox_version'],'mailbox-fetch','mailbox-review'=>[], 'mailbox-change'=>['mail','mail_version','assigned_to','message_state'],'mailbox-trash','mailbox-restore','mailbox-spam','mailbox-release'=>['mail','mail_version'],'mailbox-reply-save','mailbox-reply-save-send'=>['mail','reply_id','reply_version','reply_text','reply_html'],'mailbox-reply-send'=>['mail','reply_id','reply_version','confirm_send']};
+  $fields=match($action){'mailbox-compose'=>['compose_id','compose_to','compose_subject','compose_text','compose_version','confirm_send'],'mailbox-settings'=>['mailbox','mailbox_version'],'mailbox-fetch','mailbox-review'=>[], 'mailbox-change'=>['mail','mail_version','assigned_to','message_state'],'mailbox-trash','mailbox-restore','mailbox-spam','mailbox-release'=>['mail','mail_version'],'mailbox-reply-save','mailbox-reply-save-send'=>['mail','reply_id','reply_version','reply_text','reply_html'],'mailbox-reply-send'=>['mail','reply_id','reply_version','confirm_send']};
   if(array_diff(array_keys($post),[...$shared,...$fields]))throw new DomainException('Postfachformular vollständig am ursprünglichen Stand prüfen.',422);
   foreach(['mailbox_state','mailbox_assigned','mailbox_page']as$key)if(!array_key_exists($key,$post))throw new DomainException('Postfachformular vollständig am ursprünglichen Stand prüfen.',422);
   $context=self::query(['view'=>'messages','tab'=>'inbox']+array_intersect_key($post,array_flip(['mailbox_account','mailbox_state','mailbox_assigned','mailbox_page','mailbox_q'])));
@@ -52,6 +52,11 @@ final class MailboxForm
    if(array_key_exists('imap_password',$data))self::text($data['imap_password'],16384);
    if(array_key_exists('enabled',$data)&&$data['enabled']!=='1')throw new DomainException('Empfang ausdrücklich ein- oder ausschalten.',422);
    if(array_key_exists('clear_password',$data)&&$data['clear_password']!=='1')throw new DomainException('Passwortentfernung ausdrücklich auswählen.',422);
+  }elseif($action==='mailbox-compose'){
+   self::id($post['compose_id']??null);self::version($post['compose_version']??null,false);
+   self::text($post['compose_to']??null,320);self::text($post['compose_subject']??null,1280);
+   self::text($post['compose_text']??null,80000,true);
+   if(($post['confirm_send']??'')!=='1')throw new DomainException('Versand ausdrücklich bestätigen.',422);
   }elseif(!in_array($action,['mailbox-fetch','mailbox-review'],true)){
    $id=self::id($post['mail']??null);if($query!==null&&($source['mail']??null)!==$id)throw new DomainException('Postfachformular gehört nicht zur ursprünglichen Nachricht.',409);
    if(in_array($action,['mailbox-trash','mailbox-restore','mailbox-spam','mailbox-release'],true))self::version($post['mail_version']??null,false);

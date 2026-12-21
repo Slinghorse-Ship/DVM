@@ -471,7 +471,7 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
         $q=$this->db->prepare("SELECT substr(day,1,7) AS month,SUM(cents) AS donations FROM ($sql) AS donation_movements WHERE day>=? AND day<=? GROUP BY month");$q->execute([$a['club_id'],$a['club_id'],$from,$to]);foreach($q->fetchAll() as $r)$months[$r['month']]['donations']=(int)$r['donations'];
         $remaining='e.amount_cents-'.$this->allocatedSql();
         $q=$this->db->prepare("SELECT COALESCE(SUM(CASE WHEN e.kind='expense' THEN 0 ELSE $remaining END),0) AS receivables,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $remaining ELSE 0 END),0) AS payables FROM finance_entries e WHERE e.club_id=? AND e.status='open'");$q->execute([$a['club_id']]);$open=array_map('intval',$q->fetch());ksort($months);$months=array_values($months);
-        $funds=(int)array_sum(array_column($this->accounts(),'balance_cents'));
+        $funds=(int)array_sum(array_column($this->paymentAccounts(),'balance_cents'));
         return ['funds'=>$funds,'projected'=>$funds+(int)$open['receivables']-(int)$open['payables'],'months'=>$months,'income'=>array_sum(array_column($months,'income')),'expense'=>array_sum(array_column($months,'expense')),'donations'=>array_sum(array_column($months,'donations'))]+$open;
     }
     public function createGoods(array $data,string $key):string

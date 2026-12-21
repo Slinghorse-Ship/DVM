@@ -42,7 +42,7 @@ final class FinTsReadEngine
    // This value is never accepted from the browser: it comes from authenticated,
    // encrypted server storage bound to actor, device session and state version.
    $action=unserialize(base64_decode($s['action'],true),['allowed_classes'=>true]);
-    if(!in_array(get_class($action),[\Fhp\Protocol\DialogInitialization::class,\Fhp\Action\GetSEPAAccounts::class,\Fhp\Action\GetStatementOfAccountXML::class,\Fhp\Action\SendSEPATransfer::class,\Fhp\Action\SendSEPARealtimeTransfer::class,InstantTransfer::class,\Fhp\Action\SendSEPADirectDebit::class],true))throw new DomainException('Unzulässiger Bankauftrag.');
+    if(!in_array(get_class($action),[\Fhp\Protocol\DialogInitialization::class,\Fhp\Action\GetSEPAAccounts::class,\Fhp\Action\GetStatementOfAccountXML::class,\Fhp\Action\GetBalance::class,\Fhp\Action\SendSEPATransfer::class,\Fhp\Action\SendSEPARealtimeTransfer::class,InstantTransfer::class,\Fhp\Action\SendSEPADirectDebit::class],true))throw new DomainException('Unzulässiger Bankauftrag.');
     if($s['phase']==='tan'){$tan=$input['tan']??'';if(!is_string($tan)||$tan===''||strlen($tan)>100)throw new DomainException('TAN eingeben.');$f->submitTan($action,$tan);}
    elseif($s['phase']==='decoupled'){$mode=$f->getSelectedTanMode();$max=$mode->getMaxDecoupledChecks();$s['checks']=(int)($s['checks']??0)+1;if($max>0&&$s['checks']>$max)throw new DomainException('Bankfreigabe nicht bestätigt. Bitte neu anmelden.');$f->checkDecoupledSubmission($action);}
    elseif($s['phase']==='poll')$f->pollAction($action);
@@ -90,7 +90,44 @@ final class FinTsReadEngine
   if($s['task']==='login'){$s['task']='accounts';$next=\Fhp\Action\GetSEPAAccounts::create();$f->execute($next);return $this->result($f,$next,$s);}
    if($s['task']==='accounts'){$s['accounts']=[];foreach($action->getAccounts() as $a){$row=['iban'=>$a->getIban(),'bic'=>$a->getBic(),'blz'=>$a->getBlz(),'account_number'=>$a->getAccountNumber(),'sub_account'=>$a->getSubAccount(),'name'=>'FinTS-Bankkonto'];$row['uid']=hash('sha256',json_encode($row,JSON_THROW_ON_ERROR));$s['accounts'][]=$row;}$s['phase']='accounts';return $s;}
    if(in_array($s['task']??'', ['transfer','direct-debit'],true)){$s['phase']='payment_done';$s['payment_success']=mb_substr((string)($action->successMessage??'Die Bank hat den Zahlungsauftrag angenommen.'),0,4000);if($action instanceof InstantTransfer&&$action->convertedToStandard){$s['payment_success']='Achtung: Die Bank meldet eine normale statt einer Echtzeitüberweisung. Nicht erneut senden. '.$s['payment_success'];$s['payment_reference'].=' / Bank meldet Normalüberweisung';}$f->close();return $s;}
+  if($s['task']==='balance'){
+   $s['balance']=self::bookedBalance($action->getBalances(),$s['selected']);
+   return $this->finishRead($f,$s);
+  }
   $s['rows']=[];foreach($action->getBookedXML() as $xml){$s['rows']=[...$s['rows'],...CamtReader::rows($xml,(string)$s['selected']['iban'])];if(count($s['rows'])>10000)throw new DomainException('Zu viele Bankumsätze. Kleineren Zeitraum wählen.');}
-  $s['phase']='ready';$f->close();return $s;
+  // The statement is complete. Request the booked balance for this account only.
+  $s['balance']=null;
+  try{$s['history_days']=$f->getBpd()->requireLatestSupportedParameters('HICAZS')->getParameter()->speicherzeitraum??null;}
+  catch(\Throwable){$s['history_days']=null;}
+  $selected=$s['selected'];
+  $account=(new \Fhp\Model\SEPAAccount())->setIban($selected['iban'])->setBic($selected['bic'])
+   ->setBlz($selected['blz'])->setAccountNumber($selected['account_number'])->setSubAccount($selected['sub_account']);
+  $next=\Fhp\Action\GetBalance::create($account,false);
+  $s['task']='balance';
+  try{$f->execute($next);}
+  catch(\Exception){return $this->finishRead($f,$s);}
+  return $this->result($f,$next,$s);
+ }
+ private function finishRead(\Fhp\FinTs $f,array $s):array{
+  $s['task']='statement';$s['phase']='ready';
+  try{$f->close();}catch(\Exception){}
+  return $s;
+ }
+ public static function bookedBalance(array $responses,array $selected):?array{
+  try{
+   if(count($responses)!==1)return null;
+   $response=reset($responses);$info=$response->getAccountInfo();
+   $number=$info->getAccountNumber();
+   if($number===''||$number!==$selected['iban']){
+    if($number===''||$number!==$selected['account_number']||!$selected['blz']||
+       $info->getBankIdentifier()!==$selected['blz']||
+       (string)($info->unterkontomerkmal??'')!==(string)$selected['sub_account'])return null;
+   }
+   $saldo=$response->getGebuchterSaldo();
+   if($saldo->getCurrency()!=='EUR')return null;
+   $date=$saldo->getTimestamp();$amount=$saldo->getAmount()*100;
+   if($date->format('Ymd')!==$saldo->datum||!is_finite($amount)||abs($amount)>99999999999999||abs(round($amount)-$amount)>0.015)return null;
+   return ['date'=>$date->format('Y-m-d'),'cents'=>(int)round($amount)];
+  }catch(\Throwable){return null;}
  }
 }

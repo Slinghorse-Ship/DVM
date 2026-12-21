@@ -181,11 +181,12 @@ final class FintsScheduledSync
             }
             $credentials = (new FinTsCredentialVault($this->root, $this->stateKey(), $a['club_id']))->load();
         } catch (DomainException $e) {
-            return $this->finish($a, $id, 'needs_setup', '', 'Ein dauerhaft gespeicherter FinTS-Zugang ist erforderlich. Einmalig verbinden und „Zugang dauerhaft merken“ auswählen.');
+            return $this->finish($a, $id, 'needs_setup', '', 'Ein dauerhaft gespeicherter FinTS-Zugang ist erforderlich. Einmalig verbinden und „Bankzugang verschlüsselt speichern“ auswählen.');
         }
         try {
             $config = $this->config();
             $bank = $this->bank($config, (string)($credentials['bank_id'] ?? ''));
+            if(!$this->engine)require_once dirname(__DIR__,4).'/banking/FinTsReadEngine.php';
             $engine = $this->engine ?: new \Kulturhus\Banking\FinTsReadEngine($config);
             $hasCompletedRun = (bool)$this->q('SELECT 1 FROM fints_sync_runs WHERE club_id=? AND mapping_id=? AND state=? LIMIT 1', [$a['club_id'], $mappingId, 'complete'])->fetchColumn();
             $from = $hasCompletedRun ? $now->modify('-89 days')->format('Y-m-d') : '2000-01-01';
@@ -194,7 +195,9 @@ final class FintsScheduledSync
             $request = substr(hash('sha256', 'fints-scheduled|'.$a['club_id'].'|'.$mappingId.'|'.$window), 0, 32);
             $import = (new BankImport($this->db, $this->actor))->fetch($mappingId, 'PRODUCTION', $read['account'], $from, $to, $request, static fn () => ['transactions' => $read['rows']]);
             $period = $hasCompletedRun ? 'die letzten 89 Tage' : 'den verfügbaren historischen Zeitraum';
-            return $this->finish($a, $id, 'complete', '', 'Abruf abgeschlossen; '.$period.' wurde abgeglichen.', (int)($import['rows_count'] ?? count($read['rows'])));
+            BankImport::saveStatementInfo($this->root,$import,$read);
+            $balanceMessage=isset($read['balance'])?' Gebuchter Saldo vom '.$read['balance']['date'].' abgerufen.':' Kein bestätigter Banksaldo übermittelt.';
+            return $this->finish($a, $id, 'complete', '', 'Abruf abgeschlossen; '.$period.' wurde abgeglichen.'.$balanceMessage, (int)($import['rows_count'] ?? count($read['rows'])));
         } catch (FintsAuthorizationRequired $e) {
             return $this->finish($a, $id, 'needs_auth', $e->phase, $e->getMessage(), 0);
         } catch (DomainException $e) {
@@ -236,7 +239,7 @@ final class FintsScheduledSync
         return ['id' => $bankId !== '' ? $bankId : (string)$config['bank_code'], 'bank_code' => (string)$config['bank_code'], 'bic' => '', 'name' => 'Hinterlegte Bank', 'city' => '', 'url' => (string)$config['url'], 'version' => (string)$config['product_version']];
     }
 
-    /** @return array{account:array<string,mixed>,rows:list<array<string,mixed>>} */
+    /** @return array{account:array<string,mixed>,rows:list<array<string,mixed>>,balance:?array,history_days:?int} */
     private function read(object $engine, array $credentials, array $bank, array $mapping, string $from, string $to): array
     {
         $state = ['user' => $credentials['user'], 'pin' => $credentials['pin'], 'bank' => $bank, 'expires' => time() + 900];
@@ -257,6 +260,6 @@ final class FintsScheduledSync
         $state = $engine->advance($state, 'statement', ['uid' => (string)$selected['uid'], 'from' => $from, 'to' => $to]);
         if (in_array($state['phase'] ?? '', ['tan', 'decoupled', 'poll'], true)) throw new FintsAuthorizationRequired((string)$state['phase'], 'Für die Umsätze ist jetzt eine Freigabe in der Banking-App oder eine TAN erforderlich.', (string)($state['medium'] ?? ''));
         if (($state['phase'] ?? '') !== 'ready' || !is_array($state['rows'] ?? null)) throw new DomainException('Die Bank lieferte keine lesbaren Umsätze.');
-        return ['account' => $selected, 'rows' => array_values($state['rows'])];
+        return ['account' => $selected, 'rows' => array_values($state['rows']), 'balance'=>$state['balance']??null, 'history_days'=>$state['history_days']??null];
     }
 }
