@@ -5,14 +5,14 @@ require_once __DIR__.'/../src/Communication/EditorialModulePreferences.php';
 require_once __DIR__.'/../src/Communication/SocialMediaWorkspace.php';
 require_once __DIR__.'/../src/Communication/NewsletterWorkspace.php';
 use Kulturhus\Verein\{Database,EditorialModules,EditorialModuleWorkspace,EditorialModulePreferences,Settings,WorkspaceAccess};
-use Kulturhus\WebsiteAreaAccess;
+use Kulturhus\Verein\EditorialPolicy;
 $db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');Database::migrate($db);
 $db->exec("INSERT INTO clubs VALUES('a','Synthetic A'),('b','Synthetic B');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin','a','members',1),('social-reader','a','member',0),('social-writer','a','member',0),('newsletter-writer','a','member',0),('foreign','b','members',1)");
 $n=0;function ck($ok,string $name):void{global $n;if(!$ok)throw new RuntimeException($name);$n++;echo "PASS $name\n";}
 function deny(callable $fn,string $name):void{global $db;$before=\Kulturhus\Verein\Tests\MySqlFixture::snapshot($db);try{$fn();}catch(DomainException){ck(!$db->inTransaction()&&$before===\Kulturhus\Verein\Tests\MySqlFixture::snapshot($db),$name);return;}throw new RuntimeException('Not denied: '.$name);}
 $settings=new Settings($db,'admin');
 foreach(['social-reader'=>['social','read'],'social-writer'=>['social','write'],'newsletter-writer'=>['newsletter','write']] as $actor=>[$area,$level]){
- $levels=array_fill_keys(array_keys(WebsiteAreaAccess::AREAS),'none');$levels[$area]=$level;
+ $levels=array_fill_keys(array_keys(EditorialPolicy::AREAS),'none');$levels[$area]=$level;
  $role=$settings->saveRole('',0,['name'=>$actor,'members_access'=>'none','finance_access'=>'none','settings_access'=>false,'inventory_access'=>'none','loans_access'=>'none','documents_access'=>'none','press_access'=>'none','website_custom'=>'1','website_levels'=>$levels]);$settings->assignRole($actor,$role,0);
 }
 $original=['view'=>'website','tab'=>'recipients','item'=>'123','q'=>'abc','page'=>'2'];

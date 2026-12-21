@@ -94,7 +94,10 @@ final class WorkspaceAccess
     {
         if($module==='website'&&$tab==='integrations'&&getenv('KH_NATIVE_MANAGER')==='1')return WebsiteTechnicalAccess::allowed($this->db,$this->actorId);
         $route=EditorialModules::route(['view'=>$module,'tab'=>$tab]);$module=$route['view'];$site=new EditorialModuleWorkspace($this->db,$this->actorId,$module);
-        return $site->canRead()&&($tab===''||in_array($tab,EditorialModules::tabs($module),true))&&($tab===''||in_array($tab,EditorialModules::EXTRA,true)||isset($site->areas()[$tab]));
+        if($tab!==''&&!in_array($tab,EditorialModules::tabs($module),true))return false;
+        // areas() checks the current actor and limits the result to this module.
+        $areas=$site->areas();
+        return $areas!==[]&&($tab===''||in_array($tab,EditorialModules::EXTRA,true)||isset($areas[$tab]));
     }
     private function website(string $tab):bool{$site=new WebsiteWorkspace($this->db,$this->actorId);return $site->canRead()&&($tab===''||isset($site->areas()[$tab]));}
 }

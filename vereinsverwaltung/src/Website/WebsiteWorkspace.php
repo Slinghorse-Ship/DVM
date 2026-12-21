@@ -31,9 +31,22 @@ final class WebsiteWorkspace
         }catch(DomainException){return 'none';}
     }
 
+    /** Use only the actor just loaded by this operation. External actor arrays still require effectiveLevel(). */
+    private static function currentLevel(array $actor,string $section):string
+    {
+        if(ProductionRuntime::enabled()&&!ProductionRuntime::nativeManager())return 'none';
+        return EditorialPolicy::level($actor,$section);
+    }
+
+    private function readable(array $actor):bool
+    {
+        foreach(EditorialPolicy::AREAS as $section=>$label)if(self::currentLevel($actor,$section)!=='none')return true;
+        return $this->canManage();
+    }
+
     public function canRead():bool
     {
-        try{$a=Permissions::actor($this->db,$this->actorId);foreach(\Kulturhus\Verein\EditorialPolicy::AREAS as $section=>$label)if(self::effectiveLevel($this->db,$a,$section)!=='none')return true;return $this->canManage();}
+        try{return $this->readable(Permissions::actor($this->db,$this->actorId));}
         catch(DomainException){return false;}
     }
 
@@ -57,7 +70,7 @@ final class WebsiteWorkspace
     private function actor(bool $allowPress=false):array
     {
         $a=Permissions::actor($this->db,$this->actorId);
-        if(!$this->canRead()||(!$allowPress&&self::effectiveLevel($this->db,$a,'texts')==='none'))throw new DomainException('Keine Berechtigung für den Website-Bereich.');
+        if(!$this->readable($a)||(!$allowPress&&self::currentLevel($a,'texts')==='none'))throw new DomainException('Keine Berechtigung für den Website-Bereich.');
         return $a;
     }
 
@@ -174,7 +187,7 @@ final class WebsiteWorkspace
     public function areas():array
     {
         $a=$this->actor(true);
-        return array_filter(self::catalog(),fn($info,$key)=>$key==='technical'?$this->canManage():self::effectiveLevel($this->db,$a,$key)!=='none',ARRAY_FILTER_USE_BOTH);
+        return array_filter(self::catalog(),fn($info,$key)=>$key==='technical'?$this->canManage():self::currentLevel($a,$key)!=='none',ARRAY_FILTER_USE_BOTH);
     }
 
     public static function destination(string $key):string

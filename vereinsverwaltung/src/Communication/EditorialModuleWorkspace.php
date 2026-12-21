@@ -12,7 +12,7 @@ class EditorialModuleWorkspace
     public function __construct(PDO $db,string $actor,public readonly string $module)
     {if(!isset(EditorialModules::AREAS[$module]))throw new DomainException('Unbekanntes Redaktionsmodul.');$this->bridge=new WebsiteWorkspace($db,$actor);}
     public function areas():array {return array_intersect_key($this->bridge->areas(),array_fill_keys(EditorialModules::AREAS[$this->module],true));}
-    public function canRead():bool {try{return $this->bridge->canRead()&&count($this->areas())>0;}catch(DomainException){return false;}}
+    public function canRead():bool {try{return count($this->areas())>0;}catch(DomainException){return false;}}
     public function canWrite(string $area):bool {return in_array($area,EditorialModules::AREAS[$this->module],true)&&$this->bridge->canWrite($area);}
     public function canConfigure():bool {foreach(EditorialModules::AREAS[$this->module] as $area)if($area!=='technical'&&$this->canWrite($area))return true;return false;}
     public function canManage():bool {return $this->bridge->canManage();}

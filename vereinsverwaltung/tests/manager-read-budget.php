@@ -1,0 +1,55 @@
+<?php declare(strict_types=1);
+require dirname(__DIR__).'/native/bootstrap.php';
+require dirname(__DIR__).'/src/bootstrap.php';
+require_once dirname(__DIR__).'/src/Auth/WorkspaceAccess.php';
+require_once dirname(__DIR__).'/src/Web/TaskHelp.php';
+use Kulturhus\Verein\{Database,Finance,Permissions,WorkspaceAccess};
+use Kulturhus\Verein\Web\TaskHelp;
+use Kulturhus\Native\Chat\{Schema,Workspace};
+use Kulturhus\Native\Shared\Access;
+use Kulturhus\Native\Web\ChatView;
+
+$db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');
+Database::migrate($db);
+$db->exec("INSERT INTO clubs VALUES('a','Sample'),('b','Other');
+    INSERT INTO actors(id,club_id,role,is_superuser) VALUES('manager','a','members',1),('other','b','members',1),('limited','a','member',0)");
+$check=static function(bool $ok,string $label):void{
+    if(!$ok)throw new RuntimeException($label);
+    echo "PASS $label\n";
+};
+$count=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+$finance=new Finance($db,'manager');
+(new Finance($db,'other'))->createAccount('Other','offline','50','2024-01-01');
+for($i=0;$i<12;$i++)$ids[]=$finance->createAccount('Sample '.sprintf('%02d',$i),'offline','10','2024-01-01');
+$finance->saveAccountSettings($ids[1],0,false,'',false,false);
+$before=$count();$accounts=$finance->accounts();$cost=$count()-$before;
+$check(count($accounts)===12&&$cost<20,'bounded settings reads for twelve own accounts');
+foreach($accounts as $row){
+    $single=$finance->accountSettings($row['id']);
+    if(array_intersect_key($row,$single)!=$single)throw new RuntimeException('Account settings differ');
+}
+$summary=$finance->dashboardOverview('2025-01-01','2025-12-31');
+$check($summary['overview']===$finance->overview('2025-01-01','2025-12-31')&&$summary['overview']['funds']===11000
+    &&$summary['accounts_total']===12&&$summary['accounts']===array_slice($accounts,0,6),'dashboard totals exclude inactive and foreign accounts');
+foreach(['manager','limited'] as $actor){
+    $access=new WorkspaceAccess($db,$actor);
+    $full=Permissions::navigationRead(static fn()=>TaskHelp::prepare($access->forMenu(),true,true,[]));
+    $index=Permissions::navigationRead(static fn()=>TaskHelp::prepare($access->forMenu(),true,true,[],true));
+    $check(array_column($index['topics'],'title')===array_column($full['topics'],'title'),'visible help index preserved for '.$actor);
+    foreach(array_keys(TaskHelp::TOPICS) as $topic){
+        $article=Permissions::navigationRead(static fn()=>TaskHelp::prepare($access->forMenu(),true,true,['help_topic'=>$topic],true));
+        $permitted=isset($full['topics'][$topic]);
+        if($article['status']!==($permitted?200:403)||$article['selected']!==($full['topics'][$topic]??null)||count($article['topics'])>1)
+            throw new RuntimeException('Unexpected help article '.$topic);
+    }
+}
+\Kulturhus\Native\TestSupport::seed($db);Schema::install($db);
+$editor=new Access($db,'editor');$chat=new Workspace($db,$editor);
+$room=$chat->create('Sample chat',['admin']);
+$chat->send($room['id'],'Synthetic message',bin2hex(random_bytes(16)));
+$view=new ChatView($db,new Access($db,'admin'),sys_get_temp_dir());
+$badge=$view->status('',['chat_badge'=>'1']);
+$check($badge===['actor_id'=>'admin','unread_total'=>1]&&$badge['unread_total']===$view->status()['unread_total'],'badge returns only the current unread count and actor');
+$db->exec("DELETE FROM native_grants WHERE actor_id='admin' AND module='chat' AND capability='read'");
+try{$view->status('',['chat_badge'=>'1']);throw new RuntimeException('Revoked badge allowed');}
+catch(DomainException){$check(true,'revoked chat access immediately stops badge reads');}

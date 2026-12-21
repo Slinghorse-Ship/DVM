@@ -8,6 +8,10 @@ use Kulturhus\Native\Shared\{Access,Db};
 /** Count and select only the current participant's own small conversation page. */
 final class Catalogue
 {
+    private const THREADS=' FROM native_chat_threads t JOIN native_chat_people p ON p.club_id=t.club_id AND p.thread_id=t.id';
+    private const SCOPE='t.club_id=? AND p.actor_id=?';
+    private const UNREAD='m.club_id=t.club_id AND m.thread_id=t.id AND m.seq>p.last_read AND m.actor_id<>p.actor_id';
+
     public static function state(array $query):array
     {
         $text=$query['chat_query']??'';$filter=$query['chat_filter']??'all';$page=$query['chat_page']??1;$open=$query['chat_rooms']??'0';
@@ -17,13 +21,25 @@ final class Catalogue
         return ['chat_query'=>trim($text),'chat_filter'=>$filter,'chat_page'=>(int)$page,'chat_rooms'=>$open];
     }
 
+    /** Only the current participant's total, without loading conversations or devices. */
+    public static function badge(PDO $db,Access $access):array
+    {
+        $actor=$access->require('chat','read');
+        return ['actor_id'=>$actor['id'],'unread_total'=>self::unreadCount($db,$actor)];
+    }
+
+    private static function unreadCount(PDO $db,array $actor):int
+    {
+        return (int)Db::run($db,'SELECT COUNT(*)'.self::THREADS.' JOIN native_chat_messages m ON '.self::UNREAD.' WHERE '.self::SCOPE,
+            [$actor['club_id'],$actor['id']])->fetchColumn();
+    }
+
     public static function page(PDO $db,Access $access,array $query=[]):array
     {
         $actor=$access->require('chat','read');$state=self::state($query);
-        $from=' FROM native_chat_threads t JOIN native_chat_people p ON p.club_id=t.club_id AND p.thread_id=t.id';
-        $scope='t.club_id=? AND p.actor_id=?';$args=[$actor['club_id'],$actor['id']];
-        $unread='m.club_id=t.club_id AND m.thread_id=t.id AND m.seq>p.last_read AND m.actor_id<>p.actor_id';
-        $unreadTotal=(int)Db::run($db,'SELECT COUNT(*)'.$from.' JOIN native_chat_messages m ON '.$unread.' WHERE '.$scope,$args)->fetchColumn();
+        $from=self::THREADS;$scope=self::SCOPE;$unread=self::UNREAD;
+        $args=[$actor['club_id'],$actor['id']];
+        $unreadTotal=self::unreadCount($db,$actor);
         $where=$scope;
         if($state['chat_query']!==''){$where.=" AND t.title COLLATE utf8mb4_unicode_ci LIKE ? ESCAPE '!'";$args[]='%'.str_replace(['!','%','_'],['!!','!%','!_'],$state['chat_query']).'%';}
         if($state['chat_filter']==='unread')$where.=' AND EXISTS(SELECT 1 FROM native_chat_messages m WHERE '.$unread.')';

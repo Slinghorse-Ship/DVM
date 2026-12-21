@@ -28,7 +28,10 @@ final class Permissions
     private static function readActor(PDO $db,string $id):array
     {
         $lock=$db->inTransaction()?' FOR SHARE':'';
-        $q=$db->prepare("SELECT a.*,r.website_access,r.members_access,r.finance_access,r.settings_access,r.inventory_access,r.loans_access,r.documents_access,COALESCE(r.press_access,a.press_access) AS press_access,COALESCE(r.minutes_access,a.minutes_access,CASE WHEN a.role IN ('member','members','treasurer') THEN 'read' ELSE 'none' END) AS minutes_access FROM actors a LEFT JOIN settings_role_assignments x ON x.actor_id=a.id AND x.club_id=a.club_id LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=x.club_id WHERE a.id=? AND a.active=1".$lock);$q->execute([$id]);$a=$q->fetch();
+        // The capability key is unique per actor. Read the fallback with the role under the same lock.
+        $q=$db->prepare("SELECT a.*,fc.actor_id AS _local_finance,r.website_access,r.members_access,r.finance_access,r.settings_access,r.inventory_access,r.loans_access,r.documents_access,COALESCE(r.press_access,a.press_access) AS press_access,COALESCE(r.minutes_access,a.minutes_access,CASE WHEN a.role IN ('member','members','treasurer') THEN 'read' ELSE 'none' END) AS minutes_access FROM actors a LEFT JOIN settings_role_assignments x ON x.actor_id=a.id AND x.club_id=a.club_id LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=x.club_id
+            LEFT JOIN actor_capabilities fc ON fc.actor_id=a.id AND fc.capability='local_finance' AND r.finance_access IS NULL
+            WHERE a.id=? AND a.active=1".$lock);$q->execute([$id]);$a=$q->fetch();
         if(!$a)throw new DomainException('Zugang nicht aktiv.');
         // Disabled identity bindings also stop queued work which rechecks the actor directly.
         if(!ProductionRuntime::nativeManager()){
@@ -38,7 +41,8 @@ final class Permissions
         // The editorial login is always a separate trust boundary, even with a corrupt assignment.
         if($a['role']==='editor'){$a['members_access']='none';$a['finance_access']='none';$a['settings_access']=0;$a['minutes_access']='none';}
         if($a['members_access']===null)$a['members_access']=$a['role']==='members'?'write':'none';
-        if($a['finance_access']===null){$q=$db->prepare("SELECT 1 FROM actor_capabilities WHERE actor_id=? AND capability='local_finance'".$lock);$q->execute([$id]);$a['finance_access']=($a['role']==='treasurer'||$q->fetchColumn())?'write':'none';}
+        if($a['finance_access']===null)$a['finance_access']=($a['role']==='treasurer'||isset($a['_local_finance']))?'write':'none';
+        unset($a['_local_finance']);
         if($a['settings_access']===null)$a['settings_access']=$a['role']==='members'?1:0;
         foreach(['inventory_access','loans_access','documents_access'] as $field){if($a['role']==='editor')$a[$field]='none';elseif($a[$field]===null)$a[$field]=$a['role']==='members'?'write':'none';}
         // Only an explicitly assigned central superuser receives full technical rights.

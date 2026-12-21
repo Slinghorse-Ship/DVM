@@ -57,7 +57,7 @@ final class DashboardState
                 if(!$valid){$state['errors']['period']='Zeitraum von 3, 6 oder 12 Monaten auswählen.';$state['http_status']=max($state['http_status'],422);}
                 $start=$valid?$now->modify('first day of this month')->modify('-'.((int)$period-1).' months')->format('Y-m-d'):$today;
                 $state['finance']=$part('finance',static function()use($finance,$start,$today,$valid,$period):array{
-                    $accounts=$finance->accounts();return ['overview'=>$finance->overview($start,$today),'accounts'=>array_slice($accounts,0,6),'accounts_total'=>count($accounts),'from'=>$start,'to'=>$today,'period'=>$valid?$period:null,'write'=>$finance->canWrite()];
+                    return $finance->dashboardOverview($start,$today)+['from'=>$start,'to'=>$today,'period'=>$valid?$period:null,'write'=>$finance->canWrite()];
                 });
             }
             if(BoardAccess::allowed($this->db,$this->actorId))$state['checks']=$part('checks',fn():array=>(new DocumentChecks($this->db,$this->actorId,$registry))->summary());

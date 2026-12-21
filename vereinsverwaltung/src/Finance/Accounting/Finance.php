@@ -255,7 +255,38 @@ final class Finance
     }
     public function accounts():array
     {
-$a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SELECT SUM(t.cents) FROM finance_transactions t WHERE t.club_id=a.club_id AND t.account_id=a.id),0) AS balance_cents FROM finance_accounts a WHERE a.club_id=? ORDER BY name');$q->execute([$a['club_id']]);$rows=$q->fetchAll();foreach($rows as &$r){$r['balance_cents']=(int)$r['balance_cents'];$r=array_replace($r,$this->accountSettings($r['id']));}unset($r);return $rows;
+        return $this->accountRows($this->actor(),false);
+    }
+
+    /** Fetch settings once per club. The dashboard only displays a snapshot. */
+    private function accountRows(array $actor,bool $dashboard):array
+    {
+        $club=$actor['club_id'];
+        $q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SELECT SUM(t.cents) FROM finance_transactions t WHERE t.club_id=a.club_id AND t.account_id=a.id),0) AS balance_cents FROM finance_accounts a WHERE a.club_id=? ORDER BY name');
+        $q->execute([$club]);$rows=$q->fetchAll();
+        if(!$rows)return [];
+        $settings=[];$defaults=['active'=>1,'tax_account'=>'','version'=>0,'fints_read'=>1,'fints_write'=>0];
+        if($this->hasTable('finance_account_settings')){
+            $columns=Database::columns($this->db,'finance_account_settings');
+            $fields=implode(',',array_intersect(array_keys($defaults),$columns));
+            $lock=!$dashboard&&$this->db->inTransaction()?' FOR UPDATE':'';
+            $ids=array_column($rows,'id');sort($ids,SORT_STRING);
+            foreach(array_chunk($ids,200) as $chunk){
+                $marks=implode(',',array_fill(0,count($chunk),'?'));
+                $q=$this->db->prepare("SELECT account_id,$fields FROM finance_account_settings WHERE club_id=? AND account_id IN ($marks) ORDER BY account_id".$lock);
+                $q->execute([$club,...$chunk]);
+                foreach($q as $row){
+                    $id=$row['account_id'];unset($row['account_id']);
+                    $settings[$id]=$row;
+                }
+            }
+        }
+        foreach($rows as &$row){
+            $row['balance_cents']=(int)$row['balance_cents'];
+            $row=array_replace($row,$defaults,$settings[$row['id']]??[]);
+        }
+        unset($row);
+        return $rows;
     }
     public function entry(string $id):array
     {
@@ -474,6 +505,16 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
     }
     public function overview(string $from,string $to):array
     {
+        return $this->overviewData($from,$to,false)['overview'];
+    }
+
+    public function dashboardOverview(string $from,string $to):array
+    {
+        return $this->overviewData($from,$to,true);
+    }
+
+    private function overviewData(string $from,string $to,bool $dashboard):array
+    {
         $a=$this->actor();self::date($from);self::date($to);if($from>$to)throw new DomainException('Auswertungszeitraum prüfen.');
         // Cashflow comes from transactions once, independent of how many documents they cover.
         $q=$this->db->prepare('SELECT substr(t.booked_on,1,7) AS month,(t.cents-SIGN(t.cents)*'.self::INTERNAL_ALLOCATED.') AS cents,COALESCE(o.cents,t.cents) AS original_cents FROM finance_transactions t LEFT JOIN finance_transactions o ON o.club_id=t.club_id AND o.id=t.reversal_of WHERE t.club_id=? AND t.booked_on>=? AND t.booked_on<=? ORDER BY t.booked_on');$q->execute([$a['club_id'],$from,$to]);$months=[];
@@ -482,8 +523,10 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
         $q=$this->db->prepare("SELECT substr(day,1,7) AS month,SUM(cents) AS donations FROM ($sql) AS donation_movements WHERE day>=? AND day<=? GROUP BY month");$q->execute([$a['club_id'],$a['club_id'],$from,$to]);foreach($q->fetchAll() as $r)$months[$r['month']]['donations']=(int)$r['donations'];
         $remaining='e.amount_cents-'.$this->allocatedSql();
         $q=$this->db->prepare("SELECT COALESCE(SUM(CASE WHEN e.kind='expense' THEN 0 ELSE $remaining END),0) AS receivables,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $remaining ELSE 0 END),0) AS payables FROM finance_entries e WHERE e.club_id=? AND e.status='open' AND NOT ".self::pastSettledSql());$q->execute([$a['club_id']]);$open=array_map('intval',$q->fetch());ksort($months);$months=array_values($months);
-        $funds=(int)array_sum(array_column($this->paymentAccounts(),'balance_cents'));
-        return ['funds'=>$funds,'projected'=>$funds+(int)$open['receivables']-(int)$open['payables'],'months'=>$months,'income'=>array_sum(array_column($months,'income')),'expense'=>array_sum(array_column($months,'expense')),'donations'=>array_sum(array_column($months,'donations'))]+$open;
+        $accounts=$this->accountRows($a,$dashboard);
+        $funds=(int)array_sum(array_column(array_filter($accounts,static fn($r)=>$r['active']),'balance_cents'));
+        $overview=['funds'=>$funds,'projected'=>$funds+(int)$open['receivables']-(int)$open['payables'],'months'=>$months,'income'=>array_sum(array_column($months,'income')),'expense'=>array_sum(array_column($months,'expense')),'donations'=>array_sum(array_column($months,'donations'))]+$open;
+        return ['overview'=>$overview,'accounts'=>array_slice($accounts,0,6),'accounts_total'=>count($accounts)];
     }
     public function createGoods(array $data,string $key):string
     {

@@ -86,8 +86,9 @@
   async function refresh() {
     mount(); const state = current?.root.isConnected ? current : null;
     if (busy || blocked) return;
+    const notify = 'Notification' in window && Notification.permission === 'granted';
+    const badgeOnly = !state && !notify;
     if (!state || document.hidden) {
-      const notify = 'Notification' in window && Notification.permission === 'granted';
       if (document.hidden && !notify) return;
       if (lastBackground && Date.now() - lastBackground < (notify ? 30000 : 90000)) return;
       lastBackground = Date.now();
@@ -95,10 +96,14 @@
     busy = true;
     const root = state?.root, id = root?.dataset.thread || '';
     try {
-      const response = await fetch((current?.statusUrl || defaultStatusUrl) + encodeURIComponent(id) + (state?.catalogue || ''), { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch((current?.statusUrl || defaultStatusUrl) + encodeURIComponent(id) + (badgeOnly ? '&chat_badge=1' : state?.catalogue || ''), { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok) { if ([403, 422].includes(response.status)) blocked = true; throw new Error(contentText("Der Chat konnte gerade nicht aktualisiert werden.")); }
       const data = await response.json();
       if (root && (!root.isConnected || current !== state)) return;
+      if (badgeOnly) {
+        if (!current?.root.isConnected) document.title = (data.unread_total ? '(' + data.unread_total + ') ' : '') + originalTitle;
+        return;
+      }
       if (!notificationStates.has(data.actor_id)) notificationStates.set(data.actor_id, { storage: 'kh-native-chat-' + data.actor_id, seen: new Set(), initialized: false });
       const alerts = notificationStates.get(data.actor_id);
       const unread = data.unread_total ?? (data.threads || []).reduce((sum, room) => sum + room.unread, 0);

@@ -1648,8 +1648,8 @@
     },
     {
       "path": "vereinsverwaltung/native/Chat/Catalogue.php",
-      "bytes": 2604,
-      "sha256": "bd93f5de28f7fa8254f25ebde97d260acdf822d373d72900c80673324e6a393a",
+      "bytes": 3200,
+      "sha256": "c6a28e97b291303d008906de9b0471e4827c24cde627852e04496bc07af459bc",
       "normalized_lf": true,
       "executable": false
     },
@@ -6226,8 +6226,8 @@
     },
     {
       "path": "vereinsverwaltung/native/Web/ChatView.php",
-      "bytes": 28353,
-      "sha256": "d277a6efaed9f25dfe2363ee5b7ec0bfccd22313dd78d88c773e5c8548a40892",
+      "bytes": 28459,
+      "sha256": "cc11c821d79dd5cde751bc79a8cfadec26c6496f0a6c790a3f253665bab5710d",
       "normalized_lf": true,
       "executable": false
     },
@@ -7514,8 +7514,8 @@
     },
     {
       "path": "vereinsverwaltung/native/Web/assets/chat.js",
-      "bytes": 12567,
-      "sha256": "ac86db70aa223389bae09e3c2757984944f873ca3278ff467449075e70893e68",
+      "bytes": 12815,
+      "sha256": "70ccbff18de4cc0d3105189fabe0a50b61f80eb85a59e7ff94b8d8240b8b196e",
       "normalized_lf": true,
       "executable": false
     },
@@ -14892,15 +14892,15 @@
     },
     {
       "path": "vereinsverwaltung/src/Auth/Permissions.php",
-      "bytes": 3806,
-      "sha256": "a18417ca117ebccc7b859d35929e7e15fac68cd32270131f6a2c01d38d3ee656",
+      "bytes": 3999,
+      "sha256": "07039c697bb943e4f8d5aa027080d4956bcbfda610a614f874a38a5362528773",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/src/Auth/WorkspaceAccess.php",
-      "bytes": 8484,
-      "sha256": "fe004aaea3ac3c3a87a23385b182a06a9fe1fb720d666718aa974d8571e30c72",
+      "bytes": 8607,
+      "sha256": "b7a7452b48a98f97902e871b61f633ffbc3706ab848273f73dfe1df5d3b8883e",
       "normalized_lf": true,
       "executable": false
     },
@@ -14997,8 +14997,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Communication/EditorialModuleWorkspace.php",
-      "bytes": 2296,
-      "sha256": "7ed082e4aa63a36e9d47729030b8a7cf367aece00081ab1d7ee42337e2741a74",
+      "bytes": 2270,
+      "sha256": "77795dd58d01a88749253d2e41acb069e1e68060eafabc8f4b030cde1da3a1d5",
       "normalized_lf": true,
       "executable": false
     },
@@ -15907,8 +15907,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Accounting/Finance.php",
-      "bytes": 69189,
-      "sha256": "b2a3fa56cd86f3fb59eda751f0541fadf596d9be23d40476b0b3c3a04a6c914b",
+      "bytes": 71026,
+      "sha256": "553516be4d140737d82c7d72e02486d960b3a0684c09186765cdf2c47489b17f",
       "normalized_lf": true,
       "executable": false
     },
@@ -20163,8 +20163,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Web/DashboardState.php",
-      "bytes": 10946,
-      "sha256": "7c1ca72bd95148aff60a3ee085a33efdad5cdb45f7ff35f27a30c5d37debe311",
+      "bytes": 10838,
+      "sha256": "bb827c109d453bca9ecbed4e832c5ab4a60937fd6f3a789486758bc5eb83297a",
       "normalized_lf": true,
       "executable": false
     },
@@ -20730,8 +20730,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Web/TaskHelp.php",
-      "bytes": 37062,
-      "sha256": "9f7b7db52a1393357b028ac05bec2a0cd3bafbc898e30fc6305e596f35781034",
+      "bytes": 37355,
+      "sha256": "dc759d841a7994f9a4cb50c6d78c7d0c35d0ae70dd39ad66bcc2a1743d8fae22",
       "normalized_lf": true,
       "executable": false
     },
@@ -21262,8 +21262,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Website/WebsiteWorkspace.php",
-      "bytes": 12364,
-      "sha256": "3ce223c79e7ba8d87cf0b550241fc028667cac2a1846f27e1d667f73467960af",
+      "bytes": 12772,
+      "sha256": "7c1a6759919421bd1be29a6daa13f9a0f4b13860fffc66209b8b1f434d9bf0ed",
       "normalized_lf": true,
       "executable": false
     },
@@ -24993,8 +24993,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/editorial-modules.php",
-      "bytes": 6786,
-      "sha256": "211bc4c40d18ec55c580e49ddc88470556d5cd24e5544f466bc7b2e1b7e6201b",
+      "bytes": 6789,
+      "sha256": "09ae2a048ba3c85bea25a7e5096f45ab66f8395621c29d5190b007ba46bedac9",
       "normalized_lf": true,
       "executable": false
     },
@@ -28103,6 +28103,13 @@
       "path": "vereinsverwaltung/tests/manager-push-worker.cjs",
       "bytes": 2173,
       "sha256": "3ad1a3a7c28e9e182a7bb4fc7ca42bbc9476ec7a2ea8c744d820b6b7f23a0deb",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/tests/manager-read-budget.php",
+      "bytes": 3683,
+      "sha256": "0adcf4d18e9093012e7be992433f87bed1814368ae74d34ebaf8cdd9edf87471",
       "normalized_lf": true,
       "executable": false
     },
@@ -44523,8 +44530,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Help/tasks.php",
-      "bytes": 3238,
-      "sha256": "c2bd774d90691178bc508a71d203ec86135ff15b6d77dc662174a7a6ec23e8ac",
+      "bytes": 3320,
+      "sha256": "2af7fa9d8d71d86c62156016fc6106784eb948e501c2a0c5c75c2feb4e1d2439",
       "normalized_lf": true,
       "executable": false
     },

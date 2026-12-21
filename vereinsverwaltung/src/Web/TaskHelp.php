@@ -14,11 +14,16 @@ final class TaskHelp
   $topic=match(true){$view==='calendar'=>'calendar',$view==='inventory'=>'inventory',$view==='chat'=>'chat',$view==='press'=>'press',$view==='website'=>'website',$view==='finance'&&in_array($tab,['tax','export','reports','book-values'],true)=>'year-end',$view==='documents'&&$tab==='activity-reports'=>$reportTopic,$view==='members'&&$tab==='changes'=>'review-changes',$view==='portal'&&$tab==='changes'=>'my-changes',$view==='minutes'=>'minutes',$view==='members'=>'members',$view==='finance'&&in_array($tab,['','bank'],true)=>'bank',$view==='finance'&&in_array($tab,['inbox','receipts','outgoing'],true)=>'invoices',$view==='portal'&&$tab==='bank'=>'member-bank',$view==='portal'&&$tab==='card'=>'member-card',$view==='portal'=>'profile',$view==='social'&&in_array($query['section']??null,['inbox','review','replies','mail','sync'],true)=>'social-conversations',in_array($view,['social','newsletter'],true)=>'editorial',$view==='settings'&&$tab==='status'=>'system-status',$view==='settings'&&$tab==='api'=>'api-access',$view==='settings'&&$tab==='system'=>'local-system',$view==='settings'&&in_array($tab,['cache','extensions'],true)=>'technical-settings',$view==='settings'&&$tab==='account'=>'access',default=>null};
   return ['view'=>'help']+($topic!==null&&$access->allows(self::TOPICS[$topic]['guard'])?['help_topic'=>$topic]:[]);
  }
- public static function prepare(WorkspaceAccess $access,bool $membersWrite,bool $financeWrite,array $query):array
+ public static function prepare(WorkspaceAccess $access,bool $membersWrite,bool $financeWrite,array $query,bool $renderOnly=false):array
  {
   $out=['state'=>'index','status'=>200,'topics'=>[],'selected'=>null,'raw_present'=>array_key_exists('help_topic',$query),'raw'=>$query['help_topic']??null,'message'=>''];
   if(!$access->allows(['view'=>'help'])){$out['state']='blocked';$out['status']=403;$out['message']='Für dieses Thema fehlt der aktuelle Zugriff. Die Hilfeübersicht zeigt Ihre verfügbaren Aufgaben.';return$out;}
-  foreach(self::TOPICS as$id=>$topic){if(!$access->allows($topic['guard']))continue;$topic['links']=array_values(array_filter($topic['links'],static fn($link)=>($membersWrite||!($link[3]??false))&&$access->allows($link[1])));$topic['can_edit']=match($id){'members'=>$membersWrite,'bank','cash','invoices'=>$financeWrite,default=>true};$out['topics'][$id]=$topic;}
+  // A selected article never renders the index. The index itself only lists permitted titles.
+  foreach(self::TOPICS as$id=>$topic){
+   if($renderOnly&&$out['raw_present']&&$out['raw']!==$id)continue;
+   if(!$access->allows($topic['guard']))continue;
+   if($renderOnly&&!$out['raw_present']){$out['topics'][$id]=['title'=>$topic['title']];continue;}
+   $topic['links']=array_values(array_filter($topic['links'],static fn($link)=>($membersWrite||!($link[3]??false))&&$access->allows($link[1])));$topic['can_edit']=match($id){'members'=>$membersWrite,'bank','cash','invoices'=>$financeWrite,default=>true};$out['topics'][$id]=$topic;}
   if(!$out['raw_present'])return$out;
   if(!is_string($out['raw'])||!array_key_exists($out['raw'],self::TOPICS)){$out['state']='invalid';$out['status']=422;$out['message']='Die ursprüngliche Themenauswahl ist nicht verwendbar. Bitte die vollständige Angabe prüfen und die Hilfeübersicht ausdrücklich öffnen.';}
   elseif(!isset($out['topics'][$out['raw']])){$out['state']='blocked';$out['status']=403;$out['message']='Für dieses Thema fehlt der aktuelle Zugriff. Die Hilfeübersicht zeigt Ihre verfügbaren Aufgaben.';}

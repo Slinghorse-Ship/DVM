@@ -65,6 +65,7 @@ final class ChatView
     public function attachment(string $threadId,int $seq,int $ordinal=1):array{return $this->files->file($threadId,$seq,$ordinal);}
     public function status(string $id='',array $query=[]):array
     {
+        if($id===''&&($query['chat_badge']??null)==='1')return Catalogue::badge($this->db,$this->access);
         $list=Catalogue::page($this->db,$this->access,$query);$stamp='';
         if($id!==''){$messages=$this->chat->history($id,PHP_INT_MAX,20);$polls=[];foreach($messages as $m)if($m['poll_id'])$polls[]=$this->polls->get($id,$m['poll_id']);$stamp=hash('sha256',json_encode([$messages,$polls,$this->chat->people($id)],JSON_THROW_ON_ERROR));}
         return ['actor_id'=>$this->access->user()['id'],'threads'=>array_map(static fn($t)=>['id'=>$t['id'],'unread'=>(int)$t['unread']],$list['rows']),'unread_total'=>$list['unread_total'],'stamp'=>$stamp,'notifications'=>$this->alerts->state(),'events'=>$this->alerts->queue()];
