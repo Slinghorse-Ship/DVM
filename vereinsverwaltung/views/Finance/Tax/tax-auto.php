@@ -35,7 +35,9 @@ if(!in_array($autoStep,['tax-step-basics','tax-step-records','tax-step-review'],
 <link rel="stylesheet" href="tax-preparation.css?v=2"><link rel="stylesheet" href="tax-filings.css?v=1"><link rel="stylesheet" href="tax-guided.css?v=1">
 <div class="page-heading annual-tax-heading"><a class="btn btn-outline theme-secondary button secondary" href="<?= e(url(['view'=>'finance','tab'=>'tax','tax_year'=>(string)$autoYear])) ?>"><?=e($taxText('Jahresabschluss & Steuern'))?></a></div>
 <div class="content tax-filings tax-preparation annual-tax-native" data-tax-guided data-tax-draft>
+<p>Mit dem Hauptformular KSt 1 und der Anlage Gem macht der Verein Angaben zur Gemeinnützigkeit. Ob eine Erklärung ansteht, richtet sich nach dem Prüfungszeitraum und den Vorgaben des Finanzamts. Die Jahresauswahl allein bedeutet keine Abgabepflicht oder Steuerzahlung.</p>
 <p><?=e($taxText('Körperschaftsteuer und Gemeinnützigkeit'))?> · <?= $autoYear ?> · <?= e($autoPreview['bundle']['snapshot']['club_data']['name']??'') ?></p>
+<p><a class="btn btn-outline theme-secondary" target="_blank" rel="noopener" href="<?= e(url(['view'=>'finance','tab'=>'tax','tax_year'=>$autoYear,'tax_preview'=>'return']).'#tax-preview') ?>">Steuererklärung ansehen · gespeicherter Stand</a></p>
 <nav class="tax-flow-nav" aria-label="<?=e($taxText('Jahresabschluss vorbereiten'))?>"><a href="#tax-step-basics"><?=e($taxText('1. Vereinsangaben'))?></a><a href="#tax-step-records"><?=e($taxText('2. Buchführung & Nachweise'))?></a><a href="#tax-step-review"><?=e($taxText('3. Ergebnis prüfen'))?></a></nav>
 <form method="post" action="<?=e(url($draftRoute))?>" id="tax-auto-draft-form" data-tax-auto-form><?= csrf().hidden('tax_year',(string)$autoYear).hidden('to_year',(string)$autoYear).hidden('tax_draft_token',$draftFields['tax_draft_token']).hidden('tax_draft_key',$draftFields['tax_draft_key']).hidden('tax_step',$autoStep) ?>
 <fieldset <?= !$autoWrite?'disabled':'' ?>><legend><?=e($taxText('Angaben für {year}',['year'=>$autoYear]))?></legend>
@@ -44,13 +46,22 @@ if(!in_array($autoStep,['tax-step-basics','tax-step-records','tax-step-review'],
 <p><?=e($taxText('Für ein einzelnes Jahr das Erklärungsjahr stehen lassen.'))?></p><button class="btn btn-outline" name="action" value="tax-draft-period" formnovalidate><?=e($taxText('Zeitraum übernehmen'))?></button>
 <?php $scopeAnswers=$draftFields['answers'];$scopeText=$taxText;$scopeProfile=$autoProfile;$scopeYear=$autoYear;$scopeCanWrite=$autoWrite;require __DIR__.'/tax-scope-fields.php'; ?>
 <?php foreach(TaxUsability::autoGroups() as $autoGroup=>[$autoTitle,$autoKeys]):if($autoGroup==='review')continue; ?>
-<details class="tax-question-group"><summary><?= e($taxText($autoTitle)) ?></summary>
+<?php
+$autoKnown=[];$autoMissing=[];
+foreach($autoKeys as $field){
+ $value=input($autoAnswers,$field);
+ if($value===''||($field==='tax_number'&&!preg_match('/^\d{13}$/D',$value))||($autoCase['version']==0&&in_array($field,['seat','management'],true)))$autoMissing[]=$field;
+ else $autoKnown[]=$field;
+}
+foreach([false,true] as $hasValue):$autoKeys=$hasValue?$autoKnown:$autoMissing;if(!$autoKeys)continue; ?>
+<details class="tax-question-group" <?= $hasValue?'':'open' ?>><summary><?= e($taxText($autoTitle)) ?> · <?= count($autoKeys) ?> <?= $hasValue?'vorhanden · ansehen oder ändern':'offen oder zu prüfen' ?></summary>
 <?php foreach($autoKeys as $key):[$label,$type]=TaxAutoMapping2025::questions()[$key];$v=input($autoAnswers,$key); ?>
 <div class="tax-question" id="tax-auto-<?= e($key) ?>"><label><?= e($taxText($label)) ?>
 <?php if(in_array($type,['choice','purpose'],true)):$options=$type==='choice'?[''=>'Weiß ich nicht – prüfen lassen','yes'=>'Ja','no'=>'Nein']:[''=>'Weiß ich nicht – prüfen lassen','51'=>'Kunst und Kultur · Beiträge abziehbar','52'=>'Kunst und Kultur · Beiträge nicht abziehbar','other'=>'Andere / mehrere Zwecke']; ?><select class="form-control" name="auto_answers[<?= e($key) ?>]"><?php foreach($options as $value=>$name): ?><option value="<?= e((string)$value) ?>" <?= $v===(string)$value?'selected':'' ?>><?= e($taxText($name)) ?></option><?php endforeach ?></select>
 <?php else: ?><input class="form-control" type="<?= e($type) ?>" name="auto_answers[<?= e($key) ?>]" value="<?= e($v) ?>" maxlength="180"><?php endif ?></label>
 <?php if(in_array($key,['purpose','fully_exempt'],true)): ?><p class="tax-source"><?=e($taxText('Aus den Steuerunterlagen übernehmen. Bei Unsicherheit mit der Steuerberatung klären.'))?></p><?php endif ?>
-</div><?php endforeach ?></details><?php endforeach ?>
+<?php if($key==='tax_number'&&$v===''): ?><p class="tax-source">Für dieses Feld fehlt eine vollständige 13-stellige ELSTER-Steuernummer in den Einstellungen. Bitte mit den Steuerunterlagen abgleichen.</p><?php endif ?>
+</div><?php endforeach ?></details><?php endforeach;endforeach ?>
 <p><a class="btn btn-outline theme-secondary button secondary" href="#tax-step-records"><?=e($taxText('Weiter: Buchführung & Nachweise'))?></a></p></details>
 <details class="card" id="tax-step-records" data-tax-step <?= (!$autoWrite||$autoStep==='tax-step-records')?'open':'' ?>><summary><?=e($taxText('2. Buchführung & Nachweise'))?></summary>
 <?php $taxNotesAutoCase=true;$annualTaxRoute=$draftRoute;$taxNotesExpand=[];if(is_string($draftFields['annual_tax_rows']??null)&&preg_match('/\A(?:add|remove):(reserves|corrections):([0-9]{4})(?::[0-9]+)?\z/D',$draftFields['annual_tax_rows'],$expanded))$taxNotesExpand[(int)$expanded[2]][$expanded[1]]=true;require __DIR__.'/tax-year-notes.php';unset($taxNotesAutoCase,$annualTaxRoute,$taxNotesExpand); ?>

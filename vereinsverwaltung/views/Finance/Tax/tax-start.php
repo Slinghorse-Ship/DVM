@@ -19,11 +19,14 @@ else{$startError='Ein gültiges Kalenderjahr zwischen 2000 und dem laufenden Jah
 <div class="content tax-preparation annual-tax-native" data-annual-tax data-tax-guided>
 <form method="get" class="card"><?= hidden('view','finance').hidden('tab','tax') ?><label><?= e($taxText('Für welches Jahr?')) ?><input class="form-control" type="text" inputmode="numeric" name="tax_year" maxlength="20" value="<?= e(is_string($startYearRaw)?$startYearRaw:'') ?>" required></label><button class="btn btn-outline theme-secondary secondary"><?= e($taxText('Jahr anzeigen')) ?></button></form>
 <?php if($startError!==''):?><section class="notice" role="alert" data-annual-year-error><strong><?=e($taxText($startError))?></strong><details><summary><?=e($taxText('Bekannte ursprüngliche Jahresangaben'))?></summary><pre><?=e(json_encode(['tax_year'=>$startYearRaw],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE))?></pre></details></section></div><?php return;endif?>
+<?php $previewMode=input($_GET,'tax_preview');if(in_array($previewMode,['annual','return'],true)):require __DIR__.'/tax-year-preview.php';echo '</div>';return;endif ?>
 <section class="card"><h2><?=e($taxText('Jahresabschluss {year}',['year'=>$startYear]))?></h2>
 <p><?= e($taxText('Abschlussart:')) ?> <strong><?= e($taxText(match($startBasis){'balance'=>'Bilanz und Gewinn- und Verlustrechnung','euer'=>'Einnahmenüberschussrechnung (EÜR)',default=>'Noch zu klären'})) ?></strong></p>
-<p><?=e($taxText((int)$startProfile['version']>0?'Aus den gespeicherten Jahresangaben.':'Aus den Vereinseinstellungen; für dieses Jahr noch zu bestätigen.'))?></p>
+<p><?=e($taxText((int)$startProfile['version']>0?'Aus den gespeicherten Jahresangaben.':'Die Vorschläge aus den Vereinseinstellungen für dieses Jahr bitte noch prüfen.'))?></p>
 <?php if((int)$startProfile['version']>0&&($startTax['accounting_basis']??'unknown')!==$startBasis): ?><p class="tax-status"><?=e($taxText('Die aktuelle Vereinseinstellung weicht ab. Die Angaben für {year} wurden nicht geändert.',['year'=>$startYear]))?></p><?php endif ?>
-<ol class="tax-steps"><li><?= e($taxText('Jahr wählen')) ?></li><li><?= e($taxText('Angaben ergänzen')) ?></li><li><?= e($taxText('Ergebnis prüfen')) ?></li><li><?= e($taxText('Freigeben & übermitteln')) ?></li></ol>
+<p><a class="btn btn-outline theme-secondary" href="<?= e(url($startRoute+['tax_preview'=>'annual']).'#tax-preview') ?>">Vorschau Jahresabschluss</a>
+<a class="btn btn-outline theme-secondary" href="<?= e(url($startRoute+['tax_preview'=>'return']).'#tax-preview') ?>">Vorschau Steuererklärung</a></p>
+<ol class="tax-steps"><li><?= e($taxText('Jahr wählen')) ?></li><li><?= e($taxText('Angaben ergänzen')) ?></li><li><?= e($taxText('Ergebnis prüfen')) ?></li><li><?= e($taxText('Nur bei Bedarf freigeben und übermitteln')) ?></li></ol>
 <p><a class="btn btn-solid theme-primary button" href="<?= e(url($startNext)) ?>"><?= e($taxText('Jahresabschluss vorbereiten')) ?></a></p>
 <p><a href="<?= e(url($startRoute+['tax_filings'=>'1'])) ?>#tax-scope-accounting"><?=e($taxText('Abschlussart für {year} prüfen',['year'=>$startYear]))?></a> · <a href="?view=settings&amp;section=tax#settings-tax-closing"><?= e($taxText('Vereinseinstellung ansehen')) ?></a></p>
 </section>

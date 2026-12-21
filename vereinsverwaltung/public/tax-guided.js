@@ -8,7 +8,7 @@ window.KulturhusPage.register('tax-guided', pageContext => {
   };
   root.addEventListener('click',event=>{
    const link=event.target.closest('a[href^="#tax-"]');if(link){event.preventDefault();const id=link.getAttribute('href').slice(1);openTarget(id);window.KulturhusNavigation.updateUrl('#'+id);}
-   const apply=event.target.closest('[data-tax-use-setting]');if(apply){const field=apply.closest('.tax-question').querySelector('select');if(!field.disabled){field.value=apply.dataset.taxUseSetting;field.dispatchEvent(new Event('change',{bubbles:true}));apply.hidden=true;field.focus();}}
+   const apply=event.target.closest('[data-tax-use-setting]');if(apply){const box=apply.closest('.tax-question');const field=box.querySelector('select')||Array.from(box.querySelectorAll('input[type=radio]')).find(r=>r.value===apply.dataset.taxUseSetting);if(field&&!field.disabled){if(field.type==='radio')field.checked=true;else field.value=apply.dataset.taxUseSetting;field.dispatchEvent(new Event('change',{bubbles:true}));apply.hidden=true;field.focus();}}
   });
   root.querySelectorAll('[data-tax-use-setting]').forEach(button=>button.hidden=false);
   root.addEventListener('invalid',event=>{for(let p=event.target.parentElement;p&&p!==root;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;},true);

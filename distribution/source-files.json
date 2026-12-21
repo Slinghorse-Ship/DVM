@@ -9838,8 +9838,8 @@
     },
     {
       "path": "vereinsverwaltung/public/tax-guided.js",
-      "bytes": 3344,
-      "sha256": "c08ee5043de96c3e3d4a725201eb8f8e2cafac032ea0f6a113be165bcc9c63d7",
+      "bytes": 3515,
+      "sha256": "93987aa81a61afe243c978423d722d2658f301b4fe851f81187f5f8a46bf1346",
       "normalized_lf": true,
       "executable": false
     },
@@ -44201,8 +44201,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Tax/tax-auto.php",
-      "bytes": 20468,
-      "sha256": "32a6c16e582ea68752906a80530c46887b0852ab05d207d232a8ed2ed7cc3793",
+      "bytes": 21766,
+      "sha256": "9999e2a89855a19471af57dd5519f08c788d48563efe6bcaea5f636c55bd5d10",
       "normalized_lf": true,
       "executable": false
     },
@@ -44264,8 +44264,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Tax/tax-filings.php",
-      "bytes": 23457,
-      "sha256": "5e245ca5f897f2444d7040c8f2614a1bb9147178d6718a33077e4d2919295ce9",
+      "bytes": 24646,
+      "sha256": "c97191db6b7385850e0b90fa1cf71eecc0cb701b2725dbce8a4d926abe0ce456",
       "normalized_lf": true,
       "executable": false
     },
@@ -44313,15 +44313,15 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Tax/tax-scope-fields.php",
-      "bytes": 3210,
-      "sha256": "65e2478c2a73b5d41ef511801310e60b59ec2d3674f7f5a8543f47d98d8e2a4d",
+      "bytes": 3685,
+      "sha256": "d2269fef087e4cec7a80a59d473d648b218eae11f2497fc1f392e90d5ea54844",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/views/Finance/Tax/tax-start.php",
-      "bytes": 6325,
-      "sha256": "599b1d23c2b56da7ae90ba5fef95149faf1d89ba5e1dd3e472c42c8c356fb9f9",
+      "bytes": 6826,
+      "sha256": "dbf729f3cb76671f6af70703f116d85cd415c667883f6d691323c7631e9c8086",
       "normalized_lf": true,
       "executable": false
     },
@@ -44329,6 +44329,13 @@
       "path": "vereinsverwaltung/views/Finance/Tax/tax-year-notes.php",
       "bytes": 14375,
       "sha256": "8491e989dd1d8bbbd31dedd660e94edc93d6c6fe3271f5a832516a9c45a3182f",
+      "normalized_lf": true,
+      "executable": false
+    },
+    {
+      "path": "vereinsverwaltung/views/Finance/Tax/tax-year-preview.php",
+      "bytes": 7537,
+      "sha256": "55ae3faf3d1bb8874aa2e280d6f41f826a779f36aa850b6cc11d7fb54afc24e5",
       "normalized_lf": true,
       "executable": false
     },

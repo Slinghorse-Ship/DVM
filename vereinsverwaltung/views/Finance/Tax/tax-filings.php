@@ -63,6 +63,20 @@ if($bound){$values['fields']=[];$fieldsEditable=[];}else $fieldsEditable=$fields
 <?php if(isset($data['auto_preparation'])):?><p><a class="btn btn-outline" href="<?=e(url(['view'=>'finance','tab'=>'tax','tax_auto'=>'1','tax_year'=>(string)$year]))?>"><?=e($ft('Jahreszahlen und Angaben prüfen oder ändern'))?></a></p><?php endif?>
 <?php if($evidenceParent):?><p><a class="btn btn-outline" href="<?=e(url($base+['filing'=>$evidenceParent['id']]))?>"><?=e($ft('Zur zugehörigen Steuererklärung'))?></a></p><?php endif?>
 <form method="post" action="<?=e(url($localRoute))?>" id="tax-local-form" data-finance-readonly-navigation><?=csrf().hidden('tax_year',(string)$year).hidden('filing',$fid).hidden('tax_local_year',(string)$year).hidden('tax_local_token',$form['tax_local_token']).hidden('tax_local_key',$form['tax_local_key']).hidden('environment',$filing['environment'])?>
+<?php if($schema): ?>
+<details class="card" data-tax-file-preview><summary>Vorschau der gespeicherten Steuererklärung · <?= (int)$year ?></summary>
+<p><?=e($states[$filing['state']]??$filing['state'])?> · Änderungen im offenen Formular erscheinen hier erst nach dem Speichern.</p>
+<?php $savedFields=array_filter($data['fields']??[],static fn($v)=>is_scalar($v)&&(string)$v!=='');
+if(!$savedFields): ?><p>Für dieses Formular sind noch keine Werte gespeichert.</p>
+<?php else: $savedLabels=$schema->fields($data['counts']??[]); ?>
+<div class="table-scroll"><table class="table"><thead><tr><th>Feld</th><th>Gespeicherter Wert</th></tr></thead><tbody>
+<?php foreach($savedFields as $savedKey=>$savedValue): $savedField=$savedLabels[$savedKey]??[]; ?>
+<tr><th scope="row"><?= e($savedField['label']??$savedField['name']??$savedKey) ?></th><td><?= e($savedValue) ?></td></tr>
+<?php endforeach ?></tbody></table></div>
+<?php unset($savedLabels);endif ?>
+<?php if($filing['pdf']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($localRoute+['tax_filing_download'=>'preview'])) ?>" target="_blank" rel="noopener">PDF-Vorschau öffnen</a><?php endif ?>
+</details>
+<?php endif ?>
 <?php if($schema):?><section class="card"><h2><?=e($ft($bound?'1. Angaben ansehen':'1. Angaben ergänzen'))?></h2><p><?=e($ft('Abschnitts- und Seitenwechsel behalten Ihre Eingaben. Erst Speichern ändert den Entwurf.'))?></p>
 <nav class="tax-local-nav" aria-label="<?=e($ft('Formularabschnitte'))?>"><?php foreach($sections as$s):?><button type="submit" class="btn btn-outline" name="tax_local_browse" value="<?=e('section:'.$s['name'])?>" <?=$s['name']===$section?'aria-current="page"':''?> formnovalidate><?=e($ft(TaxFormPresentation::sectionLabel($s['name'])))?></button><?php endforeach?></nav>
 <fieldset><legend><?=e($ft(TaxFormPresentation::sectionLabel($section)))?> · <?=e($ft('Seite {page} von {pages}',['page'=>$page,'pages'=>$pages]))?></legend>
