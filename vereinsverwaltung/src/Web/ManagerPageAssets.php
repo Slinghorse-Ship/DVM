@@ -29,6 +29,7 @@ final class ManagerPageAssets
   'balance-source-preview.js',
   'bank-journal.js',
   'bank-opening.js',
+  'dues-payment.js',
   'cash-settlement.js',
   'cash-settlement.css',
   'quick-match.css',

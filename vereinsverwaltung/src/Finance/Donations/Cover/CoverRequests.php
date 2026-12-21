@@ -84,7 +84,7 @@ final class CoverRequests
             $actor = $this->actor(true);
             $this->available();
             $context = CoverContext::read($this->db, $this->actorId, $input['receipt'], $input['day']);
-            $document = CoverText::document($context, $input);
+            $document = CoverText::document($context, $input) + ['preview_group'=>'texts_donations'];
             $source = $context;
             unset($source['assets'], $source['certificate']['snapshot']);
             $review = ['input'=>$input, 'source'=>$source, 'document_sha256'=>hash('sha256', self::json($document)),
@@ -243,7 +243,7 @@ final class CoverRequests
                 || !hash_equals($file['sha256'], hash('sha256', $file['bytes'])) || strlen($file['bytes']) !== $first['result']['bytes']) {
                 throw new DomainException('Ursprüngliches Begleitschreiben-PDF bitte prüfen lassen.', 503);
             }
-            return $file['bytes'];
+            return DocumentPreview::protectedDonation($file['bytes']);
         });
     }
     public function history(string $receipt, array $query = []): array

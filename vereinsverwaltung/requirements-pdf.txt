@@ -1,3 +1,4 @@
 reportlab==4.4.9
 charset-normalizer==3.5.1
 pypdf==6.18.0
+pycryptodome==3.23.0

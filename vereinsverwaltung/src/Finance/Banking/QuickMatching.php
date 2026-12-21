@@ -58,7 +58,8 @@ trait QuickMatching
         $club=$this->actor()['club_id'];$this->account($account);
         self::date($from);self::date($to);
         $net=PaymentFunding::remainingSql($this->db,'l');
-        $q=$this->db->prepare("SELECT e.id,e.display_number,e.description,MIN(t.booked_on) first_day,
+        $q=$this->db->prepare("SELECT e.id,e.display_number,e.description,e.category,e.amount_cents,MIN(t.booked_on) first_day,
+            GROUP_CONCAT(DISTINCT NULLIF(p.account_code,'') ORDER BY p.account_code SEPARATOR ', ') codes,
             MAX(p.account_code IS NULL OR p.account_code='') missing_account,
             MAX(p.sphere IS NULL OR p.sphere NOT IN ('1','2','3','4')) review_sphere
             FROM finance_transactions t JOIN finance_allocations l ON l.club_id=t.club_id AND l.transaction_id=t.id
@@ -68,7 +69,7 @@ trait QuickMatching
             AND l.voided_at IS NULL AND e.status<>'cancelled' AND $net>0
             AND NOT EXISTS(SELECT 1 FROM finance_transactions r WHERE r.club_id=t.club_id AND r.reversal_of=t.id)
             AND NOT EXISTS(SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)
-            GROUP BY e.id,e.display_number,e.description HAVING missing_account OR review_sphere ORDER BY first_day,e.id");
+            GROUP BY e.id,e.display_number,e.description,e.category,e.amount_cents HAVING missing_account OR review_sphere ORDER BY first_day,e.id");
         $q->execute([$club,$account,$from,$to]);
         return $q->fetchAll();
     }

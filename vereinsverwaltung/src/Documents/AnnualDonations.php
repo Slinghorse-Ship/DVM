@@ -69,8 +69,9 @@ final class AnnualDonations
             if($contact!==null)$args[]=$contact;
         }
         array_push($args,$a['club_id']);
-        $q=DocumentCatalog::query($this->db,"SELECT c.id,c.name,b.day_paid,b.kind,b.cents,b.source,b.allocation,b.period_year,b.family,r.id receipt,r.document_id FROM (".implode(' UNION ALL ',$rows).") b
+        $q=DocumentCatalog::query($this->db,"SELECT c.id,c.name,b.day_paid,b.kind,b.cents,b.source,b.allocation,b.period_year,b.family,proof.display_number voucher,r.id receipt,r.document_id FROM (".implode(' UNION ALL ',$rows).") b
             JOIN contacts c ON c.id=b.contact_id AND c.club_id=? AND c.archived_at IS NULL
+            LEFT JOIN finance_entries proof ON proof.club_id=c.club_id AND proof.id=b.source AND b.kind IN ('dues','money')
             LEFT JOIN donation_receipts r ON r.club_id=c.club_id AND r.id=b.receipt_id AND r.cancelled_at IS NULL
             ORDER BY YEAR(b.day_paid) DESC,c.name,c.id,b.day_paid,b.kind,b.cents,r.id",$args);
         $out=[];
@@ -84,7 +85,7 @@ final class AnnualDonations
                 if($r['receipt'])$out[$k]['documents'][$r['receipt']]=$r['document_id'];
                 elseif(in_array($r['kind'],['money','goods'],true))$out[$k]['unclaimed'][]=['source_id'=>$r['source'],'payment_id'=>$r['allocation']??'','kind'=>$r['kind'],'amount'=>$value,'day'=>$r['day_paid']];
             }
-            $out[$k]['rows'][]=['day'=>$r['day_paid'],'kind'=>$r['kind'],'amount'=>$value,'receipt'=>$r['receipt'],
+            $out[$k]['rows'][]=['day'=>$r['day_paid'],'kind'=>$r['kind'],'amount'=>$value,'voucher'=>$r['voucher'],'receipt'=>$r['receipt'],
                 'period'=>preg_match('/^20\d\d$/D',(string)$r['period_year'])?$r['period_year']:null,'family'=>(bool)$r['family']];
         }
         return $out;

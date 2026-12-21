@@ -52,6 +52,12 @@ $expect($report['pending']===1&&count($report['checks'])===1&&$report['checks'][
 $registry=new \Kulturhus\Verein\Registry($db,'quick-admin');
 $member=$registry->saveContact(null,0,'person','Synthetic Member','','');
 $registry->addMembership($member,'','aktiv','2025-01-01',false);
+$declared=json_encode(['basis'=>'club_statement','through'=>2025,'years'=>[2025=>[$member]]],JSON_THROW_ON_ERROR);
+$db->prepare("INSERT INTO club_settings VALUES('quick-test','dues_history',?,1,UTC_TIMESTAMP())")->execute([$declared]);
+$prior=$f->memberPaymentStates([$member],2025)[$member];
+$expect($prior['state']==='paid'&&$prior['historical']&&!$prior['voucher'],'historical settlement without a voucher');
+$expect(!$f->memberPaymentStates([$member],2024),'no settlement before joining');
+$deny(fn()=>$f->createAnnualContribution($member,2025,''));
 $choices=array_filter($f->duesPayers(),fn($p)=>$p['id']===$member);
 $choice=array_key_first($choices);$fee=(int)$choices[$choice]['amount_cents'];
 $tx=$f->createTransaction(['account'=>$cash,'booked_on'=>'2025-05-01','direction'=>'income','amount'=>$f::decimal($fee+100),
@@ -79,6 +85,10 @@ foreach(['no'=>0,'yes_pending_notice'=>$fee,'yes'=>$fee] as $status=>$expectedFe
     $checked=$overview->finance()[$member.'/2025'];
     $expect($checked['dues']===$expectedFee&&$checked['total']===$expectedFee+100&&$checked['pending']===100,'eligible dues and gift balances remain distinct');
 }
+$real=$f->memberPaymentStates([$member],2025)[$member];
+$expect($real['state']==='paid'&&!$real['historical']&&$real['voucher'],'payment evidence takes precedence');
+$numbers=array_column($checked['rows'],'voucher','kind');
+$expect($numbers['dues']===$real['voucher']&&$numbers['money']!==$real['voucher']&&$numbers['money'],'distinct gift and membership vouchers');
 $deny(fn()=>$overview->financePdf($member,'2024'));
 $deny(fn()=>$overview->own());
 $postal=\Kulturhus\Verein\DonationForms::donorAddress(['name'=>'Synthetic Member','address'=>'Testweg 1, 12345 Testort']);

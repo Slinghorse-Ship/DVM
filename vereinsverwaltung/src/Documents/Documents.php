@@ -267,6 +267,21 @@ final class Documents
         if($this->db->inTransaction())$work();else $this->tx($work);
     }
     private function links(string $id):array {return $this->q('SELECT s.* FROM document_links l JOIN document_sources s ON s.club_id=l.club_id AND s.source_type=l.source_type AND s.source_id=l.source_id WHERE l.club_id=? AND l.document_id=? ORDER BY s.label',[$this->actor()['club_id'],$id])->fetchAll();}
+    /** Keep archive checks and signed source hashes on the original bytes. */
+    public function downloadFile(string $id,int $revision=0):array
+    {
+        $file=$this->file($id,$revision);
+        if($file['mime']!=='application/pdf')return $file;
+        $meta=json_decode((string)($file['snapshot']??''),true);
+        if(in_array($meta['kind']??'',['donation_form_draft','donation_receipt','donation_collection','signed_dues_scan','donation-cover','annual_dues_draft','annual_donation_overview'],true)
+            ||in_array($this->document($id)['kind'],['donation','certificate'],true)){
+            $file['bytes']=DocumentPreview::protectedDonation($file['bytes']);
+            $file['sha256']=hash('sha256',$file['bytes']);
+            $file['size']=strlen($file['bytes']);
+        }
+        return $file;
+    }
+
     public function file(string $id,int $revision=0):array
     {
         $d=$this->document($id);$revision=$revision?:$d['revision'];$file=$this->q('SELECT * FROM document_files WHERE club_id=? AND document_id=? AND revision=?',[$this->actor()['club_id'],$id,$revision])->fetch();if(!$file)throw new DomainException('Dokumentversion nicht verfügbar.');return $file;

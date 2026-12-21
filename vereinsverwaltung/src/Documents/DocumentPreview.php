@@ -20,7 +20,17 @@ final class DocumentPreview
         $assets=[];foreach(['logo'] as $kind)if($paper[$kind]!==''){$asset=$settings->asset($paper[$kind]);$assets[$kind]=['mime'=>$asset['mime'],'base64'=>base64_encode($asset['bytes'])];}
         return ['payment_reference'=>$group!=='texts_donations'&&$template!=='debit'?$values['RECHNUNGSNUMMER']:'','preview_group'=>$group,'preview_template'=>$template,'preview_style'=>in_array($template,['reminder','debit','donation','collective'],true)?'message':'positions','paper'=>$paper,'values'=>$values,'text'=>$text,'assets'=>$assets,'title'=>match($template){'reminder'=>$contribution?'Beitragserinnerung':'Rechnungserinnerung','debit'=>$contribution?'Lastschriftvorankündigung zum Vereinsbeitrag':'Lastschriftvorankündigung','donation'=>'Spendenbegleitschreiben','collective'=>'Sammelspendenbegleitschreiben',default=>$contribution?'Beitragsrechnung':'Rechnung'},'positions'=>[['description'=>$values['BEZEICHNUNG'],'quantity'=>'1','unit'=>'Stück','tax'=>'0 %','gross'=>'120,00 €']],'net'=>'120,00 €','tax'=>'0,00 €','gross'=>'120,00 €'];
     }
+    public static function protectedDonation(string $bytes):string
+    {
+        return self::render([], $bytes);
+    }
+
     public static function pdf(array $document):string
+    {
+        return self::render($document, null);
+    }
+
+    private static function render(array $document,?string $original):string
     {
         $root=dirname(dirname(__DIR__, 1),2).'/.local/vereinsverwaltung';$config=$root.'/pdf-runtime.json';
         $python='';
@@ -35,7 +45,7 @@ final class DocumentPreview
         $python=$python?:getenv('VEREIN_PYTHON');$python=$python?:'';if($python===''&&is_file($config))$python=json_decode((string)file_get_contents($config),true)['python']??'';
         if($python===''||!is_file($python))throw new DomainException('PDF-Laufzeit fehlt. VEREIN_PYTHON auf Python mit ReportLab setzen.');
         $dir=$root.'/pdf-tmp';if(!is_dir($dir)&&!mkdir($dir,0700,true))throw new DomainException('PDF-Arbeitsordner fehlt.');$base=$dir.'/'.bin2hex(random_bytes(16));
-        $input=json_encode($document,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);if(strlen($input)>6500000)throw new DomainException('Dokument zu groß.');
+        $input=$original??json_encode($document,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);if(strlen($input)>($original===null?6500000:15000000))throw new DomainException('Dokument zu groß.');
         $process=null;$pipes=[];
         try{
             $renderer=isset($document['volunteer_general'])?'render-volunteer-general.py':(isset($document['collection'])?'render-donation-collection.py':(isset($document['volunteer_form'])?'render-volunteer-form.py':(isset($document['invitation_batch'])?'render-invitations.py':(isset($document['donation_form'])?'render-donation-form.py':(isset($document['record'])?'render-record.py':'render-document.py')))));
@@ -43,6 +53,7 @@ final class DocumentPreview
             if(isset($document['event_voucher_cards']))$renderer='render-event-vouchers.py';
             if(isset($document['balance_report']))$renderer='render-balance-report.py';
             if(isset($document['document_workflow']))$renderer='render-document-workflow.py';
+            if($original!==null)$renderer='protect_donation.py';
             $process=proc_open([$python,'-X','utf8',dirname(__DIR__, 1).'/../tools/'.$renderer],[0=>['pipe','r'],1=>['file',$base.'.pdf','w'],2=>['file',$base.'.err','w']],$pipes,dirname(__DIR__, 1),null,['bypass_shell'=>true]);if(!is_resource($process))throw new DomainException('PDF-Erstellung nicht gestartet.');
             $written=0;while($written<strlen($input)){$n=fwrite($pipes[0],substr($input,$written,65536));if($n===false||$n===0)throw new DomainException('PDF-Daten konnten nicht übergeben werden.');$written+=$n;}fclose($pipes[0]);unset($pipes[0]);
             $deadline=microtime(true)+20;do{$status=proc_get_status($process);if(!$status['running'])break;if(microtime(true)>$deadline){proc_terminate($process);throw new DomainException('PDF-Erstellung dauerte zu lange.');}usleep(50000);}while(true);

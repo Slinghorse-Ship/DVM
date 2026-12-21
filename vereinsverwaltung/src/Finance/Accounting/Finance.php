@@ -375,13 +375,18 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
     }
     public function createAnnualContribution(string $contactId,int $year,string $expectedFamily,?string $invoiceDate=null):string
     {
-        return Infrastructure\Database\Transactions::run($this->db,function()use($contactId,$year,$expectedFamily,$invoiceDate){
+        return $this->annualContribution($contactId,$year,$expectedFamily,$invoiceDate,false);
+    }
+
+    private function annualContribution(string $contactId,int $year,string $expectedFamily,?string $invoiceDate,bool $matching):string
+    {
+        return Infrastructure\Database\Transactions::run($this->db,function()use($contactId,$year,$expectedFamily,$invoiceDate,$matching){
             $a=$this->actor(true);if($year<2020||$year>(int)substr($this->businessDay(),0,4)+1)throw new DomainException('Beitragsjahr prüfen.');
             $invoiceDate??=$this->businessDay();self::date($invoiceDate);if($invoiceDate>$this->businessDay())throw new DomainException('Rechnungsdatum darf nicht in der Zukunft liegen.');
             $c=DocumentCatalog::query($this->db,'SELECT * FROM contacts WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$a['club_id'],$contactId])->fetch();if(!$c||!empty($c['archived_at']))throw new DomainException('Beitragszahler nicht verfügbar oder archiviert.');
             $f=DocumentCatalog::query($this->db,'SELECT f.* FROM member_families f JOIN member_family_people p ON p.club_id=f.club_id AND p.family_id=f.id WHERE p.club_id=? AND p.contact_id=? FOR SHARE NOWAIT',[$a['club_id'],$contactId])->fetch()?:null;
             if($f)$f['people']=DocumentCatalog::query($this->db,'SELECT contact_id id FROM member_family_people WHERE club_id=? AND family_id=? FOR SHARE NOWAIT',[$a['club_id'],$f['id']])->fetchAll();
-            return $this->annualContributionLocked($a,$c,$f,$year,$expectedFamily,self::contributionDueDate($invoiceDate),$invoiceDate);
+            return $this->annualContributionLocked($a,$c,$f,$year,$expectedFamily,self::contributionDueDate($invoiceDate),$invoiceDate,$matching);
         });
     }
     /** Fixed dues only, inside the accepted-application transaction; no general finance authority. */
@@ -411,7 +416,7 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
         self::date($invoiceDate);$date=new \DateTimeImmutable($invoiceDate);$month=$date->modify('first day of next month');
         return $month->setDate((int)$month->format('Y'),(int)$month->format('m'),min((int)$date->format('d'),(int)$month->format('t')))->format('Y-m-d');
     }
-    private function annualContributionLocked(array $a,array $c,?array $f,int $year,string $expectedFamily,?string $dueDate=null,?string $invoiceDate=null):string
+    private function annualContributionLocked(array $a,array $c,?array $f,int $year,string $expectedFamily,?string $dueDate=null,?string $invoiceDate=null,bool $matching=false):string
     {
             $contactId=$c['id'];
             if(($f['id']??'')!==$expectedFamily)throw new DomainException('Familienzuordnung geändert. Bitte neu laden.');
@@ -421,6 +426,8 @@ $a=$this->actor();$q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SE
             $key=substr(hash('sha256','annual-dues:'.$a['club_id'].':'.($f?'family:'.$f['id']:'person:'.$contactId).':'.$year),0,32);
             $q=$this->db->prepare('SELECT id FROM finance_entries WHERE club_id=? AND request_key=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$key]);$existing=$q->fetchColumn();
             foreach($covered as $person){$q=$this->db->prepare('SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id=? AND year=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$person,$year]);$previous=$q->fetchColumn();if($previous&&$previous!==$existing)throw new DomainException('Für eine zugeordnete Person besteht bereits eine Beitragsforderung in diesem Jahr. Vor einer Änderung bitte die vorhandene Forderung prüfen.');}
+            if(!$existing&&!$matching&&array_intersect_key($this->declaredPayments($a['club_id'],$year),array_flip($covered)))
+                throw new DomainException('Dieser Beitrag gilt laut Verein als bezahlt. Einen vorhandenen Zahlungseingang direkt in der Bank zuordnen.');
             if(!$existing){$rate=ContributionRates::all($this->db,$a['club_id'],true)[$f?'family':'single'];$payer=$f?DocumentCatalog::query($this->db,'SELECT * FROM contacts WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$a['club_id'],$f['payer_contact_id']])->fetch():$c;$today=$invoiceDate??$this->businessDay();$entry=$this->createEntryLocked(['kind'=>'contribution','description'=>($f?'Familienbeitrag · '.$f['name']:'Einzelbeitrag · '.$c['name']).' · '.$year,'counterparty'=>$payer['name'],'category'=>'membership','amount'=>self::decimal($rate['amount_cents']),'document_date'=>$today,'due_date'=>$dueDate??self::contributionDueDate($today),'notes'=>json_encode(['year'=>$year,'family'=>$f['id']??null,'payer'=>$payer['id'],'covered_contacts'=>$covered,'contribution_rate'=>$rate],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)],$key,$a);}else{$entry=$existing;}
             foreach($covered as $person)$this->db->prepare('INSERT IGNORE INTO member_dues_people VALUES(?,?,?,?)')->execute([$a['club_id'],$person,$year,$entry]);
             return $entry;

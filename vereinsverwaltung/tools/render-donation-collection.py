@@ -53,7 +53,7 @@ def render_overview(data):
     cell = ParagraphStyle('cell', parent=STYLE, spaceAfter=0)
     right = ParagraphStyle('right', parent=cell, alignment=2)
     header = ParagraphStyle('header', parent=bold, textColor=colors.white)
-    table = [[Paragraph(s, header) for s in ('Datum', 'Art', 'Belegnummer', 'Wert in EUR')]]
+    table = [[Paragraph(s, header) for s in ('Datum', 'Art', 'Beleg-Nr.', 'Bestätigungs-Nr.', 'Wert in EUR')]]
     for r in rows:
         if r['day'][:4] != year or r['day'] > c['as_of']:
             raise ValueError('Invalid donation date')
@@ -66,11 +66,12 @@ def render_overview(data):
             if r.get('period'):
                 label += ' ' + text(str(r['period']), 4)
         table.append([Paragraph(date(r['day']), cell), Paragraph(label, cell),
+                      Paragraph(text(r.get('voucher') or '–', 80), cell),
                       Paragraph(text(receipt, 80), cell), Paragraph(money(r['amount']), right)])
         totals[kind] += r['amount']
     if sum(totals.values()) != c['total']:
         raise ValueError('Donation total mismatch')
-    body = Table(table, colWidths=[90, 125, 185, 98], repeatRows=1, hAlign='LEFT')
+    body = Table(table, colWidths=[70, 114, 77, 158, 79], repeatRows=1, hAlign='LEFT')
     body.setStyle(TableStyle([
         ('BACKGROUND',(0,0),(-1,0),colors.HexColor('#154B49')),
         ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor('#EFF5F4'),colors.white]),
@@ -84,7 +85,7 @@ def render_overview(data):
     end = [Paragraph(labels[k] + ' · ' + money(v) + ' EUR', STYLE) for k,v in totals.items() if v]
     end += [Paragraph('Gesamtwert · ' + money(c['total']) + ' EUR', TITLE),
             Paragraph('Es zählt der Zahlungseingang im Kalenderjahr. Ein abziehbarer Familienbeitrag wird einmal bei der zahlenden Person berücksichtigt.', STYLE),
-            Paragraph('Diese Übersicht dient der persönlichen Kontrolle. Sie ist keine Zuwendungsbestätigung für das Finanzamt. Eine Belegnummer verweist auf eine separat erstellte Bestätigung.', STYLE)]
+            Paragraph('Diese Übersicht dient der persönlichen Kontrolle. Sie ist keine Zuwendungsbestätigung für das Finanzamt. Die Beleg-Nr. gehört zur Buchung. Die Bestätigungs-Nr. erscheint erst, wenn eine eigene Zuwendungsbestätigung vorliegt.', STYLE)]
     story.append(KeepTogether(end))
     out = io.BytesIO()
     def footer(canvas, doc):
@@ -149,7 +150,7 @@ def render(data):
     for row in rows:
         if row['type'] not in ('Geldzuwendung', 'Mitgliedsbeitrag') or type(row['waiver']) is not bool:
             raise ValueError('Invalid contribution type')
-        grid.append([p(date(row['date']), SMALL), p(text(row['type']), SMALL), p('Ja' if row['waiver'] else 'Nein', SMALL), p(money(row['amount_cents']), SMALL)])
+        grid.append([p(date(row['date']), SMALL), p(text(row['type']) + ('<br/>Beleg ' + text(row['voucher'], 80) if not issued and data.get('kind') == 'annual_dues_draft' and row.get('voucher') else ''), SMALL), p('Ja' if row['waiver'] else 'Nein', SMALL), p(money(row['amount_cents']), SMALL)])
     grid.append([p('Gesamtsumme', SMALL), '', '', p(money(amount), SMALL)])
     table = Table(grid, colWidths=[85, 155, 155, 104], repeatRows=1, hAlign='LEFT')
     table.setStyle(TableStyle([('GRID',(0,0),(-1,-1),0.4,colors.grey),('VALIGN',(0,0),(-1,-1),'TOP'),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eef2f6')),('LEFTPADDING',(0,0),(-1,-1),7),('RIGHTPADDING',(0,0),(-1,-1),7),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),5)]))
@@ -174,4 +175,5 @@ def render(data):
 if __name__ == '__main__':
     raw = sys.stdin.buffer.read(6500001)
     if len(raw) > 6500000: raise ValueError('Input too large')
-    sys.stdout.buffer.write(render(json.loads(raw.decode('utf-8'))))
+    from protect_donation import protect
+    sys.stdout.buffer.write(protect(render(json.loads(raw.decode('utf-8')))))

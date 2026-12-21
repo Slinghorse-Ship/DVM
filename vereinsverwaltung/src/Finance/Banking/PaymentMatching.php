@@ -109,12 +109,21 @@ trait PaymentMatching
         DonationPreparation::afterSource($this->db,$this->actorId,'entry',$entryId);return $id;
     }
     /** Restricted to the displayed contacts. A family shares one allocation total. */
+    private function declaredPayments(string $club,int $year):array
+    {
+        $q=$this->db->prepare("SELECT payload FROM club_settings WHERE club_id=? AND section='dues_history'");
+        $q->execute([$club]);
+        $history=json_decode((string)$q->fetchColumn(),true);
+        if(($history['basis']??'')!=='club_statement'||$year>($history['through']??0))return [];
+        return array_fill_keys($history['years'][$year]??[],true);
+    }
+
     public function memberPaymentStates(array $ids,int $year):array
     {
         $club=$this->actor()['club_id'];
         if(!$ids)return [];
         $marks=implode(',',array_fill(0,count($ids),'?'));
-        $sql="SELECT DISTINCT m.contact_id,e.amount_cents,e.status,e.notes,r.reversed_on,
+        $sql="SELECT DISTINCT m.contact_id,e.display_number,e.id entry_id,e.amount_cents,e.status,e.notes,r.reversed_on,
               ".$this->allocatedSql()." allocated_cents
               FROM memberships m
               LEFT JOIN member_dues_people d ON d.club_id=m.club_id AND d.contact_id=m.contact_id AND d.year=?
@@ -123,11 +132,15 @@ trait PaymentMatching
               WHERE m.club_id=? AND m.starts_on<=? AND (m.ends_on IS NULL OR m.ends_on>=?)
               AND m.contact_id IN ($marks)";
         $q=$this->db->prepare($sql);
+        $declared=$this->declaredPayments($club,$year);
         $q->execute([$year,$club,$year.'-12-31',$year.'-01-01',...$ids]);$out=[];
         foreach($q as $r){
             $details=json_decode((string)$r['notes'],true);
             $state=$r['amount_cents']>0?$this->paymentState($r)['payment_state']:'unknown';
-            $out[$r['contact_id']]=['state'=>$state,'family'=>!empty($details['family'])];
+            $history=$state==='unknown'&&!$r['entry_id']&&isset($declared[$r['contact_id']]);
+            $out[$r['contact_id']]=['state'=>$history?'paid':$state,'family'=>!empty($details['family']),
+                'open_cents'=>$r['amount_cents']>0?max(0,(int)$r['amount_cents']-(int)$r['allocated_cents']):null,
+                'historical'=>$history,'voucher'=>$r['display_number'],'entry_id'=>$r['entry_id']];
         }
         return $out;
     }
@@ -174,7 +187,7 @@ trait PaymentMatching
                     throw new DomainException('Name und Beitragsjahr bitte in den Details prüfen.');
             }
             $family=$payer['family_id']??'';
-            $entry=$this->createAnnualContribution($payer['id'],(int)$year,$family,$t['booked_on']);
+            $entry=$this->annualContribution($payer['id'],(int)$year,$family,$t['booked_on'],true);
             $e=$this->currentEntry($entry);$details=json_decode($e['notes'],true);
             if(($details['payer']??null)!==$payer['id']||($details['family']??'')!==$family||(int)($details['year']??0)!==(int)$year||
                 $e['status']!=='open'||$e['reversed_on']||(int)$e['amount_cents']!==(int)$payer['amount_cents'])

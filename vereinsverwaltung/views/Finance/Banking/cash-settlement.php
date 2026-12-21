@@ -68,6 +68,7 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
     <label>Abgerechnet am<input class="form-control" name="returnedOn" type="date" value="<?= e($cashDate) ?>" max="<?= e($cashDate) ?>" required></label>
     <label>Tatsächlich zurückgegeben in €<input class="form-control" inputmode="decimal" name="returned" required></label>
    </div>
+   <button type="button" class="btn btn-outline theme-secondary" data-use-rest hidden></button>
    <button type="button" class="btn btn-solid theme-primary" data-review>Abrechnung prüfen</button>
    <div hidden data-final>
     <h3>Bitte noch einmal prüfen</h3>
@@ -98,7 +99,7 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
     <label>Wer hat das Geld erhalten?<select class="form-control" data-key="contact" required>
      <option value="">Kontakt wählen</option>
      <?php if($cashRegistry->canWrite()): ?><option value="person">+ Musiker oder Person anlegen</option><option value="organisation">+ Band oder Firma anlegen</option><?php endif ?>
-     <?php foreach($cashPeople as $cp): ?><option value="<?= e($cp['id']) ?>" data-version="<?= e($cp['version']) ?>" data-music="<?= (int)$music($cp) ?>"><?= e(($music($cp)?'Musik · ':'').$cp['name']) ?></option><?php endforeach ?>
+     <?php foreach($cashPeople as $cp): ?><option value="<?= e($cp['id']) ?>" data-version="<?= e($cp['version']) ?>" data-name="<?= e($cp['name']) ?>" data-address="<?= e($cp['address']??'') ?>" data-music="<?= (int)$music($cp) ?>"><?= e(($music($cp)?'Musik · ':'').$cp['name']) ?></option><?php endforeach ?>
     </select></label>
     <div class="cash-fields" data-person hidden>
      <label>Name<input class="form-control" data-key="name" maxlength="128" required></label>
@@ -120,6 +121,7 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
     </label>
     <div data-paper hidden>
      <p>Trage ein, wer das Geld tatsächlich erhalten hat. Bei einer Band bitte auch die empfangende Person angeben.</p>
+     <p>Bitte Name und Anschrift auf der Quittung prüfen. Änderungen hier gelten nur für diesen Beleg.</p>
      <label>Vollständiger Name des Empfängers<input class="form-control" data-key="legalName" maxlength="150" required></label>
      <label>Anschrift des Empfängers<input class="form-control" data-key="legalAddress" maxlength="400" required></label>
      <label data-reason hidden>Warum fehlt der Fremdbeleg?<input class="form-control" data-key="reason" maxlength="350" required></label>
@@ -140,4 +142,4 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
   </fieldset>
  </template>
 </div>
-<script src="cash-settlement.js?v=3" defer></script>
+<script src="cash-settlement.js?v=4" defer></script>

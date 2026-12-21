@@ -222,4 +222,9 @@ def render(data):
 if __name__ == '__main__':
     raw = sys.stdin.buffer.read(6500001)
     if len(raw) > 6500000: raise ValueError('Input limit exceeded')
-    sys.stdout.buffer.write(render(json.loads(raw)))
+    data = json.loads(raw)
+    output = render(data)
+    if data.get('preview_group') == 'texts_donations':
+        from protect_donation import protect
+        output = protect(output)
+    sys.stdout.buffer.write(output)

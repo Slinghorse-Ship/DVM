@@ -119,6 +119,8 @@ $sourceFields=static fn(string $action,?int $cents=null)=>csrf().hidden('action'
    <?php if($options): ?><p>Wenn die Rechnung schon erfasst ist, nutze den vorhandenen Beleg oben.</p><?php else: ?>
    <a class="btn btn-outline theme-secondary" href="<?= e(url($newEntry+['use_posting'=>$previous['hash']])) ?>">Neuen Beleg mit Vorschlag öffnen</a>
    <?php endif ?>
+  <?php elseif(!$options): ?>
+   <p>Kein eindeutiger früherer Beleg als Vorlage. Bitte Bereich und Buchungskonto am Beleg prüfen.</p>
   <?php endif ?>
   <?php if($catalog['total']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($full)) ?>#open-receipts">Belege suchen oder Teilbetrag zuordnen</a><?php endif ?>
   <a class="btn btn-outline theme-secondary" href="<?= e(url($newEntry)) ?>"><?= $incoming?'Einnahme':'Ausgabe' ?> mit Beleg erfassen</a>

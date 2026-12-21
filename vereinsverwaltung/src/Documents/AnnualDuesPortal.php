@@ -23,7 +23,7 @@ final class AnnualDuesPortal
         $filter='';
         if($contact!==null){$filter=' AND c.id=?';$args[]=$contact;}
         $result=$this->query("SELECT l.id allocation_id,t.booked_on,$net cents,c.id payer,c.name,c.address,
-            e.notes,i.year billed_year,k.receipt_id FROM finance_entries e
+            e.notes,e.display_number,i.year billed_year,k.receipt_id FROM finance_entries e
             JOIN finance_allocations l ON l.club_id=e.club_id AND l.entry_id=e.id
             JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
             LEFT JOIN contribution_invoices i ON i.club_id=e.club_id AND i.entry_id=e.id
@@ -48,7 +48,7 @@ final class AnnualDuesPortal
             $groups[$key]['amount']+=$row['amount_cents'];
             if($r['receipt_id'])$groups[$key]['claims'][$r['receipt_id']][$r['allocation_id']]=$row;
             else{
-                $groups[$key]['payments'][]=$row;
+                $groups[$key]['payments'][]=$row+['voucher'=>$r['display_number']];
                 $groups[$key]['pending']+=$row['amount_cents'];
             }
         }
@@ -139,6 +139,6 @@ final class AnnualDuesPortal
             return ['name'=>'Entwurf-Mitgliedsbeitrag-'.$year.'.pdf','bytes'=>DocumentPreview::pdf($this->draft($a['club_id'],$g))];
         }
         if(!isset($g['claims'][$receipt])||!($file=$this->released($a['club_id'],$g,$receipt,true)))throw new DomainException('Keine persönliche Freigabe.');
-        return ['name'=>'Zuwendungsbestaetigung-'.$year.'-'.$receipt.'.pdf','bytes'=>$file['bytes']];
+        return ['name'=>'Zuwendungsbestaetigung-'.$year.'-'.$receipt.'.pdf','bytes'=>DocumentPreview::protectedDonation($file['bytes'])];
     }
 }

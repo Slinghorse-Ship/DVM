@@ -229,7 +229,8 @@ def main():
     except (ValueError, TypeError, KeyError, OSError) as error:
         print(f"Donation form could not be rendered: {error}", file=sys.stderr)
         return 1
-    sys.stdout.buffer.write(result)
+    from protect_donation import protect
+    sys.stdout.buffer.write(protect(result))
     return 0
 
 
