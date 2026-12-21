@@ -20,10 +20,10 @@ $undated=$pages->save(['template'=>'event','slug'=>'veranstaltungen/undated-orig
 $draft=$pages->save(['template'=>'event','slug'=>'veranstaltungen/private-original','title'=>'PRIVATE-STREAM-ORIGINAL','event_start'=>'2035-01-13T19:00']);
 $other=$foreign->save(['template'=>'event','slug'=>'veranstaltungen/foreign-original','title'=>'FOREIGN-STREAM-ORIGINAL','event_start'=>'2035-01-13T19:00']);$foreign->publish($other['id'],$other['version']);
 $times=[];foreach([
- ['fold-early','2026-10-25T02:30','Europe/Berlin','2026-10-25T00:30:00Z','2026-10-25T01:15:00Z'],
- ['fold-late','2026-10-25T02:30','Europe/Berlin','2026-10-25T01:30:00Z','2026-10-25T03:00:00Z'],
- ['new-york','2027-11-07T01:30','America/New_York','2027-11-07T06:30:00Z',''],
- ['leap-day','2028-02-29T19:00','Europe/Berlin','2028-02-29T18:00:00Z',''],
+ ['fold-early','2032-10-31T02:30','Europe/Berlin','2032-10-31T00:30:00Z','2032-10-31T01:15:00Z'],
+ ['fold-late','2032-10-31T02:30','Europe/Berlin','2032-10-31T01:30:00Z','2032-10-31T03:00:00Z'],
+ ['new-york','2032-11-07T01:30','America/New_York','2032-11-07T06:30:00Z',''],
+ ['leap-day','2032-02-29T19:00','Europe/Berlin','2032-02-29T18:00:00Z',''],
 ]as[$slug,$local,$zone,$start,$end]){$p=$pages->save(['template'=>'event','slug'=>'veranstaltungen/'.$slug,'title'=>'Zeitanker '.$slug,'event_start'=>$local,'event_timezone'=>$zone,'event_start_utc'=>$start,'event_end'=>$end]);$p=$pages->publish($p['id'],$p['version']);$times[$p['id']]=['start'=>$start,'end'=>$end,'title'=>$p['title']];}
 reject(fn()=>$pages->save(['template'=>'event','slug'=>'invalid-spring-gap','title'=>'Unmögliche Uhrzeit','event_start'=>'2027-03-28T02:30','event_timezone'=>'Europe/Berlin']),'spring clock gap cannot become an invented public UTC anchor');
 reject(fn()=>$pages->save(['template'=>'event','slug'=>'invalid-leap-day','title'=>'Unmögliches Datum','event_start'=>'2027-02-29T19:00']),'invalid leap day is rejected before a public original exists');
@@ -59,7 +59,7 @@ try{
         }elseif($route==='/feeds/events.ics'){
             check(strlen($response['body'])>16*1024*1024&&substr_count($response['body'],"BEGIN:VEVENT\r\n")===184,'actual large ICS retains every dated original without artificial entry limit');
             $unfold=preg_replace('/\r\n[ \t]/','',$response['body']);foreach($times as$id=>$time)check(str_contains($unfold,'UID:'.$id.'@kulturhus-native.invalid')&&str_contains($unfold,'DTSTART:'.str_replace(['-',':'],'',substr($time['start'],0,10)).'T'.str_replace(':','',substr($time['start'],11,8)).'Z'),'ICS retains exact native identity and original UTC anchor '.$time['title']);
-            check(!str_contains($unfold,$undated['id'])&&!str_contains($unfold,'DTEND:20350112'),'undated original and invented end never become calendar entries');
+            check(!str_contains($unfold,$undated['id'])&&substr_count($unfold,'DTEND:20350112T200000Z')===180,'undated originals are absent and the subscription uses the two hour event window');
             $lines=explode("\r\n",$response['body']);check(max(array_map(strlen(...),$lines))<=75&&!array_filter($lines,static fn($line)=>preg_match('//u',$line)!==1),'large escaped Unicode bodies fold at 75 bytes without breaking a code point');unset($unfold,$lines);
         }else{
             $xml=xml($response['body']);$expected=$route==='/feeds/all.rss.xml'?246:50;check($xml->query('//item')->length===$expected,'actual RSS preserves its exact all/news/mixed selection limit '.$route);
@@ -68,6 +68,8 @@ try{
         }
         unset($response);
     }
+    $noEnd=$request('/feeds/termine/?event='.$ids[0]);
+    check($noEnd['status']===200&&!str_contains($noEnd['body'],'DTEND:'),'individual download retains the original without an invented end');
     $id=array_key_first($times);$single=$request('/feeds/termine/?event='.$id);$head=$request('/feeds/events.ics?event='.$id,'HEAD');
     check($single['status']===200&&substr_count($single['body'],"BEGIN:VEVENT\r\n")===1&&$single['headers']['content-disposition']==='attachment; filename="termin-'.$id.'.ics"','actual selected original downloads as a safe native ICS filename');
     check($head['status']===200&&$head['body']===''&&$head['headers']['content-disposition']===$single['headers']['content-disposition']&&$head['headers']['etag']===$single['headers']['etag'],'single original download HEAD retains exact attachment and representation headers');

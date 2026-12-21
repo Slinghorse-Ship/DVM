@@ -94,7 +94,10 @@ final class FinTsReadEngine
    $s['balance']=self::bookedBalance($action->getBalances(),$s['selected'])??($s['balance']??null);
    return $this->finishRead($f,$s);
   }
-  $closing=[];$s['rows']=[];foreach($action->getBookedXML() as $xml){$s['rows']=[...$s['rows'],...CamtReader::rows($xml,(string)$s['selected']['iban'],$closing)];if(count($s['rows'])>10000)throw new DomainException('Zu viele Bankumsätze. Kleineren Zeitraum wählen.');}
+  $closing=[];$s['rows']=[];foreach($action->getBookedXML() as $xml){foreach(CamtReader::rows($xml,(string)$s['selected']['iban'],$closing) as $row){
+   if(count($s['rows'])>=10000)throw new DomainException('Zu viele Bankumsätze. Kleineren Zeitraum wählen.');
+   $s['rows'][]=$row;
+  }}
   // The statement is complete. Request the booked balance for this account only.
   $s['balance']=null;
   if($closing){

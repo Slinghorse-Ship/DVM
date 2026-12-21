@@ -48,17 +48,19 @@ trait PastDues
         if(!$registry->canWrite())throw new DomainException('Zum Anlegen ist das Mitglieder-Schreibrecht erforderlich.');
         $key=self::formerNameKey($name);
         if($key===''||!str_contains($key,' ')||strlen($name)>150)throw new DomainException('Vor- und Nachnamen der einzelnen Person prüfen.');
-        $q=$this->db->prepare('SELECT name,archived_at FROM contacts WHERE club_id=? FOR SHARE NOWAIT');
-        $q->execute([$a['club_id']]);$archived=false;
+        // A matching name must contain its longest word, independent of order and punctuation.
+        $words=explode(' ',$key);usort($words,static fn($a,$b)=>strlen($b)<=>strlen($a));
+        $q=$this->db->prepare("SELECT name,archived_at FROM contacts WHERE club_id=?
+            AND (archived_at IS NOT NULL OR LOCATE(?,LOWER(name))>0 OR LENGTH(name)<>CHAR_LENGTH(name)) FOR SHARE NOWAIT");
+        $q->execute([$a['club_id'],$words[0]]);$archived=0;
         foreach($q as $r){
-            if($r['archived_at'])$archived=true;
+            if($r['archived_at']!==null)++$archived;
             elseif(self::formerNameKey($r['name'])===$key)throw new DomainException('Kontakt bereits vorhanden. Bitte Profil und vorhandene Belege prüfen.');
         }
         if($archived){
             $archive=new ContactArchive($this->db,$this->actorId,ContactArchive::serverKey());
-            foreach($archive->listing() as $row){
-                if(self::formerNameKey($row['name'])===$key)throw new DomainException('Name bereits im Archiv. Bitte vorhandenen Beleg oder das archivierte Profil prüfen.');
-            }
+            if($archive->hasArchivedName(static fn($stored)=>self::formerNameKey($stored)===$key,$archived))
+                throw new DomainException('Name bereits im Archiv. Bitte vorhandenen Beleg oder das archivierte Profil prüfen.');
         }
         $exact=$start!==''||$end!=='';
         if($exact){

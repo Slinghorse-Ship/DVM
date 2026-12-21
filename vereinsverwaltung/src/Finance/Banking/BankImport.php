@@ -163,7 +163,7 @@ final class BankImport
     throw $e instanceof DomainException?$e:new DomainException('Bankabruf abgebrochen. Der gespeicherte Bankstand muss vor einem neuen Abruf geprüft werden.',503,$e);
    }
   }
-  foreach($newIds as $id)DonationPreparation::afterTransaction($this->db,$this->actor,$id);
+  foreach(array_chunk($newIds,200) as $ids)DonationPreparation::afterTransactions($this->db,$this->actor,$ids);
   if($this->access()['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.',403);
   return $this->q('SELECT * FROM bank_import_runs WHERE club_id=? AND id=?',[$a['club_id'],$run])->fetch();
  }

@@ -115,6 +115,16 @@ final class FieldPolicy
     public static function publicSource(PDO $db,string $club,array $payload):array
     {if(self::emptySource($payload))return $payload;return self::project($payload,self::catalog($db,$club),['read'],true);}
 
+    /** One consistent anonymous projection per small public catalogue batch. */
+    public static function publicBatch(PDO $db,string $club):\Closure
+    {
+        $catalog=null;
+        return static function(array $payload)use($db,$club,&$catalog):array{
+            if(self::emptySource($payload))return $payload;
+            return self::project($payload,$catalog??=self::catalog($db,$club),['read'],true);
+        };
+    }
+
     private static function emptySource(array $payload):bool
     {return empty($payload['field_definitions'])&&empty($payload['custom_fields'])&&empty($payload['custom_field_text'])&&empty($payload['custom_media_ids'])&&empty($payload['custom_file_metadata']);}
 

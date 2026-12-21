@@ -161,28 +161,46 @@
       order.dataset.ticketOrder,
     )
   ) {
-    let attempts = 0;
+    const url = new URL(location.href);
+    url.searchParams.set("ticket_status", "1");
+    let attempts = 0, timer, busy = false, done = false;
+    const schedule = (delay) => {
+      clearTimeout(timer);
+      if (!document.hidden && !done && !busy && attempts < 60 && order.isConnected)
+        timer = setTimeout(poll, delay);
+    };
     const poll = async () => {
-      if (document.hidden || !order.isConnected || attempts++ >= 60) return;
+      if (document.hidden || done || busy || attempts >= 60 || !order.isConnected) return;
+      busy = true;
+      attempts++;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
       try {
-        const response = await fetch(location.href, {
+        const response = await fetch(url, {
           credentials: "same-origin",
+          mode: "same-origin",
+          redirect: "error",
           cache: "no-store",
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
         });
+        if ([401, 403, 404].includes(response.status)) done = true;
         if (response.ok) {
-          const documentNext = new DOMParser().parseFromString(
-            await response.text(),
-            "text/html",
-          );
-          const next = documentNext.querySelector("[data-ticket-order]");
-          if (next && next.dataset.ticketOrder !== order.dataset.ticketOrder) {
-            order.replaceWith(next);
-            return;
+          const { status } = await response.json();
+          if (typeof status === "string" && status && status !== order.dataset.ticketOrder) {
+            done = true;
+            location.reload();
           }
         }
-      } catch {}
-      setTimeout(poll, 5000);
+      } catch {
+        // Transient network failure. Manual refresh remains available.
+      } finally {
+        clearTimeout(timeout);
+        busy = false;
+        schedule(10000);
+      }
     };
-    setTimeout(poll, 5000);
+    document.addEventListener("visibilitychange", () => schedule(0));
+    schedule(10000);
   }
 })();

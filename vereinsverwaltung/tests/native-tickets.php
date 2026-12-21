@@ -42,6 +42,18 @@ $http=static function($method,$path,$headers,$body,$encoded)use(&$providerStatus
     if($method==='POST'){$writes++;return ['status'=>201,'body'=>$base];}$reads++;return ['status'=>200,'body'=>str_contains($path,'/transactions?')?$transaction:$base];
 };
 $payments=new Orders($db,$club,$box,$access,$http);$prepared=$payments->beginCheckout($paid['access_token']);$check($prepared['status']==='awaiting_payment'&&$prepared['passes']===[]&&$writes===1,'durable order starts only one hosted checkout without ticket issuance');
+$check($payments->paymentStatus($paid['access_token'])===['id'=>$paid['id'],'status'=>'awaiting_payment'],'poll reads only the authorized order status');
+$statusRoute=static function(string $token)use($db,$club,$box,$access,$http):array{
+    $_SERVER['REQUEST_METHOD']='GET';$_SERVER['REQUEST_URI']='/tickets/order';
+    $_GET=['ticket_status'=>'1','access'=>$token];http_response_code(200);ob_start();
+    \Kulturhus\Native\Web\Tickets\PublicRoutes::serve($db,$club,$box,'https://example.invalid',$access,$http);
+    return [http_response_code(),ob_get_clean()];
+};
+$check($statusRoute($paid['access_token'])===[200,'{"status":"awaiting_payment"}'],'poll returns only the payment status');
+$beforePoll=$reads;
+$check($statusRoute($paid['access_token'])===[200,'{"status":"awaiting_payment"}']&&$beforePoll===$reads,'refresh interval retained');
+$check($statusRoute(str_repeat('0',64))===[404,'{"status":"rejected"}'],'invalid access does not disclose an order');
+http_response_code(200);$_GET=[];
 $payments->beginCheckout($paid['access_token']);$check($writes===1,'repeated buyer return never starts another checkout');
 $pending=$payments->reconcile($paid['access_token']);$check($pending['status']==='awaiting_payment'&&$pending['passes']===[],'unpaid authoritative response retains reservation only');
 $providerStatus='PAID';$confirmed=$payments->reconcile($paid['access_token']);$check($confirmed['status']==='paid'&&count($confirmed['passes'])===1,'canonical provider proof atomically issues exactly one QR ticket');

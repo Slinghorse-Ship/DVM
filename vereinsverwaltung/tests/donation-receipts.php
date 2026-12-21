@@ -42,7 +42,7 @@ denied(fn()=>$receipts->issue($goodsForm,$key()),'same goods cannot be certified
 $tax['exemption_date']='2019-01-01';$financeSettings->save('tax',$tax,1);
 denied(fn()=>$receipts->build(array_replace($forms->defaults('money',$entry),['waiver'=>'no','receipt_reviewed'=>'1'])),'expired exemption denied');
 $tax['exemption_date']='2025-02-01';$financeSettings->save('tax',$tax,2);
-$dues=$finance->createEntry(array_replace($moneyData,['kind'=>'contribution','category'=>'membership']),$key());$finance->recordPayment($dues,1,$paidAccount,'2026-08-01');
+$dues=$finance->createEntry(array_replace($moneyData,['kind'=>'contribution','category'=>'membership','description'=>'Separate annual payment','counterparty'=>'Fixture member']),$key());$finance->recordPayment($dues,1,$paidAccount,'2026-08-01');
 denied(fn()=>$receipts->issue(array_replace($forms->defaults('money',$dues),['waiver'=>'no','receipt_reviewed'=>'1']),$key()),'non-deductible dues cannot receive tax certificate');
 // One bank movement can have several partial associations with the same donation.
 // Certify the second ordered association: reversal must inspect more than the first.

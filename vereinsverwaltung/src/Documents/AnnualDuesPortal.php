@@ -55,12 +55,18 @@ final class AnnualDuesPortal
         return $groups;
     }
 
-    private function draft(string $club,array $group):array
+    private function issuer(string $club):string
     {
-        if(!$group['pending']||count($group['payments'])>100)throw new DomainException('Jahresauswahl prüfen.');
         $data=json_decode($this->query("SELECT payload FROM club_settings WHERE club_id=? AND section='club'",[$club])->fetchColumn()?:'{}',true);
         $issuer=trim(($data['name']??'')."\n".($data['street']??'')."\n".($data['postcode']??'').' '.($data['city']??''));
         if($issuer==='')throw new DomainException('Vereinsanschrift prüfen.');
+        return $issuer;
+    }
+
+    private function draft(string $club,array $group,?string $issuer=null):array
+    {
+        if(!$group['pending']||count($group['payments'])>100)throw new DomainException('Jahresauswahl prüfen.');
+        $issuer??=$this->issuer($club);
         return ['kind'=>'annual_dues_draft','collection'=>['donor'=>$group['person'],'amount_cents'=>$group['pending'],
             'from'=>$group['year'].'-01-01','to'=>min(Finance::today(),$group['year'].'-12-31'),
             'rows'=>array_reverse($group['payments']),'form'=>['issuer'=>$issuer]]];
@@ -70,7 +76,8 @@ final class AnnualDuesPortal
     public function financeDrafts():\Generator
     {
         $club=Permissions::finance($this->db,$this->actor,true)['club_id'];
-        foreach($this->groups($club,null) as $key=>$g)if($g['pending'])yield $key=>$this->draft($club,$g);
+        $issuer=null;
+        foreach($this->groups($club,null) as $key=>$g)if($g['pending'])yield $key=>$this->draft($club,$g,$issuer??=$this->issuer($club));
     }
 
     public function boardDraft(string $contact,string $year):string

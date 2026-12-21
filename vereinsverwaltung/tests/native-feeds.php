@@ -61,20 +61,20 @@ check(json_decode($feeds->eventsJson(),true,512,JSON_THROW_ON_ERROR)['events'] =
 
 $eventTitle = 'Synthetisch, Konzert; '.str_repeat('Grüße 🎶 ',15);
 $eventBody = "Öffentlich\\Text, mit; Zeichen\r\nBEGIN:VEVENT\r\nSUMMARY:Injected\r\nEND:VEVENT\n<script>danger()</script>";
-$event = $pages->save(['title'=>$eventTitle,'slug'=>'event-original','body'=>$eventBody,'excerpt'=>'Kalender & Test','template'=>'event','event_start'=>'2026-10-07T19:30','event_location'=>'Saal, Bühne; Test\\Haus']);
+$event = $pages->save(['title'=>$eventTitle,'slug'=>'event-original','body'=>$eventBody,'excerpt'=>'Kalender & Test','template'=>'event','event_start'=>'2032-10-07T19:30','event_location'=>'Saal, Bühne; Test\\Haus']);
 $event = $pages->publish($event['id'],1);
 $eventPublicVersion = $event['version'];
 $oldEventUid = $event['id'].'@kulturhus-native.invalid';
-$event = $pages->save(array_replace($event,['slug'=>'event-future','title'=>'PRIVATE-EVENT-TITLE','event_start'=>'2027-01-01T08:00','body'=>'PRIVATE-EVENT-BODY']),$event['version']);
-$winter = $pages->save(['title'=>'Winter-Test','slug'=>'winter','template'=>'event','event_start'=>'2026-12-15T19:30','body'=>'Synthetisch']);
+$event = $pages->save(array_replace($event,['slug'=>'event-future','title'=>'PRIVATE-EVENT-TITLE','event_start'=>'2033-01-01T08:00','body'=>'PRIVATE-EVENT-BODY']),$event['version']);
+$winter = $pages->save(['title'=>'Winter-Test','slug'=>'winter','template'=>'event','event_start'=>'2032-12-15T19:30','body'=>'Synthetisch']);
 $winter = $pages->publish($winter['id'],1);
 $undated = $pages->save(['title'=>'Termin noch offen','slug'=>'undated','template'=>'event']);
 $undated = $pages->publish($undated['id'],1);
 $json = $feeds->eventsJson();
 $events = json_decode($json,true,512,JSON_THROW_ON_ERROR)['events'];
 check(count($events) === 3,'event JSON includes only published event templates');
-check($events[0]['id'] === $event['id'] && $events[0]['start_utc'] === '2026-10-07T17:30:00Z','event JSON summer Berlin start converts to UTC and sorts');
-check($events[1]['start_utc'] === '2026-12-15T18:30:00Z','event JSON winter Berlin start converts to UTC');
+check($events[0]['id'] === $event['id'] && $events[0]['start_utc'] === '2032-10-07T17:30:00Z','event JSON summer Berlin start converts to UTC and sorts');
+check($events[1]['start_utc'] === '2032-12-15T18:30:00Z','event JSON winter Berlin start converts to UTC');
 check($events[2]['start_utc'] === null && $events[2]['start_local'] === '','undated event remains undated');
 check($events[0]['published_version'] === $eventPublicVersion && $events[0]['slug'] === 'event-original','JSON uses immutable published version and slug');
 check(!str_contains($json,'PRIVATE') && !str_contains($json,'FOREIGN') && !str_contains($json,'<script>'),'JSON excludes private data and escapes HTML-sensitive characters');
@@ -84,7 +84,7 @@ $ics = $feeds->ics();
 $unfolded = unfold($ics);
 check(substr_count($unfolded,'BEGIN:VEVENT' . "\r\n") === 2,'ICS emits exactly dated public events');
 check(!str_contains($unfolded,'PRIVATE') && !str_contains($unfolded,'FOREIGN'),'ICS excludes draft values and foreign club');
-check(str_contains($unfolded,'DTSTART:20261007T173000Z') && str_contains($unfolded,'DTSTART:20261215T183000Z'),'ICS uses UTC timestamps for summer and winter');
+check(str_contains($unfolded,'DTSTART:20321007T173000Z') && str_contains($unfolded,'DTSTART:20321215T183000Z'),'ICS uses UTC timestamps for summer and winter');
 check(str_contains($unfolded,'UID:'.$oldEventUid),'ICS stable UID is page-based');
 check(str_contains($unfolded,'SUMMARY:Synthetisch\\, Konzert\\;'),'ICS escapes commas and semicolons');
 check(str_contains($unfolded,'LOCATION:Saal\\, Bühne\\; Test\\\\Haus'),'ICS escapes location backslash and separators');
@@ -114,7 +114,7 @@ check($newItem->getElementsByTagName('guid')->item(0)->textContent === $oldGuid,
 // Custom renderer is captured by the data model in the public revision, never looked up live.
 $model = new DataModel($db,$access);
 $model->saveTemplate(['key'=>'concert','label'=>'Eigener Konzerttyp','renderer'=>'event','fields'=>[]]);
-$custom = $pages->save(['title'=>'Eigene öffentliche Veranstaltung','slug'=>'custom-event','template'=>'concert','event_start'=>'2027-02-01T12:00']);
+$custom = $pages->save(['title'=>'Eigene öffentliche Veranstaltung','slug'=>'custom-event','template'=>'concert','event_start'=>'2033-02-01T12:00']);
 $custom = $pages->publish($custom['id'],1);
 check(str_contains($feeds->eventsJson(),$custom['id']),'custom published event renderer included');
 $model->saveTemplate(['key'=>'concert','label'=>'Jetzt Standard','renderer'=>'standard','fields'=>[]],1);

@@ -25,10 +25,10 @@ final class Orders
         Content::id($id);$row=Db::run($this->db,'SELECT * FROM native_ticket_orders WHERE club_id=? AND id=?'.($lock?' FOR UPDATE':''),[$this->club,$id])->fetch();
         if(!$row)throw new \DomainException('Ticketbestellung nicht gefunden.');return $row;
     }
-    private function owned(string $token):array
+    private function owned(string $token,bool $statusOnly=false):array
     {
         if(!preg_match('/^[a-f0-9]{64}$/D',$token))throw new \DomainException('Ticketbestellzugang prüfen.');
-        $row=Db::run($this->db,'SELECT * FROM native_ticket_orders WHERE club_id=? AND access_hash=?',[$this->club,hash('sha256',$token)])->fetch();
+        $row=Db::run($this->db,'SELECT '.($statusOnly?'id,status':'*').' FROM native_ticket_orders WHERE club_id=? AND access_hash=?',[$this->club,hash('sha256',$token)])->fetch();
         if(!$row)throw new \DomainException('Ticketbestellzugang ungültig.');return $row;
     }
     private function change(array $row,string $status,string $reason,?string $actor=null):array
@@ -81,6 +81,10 @@ final class Orders
         $original['vouchers']=Values::issue($this->db,$order,$original);$original['issued']=true;
         Db::run($this->db,'UPDATE native_ticket_orders SET ciphertext=? WHERE club_id=? AND id=?',[$this->box->seal('ticket-order:'.$this->club.':'.$order['id'],$original),$this->club,$order['id']]);
         if($order['payment_provider']!=='pos')Db::run($this->db,"INSERT INTO native_ticket_mail(club_id,order_id,status,created_at,updated_at) VALUES(?,?,'queued',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[$this->club,$order['id']]);
+    }
+    public function paymentStatus(string $access):array
+    {
+        return $this->owned($access,true);
     }
     public function view(string $access):array
     {

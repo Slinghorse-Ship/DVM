@@ -25,7 +25,20 @@ final class DonationPreparation
  }
  public static function afterTransaction(PDO $db,string $actor,string $id):void
  {
-  try{$f=new Finance($db,$actor);if(!$f->canWrite())return;$f->transactionDetail($id);foreach($f->allocations($id,true) as $allocation)if(empty($allocation['voided_at']))self::afterSource($db,$actor,'entry',$allocation['entry_id']);}catch(\Throwable){}
+  self::afterTransactions($db,$actor,[$id]);
+ }
+ public static function afterTransactions(PDO $db,string $actor,array $ids):void
+ {
+  if(!$ids||$db->inTransaction())return;
+  try{
+   $a=Permissions::actor($db,$actor);if($a['finance_access']!=='write')return;
+   $sql="SELECT DISTINCT l.entry_id FROM finance_allocations l
+         JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id AND e.kind='donation'
+         JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
+         WHERE l.club_id=? AND l.voided_at IS NULL AND l.transaction_id IN (".implode(',',array_fill(0,count($ids),'?')).")";
+   $q=$db->prepare($sql);$q->execute([$a['club_id'],...$ids]);
+   foreach($q->fetchAll(PDO::FETCH_COLUMN) as $entry)self::afterSource($db,$actor,'entry',$entry);
+  }catch(\Throwable){/* Financial mutations have already committed. */}
  }
  public static function status(PDO $db,string $actor,string $type,string $id):?array
  {

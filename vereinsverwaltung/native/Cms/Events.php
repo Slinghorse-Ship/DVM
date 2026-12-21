@@ -357,7 +357,7 @@ final class Events
         } while (count($rows) === 200);
     }
 
-    /** Chronological feed input: metadata batches, then one currently public original at a time. */
+    /** Read public originals in small batches to bound memory even for large feeds. */
     public function ordered():\Generator
     {
         $cursor=null;
@@ -367,14 +367,19 @@ final class Events
                 if($cursor['starts_at']===null){$after=' AND i.starts_at IS NULL AND i.page_id COLLATE utf8mb4_bin>?';$args[]=$cursor['page_id'];}
                 else{$after=' AND (i.starts_at>? OR (i.starts_at=? AND i.page_id COLLATE utf8mb4_bin>?) OR i.starts_at IS NULL)';array_push($args,$cursor['starts_at'],$cursor['starts_at'],$cursor['page_id']);}
             }
-            $rows=Db::run($this->db,'SELECT i.page_id,i.starts_at'.self::FROM.' WHERE '.$where.$after.' ORDER BY (i.starts_at IS NULL),i.starts_at,i.page_id COLLATE utf8mb4_bin LIMIT 100',$args)->fetchAll(PDO::FETCH_ASSOC);
-            foreach($rows as$meta){$page=$this->publicId($meta['page_id']);if($page!==null)yield $page;unset($page);}
-            if($rows)$cursor=$rows[array_key_last($rows)];
-        }while(count($rows)===100);
+            $rows=Db::run($this->db,self::SELECT.self::FROM.' WHERE '.$where.$after.' ORDER BY (i.starts_at IS NULL),i.starts_at,i.page_id COLLATE utf8mb4_bin LIMIT 8',$args)->fetchAll(PDO::FETCH_ASSOC);
+            $project=FieldPolicy::publicBatch($this->db,$this->club);
+            $more=count($rows)===8;
+            foreach($rows as $row){
+                $cursor=['starts_at'=>$row['starts_at'],'page_id'=>$row['page_id']];
+                yield $this->present($row,$project);
+            }
+            unset($rows,$row,$project);
+        }while($more);
         $this->authorize();
     }
 
-    private function present(array $row): array
+    private function present(array $row,?\Closure $project=null): array
     {
         $page = json_decode(
             $row["payload_json"],
@@ -383,7 +388,7 @@ final class Events
             JSON_THROW_ON_ERROR,
         );
         $current=EventDetails::status(array_replace($page,['event_status'=>$row['current_status']]));
-        return array_replace(FieldPolicy::publicSource($this->db,$this->club,$page), [
+        return array_replace($project?$project($page):FieldPolicy::publicSource($this->db,$this->club,$page), [
             "id" => $row["page_id"],
             "slug" => $row["slug"],
             "version" => (int) $row["revision"],

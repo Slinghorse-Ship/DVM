@@ -41,7 +41,7 @@ final class ContactArchive
         }catch(\Throwable $e){$this->abort($e);}
     }
     /** The original names remain encrypted at rest. Scan small ciphertext windows. */
-    private function archiveRows(array $actor,string $query=''): \Generator
+    private function archiveRows(array $actor,string $query='',int $limit=6): \Generator
     {
         $cursor=null;
         do{
@@ -49,10 +49,25 @@ final class ContactArchive
             if($query!==''){$matching='EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=a.club_id AND m.contact_id=a.contact_id AND LOCATE(LOWER(?),LOWER(m.member_number))>0)';$arguments[]=$query;}
             $sql='SELECT a.club_id,a.contact_id,a.ciphertext,a.archived_at,a.archived_by,c.version,c.archived_at AS current_archived_at,'.$matching.' AS member_matches FROM contact_archives a LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id WHERE a.club_id=?';$arguments[]=$actor['club_id'];
             if($cursor!==null){$sql.=' AND (a.archived_at<? OR (a.archived_at=? AND a.contact_id>?))';array_push($arguments,$cursor['archived_at'],$cursor['archived_at'],$cursor['contact_id']);}
-            $rows=DocumentCatalog::query($this->db,$sql.' ORDER BY a.archived_at DESC,a.contact_id LIMIT 6',$arguments)->fetchAll();
+            $rows=DocumentCatalog::query($this->db,$sql.' ORDER BY a.archived_at DESC,a.contact_id LIMIT '.$limit,$arguments)->fetchAll();
             foreach($rows as$row)yield$row;
             if($rows)$cursor=$rows[array_key_last($rows)];
-        }while(count($rows)===6);
+        }while(count($rows)===$limit);
+    }
+    /** Duplicate guard only. No membership history or list of decrypted profiles is needed. */
+    public function hasArchivedName(callable $matches,int $expected):bool
+    {
+        return $this->readArchive(function(array $actor)use($matches,$expected){
+            $seen=0;
+            foreach($this->archiveRows($actor,'',64) as $row){
+                $summary=$this->archiveSummary($row);
+                if(!$summary['readable'])throw new DomainException('Archivdaten vor der Neuanlage prüfen.');
+                if($matches($summary['name']))return true;
+                ++$seen;
+            }
+            if($seen!==$expected)throw new DomainException('Archivbestand vor der Neuanlage prüfen.');
+            return false;
+        });
     }
     private function readArchive(callable $read):mixed
     {

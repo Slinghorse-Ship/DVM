@@ -15,6 +15,7 @@ final class PublicRoutes
         if(!in_array($path,['/tickets/buy','/tickets/order','/tickets/qr','/tickets/callback','/tickets/stripe'],true))return false;
         $method=$_SERVER['REQUEST_METHOD']??'GET';header('Cache-Control: no-store');header('Referrer-Policy: no-referrer');header('X-Robots-Tag: noindex, nofollow');header('X-Content-Type-Options: nosniff');
         header("Content-Security-Policy: default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self' https://checkout.sumup.com https://checkout.stripe.com; frame-ancestors 'self'; base-uri 'none'");
+        $statusOnly=$path==='/tickets/order'&&$method==='GET'&&($_GET['ticket_status']??null)==='1';
         $callback=in_array($path,['/tickets/callback','/tickets/stripe'],true);
         if(!in_array($method,$callback?['POST']:['GET','HEAD','POST'],true)||($path==='/tickets/qr'&&$method==='POST')){http_response_code(405);header('Allow: '.($callback?'POST':($path==='/tickets/qr'?'GET, HEAD':'GET, HEAD, POST')));return true;}
         $orders=new Orders($db,$club,$box,null,$request);$error='';$main='';$title='Tickets & Gutscheine';
@@ -56,7 +57,7 @@ final class PublicRoutes
                 }else $main.='<p role="status">Ausverkauft</p>';
                 $main.='</section></main>';
             }else{
-                $access=$text($_GET,'access');$view=$orders->view($access);
+                $access=$text($_GET,'access');$view=$statusOnly?$orders->paymentStatus($access):$orders->view($access);
                 if($method==='POST')try{
                     if(!hash_equals($csrf,$text($_POST,'csrf')))throw new \DomainException('Formular abgelaufen. Bitte erneut prüfen.');
                     $action=$text($_POST,'ticket_action');if($action==='checkout')$view=$orders->beginCheckout($access);elseif($action==='refresh')$view=$orders->reconcile($access);else throw new \DomainException('Ticketaktion prüfen.');
@@ -64,6 +65,11 @@ final class PublicRoutes
                 }catch(\DomainException $e){http_response_code(422);$error=$e->getMessage();$view=$orders->view($access);}
                 catch(\Throwable){http_response_code(422);$error='Zahlungsstand derzeit nicht bestätigt. Bitte erneut prüfen.';$view=$orders->view($access);}
                 if($method==='GET'&&in_array($view['status'],['creating_checkout','awaiting_payment','payment_uncertain'],true)&&time()-($_SESSION['ticket_checked'][$view['id']]??0)>=10){$_SESSION['ticket_checked'][$view['id']]=time();try{$view=$orders->reconcile($access);}catch(\Throwable){$error='Zahlungsstand derzeit nicht erreichbar.';}}
+                if($statusOnly){
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['status'=>$view['status']],JSON_THROW_ON_ERROR);
+                    return true;
+                }
                 $title=$view['title'];$labels=['reserved'=>'Reserviert','creating_checkout'=>'Zahlung wird vorbereitet','awaiting_payment'=>'Zahlung ausstehend','payment_uncertain'=>'Zahlung wird geprüft','paid'=>'Bestellung bestätigt','payment_review'=>'Zahlung wird geprüft','paid_unallocated'=>'Bezahlte Bestellung wird geprüft','expired'=>'Reservierung abgelaufen','refunded'=>'Erstattet','cancelled'=>'Storniert','refund_pending'=>'Erstattung wird geprüft'];
                 $giftCount=array_sum(array_column(array_filter($view['items'],static fn($i)=>$i['kind']==='value-voucher'),'quantity'));$itemLabels=[];if($view['quantity'])$itemLabels[]=$view['quantity'].' '.($view['quantity']===1?'Ticket':'Tickets');if($giftCount)$itemLabels[]=$giftCount.' '.($giftCount===1?'Gutschein':'Gutscheine');
                 $main='<main id="main" class="subpage ticket-page" data-ticket-order="'.Html::e($view['status']).'"><h1>'.Html::e($title).'</h1><section class="ticket-card"><p class="badge" role="status">'.Html::e($labels[$view['status']]??'Bestellung wird geprüft').'</p><p>'.Html::e(implode(' · ',$itemLabels)).' · <strong>'.self::money($view['amount_cents']).' €</strong></p>'.self::error($error);
@@ -89,7 +95,7 @@ final class PublicRoutes
             }
         }catch(\DomainException $e){http_response_code(404);$main='<main class="subpage ticket-page" id="main"><h1>Tickets &amp; Gutscheine</h1>'.self::error($e->getMessage()).'</main>';}
         catch(\Throwable){http_response_code(503);$main='<main class="subpage ticket-page" id="main"><h1>Tickets &amp; Gutscheine</h1>'.self::error('Ticketservice derzeit nicht verfügbar.').'</main>';}
-        if($callback){header('Content-Type: application/json; charset=utf-8');echo '{"status":"rejected"}';return true;}
+        if($callback||$statusOnly){header('Content-Type: application/json; charset=utf-8');echo '{"status":"rejected"}';return true;}
         $identity=Identity::forClub($db,$club);$identity['website_design']=WebsiteDesign::forClub($db,$club)['template'];$pages=new Pages($db,$publicAccess);
         $html=PublicLayout::render($title,'',$main,$pages->navigation(),'tickets',$origin,'/vereinsverwaltung/',$identity,true,$pages->footerNavigation(),1,$path);
         $html=str_replace('</head>','<link rel="stylesheet" href="/assets/tickets.css"><script src="/assets/tickets.js" defer></script></head>',$html);

@@ -72,6 +72,21 @@ check($f->entry($parts)['payment_state']==='reversed','reversal retains all part
 $exportEntry=$f->createEntry(array_replace($entryData,['kind'=>'expense','amount'=>'10']),key32());$f->allocate($out,2,$exportEntry,1,'1',key32());
 $csv=$f->export(['status'=>'partial']);check(str_contains($csv,'Zugeordnet EUR')&&str_contains($csv,'Offen EUR')&&str_contains($csv,'partial'),'CSV exposes partial status and remaining amounts');
 
+// Both transactions refer to the same original. Only the first can settle it.
+$first=$f->createTransaction(array_replace($txData,['description'=>'First sample','amount'=>'17']),key32());
+$another=$f->createTransaction(array_replace($txData,['description'=>'Second sample','amount'=>'17']),key32());
+$original=$f->createEntry(array_replace($entryData,['kind'=>'income','amount'=>'17']),key32());
+$number=$f->entry($original)['display_number'];
+$db->prepare("UPDATE finance_transactions SET description=? WHERE club_id='a' AND id IN (?,?)")->execute([$number,$first,$another]);
+denied(fn()=>$f->matchRecordedTransactions($bank,[$first,$first]),'duplicate selection rejected');
+denied(fn()=>$f->matchRecordedTransactions($bank,[$first,$unassignedCash]),'entire selection checked before matching');
+check($f->entry($original)['payment_state']==='open','rejected selection made no allocation');
+check($f->matchRecordedTransactions($bank,[$first,$another])===1,'only one transaction wins a shared reference');
+check($f->transactionDetail($another)['remaining_cents']===1700&&$f->entry($original)['payment_state']==='paid','second transfer remains open');
+$l=$f->allocations($first,true)[0];
+$f->releaseAllocation($l['id'],(int)$l['transaction_version'],(int)$l['entry_version'],'Synthetic release');
+check($f->matchRecordedTransactions($bank,[$first])===0,'automatic batch never restores an explicitly released allocation');
+
 // Native migration must preserve all existing payment and allocation history.
 $before=[];foreach(['finance_accounts','finance_entries','finance_transactions','finance_allocations','finance_reversals'] as $table)$before[$table]=\Kulturhus\Verein\Tests\MySqlFixture::rows($db,$table);
 Database::migrate($db);Database::migrate($db);

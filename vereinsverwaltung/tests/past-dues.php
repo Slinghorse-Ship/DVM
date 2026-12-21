@@ -69,4 +69,27 @@ foreach(['2025'=>1000,'2023'=>0] as $year=>$count){
     $expect($queries<100,'Unbounded queries');
     printf("%d results, %d queries, %.3f seconds\n",$count,$queries,microtime(true)-$start);
 }
+$multi=$f->createTransaction(['account'=>$account,'booked_on'=>'2026-01-03','direction'=>'income','amount'=>'78','counterparty'=>'Fixture','description'=>'Mitgliedsbeitrag 2025 und 2026'],$key());
+foreach(['2025','2026','2024'] as $y){
+    $r=$f->possibleDues($account,$multi,$y,false);
+    $expect($r['total']===($y==='2024'?0:1),'All stated dues years');
+    if($r['total'])$expect($r['rows'][0]['hints']['multiple']&&!$r['rows'][0]['certain'],'No automatic choice for multiple years');
+}
+$selection=$db->query("SELECT id FROM finance_transactions WHERE counterparty='Expired Example' LIMIT 40")->fetchAll(PDO::FETCH_COLUMN);
+$before=$questions();
+$expect($f->matchRecordedTransactions($account,$selection)===0,'No invented allocations');
+$expect($questions()-$before<100,'Unbounded bank matching');
+$other=$f->createTransaction(['account'=>$account,'booked_on'=>'2026-01-02','direction'=>'income','amount'=>'11','counterparty'=>'Fixture','description'=>'Sonstiges'],$key());
+$r=$f->possibleDues($account,'','',true);
+$expect($r['total']===1002&&array_slice(array_column($r['rows'],'id'),0,2)===[$multi,$other],'Mixed first page');
+$r=$f->possibleDues($account,'','',true,500);
+$expect($r['page']===51&&count($r['rows'])===2,'Mixed last page');
+$archiveKey=bin2hex(random_bytes(32));putenv('APP_SECRET='.$archiveKey);
+$archive=new \Kulturhus\Verein\ContactArchive($db,'test-admin',\Kulturhus\Verein\ContactArchive::serverKey());
+$archived=$key();$c->execute([$archived,'Other Archive']);
+$archive->archive($archived,1,'Other Archive','Synthetic test','');
+$deny(fn()=>$f->matchPastDues($other,1,array_replace($form,['former_name'=>'Archive, Other','past_amount'=>'11']),$key()));
+$expect($archive->hasArchivedName(fn($name)=>$name==='Other Archive',1),'Archive name comparison');
+$expect(!$archive->hasArchivedName(fn($name)=>$name==='Other Person',1),'Archive distinct name');
+$deny(fn()=>$archive->hasArchivedName(fn($name)=>false,2));
 echo "PASS\n";

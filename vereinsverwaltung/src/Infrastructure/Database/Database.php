@@ -57,10 +57,22 @@ final class Database
     {
         return self::connect(LocalRuntime::database());
     }
+    /** Scoped to one operation without schema changes. Never share results across connections. */
+    private static ?\WeakMap $tableCache=null;
+    public static function withTableCache(PDO $db,callable $read):mixed
+    {
+        self::$tableCache??=new \WeakMap();
+        if(isset(self::$tableCache[$db]))return $read();
+        self::$tableCache[$db]=[];
+        try{return $read();}finally{unset(self::$tableCache[$db]);}
+    }
     public static function tableExists(PDO $db,string $table): bool
     {
+        if(isset(self::$tableCache[$db][$table]))return self::$tableCache[$db][$table];
         $q=$db->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
-        $q->execute([$table]);return (bool)$q->fetchColumn();
+        $q->execute([$table]);$exists=(bool)$q->fetchColumn();
+        if(isset(self::$tableCache[$db]))self::$tableCache[$db][$table]=$exists;
+        return $exists;
     }
     public static function columns(PDO $db,string $table): array
     {

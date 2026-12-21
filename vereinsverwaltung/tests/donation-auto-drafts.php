@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 require __DIR__.'/donation-forms.php';
 use Kulturhus\Verein\{SettingsSchema,Settings,DonationReceipts};
-$start=$checks;$db->exec("UPDATE actors SET is_superuser=1 WHERE id='writer'");$testEntry=$finance->createEntry($moneyData,$key());$finance->recordPayment($testEntry,1,$paidAccount,'2026-08-01');
+$start=$checks;$db->exec("UPDATE actors SET is_superuser=1 WHERE id='writer'");$testEntry=$finance->createEntry(array_replace($moneyData,['description'=>'Separate test donation','counterparty'=>'Fixture second transfer']),$key());$finance->recordPayment($testEntry,1,$paidAccount,'2026-08-01');
 check($forms->prepareForSource('money',$testEntry)['state']==='blocked','no guessed donor from counterparty');
 $db->exec("INSERT INTO contacts(id,club_id,kind,name,email,address) VALUES('donor-a','a','person','Alex Actual','synthetic@example.org',CONCAT('Testweg 9',char(10),'00000 Testort')),('other-donor','b','person','Other','other@example.org','Other')");
 $finance->assignDonationContact('entry',$testEntry,2,'donor-a');

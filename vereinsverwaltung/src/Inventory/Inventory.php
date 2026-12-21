@@ -132,24 +132,26 @@ final class Inventory
         $club=$this->actor()['club_id'];$search=self::text($filters['q']??'',150);$group=self::text($filters['group']??'',80);
         if((!is_int($page)&&!is_string($page))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$page)||(int)$page>1000000)throw new DomainException('Gegenstandsseite prüfen.');
         $owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION');}
-        $select=static function(bool$compact):string{return 'SELECT '.($compact?'i.id,i.name,i.code,i.serial_number,i.active,i.category,i.minimum':'i.*').",COALESCE((SELECT GROUP_CONCAT(u.serial_number ORDER BY u.created_event,u.sequence SEPARATOR ' ') FROM inventory_purchase_units u WHERE u.club_id=i.club_id AND u.item_id=i.id AND u.retired_event IS NULL),'') piece_serials,CAST(COALESCE(SUM(s.shelf),0) AS SIGNED) shelf,CAST(COALESCE(SUM(s.reserved),0) AS SIGNED) reserved,CAST(COALESCE(SUM(s.lent),0) AS SIGNED) lent,CAST(COALESCE(SUM(s.blocked),0) AS SIGNED) blocked FROM inventory_items i LEFT JOIN inventory_stock s ON s.club_id=i.club_id AND s.item_id=i.id WHERE i.club_id=? AND i.deleted_at IS NULL AND (?='' OR i.inventory_group_id=?)";};
-        $matches=static fn(array$r):bool=>($search===''||mb_stripos($r['name'].' '.$r['code'].' '.$r['serial_number'].' '.$r['piece_serials'],$search)!==false)&&(!isset($filters['category'])||$filters['category']===''||$r['category']===$filters['category'])&&match($filters['status']??'active'){'all'=>true,'archived'=>!$r['active'],'low'=>$r['active']&&$r['available']<$r['minimum'],'blocked'=>$r['active']&&$r['blocked']>0,default=>(bool)$r['active']};
+        $select="SELECT i.*,COALESCE((SELECT GROUP_CONCAT(u.serial_number ORDER BY u.created_event,u.sequence SEPARATOR ' ') FROM inventory_purchase_units u WHERE u.club_id=i.club_id AND u.item_id=i.id AND u.retired_event IS NULL),'') piece_serials,CAST(COALESCE(SUM(s.shelf),0) AS SIGNED) shelf,CAST(COALESCE(SUM(s.reserved),0) AS SIGNED) reserved,CAST(COALESCE(SUM(s.lent),0) AS SIGNED) lent,CAST(COALESCE(SUM(s.blocked),0) AS SIGNED) blocked FROM inventory_items i LEFT JOIN inventory_stock s ON s.club_id=i.club_id AND s.item_id=i.id WHERE i.club_id=? AND i.deleted_at IS NULL AND (?='' OR i.inventory_group_id=?)";
         try{
             $mode=$filters['status']??'active';
-            if($search===''&&!in_array($mode,['low','blocked'],true)){
-                // Plain lists only need stock and serial aggregates for the visible six items.
-                $where=' FROM inventory_items i WHERE i.club_id=? AND i.deleted_at IS NULL';$args=[$club];
-                if($group!==''){$where.=' AND i.inventory_group_id=?';$args[]=$group;}
-                if(($filters['category']??'')!==''){$where.=' AND BINARY i.category=BINARY ?';$args[]=$filters['category'];}
-                if($mode!=='all'){$where.=' AND i.active=?';$args[]=(int)($mode!=='archived');}
-                $total=(int)$this->query('SELECT COUNT(*)'.$where,$args)->fetchColumn();
-                $pages=max(1,(int)ceil($total/6));$page=min((int)$page,$pages);
-                $ids=$this->query('SELECT i.id'.$where.' ORDER BY i.active DESC,i.name,i.code,i.id LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll(\PDO::FETCH_COLUMN);
-            }else{
-                $q=$this->query($select(true).' GROUP BY i.club_id,i.id ORDER BY i.active DESC,i.name,i.code,i.id',[$club,$group,$group]);$ids=[];while($r=$q->fetch()){$r['available']=$r['shelf']-$r['reserved'];if($matches($r))$ids[]=$r['id'];}$q->closeCursor();$total=count($ids);$pages=max(1,(int)ceil($total/6));$page=min((int)$page,$pages);$ids=array_slice($ids,($page-1)*6,6);
+            $where=' FROM inventory_items i WHERE i.club_id=? AND i.deleted_at IS NULL';$args=[$club];
+            if($group!==''){$where.=' AND i.inventory_group_id=?';$args[]=$group;}
+            if(($filters['category']??'')!==''){$where.=' AND BINARY i.category=BINARY ?';$args[]=$filters['category'];}
+            if($mode!=='all'){$where.=' AND i.active=?';$args[]=(int)($mode!=='archived');}
+            if($mode==='low')$where.=' AND COALESCE((SELECT SUM(s.shelf)-SUM(s.reserved) FROM inventory_stock s WHERE s.club_id=i.club_id AND s.item_id=i.id),0)<i.minimum';
+            if($mode==='blocked')$where.=' AND EXISTS(SELECT 1 FROM inventory_stock s WHERE s.club_id=i.club_id AND s.item_id=i.id AND s.blocked>0)';
+            if($search!==''){
+                $where.=" AND LOCATE(BINARY LOWER(?),BINARY LOWER(CONCAT(i.name,' ',i.code,' ',COALESCE(i.serial_number,''),' ',
+                    COALESCE((SELECT GROUP_CONCAT(u.serial_number ORDER BY u.created_event,u.sequence SEPARATOR ' ') FROM inventory_purchase_units u
+                        WHERE u.club_id=i.club_id AND u.item_id=i.id AND u.retired_event IS NULL),''))))>0";
+                $args[]=$search;
             }
+            $total=(int)$this->query('SELECT COUNT(*)'.$where,$args)->fetchColumn();
+            $pages=max(1,(int)ceil($total/6));$page=min((int)$page,$pages);
+            $ids=$this->query('SELECT i.id'.$where.' ORDER BY i.active DESC,i.name,i.code,i.id LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll(\PDO::FETCH_COLUMN);
             $rows=[];
-            if($ids){$selected=$this->query($select(false).' AND i.id IN ('.implode(',',array_fill(0,count($ids),'?')).') GROUP BY i.club_id,i.id',[$club,$group,$group,...$ids]);$byId=[];while($r=$selected->fetch()){$r['available']=$r['shelf']-$r['reserved'];$r['total']=$r['shelf']+$r['lent']+$r['blocked'];$byId[$r['id']]=$r;}foreach($ids as$id)$rows[]=$byId[$id];}
+            if($ids){$selected=$this->query($select.' AND i.id IN ('.implode(',',array_fill(0,count($ids),'?')).') GROUP BY i.club_id,i.id',[$club,$group,$group,...$ids]);$byId=[];while($r=$selected->fetch()){$r['available']=$r['shelf']-$r['reserved'];$r['total']=$r['shelf']+$r['lent']+$r['blocked'];$byId[$r['id']]=$r;}foreach($ids as$id)$rows[]=$byId[$id];}
             if($owned)$this->db->commit();if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');$rows=array_map($this->hideValues(...),$rows);return compact('rows','total','page','pages');
         }catch(\Throwable$e){if($owned&&$this->db->inTransaction())$this->db->rollBack();throw$e;}
     }

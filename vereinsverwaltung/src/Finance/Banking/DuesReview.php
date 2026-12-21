@@ -98,38 +98,65 @@ trait DuesReview
                     'NOT EXISTS(SELECT 1 FROM finance_transactions r WHERE r.club_id=t.club_id AND r.reversal_of=t.id)'];
                 $args=[$club,...$ids];
                 if($year!==''){
-                    $where[]='((t.booked_on BETWEEN ? AND ?) OR INSTR(t.description,?)>0)';
-                    array_push($args,$year.'-01-01',$year.'-12-31',$year);
+                    // Match each explicit year. Only fall back to booking date when none is stated.
+                    $valid=range(2020,(int)substr(self::today(),0,4)+1);
+                    $pattern=static fn($years)=>'(^|[^[:digit:]])('.implode('|',$years).')([^[:digit:]]|$)';
+                    $where[]='((t.booked_on BETWEEN ? AND ? AND NOT (t.description REGEXP ?)) OR (?=1 AND INSTR(t.description,?)>0 AND t.description REGEXP ?))';
+                    array_push($args,$year.'-01-01',$year.'-12-31',$pattern($valid),(int)in_array((int)$year,$valid,true),$year,$pattern([$year]));
                 }
                 if($search!==''){
                     $where[]='(INSTR(LOWER(t.description),LOWER(?))>0 OR INSTR(LOWER(t.counterparty),LOWER(?))>0 OR INSTR(LOWER(a.name),LOWER(?))>0 OR t.id=?)';
                     array_push($args,$search,$search,$search,$search);
                 }
+                $deposits=$all?[]:$this->cashChoicesForAccounts($banks)['deposit'];
+                if($deposits){
+                    $where[]='t.id NOT IN ('.implode(',',array_fill(0,count($deposits),'?')).')';
+                    $args=array_merge($args,array_keys($deposits));
+                }
                 $sql='SELECT t.id,t.version,t.account_id,t.booked_on,t.cents,t.counterparty,t.description,a.name account_name,a.kind account_kind,'
                     .$this->transactionAllocatedSql().' AS allocated_cents FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id WHERE '
-                    .implode(' AND ',$where).' HAVING allocated_cents<cents ORDER BY t.booked_on DESC,t.id';
-                $q=$this->db->prepare($sql);$q->execute($args);
-                $lookup=null;$tail=[];
+                    .implode(' AND ',$where).' HAVING allocated_cents<cents';
+                // Explicit dues text is always eligible. Only ambiguous rows require name and rate
+                // classification before paging. Keep their positions, not hydrated member lists.
+                $ranked="SELECT b.*,ROW_NUMBER() OVER(ORDER BY booked_on DESC,id) AS pos,COUNT(*) OVER() AS n FROM ($sql) b";
+                $q=$this->db->prepare("SELECT pos,n,counterparty,description,cents,allocated_cents,booked_on FROM ($ranked) r
+                    WHERE pos=1 OR NOT (LOWER(description) REGEXP 'beitr[aä]g|mitglied|jahresbeitr|familienbeit') ORDER BY pos");
+                $q->execute($args);$lookup=null;$excluded=[];$size=0;
                 foreach($q as $t){
-                    if($lookup===null){
-                        $choices=$this->duesPayers();$lookup=$this->duesIndex($choices);
-                        $deposits=$all?[]:$this->cashChoicesForAccounts($banks)['deposit'];
-                    }
-                    if(isset($deposits[$t['id']]))continue;
+                    $size=(int)$t['n'];
+                    if($lookup===null){$choices=$this->duesPayers();$lookup=$this->duesIndex($choices);}
                     $t['remaining_cents']=(int)$t['cents']-(int)$t['allocated_cents'];
                     $info=$this->duesHints($t,$choices,$lookup);
-                    if($year!==''&&$info['year']!==$year)continue;
-                    $type=$info['text']?'text':($info['names']?'name':($info['rate']?'rate':'other'));
+                    if($info['text'])continue;
+                    $type=$info['names']?'name':($info['rate']?'rate':'other');
                     $strong=$info['names']&&max(array_column($info['names'],'score'))>=5;
-                    if(!$all&&($type==='other'||($type==='name'&&!$info['rate']&&(!$strong||$t['allocated_cents']))))continue;
+                    if(!$all&&($type==='other'||($type==='name'&&!$info['rate']&&(!$strong||$t['allocated_cents'])))){
+                        $excluded[]=(int)$t['pos'];continue;
+                    }
                     ++$counts[$type];
-                    if($total%20===0)$tail=[];
-                    $tail[]=$t+['hints'=>$info,'reason'=>$type];
-                    if(intdiv($total,20)+1===$page)$rows=$tail;
-                    ++$total;
                 }
-                $pages=max(1,(int)ceil($total/20));
-                if($page>$pages){$page=$pages;$rows=$tail;}
+                $total=$size-count($excluded);
+                $counts['text']=$total-array_sum($counts);
+                $pages=max(1,(int)ceil($total/20));$page=min($page,$pages);
+                if($total){
+                    $first=($page-1)*20+1;$last=min($total,$first+19);$skip=[];
+                    foreach($excluded as $pos){
+                        if($pos>$last)break;
+                        if($pos<=$first)++$first;else $skip[$pos]=true;
+                        ++$last;
+                    }
+                    $positions=[];
+                    for($pos=$first;$pos<=$last;++$pos)if(!isset($skip[$pos]))$positions[]=$pos;
+                    $q=$this->db->prepare("SELECT * FROM ($ranked) r WHERE pos IN (".implode(',',array_fill(0,count($positions),'?')).") ORDER BY pos");
+                    $q->execute([...$args,...$positions]);
+                    foreach($q as $t){
+                        unset($t['pos'],$t['n']);
+                        $t['remaining_cents']=(int)$t['cents']-(int)$t['allocated_cents'];
+                        $info=$this->duesHints($t,$choices,$lookup);
+                        $type=$info['text']?'text':($info['names']?'name':($info['rate']?'rate':'other'));
+                        $rows[]=$t+['hints'=>$info,'reason'=>$type];
+                    }
+                }
                 foreach($rows as $i=>$t){
                     $info=$t['hints'];$rows[$i]['certain']=false;
                     if($info['multiple']||!$info['names'])continue;
