@@ -40,7 +40,7 @@ final class WebsiteWorkspace
         if (!$rows) $html .= ('<p>' . Html::e($this->contentText('Noch keine Inhalte vorhanden. Wähle einen Bereich, um den ersten Inhalt anzulegen.')) . '</p>');
         else {
             $html .= '<ul class="website-recent">';
-            foreach ($rows as $row) $html .= '<li><a data-nav href="'.Html::e($this->url($this->view($row), ['item'=>$row['id']])).'">'.Html::e($row['title']).'</a><span>'.$this->badge($row).'</span><time datetime="'.Html::e(str_replace(' ', 'T', $row['updated_at']).'Z').'">'.Html::e($this->updated($row)).'</time></li>';
+            foreach ($rows as $row) $html .= '<li><a data-nav href="'.Html::e($this->url($this->view($row), ($row['slug']??'')==='galerie'&&$this->view($row)==='media'?[]:['item'=>$row['id']])).'">'.Html::e($row['title']).'</a><span>'.$this->badge($row).'</span><time datetime="'.Html::e(str_replace(' ', 'T', $row['updated_at']).'Z').'">'.Html::e($this->updated($row)).'</time></li>';
             $html .= '</ul>';
         }
         return $html.'</section></div>';

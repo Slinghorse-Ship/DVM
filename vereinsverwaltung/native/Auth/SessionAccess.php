@@ -18,7 +18,10 @@ final class SessionAccess extends Access
     }
     public function user():array
     {
-        if($this->auth->resolve($this->token)['actor_id']!==$this->actor)throw new \DomainException('Anmeldung nicht mehr gültig.');
+        // A pinned bridge revalidates the live session, user, binding and manager role itself.
+        if($this->manager!==null)return $this->manager->user();
+        $session=$this->auth->resolve($this->token);
+        if($session['actor_id']!==$this->actor)throw new \DomainException('Anmeldung nicht mehr gültig.');
         $user=parent::user();$lock=$this->db->inTransaction()?' FOR SHARE':'';
         try{$binding=Db::run($this->db,'SELECT manager_actor_id,manager_club_id FROM native_manager_identities WHERE native_id=?'.$lock,[$user['id']])->fetch();}
         catch(\PDOException $error){if($error->getCode()!=='42S02')throw$error;$binding=false;}
@@ -31,19 +34,18 @@ final class SessionAccess extends Access
             $this->manager??=ManagerBridge::fromNativeSession($this->db,$this->auth,$this->token);
             return $this->manager->user();
         }
-        if($this->manager!==null)throw new \DomainException('Persönliche Vereinszuordnung geändert.');
         return $user;
     }
     public function require(string $module,string $capability):array
     {
-        $this->user();
+        if($this->manager===null)$this->user();
         return $this->manager!==null
             ?$this->manager->requireCapability($module,$capability)
             :parent::require($module,$capability);
     }
     public function directory(string $module):array
     {
-        $this->user();
+        if($this->manager===null)$this->user();
         return $this->manager!==null
             ?$this->manager->directory($module)
             :parent::directory($module);

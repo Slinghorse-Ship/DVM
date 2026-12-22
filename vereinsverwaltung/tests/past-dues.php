@@ -92,4 +92,9 @@ $deny(fn()=>$f->matchPastDues($other,1,array_replace($form,['former_name'=>'Arch
 $expect($archive->hasArchivedName(fn($name)=>$name==='Other Archive',1),'Archive name comparison');
 $expect(!$archive->hasArchivedName(fn($name)=>$name==='Other Person',1),'Archive distinct name');
 $deny(fn()=>$archive->hasArchivedName(fn($name)=>false,2));
+$expect($archive->hasFormerName('archive other',1),'Indexed archive hit');
+$expect(!$archive->hasFormerName('different name',1),'Indexed archive miss');
+$deny(fn()=>$archive->hasFormerName('different name',2));
+$db->prepare("UPDATE contact_archives SET ciphertext='invalid' WHERE contact_id=?")->execute([$archived]);
+$deny(fn()=>$archive->hasFormerName('different name',1));
 echo "PASS\n";

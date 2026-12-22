@@ -2,16 +2,17 @@
 if(input($_GET,'directory')==='1'||str_starts_with(input($_POST,'action'),'bank-directory-')){require __DIR__.'/fints-directory.php';return;}
 if(input($_GET,'bank_import')==='1'||input($_POST,'action')==='bank-import-review'){require __DIR__.'/bank-import-review.php';return;}
 $bankLedgerMessages=isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[];$bankLedgerText=static fn(string $source,array $values=[]):string=>\Kulturhus\Native\Language\BankLedgerMessages::text($source,$bankLedgerMessages,$values);
-$bankProofMessages=isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[];$bankProofText=static fn(string $value):string=>\Kulturhus\Native\Language\FinanceBankMessages::text($value,$bankProofMessages);
+$bankProofMessages=$bankLedgerMessages;$bankProofText=static fn(string $value):string=>\Kulturhus\Native\Language\FinanceBankMessages::text($value,$bankProofMessages);
 // Enable Banking remains available in the codebase for a later provider switch,
 // but is intentionally hidden from the live Kulturhus UI while FinTS is used.
 $enableEnvironment='PRODUCTION';
 $accountRows=$preloadedFinanceAccounts??$finance->paymentAccounts();
 $bankViewWritable=$finance->canWrite();
+$accountId=input($_GET,'account');
 if(input($_GET,'year_review')==='1'&&empty($_GET['payment_order'])){require __DIR__.'/bank-years.php';return;}
 if(input($_GET,'dues_review')==='1'&&$bankViewWritable&&empty($_GET['payment_order'])){require __DIR__.'/dues-review.php';return;}
 if(input($_GET,'cash_settle')==='1'&&$bankViewWritable&&empty($_GET['payment_order'])){require __DIR__.'/cash-settlement.php';return;}
-$invoiceBank=(new \Kulturhus\Verein\Settings($db,(string)$_SESSION['actor']))->section('bank')['data'];$selectedAccount=null;$cashbook=null;$cashbookError='';$isCash=false;$bankCatalogue=null;$journalError='';$journal=[];$accountId=input($_GET,'account');$paymentEntryId=input($_GET,'entry');
+$invoiceBank=(new \Kulturhus\Verein\Settings($db,(string)$_SESSION['actor']))->section('bank')['data'];$selectedAccount=null;$cashbook=null;$cashbookError='';$isCash=false;$bankCatalogue=null;$journalError='';$journal=[];$paymentEntryId=input($_GET,'entry');
 $accountCreate=isset($_GET['new_account'])||input($_POST,'action')==='create-account';
 $accountEdit=input($_GET,'edit_account')==='1'||in_array($_POST['action']??null,\Kulturhus\Verein\Web\AccountSettingsForm::ACTIONS,true);
 // Older direct-FinTS links did not carry the source account. Resolve it from

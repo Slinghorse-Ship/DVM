@@ -13,8 +13,24 @@ final class Catalog
     public function locale():string
     {
         if(\Kulturhus\Native\Demo\Runtime::active())return \Kulturhus\Native\Demo\Runtime::locale();
-        $actor=$this->access->user();try{$locale=Db::run($this->db,'SELECT locale FROM native_language_preferences WHERE club_id=? AND actor_id=?',[$actor['club_id'],$actor['id']])->fetchColumn();}catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$locale=false;}
-        if($locale&&in_array($locale,array_column($this->available(),'code'),true))return $locale;return $this->configuration()['source'];
+        return $this->language(null)[0];
+    }
+    /** One permission check and one configuration per translation operation. */
+    private function language(?string $locale):array
+    {
+        $actor=$this->access->user();
+        $config=$this->configuration($actor);
+        $available=array_column(self::choices($config),'code');
+        if($locale===null){
+            if(\Kulturhus\Native\Demo\Runtime::active())$locale=\Kulturhus\Native\Demo\Runtime::locale();
+            else{
+                try{$locale=Db::run($this->db,'SELECT locale FROM native_language_preferences WHERE club_id=? AND actor_id=?',[$actor['club_id'],$actor['id']])->fetchColumn();}catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$locale=false;}
+                if(!$locale||!in_array($locale,$available,true))$locale=$config['source'];
+            }
+        }
+        Settings::code($locale);
+        if(!in_array($locale,$available,true))throw new \DomainException('Diese Oberflächensprache ist nicht verfügbar.');
+        return [$locale,$config];
     }
     public function select(string $locale):void
     {
@@ -27,11 +43,15 @@ final class Catalog
     /** Interface packs are independent of publicly enabling another website language. */
     public function available():array
     {
-        $languages=['de'=>['code'=>'de','label'=>'Deutsch'],'en'=>['code'=>'en','label'=>'English']];foreach($this->configuration()['languages'] as $language)if($language['enabled']||isset($languages[$language['code']]))$languages[$language['code']]=['code'=>$language['code'],'label'=>$language['label']];return array_values($languages);
+        return self::choices($this->configuration());
+    }
+    private static function choices(array $config):array
+    {
+        $languages=['de'=>['code'=>'de','label'=>'Deutsch'],'en'=>['code'=>'en','label'=>'English']];foreach($config['languages'] as $language)if($language['enabled']||isset($languages[$language['code']]))$languages[$language['code']]=['code'=>$language['code'],'label'=>$language['label']];return array_values($languages);
     }
     public function messages(?string $locale=null):array
     {
-        $locale??=$this->locale();Settings::code($locale);if(!in_array($locale,array_column($this->available(),'code'),true))throw new \DomainException('Diese Oberflächensprache ist nicht verfügbar.');$config=$this->configuration();$languages=array_column($config['languages'],null,'code');$chain=[];$next=$locale;
+        [$locale,$config]=$this->language($locale);$languages=array_column($config['languages'],null,'code');$chain=[];$next=$locale;
         while($next!==null){if(isset($chain[$next])||count($chain)>20)throw new \DomainException('Ungültiger Sprachpaketrückfall.');$chain[$next]=true;$next=$languages[$next]['fallback']??null;}
         $messages=self::MESSAGES['de']+['review_copy'=>'Kopierte Übersetzung prüfen und vor der Freigabe speichern.']+ManagerLabels::messages('de')+AccountMessages::messages('de')+ManagerMessages::messages('de');
         foreach(array_reverse(array_keys($chain)) as $code){
@@ -45,8 +65,7 @@ final class Catalog
     /** Only content controls for bounded editors; resolve the same live locale and overrides. */
     public function contentMessages(?string $locale=null):array
     {
-        $locale??=$this->locale();Settings::code($locale);if(!in_array($locale,array_column($this->available(),'code'),true))throw new \DomainException('Diese Oberflächensprache ist nicht verfügbar.');
-        $languages=array_column($this->configuration()['languages'],null,'code');$chain=[];$next=$locale;
+        [$locale,$config]=$this->language($locale);$languages=array_column($config['languages'],null,'code');$chain=[];$next=$locale;
         while($next!==null){if(isset($chain[$next])||count($chain)>20)throw new \DomainException('Ungültiger Sprachpaketrückfall.');$chain[$next]=true;$next=$languages[$next]['fallback']??null;}
         $installed=static fn(string $code):array=>ManagerMessages::baseMessages($code)+PhotoMessages::messages($code)+MediaMessages::messages($code)+ContentMessages::messages($code);
         $messages=$installed('de');
@@ -60,9 +79,9 @@ final class Catalog
     {
         if(!in_array($id,self::keys(),true))throw new \InvalidArgumentException('Unbekannter Oberflächentext.');return $this->messages($locale)[$id];
     }
-    private function configuration():array
+    private function configuration(?array $actor=null):array
     {
-        $actor=$this->access->user();try{$json=Db::run($this->db,'SELECT config_json FROM native_language_settings WHERE club_id=?',[$actor['club_id']])->fetchColumn();}catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$json=false;}
+        $actor??=$this->access->user();try{$json=Db::run($this->db,'SELECT config_json FROM native_language_settings WHERE club_id=?',[$actor['club_id']])->fetchColumn();}catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$json=false;}
         return $json?json_decode($json,true,32,JSON_THROW_ON_ERROR):['source'=>'de','languages'=>[['code'=>'de','label'=>'Deutsch','enabled'=>true,'fallback'=>null,'messages'=>[]]]];
     }
 }

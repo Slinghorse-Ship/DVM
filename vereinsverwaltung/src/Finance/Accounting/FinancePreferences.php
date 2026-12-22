@@ -30,6 +30,36 @@ final class FinancePreferences
     ];
 
     public function __construct(private PDO $db,private string $actorId){}
+    /** One verified catalogue year. Only bulk actions need all codes in a group. */
+    public function options(array $query):array
+    {
+        foreach(['account_list','q','codes','bulk'] as $key)
+            if(array_key_exists($key,$query)&&!is_string($query[$key]))throw new DomainException('Kontenfilter prüfen.',422);
+        $year=$query['account_list']??'';
+        if(!in_array($year,array_map('strval',TaxCatalog::YEARS),true))throw new DomainException('Kontenjahr prüfen.',422);
+        $needle=trim($query['q']??'');
+        $group=$query['bulk']??null;
+        $codes=$query['codes']??null;
+        if(mb_strlen($needle)>100||!mb_check_encoding($needle,'UTF-8')||
+           ($group!==null&&$group!==''&&!isset(TaxCatalog::GROUPS[$group]))||
+           ($codes!==null&&!preg_match('/\A[0-79]\d{4}(?:,[0-79]\d{4}){0,49}\z/D',$codes))||
+           count(array_intersect(['q','codes','bulk'],array_keys($query)))>1)
+            throw new DomainException('Kontenfilter prüfen.',422);
+        $requested=$codes===null?null:array_fill_keys(explode(',',$codes),true);
+        $result=[];
+        foreach((new Finance($this->db,$this->actorId))->taxAccounts((int)$year) as $a){
+            $code=(string)$a['code'];
+            if($group!==null){
+                if($group===''||$a['category']===$group)$result[]=['code'=>$code,'active'=>(bool)$a['active']];
+                continue;
+            }
+            if($requested!==null){if(!isset($requested[$code]))continue;}
+            elseif(!$a['active']||($needle!==''&&mb_stripos($code.' · '.$a['name'],$needle)===false))continue;
+            $result[]=['code'=>$code,'name'=>$a['name'],'active'=>(bool)$a['active']];
+            if(count($result)===100)break;
+        }
+        return $result;
+    }
 
     public static function defaults():array
     {

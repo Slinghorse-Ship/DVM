@@ -49,4 +49,7 @@ $db->prepare('INSERT INTO settings_role_assignments(club_id,actor_id,role_id,ver
 $editor=Permissions::actor($db,'editor');foreach(['members_access','finance_access','inventory_access','loans_access','documents_access','minutes_access'] as $field)check($editor[$field]==='none','editor trust boundary '.$field);
 check(!$editor['settings_access'],'editor cannot gain settings through corrupt superuser flag');
 check((new WorkspaceAccess($db,'editor'))->allows(['view'=>'website','tab'=>'pages']),'editor retains intended website access');
+$menu=(new WorkspaceAccess($db,'editor'))->forMenu();
+foreach([['appearance',''],['help',''],['settings','account'],['settings','languages'],['website','integrations']] as [$view,$tab])
+    check(!$menu->allows(compact('view','tab')),'no editorial link to '.$view.' '.$tab);
 echo "$checks workspace access checks passed\n";

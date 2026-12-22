@@ -89,6 +89,26 @@ final class ImageHistory
         });
     }
 
+    /** Read presentation IDs only, scoped to the same item, revision, kind and slide as newest(). */
+    public function previewIds(array $items):array
+    {
+        if(!$items)return [];
+        $club=$this->club();$result=[];
+        foreach(array_chunk($items,50,true) as $page){
+            $parts=[];$args=[];
+            foreach($page as $item=>[$version,$hash,$kind,$approved]){
+                Content::id($item);
+                $parts[]='SELECT ? AS item_id,COALESCE(
+                    (SELECT id FROM native_social_images WHERE club_id=? AND item_id=? AND item_version=? AND content_hash=? AND kind=? AND slide=0 ORDER BY '.self::GENERATION.' DESC,id DESC LIMIT 1),
+                    (SELECT id FROM native_social_images WHERE club_id=? AND item_id=? AND id=? LIMIT 1)) AS image_id';
+                array_push($args,$item,$club,$item,$version,$hash,$kind,$club,$item,$approved);
+            }
+            foreach(Db::run($this->db,implode(' UNION ALL ',$parts),$args) as $row)$result[$row['item_id']]=$row['image_id'];
+        }
+        $this->sameClub($club);
+        return $result;
+    }
+
     public function newest(string $item,int $version,string $fingerprint,string $kind,int $slides): array
     {
         Content::id($item);if($slides<1||$slides>10||$version<1||!preg_match('/^[a-f0-9]{64}$/D',$fingerprint)||!in_array($kind,['post','story','carousel'],true))throw new DomainException('Freigegebene Bildfassung prüfen.');

@@ -23,6 +23,8 @@ $calendar=new CalendarFeed($db,'admin',$registry,$access);
 $n=0;
 function check(bool $ok,string $label): void { global $n;if(!$ok)throw new RuntimeException($label);++$n;echo "PASS $label\n"; }
 function denied(callable $fn,string $label): void {try{$fn();}catch(DomainException){check(true,$label);return;}throw new RuntimeException($label);}
+check(isset($calendar->filters()['press'])&&is_array($calendar->between('2026-10-01','2026-11-01','press')),'authorized press calendar route');
+denied(fn()=>(new CalendarFeed($db,'member',new Registry($db,'member')))->between('2026-10-01','2026-11-01','press'),'press route requires module access');
 $person=$registry->saveContact(null,0,'person','Birthday original','private@example.invalid','Private address',['birthday'=>'2000-10-25','notes'=>'Private profile note']);
 $leap=$registry->saveContact(null,0,'person','Leap original','','',['birthday'=>'2000-02-29']);
 $newYear=$registry->saveContact(null,0,'person','New year original','','',['birthday'=>'2000-01-01']);

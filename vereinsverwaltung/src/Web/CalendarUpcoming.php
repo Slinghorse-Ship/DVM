@@ -29,7 +29,7 @@ final class CalendarUpcoming
     public static function read(CalendarFeed $feed, DateTimeImmutable $day, string $mode, string $filter, array $query): array
     {
         $window = self::window($day, $mode, $query);
-        return self::project($feed->between($window['from'], $window['to'], $filter, clubOnly:true), $window);
+        return self::project($feed->between($window['from'], $window['to'], $filter, clubOnly:!in_array($filter,['deadlines','press'],true)), $window);
     }
 
     /** Also used by the plain renderer; source records are never changed or copied into storage. */

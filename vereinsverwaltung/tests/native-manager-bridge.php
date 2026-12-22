@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 require dirname(__DIR__).'/native/bootstrap.php';
-require dirname(__DIR__).'/src/Infrastructure/Database/Database.php';
+require_once dirname(__DIR__).'/src/bootstrap.php';
 
 use Kulturhus\Native\Integration\{ManagerBridge,Schema};
 use Kulturhus\Native\Shared\Db;
@@ -105,7 +105,7 @@ $deny(fn()=>$writer->require('website','edit'),'Current Read erkennt Widerruf na
 $db->rollBack();Db::run($db,"UPDATE settings_roles SET website_access=? WHERE club_id='bridge-a' AND id='writer'",[$write]);
 
 $db->beginTransaction();$writer->require('website','edit');
-$pipes=[];$process=proc_open([PHP_BINARY,'-d','extension=pdo_mysql',__FILE__,'--locked-revoke'],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
+$pipes=[];$process=proc_open([PHP_BINARY,...(extension_loaded('pdo_mysql')&&str_contains((string)php_ini_scanned_files(),'pdo_mysql')?[]:['-d','extension=pdo_mysql']),__FILE__,'--locked-revoke'],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
 $out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$code=proc_close($process);
 $db->rollBack();$check($code===0&&trim($out)==='blocked'&&$err==='','Berechtigungszeilen bleiben bis Transaktionsende gegen konkurrierenden Widerruf gesperrt');
 

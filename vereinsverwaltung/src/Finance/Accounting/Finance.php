@@ -35,8 +35,11 @@ final class Finance
     private function businessDay():string{return self::today($this->clock);}
     public function hasRecordedExpense():bool{$a=$this->actor();$q=$this->db->prepare("SELECT 1 FROM finance_entries WHERE club_id=? AND kind='expense' AND status!='cancelled' LIMIT 1");$q->execute([$a['club_id']]);return (bool)$q->fetchColumn();}
 
+    // Only the page transaction that holds the actor, role and binding locks may reuse this principal.
+    private ?array $matchingWriter=null;
     private function actor(bool $write=false):array
     {
+        if($this->matchingWriter!==null&&$this->db->inTransaction())return $this->matchingWriter;
         $a=Permissions::actor($this->db,$this->actorId);
         if(!in_array($a['finance_access'],$write?['write']:['read','write'],true))throw new DomainException('Keine ausreichende Finanzberechtigung.');
         return $a;

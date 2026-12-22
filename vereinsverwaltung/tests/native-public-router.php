@@ -51,6 +51,15 @@ $call = static function(string $uri, string $method = 'GET', array $post = [], ?
     // DOM serialization may emit equivalent HTML entities for Unicode characters.
     return [$handled, http_response_code(), str_starts_with($body, '<!DOCTYPE html>') ? html_entity_decode($body, ENT_QUOTES | ENT_HTML5, 'UTF-8') : $body];
 };
+$follow=static function(string $uri)use($call,$check):array{
+    $result=$call($uri);
+    if(!str_starts_with($uri,'/site/'))return $result;
+    $check($result[0]&&$result[1]===301&&$result[2]==='','permanent redirect for public alias '.$uri);
+    // CLI does not retain Location headers. Use the same canonical URL builder as the router.
+    $target=(new ReflectionMethod(PublicSite::class,'url'))->invoke(null,$uri,'http://127.0.0.1:8194');
+    $check(str_starts_with($target,'/')&&!str_starts_with($target,'/site/')&&!str_starts_with($target,'//'),'same-site target '.$uri);
+    return $call($target);
+};
 [$handled, $status, $html] = $call('/');
 file_put_contents($root . '/home-response.html', $html);
 $check($handled && $status === 200 && str_contains($html, 'Öffentliches Kulturhus'), 'root serves published home');
@@ -60,13 +69,13 @@ $check(!str_contains($html, 'Geheim geänderter Titel'), 'homepage does not use 
 foreach(['datenloeschung'=>'Datenlöschung','nutzungsbedingungen'=>'Nutzungsbedingungen']as$slug=>$label){
     $check(str_contains($html,'href="/'.$slug.'/">'.$label.'</a>'),'published legal footer uses actual public route '.$slug);
     preg_match('~<nav id="nav"[^>]*>(.*?)</nav>~s',$html,$mainMenu);$check(!str_contains($mainMenu[1],'/'.$slug.'/'),'footer page stays hidden from main navigation '.$slug);
-    foreach(['/'.$slug.'/','/site/'.$slug]as$uri){[, $status,$body]=$call($uri);$check($status===200&&str_contains($body,'Ungültiger synthetischer Testtext'),'actual published legal route '.$uri);}
+    foreach(['/'.$slug.'/','/site/'.$slug]as$uri){[, $status,$body]=$follow($uri);$check($status===200&&str_contains($body,'Ungültiger synthetischer Testtext'),'actual published legal route '.$uri);}
 }
 foreach(['/search?q=Öffentlicher','/mitglied-werden/','/aktuelles/testbeitrag/']as$uri){[, $status,$body]=$call($uri);$check($status===200&&str_contains($body,'href="/datenloeschung/">Datenlöschung</a>')&&str_contains($body,'href="/nutzungsbedingungen/">Nutzungsbedingungen</a>'),'shared legal footer is present on actual distinct renderer '.$uri);}
 $privateLegal=$pages->get($ids['datenloeschung']);$privateLegal['slug']='private-legal-draft';$privateLegal['body']='PRIVATE-LEGAL-DRAFT';$privateLegal=$pages->save($privateLegal,$privateLegal['version']);
 [,,$body]=$call('/');$check(str_contains($body,'href="/datenloeschung/"')&&!str_contains($body,'private-legal-draft')&&!str_contains($body,'PRIVATE-LEGAL-DRAFT'),'footer reads published original even after private legal address edit');
 foreach (['/aktuelles/', '/site/aktuelles', '/site/aktuelles/', '/aktuelles/testbeitrag/', '/site/aktuelles/testbeitrag'] as $uri) {
-    [, $status, $html] = $call($uri); $check($status===200 && str_contains($html,'Öffentlicher Testbeitrag') && !str_contains($html,'Privater Text'), 'published route ' . $uri);
+    [, $status, $html] = $follow($uri); $check($status===200 && str_contains($html,'Öffentlicher Testbeitrag') && !str_contains($html,'Privater Text'), 'published route ' . $uri);
 }
 [,,$html] = $call('/aktuelles/testbeitrag/');
 $check((bool)preg_match('~<a[^>]+href="/site/start"[^>]*>Eigener Inhaltslink</a>~', $html), 'stored RichText links remain unchanged');
@@ -80,7 +89,7 @@ foreach (['/vereinsverwaltung/','/login/','/social-credit','/media-preview/'.$as
 foreach (['/feeds/all.rss.xml','/feeds/alle/','/feeds/events.ics','/feeds/termine/','/feeds/events.json','/feeds/veranstaltungen/','/robots.txt','/sitemap.xml'] as $uri) { [, $status, $body]=$call($uri); $check($status===200&&$body!==''&&!str_contains($body,'Geheim geänderter Titel'),'public projection '.$uri); }
 [,,$body]=$call('/sitemap.xml'); $check(str_contains($body,'http://127.0.0.1:8194/aktuelles/testbeitrag/')&&!str_contains($body,'/site/'),'sitemap original URLs');
 [,,$body]=$call('/search?q=Öffentlicher'); $check(str_contains($body,'Öffentlicher Testbeitrag')&&!str_contains($body,'Privater Text'),'public search snapshot');
-[,,$body]=$call('/suche/?q=Privater'); $check(str_contains($body,'Keine veröffentlichten Inhalte'),'search excludes draft');
+[,,$body]=$call('/suche/?q=Privater'); $check(str_contains($body,'Keine Treffer')&&!str_contains($body,'Privater Text'),'search excludes draft');
 [, $status]=$call('/search?q[]=bad'); $check($status===400,'array search rejected');
 [, $status]=$call('/aktuelles/?page=-1'); $check($status===400,'invalid page rejected');
 [, $status, $body]=$call('/verein/satzung/'); $check($status===200&&str_contains($body,'Synthetische Satzung'),'legacy statute alias');
@@ -90,9 +99,12 @@ foreach (['/','/aktuelles/','/feeds/all.rss.xml','/media/'.$asset['id'].'/thumb'
 foreach (['/','/aktuelles/','/feeds/all.rss.xml','/media/'.$asset['id'].'/thumb','/assets/public.js','/mitglied-werden/'] as $uri) { [, $status, $body]=$call($uri,'HEAD'); $check($status===200&&$body==='','HEAD has no body '.$uri); }
 foreach (PublicSite::assets() as $uri=>$file) { $check(is_file($file),'asset exists '.$uri); }
 [, $status, $body]=$call('/mitglied-werden/'); $check($status===200&&str_contains($body,'name="csrf"')&&str_contains($body,'48,00'),'real manager membership form');
+$fields=new DOMDocument();@$fields->loadHTML($body);$defaults=[];
+foreach((new DOMXPath($fields))->query('//form[contains(@class,"kh-membership-form")]//input[@type="hidden"]') as $input)$defaults[$input->getAttribute('name')]=$input->getAttribute('value');
+$check(isset($defaults['csrf'],$defaults['request_key'],$defaults['configuration_version']),'actual membership form metadata');
 [, $status]=$call('/mitglied-werden/','POST',['csrf'=>'wrong']); $check($status===403,'membership invalid CSRF denied');
 $q=$db->prepare('SELECT COUNT(*) FROM application_confirmations WHERE club_id=?');$q->execute([$club]);$check((int)$q->fetchColumn()===0,'CSRF denial creates no application');
-$post=['csrf'=>$_SESSION['csrf'],'request_key'=>bin2hex(random_bytes(16)),'configuration_version'=>'1','first_name'=>'Synthetisch','last_name'=>'Routertest','birthday'=>'1990-01-02','email'=>'router@example.invalid','address'=>'Testweg 1','membership_type'=>'single','consent'=>'1'];
+$post=$defaults+['first_name'=>'Synthetisch','last_name'=>'Routertest','birthday'=>'1990-01-02','email'=>'router@example.invalid','address'=>'Testweg 1','membership_type'=>'single','consent'=>'1'];
 [, $status, $body]=$call('/mitglied-werden/','POST',$post); $check($status===200&&str_contains($body,'Bitte bestätige deinen Mitgliedsantrag'),'POST uses manager intake');
 $q->execute([$club]);$check((int)$q->fetchColumn()===1,'request stored under original manager club');
 $q->execute([$nativeClub]);$check((int)$q->fetchColumn()===0,'request never stored under hashed CMS club');
@@ -108,8 +120,8 @@ foreach(['GET','HEAD']as$method){[$handled,$status,$body]=$call('/veranstaltunge
 [, $status]=$call('/veranstaltungen/privater--routertermin/');$check($status===404,'private canonical event never gains an earlier-link redirect');
 [, $status]=$call('/veranstaltungen/unknown---event--2050/');$check($status===404,'unknown earlier event link never invents a target');
 [$handled]=$call('/account--private/');$check(!$handled,'earlier event compatibility does not relax unrelated path syntax');
-foreach(['/veranstaltungen/','/site/veranstaltungen'] as $uri){[, $status,$body]=$call($uri.'?jahr=2050&q=Terminoriginal');$check($status===200&&str_contains($body,'Öffentliches Terminoriginal')&&!str_contains($body,'PRIVATE-EVENT-ROUTER'),'programme original route and filtered site alias '.$uri);}
-foreach(['/veranstaltungen/routertermin/','/site/veranstaltungen/routertermin'] as $uri){[, $status,$body]=$call($uri);$check($status===200&&str_contains($body,'Routerweg 2')&&str_contains($body,'Termin speichern'),'event details preserve public route '.$uri);}
+foreach(['/veranstaltungen/','/site/veranstaltungen'] as $uri){[, $status,$body]=$follow($uri.'?jahr=2050&q=Terminoriginal');$check($status===200&&str_contains($body,'Öffentliches Terminoriginal')&&!str_contains($body,'PRIVATE-EVENT-ROUTER'),'programme original route and filtered site alias '.$uri);}
+foreach(['/veranstaltungen/routertermin/','/site/veranstaltungen/routertermin'] as $uri){[, $status,$body]=$follow($uri);$check($status===200&&str_contains($body,'Routerweg 2')&&str_contains($body,'Termin speichern'),'event details preserve public route '.$uri);}
 foreach(['/feeds/termine/','/feeds/events.ics'] as $uri){[, $status,$body]=$call($uri.'?event='.$event['id']);$check($status===200&&substr_count($body,"BEGIN:VEVENT\r\n")===1&&str_contains($body,'DTEND:20500112T210000Z'),'single original event calendar '.$uri);}
 [, $status,$body]=$call('/feeds/termine/?event='.$event['id'],'HEAD');$check($status===200&&$body==='','single calendar HEAD remains body-free');
 [, $status]=$call('/feeds/termine/?event='.$privateEvent['id']);$check($status===404,'private calendar original unavailable');

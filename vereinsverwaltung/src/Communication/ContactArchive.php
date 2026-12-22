@@ -54,6 +54,52 @@ final class ContactArchive
             if($rows)$cursor=$rows[array_key_last($rows)];
         }while(count($rows)===$limit);
     }
+    // Cache only keyed name tokens. Changes to the club, key, profile, ciphertext
+    // or archive membership invalidate the entire snapshot before a negative match.
+    public static function formerNameKey(string $name):string
+    {
+        $parts=preg_split('/[^\p{L}\p{N}]+/u',mb_strtolower(trim($name)),-1,PREG_SPLIT_NO_EMPTY);
+        sort($parts,SORT_STRING);
+        return implode(' ',$parts);
+    }
+    private array $nameIndex=[];
+    public function hasFormerName(string $normalized,int $expected):bool
+    {
+        if($expected>4096)return $this->hasArchivedName(static fn($stored)=>self::formerNameKey($stored)===$normalized,$expected);
+        return $this->readArchive(function(array $actor)use($normalized,$expected){
+            $club=$actor['club_id'];
+            $key=hash_hkdf('sha256',$this->key,32,'archive-lookup-v1:'.$club);
+            $token=static fn(string $name)=>hash_hmac('sha256',$name,$key);
+            $snapshot=hash_init('sha256',HASH_HMAC,$key);
+            $meta=DocumentCatalog::query($this->db,'SELECT a.contact_id,a.archived_at,c.archived_at AS current_archived_at,c.version,SHA2(a.ciphertext,256) digest
+                FROM contact_archives a LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id
+                WHERE a.club_id=? ORDER BY a.contact_id LIMIT 4097',[$club]);
+            $count=0;
+            foreach($meta as $row){
+                if(!$row['digest']||(int)$row['version']<1||$row['current_archived_at']!==$row['archived_at'])
+                    throw new DomainException('Archivdaten vor der Neuanlage prüfen.');
+                hash_update($snapshot,json_encode($row,JSON_THROW_ON_ERROR));++$count;
+            }
+            if($count!==$expected)throw new DomainException('Archivbestand vor der Neuanlage prüfen.');
+            $stamp=hash_final($snapshot);
+            $session=session_status()===PHP_SESSION_ACTIVE;
+            $cache=$session?($_SESSION['archive_name_lookup']??[]):$this->nameIndex;
+            if(($cache['stamp']??null)!==$stamp||!is_array($cache['names']??null)){
+                $names=[];$seen=0;
+                foreach($this->archiveRows($actor,'',128) as $row){
+                    $summary=$this->archiveSummary($row);
+                    if(!$summary['readable'])throw new DomainException('Archivdaten vor der Neuanlage prüfen.');
+                    $names[$token(self::formerNameKey($summary['name']))]=true;
+                    ++$seen;
+                }
+                if($seen!==$expected)throw new DomainException('Archivbestand vor der Neuanlage prüfen.');
+                $cache=['stamp'=>$stamp,'names'=>$names];
+                if($session)$_SESSION['archive_name_lookup']=$cache;
+                else $this->nameIndex=$cache;
+            }
+            return isset($cache['names'][$token($normalized)]);
+        });
+    }
     /** Duplicate guard only. No membership history or list of decrypted profiles is needed. */
     public function hasArchivedName(callable $matches,int $expected):bool
     {

@@ -6,6 +6,10 @@ use Kulturhus\Native\Shared\{Access,Db};
 use Kulturhus\Native\Integration\ManagerBridge;
 use Kulturhus\Native\Integration\Jobs\{WorkerRuns,RunCatalogue};
 $db=TestSupport::db();Kulturhus\Native\Installer\SchemaRegistry::install($db);TestSupport::seed($db);$fixture=ownEditorialBrowserFixture($db);$admin=$fixture['admin'];$club=$admin->club();$checks=0;$check=static function(bool$ok,string$label)use(&$checks){if(!$ok)throw new RuntimeException($label);$checks++;echo 'PASS '.$label."\n";};$reject=static function(callable$call,string$label)use($check){try{$call();}catch(DomainException){$check(true,$label);return;}throw new RuntimeException($label);};
+$localTime=new ReflectionMethod(\Kulturhus\Native\Web\Settings\WorkerPanel::class,'localTime');
+foreach(['2026-12-22 05:22:00'=>'22.12.2026 06:22:00','2026-07-14 05:22:00'=>'14.07.2026 07:22:00','2026-12-31 23:30:00'=>'01.01.2027 00:30:00'] as $utc=>$expected)
+    $check(strip_tags($localTime->invoke(null,$utc))===$expected,'Berlin worker time '.$expected);
+$check($localTime->invoke(null,null)==='Offen','open worker has no invented end time');
 $flags=['send','receive','push','publish','meta','stadtlandfunk','social-check','events','mail-replies'];
 for($i=0;$i<38;$i++){$id=WorkerRuns::begin($db,$club,[$flags[$i%count($flags)]=>true]);WorkerRuns::finish($db,$club,$id,match($i%3){0=>['drafts'=>1],1=>null,default=>['deliveries'=>[['status'=>'uncertain']]]});Db::run($db,'UPDATE native_worker_runs SET started_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? SECOND) WHERE id=?',[60+$i,$id]);}
 $billing=WorkerRuns::begin($db,$club,['catalog-billing'=>true]);WorkerRuns::finish($db,$club,$billing,['catalog_billing'=>['billed'=>2]]);

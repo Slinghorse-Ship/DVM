@@ -16,6 +16,11 @@ function denied(callable $fn, string $label): void { try { $fn(); } catch (Domai
 $feed = static fn(string $actor): CalendarFeed => new CalendarFeed($db,$actor,new Registry($db,$actor));
 $calendar = $feed('admin');
 check(!isset($calendar->filters()['workflows']), 'optional source hidden before explicit schema installation');
+foreach(['deadlines'] as $source){
+    check(isset($calendar->filters()[$source]),'authorized source '.$source);
+    check(is_array($calendar->between('2026-10-01','2026-11-01',$source)),'calendar route '.$source);
+    denied(fn()=>$feed('member')->between('2026-10-01','2026-11-01',$source),'restricted source '.$source);
+}
 WorkflowSchema::install($db);
 $store = (new ManagerDocumentWorkflows($db,'admin'))->store;
 $fields = [

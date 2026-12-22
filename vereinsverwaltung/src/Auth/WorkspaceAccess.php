@@ -9,6 +9,7 @@ final class WorkspaceAccess
 {
     public function __construct(private PDO $db,private string $actorId){}
     private ?array $menuDecisions=null;
+    private array $menuAreas=[];
 
     /** Only the short-lived sidebar copy may reuse checks for identical routes. */
     public function forMenu():self
@@ -26,6 +27,9 @@ final class WorkspaceAccess
     {
         try{
             $a=Permissions::actor($this->db,$this->actorId);$view=$route['view']??'dashboard';$tab=$route['tab']??'';
+            if($a['role']==='editor'&&(in_array($view,['appearance','help'],true)
+                ||($view==='settings'&&in_array($tab,['account','languages'],true))
+                ||($view==='website'&&$tab==='integrations')))return false;
             if($view==='documents'&&$tab==='inspections'){
                 return \Kulturhus\Verein\DocumentWorkflow\InspectionStore::installed($this->db)&&(new ManagerDocumentWorkflows($this->db,$this->actorId))->inspections->allows();
             }
@@ -96,7 +100,7 @@ final class WorkspaceAccess
         $route=EditorialModules::route(['view'=>$module,'tab'=>$tab]);$module=$route['view'];$site=new EditorialModuleWorkspace($this->db,$this->actorId,$module);
         if($tab!==''&&!in_array($tab,EditorialModules::tabs($module),true))return false;
         // areas() checks the current actor and limits the result to this module.
-        $areas=$site->areas();
+        $areas=$this->menuDecisions===null||$this->db->inTransaction()?$site->areas():($this->menuAreas[$module]??=$site->areas());
         return $areas!==[]&&($tab===''||in_array($tab,EditorialModules::EXTRA,true)||isset($areas[$tab]));
     }
     private function website(string $tab):bool{$site=new WebsiteWorkspace($this->db,$this->actorId);return $site->canRead()&&($tab===''||isset($site->areas()[$tab]));}

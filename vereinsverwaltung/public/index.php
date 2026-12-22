@@ -217,6 +217,16 @@ $views=['appearance'=>'Ansicht','help'=>'Hilfe','press'=>'Presse','social'=>'Soc
 if(!isset($views[$view])){$view='dashboard';http_response_code(404);}
 if($view==='dashboard'&&$canWebsite&&!$registry->canRead()&&!$finance->canRead())foreach(['website','social','newsletter','press'] as $candidateModule){if((new \Kulturhus\Verein\EditorialModuleWorkspace($db,(string)$_SESSION['actor'],$candidateModule))->canRead()){$view=$candidateModule;break;}}
 $workspaceAccess=new \Kulturhus\Verein\WorkspaceAccess($db,(string)$_SESSION['actor']);$workspaceAllowed=$workspaceAccess->allows(array_replace($_GET,['view'=>$view]));if(!$workspaceAllowed&&!isset($_GET['view'])&&!isset($_GET['id'])&&!isset($_GET['new'])){$view='dashboard';$workspaceAllowed=$workspaceAccess->allows(['view'=>'dashboard']);}$error='';$notice=(string)($_SESSION['notice']??'');unset($_SESSION['notice']);
+if(isset($_GET['account_list'])&&$view==='settings'){
+ header('Content-Type: application/json; charset=utf-8');header('Cache-Control: private, no-store');
+ try{
+  if($_SERVER['REQUEST_METHOD']!=='GET'||!$workspaceAllowed||($_GET['section']??null)!=='finance_preferences'||isset($_GET['tab']))throw new DomainException('Kontenauswahl nicht verfügbar.',403);
+  $options=(new \Kulturhus\Verein\FinancePreferences($db,(string)$_SESSION['actor']))->options($_GET);
+  echo json_encode($options,JSON_THROW_ON_ERROR);
+ }catch(DomainException $ex){http_response_code(in_array($ex->getCode(),[403,422,503],true)?$ex->getCode():403);echo '[]';}
+ catch(Throwable){http_response_code(503);echo '[]';}
+ exit;
+}
 $financialOriginalSource=\Kulturhus\Verein\Web\FinancialOriginalSource::request(($nativeManagerEnabled??false)?$view:'',$_GET,$_SERVER['REQUEST_METHOD']??'GET');
 $freeInterfaceText=static fn(string $source):string=>$source;
 if($view==='free'&&($nativeManagerEnabled??false)&&isset($nativeAccess)){
@@ -1232,14 +1242,21 @@ try{
  if(!$day||$day->format('Y-m-d')!==$calendarDate)throw new DomainException('Ungültiges Kalenderdatum.');
  $calendarMode=input($_GET,'mode','month');if(!in_array($calendarMode,['month','week','day','agenda'],true))throw new DomainException('Ungültige Kalenderansicht.');
  $first=$day->modify('first day of this month');$gridStart=$first->modify('monday this week');
- $calendarFeed=new \Kulturhus\Verein\CalendarFeed($db,(string)$_SESSION['actor'],$registry,$nativeAccess??null);$calendarFilter=input($_GET,'calendar_filter','all');$calendarFilters=$calendarFeed->clubFilters();$calendarRange=\Kulturhus\Verein\CalendarFeed::range($calendarMode,$day);
- $events=$calendarFeed->between($calendarRange['from'],$calendarRange['to'],$calendarFilter,clubOnly:true);
+ $calendarFeed=new \Kulturhus\Verein\CalendarFeed($db,(string)$_SESSION['actor'],$registry,$nativeAccess??null);$calendarFilter=input($_GET,'calendar_filter','all');$calendarFilters=$calendarFeed->clubFilters();
+ if(in_array($calendarFilter,['deadlines','press'],true)){
+  $available=$calendarFeed->filters();
+  if(!isset($available[$calendarFilter]))throw new DomainException('Diese Kalenderansicht ist nicht verfügbar.',403);
+  $calendarFilters[$calendarFilter]=$available[$calendarFilter];
+ }
+ if(!isset($calendarFilters[$calendarFilter]))throw new DomainException('Diese Kalenderansicht ist nicht verfügbar.',422);
+ $calendarRange=\Kulturhus\Verein\CalendarFeed::range($calendarMode,$day);
+ $events=$calendarFeed->between($calendarRange['from'],$calendarRange['to'],$calendarFilter,clubOnly:!in_array($calendarFilter,['deadlines','press'],true));
  $calendarUpcoming=null;$calendarUpcomingFailure='';
  if(input($_GET,'tab')===''&&!array_intersect(['event','new_event','series'],array_keys($_GET))&&!in_array(input($_POST,'action'),['save-event','series-preview','series-save','calendar-people-browse','calendar-recipient-browse'],true)){try{$calendarUpcoming=\Kulturhus\Verein\Web\CalendarUpcoming::read($calendarFeed,$day,$calendarMode,$calendarFilter,$_GET);}catch(DomainException $upcomingFailure){$calendarUpcomingFailure=$upcomingFailure->getMessage();if(http_response_code()<400)http_response_code($upcomingFailure->getCode()?:422);}}
  $eventId=input($_GET,'event');if($_SERVER['REQUEST_METHOD']==='POST'&&in_array(input($_POST,'action'),['save-event','calendar-people-browse','calendar-recipient-browse'],true))$eventId=input($_POST,'id');
  if($eventId!=='')$event=$registry->appointment($eventId);
  }
-}catch(DomainException $ex){if($view==='members'&&http_response_code()<400)http_response_code(422);$error=$error?:$ex->getMessage();}
+}catch(DomainException $ex){if($view==='calendar'&&http_response_code()<400)http_response_code(in_array($ex->getCode(),[403,404,409,422,503],true)?$ex->getCode():422);if($view==='members'&&http_response_code()<400)http_response_code(422);$error=$error?:$ex->getMessage();}
 catch(Throwable){http_response_code(500);$error=$error?:'Daten konnten nicht geladen werden. Bitte den Betrieb prüfen.';}
 $form=$profile??['id'=>'','version'=>0,'kind'=>'person','name'=>'','email'=>'','address'=>'','phone'=>'','birthday'=>'','notes'=>'','honorary'=>0,'legacy_member_number'=>''];
 if(!$profile&&input($_GET,'create_as')==='contact'&&input($_GET,'kind')==='organisation')$form['kind']='organisation';

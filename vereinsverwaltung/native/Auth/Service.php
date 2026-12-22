@@ -44,7 +44,11 @@ final class Service
     }
     private function active(array $row):bool
     {
-        return !$row['suspended']&&(!$row['email_factor']||$row['factor_email']===$row['email'])&&(bool)$row['active']&&(bool)$row['verified']&&$row['password_hash']!==null&&(bool)Db::run($this->db,'SELECT active FROM native_users WHERE id=?'.($this->db->inTransaction()?' FOR SHARE':''),[$row['actor_id']])->fetchColumn();
+        return $this->accountReady($row)&&(bool)Db::run($this->db,'SELECT active FROM native_users WHERE id=?'.($this->db->inTransaction()?' FOR SHARE':''),[$row['actor_id']])->fetchColumn();
+    }
+    private function accountReady(array $row):bool
+    {
+        return !$row['suspended']&&(!$row['email_factor']||$row['factor_email']===$row['email'])&&(bool)$row['active']&&(bool)$row['verified']&&$row['password_hash']!==null;
     }
     public function accounts(Access $admin):array
     {
@@ -178,13 +182,21 @@ final class Service
     {
         return Sessions::create($this->db,$row['id'],$this->now(),$mode)+['account'=>$this->publicAccount($row)];
     }
-    private function sessionAccount(#[\SensitiveParameter]string $token,bool $lock=false):array
+    private function sessionAccount(#[\SensitiveParameter]string $token,bool $lock=false,bool $manager=false):array
     {
         $hash=self::token($token);
-        $row=Db::run($this->db,'SELECT a.*,u.name,u.club_id,s.duration_mode AS session_mode,s.created_at AS session_created_at,s.expires_at AS session_expires_at FROM native_auth_sessions s JOIN native_auth_accounts a ON a.id=s.account_id JOIN native_users u ON u.id=a.actor_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND a.active=1 AND a.verified=1 AND u.active=1'.($lock?' FOR UPDATE':($this->db->inTransaction()?' FOR SHARE':'')),[$hash,$this->now()])->fetch();
-        if(!$row||!$this->active($row))throw new DomainException('Sitzung abgelaufen oder nicht verfügbar.');$row['session_expires_at']=Sessions::touch($this->db,$hash,$row,$this->now());return $row;
+        // Same current read for the active user and optional identity. Never cache a session decision.
+        $fields=$manager?',b.manager_actor_id,b.manager_club_id':'';
+        $binding=$manager?' JOIN native_manager_identities b ON b.native_id=u.id':'';
+        $row=Db::run($this->db,'SELECT a.*,u.name,u.club_id'.$fields.',s.duration_mode AS session_mode,s.created_at AS session_created_at,s.expires_at AS session_expires_at FROM native_auth_sessions s JOIN native_auth_accounts a ON a.id=s.account_id JOIN native_users u ON u.id=a.actor_id'.$binding.' WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND a.active=1 AND a.verified=1 AND u.active=1'.($lock?' FOR UPDATE':($this->db->inTransaction()?' FOR SHARE':'')),[$hash,$this->now()])->fetch();
+        if(!$row||!$this->accountReady($row))throw new DomainException('Sitzung abgelaufen oder nicht verfügbar.');$row['session_expires_at']=Sessions::touch($this->db,$hash,$row,$this->now());return $row;
     }
     public function resolve(#[\SensitiveParameter]string $sessionToken):array{return $this->publicAccount($this->sessionAccount($sessionToken));}
+    public function resolveManagerSession(#[\SensitiveParameter]string $token):array
+    {
+        $row=$this->sessionAccount($token,false,true);
+        return array_intersect_key($row,array_flip(['actor_id','club_id','manager_actor_id','manager_club_id','login_name']));
+    }
     public function sessionDuration(#[\SensitiveParameter]string $sessionToken):array
     {
         $row=$this->sessionAccount($sessionToken);

@@ -24,8 +24,7 @@ final class ManagerBridge
         if (!in_array($provider,['legacy','native'],true)||($provider==='native'&&$identityGuard===null))throw new DomainException('Geprüfte serverseitige Anmeldequelle erforderlich.');
         if (ProductionRuntime::enabled()&&$provider!=='native')throw new DomainException('Der Produktivbetrieb benötigt den nativen Vereinszugang.');
         $this->identityGuard=$identityGuard===null?null:\Closure::fromCallable($identityGuard);
-        $this->assertIdentity();
-        $actor=$this->source($actorId);$this->actorId=$actor['id'];$this->club=$actor['club_id'];
+        $actor=$this->source($actorId,$this->assertIdentity());$this->actorId=$actor['id'];$this->club=$actor['club_id'];
     }
 
     public function managerClub(): string { $this->current(); return $this->club; }
@@ -36,16 +35,16 @@ final class ManagerBridge
 
     public static function fromNativeSession(PDO $db,\Kulturhus\Native\Auth\Service $auth,#[\SensitiveParameter] string $token): self
     {
-        $session=$auth->resolve($token);$nativeId=$session['actor_id']??'';
+        $session=$auth->resolveManagerSession($token);$nativeId=$session['actor_id']??'';
         if(!is_string($nativeId)||$nativeId==='')throw new DomainException('Geprüfte Kontozuordnung fehlt.');
-        $binding=Db::run($db,'SELECT manager_actor_id,manager_club_id FROM native_manager_identities WHERE native_id=?'.($db->inTransaction()?' FOR SHARE':''),[$nativeId])->fetch();
+        $binding=$session;
         if(!$binding||!hash_equals(self::actorKey($binding['manager_actor_id'],$binding['manager_club_id']),$nativeId))throw new DomainException('Dieses Konto besitzt noch keine bestätigte Vereinszuordnung.');
         $actor=$binding['manager_actor_id'];$club=$binding['manager_club_id'];
-        $guard=static function(PDO $connection,string $expectedActor)use($auth,$token,$nativeId,$actor,$club):void {
-            $current=$auth->resolve($token);
-            if($expectedActor!==$actor||($current['actor_id']??null)!==$nativeId)throw new DomainException('Sitzungszuordnung geändert.');
-            $row=Db::run($connection,'SELECT manager_actor_id,manager_club_id FROM native_manager_identities WHERE native_id=?'.($connection->inTransaction()?' FOR SHARE':''),[$nativeId])->fetch();
-            if(!$row||$row['manager_actor_id']!==$actor||$row['manager_club_id']!==$club)throw new DomainException('Vereinszuordnung geändert.');
+        $guard=static function(PDO $connection,string $expectedActor)use($auth,$token,$nativeId,$actor,$club):string {
+            $current=$auth->resolveManagerSession($token);
+            if($expectedActor!==$actor||($current['actor_id']??null)!==$nativeId||($current['club_id']??null)!==self::clubKey($club))throw new DomainException('Sitzungszuordnung geändert.');
+            if($current['manager_actor_id']!==$actor||$current['manager_club_id']!==$club)throw new DomainException('Vereinszuordnung geändert.');
+            return (string)($current['login_name']??'');
         };
         $bridge=new self($db,$actor,'native',$guard);
         if($bridge->managerClub()!==$club)throw new DomainException('Vereinszuordnung geändert.');
@@ -107,28 +106,29 @@ final class ManagerBridge
 
     private function current(): array
     {
-        $this->assertIdentity();
-        $actor=$this->source($this->actorId);
+        $actor=$this->source($this->actorId,$this->assertIdentity());
         if ($actor['club_id']!==$this->club) throw new DomainException('Vereinszuordnung geändert. Bitte erneut anmelden.');
         return $actor;
     }
 
-    private function assertIdentity(): void
+    private function assertIdentity(): ?string
     {
         // Native Auth supplies this guard. It must throw on expired, revoked or
         // incomplete sessions and use current locking reads inside transactions.
-        if ($this->identityGuard!==null)($this->identityGuard)($this->db,$this->actorId);
+        if ($this->identityGuard===null)return null;
+        $name=($this->identityGuard)($this->db,$this->actorId);
+        return is_string($name)?$name:null;
     }
 
     /** Current locking reads also see revocations after an earlier repeatable-read snapshot. */
-    private function source(string $id): array
+    private function source(string $id,?string $loginName): array
     {
-        $rows=$this->sourceRows($id,$this->db->inTransaction());
+        $rows=$this->sourceRows($id,$this->db->inTransaction(),$loginName);
         return $rows[0]??throw new DomainException('Vereinszugang nicht aktiv.');
     }
 
     /** Apply the same role and contact visibility rules for a single actor and a complete club. */
-    private function sourceRows(?string $id,bool $lock):array
+    private function sourceRows(?string $id,bool $lock,?string $loginName=null):array
     {
         $legacy=$this->provider==='legacy';
         $sql='SELECT a.*,r.website_access AS _website,r.settings_access AS _settings,r.press_access AS _press,
@@ -154,7 +154,11 @@ final class ManagerBridge
             $rows[]=$a;
         }
         if(!$rows)return [];
-        $rows=\Kulturhus\Verein\ActorNames::rows($this->db,$rows[0]['club_id'],$rows);
+        // The current native session already selected its account name. Keep the
+        // directory lookup for other identities and providers without this field.
+        if($id!==null&&$loginName!==null){
+            if(trim($loginName)!=='')$rows[0]['name']=$loginName;
+        }else $rows=\Kulturhus\Verein\ActorNames::rows($this->db,$rows[0]['club_id'],$rows);
         foreach($rows as &$a)$a['_name']=$a['name'];
         unset($a);
         return $rows;

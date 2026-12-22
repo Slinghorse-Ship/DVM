@@ -202,6 +202,21 @@ final class Events
         return $row ? $this->present($row) : null;
     }
 
+    /** Project only the selected public revisions, keeping their field policy and locks. */
+    public function publicBatchById(array $ids):array
+    {
+        if(!$ids)return [];
+        if(count($ids)>50)throw new \InvalidArgumentException('Ereignisgruppe zu groß.');
+        $this->authorize();
+        [$where,$parameters]=$this->publicWhere();
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $rows=Db::run($this->db,self::SELECT.self::FROM."WHERE $where AND i.page_id IN ($marks)".($this->db->inTransaction()?' FOR SHARE':''),[...$parameters,...$ids])->fetchAll();
+        $project=FieldPolicy::publicBatch($this->db,$this->club);
+        $result=[];
+        foreach($rows as $row)$result[$row['page_id']]=$this->present($row,$project);
+        return $result;
+    }
+
     public function publicId(string $id,bool $current=false): ?array
     {
         $this->authorize();

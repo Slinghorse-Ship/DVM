@@ -13,6 +13,13 @@ check($prefs->categorySphere('inventory')==='3'&&$prefs->categorySphere('members
 check($defaults['category_spheres']['culture']===''&&$defaults['category_spheres']['rooms']==='','context-dependent spheres remain open');
 check($defaults['accounts'][2026]['mode']==='selection'&&in_array('06300',$defaults['accounts'][2026]['codes'],true),'common verified accounts are the default selection');
 check(array_map('strval',array_keys($prefs->visibleAccounts($finance->taxAccounts(),2026)))===$defaults['accounts'][2026]['codes'],'default account display stays compact and changeable');
+$catalog=['account_list'=>'2026'];
+check(count($prefs->options($catalog))===100,'bounded search');
+check(array_column($prefs->options($catalog+['codes'=>'06300,66000']),'code')===['06300','66000'],'labels preserve leading zero');
+check(in_array('18000',array_column($prefs->options($catalog+['q'=>'18000']),'code'),true),'exact code');
+denied(fn()=>$prefs->options(['account_list'=>'1900']),'unknown account year');
+denied(fn()=>$prefs->options($catalog+['bulk'=>'wrong']),'unknown group');
+denied(fn()=>(new FinancePreferences($db,'member'))->options($catalog),'unauthorized account lookup');
 $data=$defaults;$data['category_spheres']['inventory']='3';$data['accounts'][2026]=['mode'=>'selection','codes'=>['66000','06300','66000']];$data['accounts'][2025]=['mode'=>'selection','codes'=>'66000'];$settings->save(FinancePreferences::SECTION,$data,0);
 check($prefs->categorySphere('inventory')==='3'&&$prefs->categorySphere('insurance')==='','configured inventory sphere only');
 check((new FinancePreferences($db,'other'))->categorySphere('inventory')==='3','category preferences use the same club-editable standard independently');

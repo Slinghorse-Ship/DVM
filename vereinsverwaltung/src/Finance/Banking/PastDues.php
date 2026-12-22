@@ -6,12 +6,7 @@ use DomainException;
 /** Historical payment evidence is independent of today's family, rate and membership status. */
 trait PastDues
 {
-    private static function formerNameKey(string $name):string
-    {
-        $parts=preg_split('/[^\p{L}\p{N}]+/u',mb_strtolower(trim($name)),-1,PREG_SPLIT_NO_EMPTY);
-        sort($parts,SORT_STRING);
-        return implode(' ',$parts);
-    }
+
 
     public function pastPayers(int $year):array
     {
@@ -46,7 +41,7 @@ trait PastDues
     {
         $registry=new Registry($this->db,$this->actorId);
         if(!$registry->canWrite())throw new DomainException('Zum Anlegen ist das Mitglieder-Schreibrecht erforderlich.');
-        $key=self::formerNameKey($name);
+        $key=ContactArchive::formerNameKey($name);
         if($key===''||!str_contains($key,' ')||strlen($name)>150)throw new DomainException('Vor- und Nachnamen der einzelnen Person prüfen.');
         // A matching name must contain its longest word, independent of order and punctuation.
         $words=explode(' ',$key);usort($words,static fn($a,$b)=>strlen($b)<=>strlen($a));
@@ -55,11 +50,11 @@ trait PastDues
         $q->execute([$a['club_id'],$words[0]]);$archived=0;
         foreach($q as $r){
             if($r['archived_at']!==null)++$archived;
-            elseif(self::formerNameKey($r['name'])===$key)throw new DomainException('Kontakt bereits vorhanden. Bitte Profil und vorhandene Belege prüfen.');
+            elseif(ContactArchive::formerNameKey($r['name'])===$key)throw new DomainException('Kontakt bereits vorhanden. Bitte Profil und vorhandene Belege prüfen.');
         }
         if($archived){
             $archive=new ContactArchive($this->db,$this->actorId,ContactArchive::serverKey());
-            if($archive->hasArchivedName(static fn($stored)=>self::formerNameKey($stored)===$key,$archived))
+            if($archive->hasFormerName($key,$archived))
                 throw new DomainException('Name bereits im Archiv. Bitte vorhandenen Beleg oder das archivierte Profil prüfen.');
         }
         $exact=$start!==''||$end!=='';

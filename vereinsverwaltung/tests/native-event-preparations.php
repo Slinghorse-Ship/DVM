@@ -45,6 +45,15 @@ $check($count('khn_social_items')===6&&$count('native_social_images')===6,'both 
 $calendarHash=ownOriginalDatabaseHash($db,['native_social_event_preparations','native_delivery_jobs','khn_social_items']);
 $calendar=\Kulturhus\Native\Communication\EventPreparationMonth::rows($db,$a,\Kulturhus\Native\Communication\EditorialMonth::query(['plan_month'=>'2030-03'],$now),$now);
 $check(count(array_filter($calendar,static fn($r)=>$r['forecast']&&$r['kind']==='story'))===0,'calendar has actual editable reminder drafts instead of future placeholders');
+$check(count(array_filter($calendar,static fn($r)=>$r['kind']==='story'&&$r['image_id']!==null))===5,'batched calendar includes original preview images');
+$db->exec('CREATE TEMPORARY TABLE khcms_events AS SELECT * FROM khcms_events WHERE 1=0');
+try{
+    $fill=$db->prepare("INSERT INTO khcms_events(club_id,page_id,slug,revision,starts_at,status,is_notice,sequence,published_at,changed_at) VALUES(?,?,?,1,'2031-02-01','scheduled',0,1,NOW(),NOW())");
+    for($i=0;$i<501;++$i)$fill->execute([$club,bin2hex(random_bytes(16)),'later-'.$i]);
+    $month=static fn(string $m)=>\Kulturhus\Native\Communication\EventPreparationMonth::rows($db,$a,\Kulturhus\Native\Communication\EditorialMonth::query(['plan_month'=>$m],$now),$now);
+    $check($month('2030-01')===[],'501 remote future events do not exhaust an earlier month');
+    $deny(fn()=>$month('2031-01'),'500 event limit still includes reminders crossing into the next month');
+}finally{$db->exec('DROP TEMPORARY TABLE khcms_events');}
 $reminderDays=array_column(array_values(array_filter($calendar,static fn($r)=>!$r['forecast']&&$r['kind']==='story')),'day');sort($reminderDays);$check($reminderDays===['2030-03-17','2030-03-24','2030-03-28','2030-03-30','2030-03-31'],'actual reminder drafts retain day-14 day-7 day-3 day-1 and event-day across the DST boundary');
 $check($calendarHash===ownOriginalDatabaseHash($db,['native_social_event_preparations','native_delivery_jobs','khn_social_items']),'opening the calendar creates no draft, approval or publication job');
 

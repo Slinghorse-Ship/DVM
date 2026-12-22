@@ -295,7 +295,11 @@ trait PaymentMatching
         if($t['account_kind']==='cash')$this->assertUnclosed($t['account_id'],$t['booked_on']);
         $id=bin2hex(random_bytes(16));$this->db->prepare('INSERT INTO finance_allocations(id,club_id,transaction_id,entry_id,cents,request_key) VALUES(?,?,?,?,?,?)')->execute([$id,$a['club_id'],$transactionId,$entryId,$cents,$key]);
         if($fundingBefore!==null){$ranges=PaymentFundingRanges::fill($fundingBefore['occupied'],$cents,(int)$e['amount_cents']);$q=$this->db->prepare('SELECT * FROM finance_allocations WHERE club_id=? AND id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);PaymentFundingOriginals::store($this->db,$q->fetch(),(int)$e['amount_cents'],$ranges,$a['id'],(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP'),'fill-after-return');}
-        $this->refreshPayment($entryId,true);$this->db->prepare('UPDATE finance_transactions SET version=version+1 WHERE club_id=? AND id=?')->execute([$a['club_id'],$transactionId]);
+        // Full first settlement: the locked rows above already determine the last active payment.
+        if($this->matchingWriter!==null&&$fundingBefore===null&&!$e['allocated_cents']&&$cents===(int)$e['amount_cents']){
+            $this->db->prepare("UPDATE finance_entries SET status='paid',account_id=?,paid_on=?,version=version+1 WHERE club_id=? AND id=?")->execute([$t['account_id'],$t['booked_on'],$a['club_id'],$entryId]);
+        }else $this->refreshPayment($entryId,true);
+        $this->db->prepare('UPDATE finance_transactions SET version=version+1 WHERE club_id=? AND id=?')->execute([$a['club_id'],$transactionId]);
         $this->audit($a,'finance.allocation.created',$id,1);ManagerNotifications::contributionPaid($this->db,$a['club_id'],$entryId);return $id;
     }
     private function refreshPayment(string $id,bool $current=false):void

@@ -91,11 +91,25 @@ trait AutomaticMatching
         return $candidate&&$this->applyMatch($a,$t,$candidate);
     }
 
-    private function applyMatch(array $a,array $t,array $options):bool
+    private function matchEntries(string $club,array $candidates):array
+    {
+        $ids=$entries=[];
+        foreach($candidates as $options)foreach(['entries','dues','suppliers'] as $source)
+            foreach($options[$source]??[] as $id)$ids[$id]=true;
+        // Only a shortlist. insertAllocation locks and revalidates the current source.
+        foreach(array_chunk(array_keys($ids),200) as $page){
+            $q=$this->db->prepare('SELECT e.id,e.kind,e.notes,e.status,e.version,e.amount_cents,'.self::pastSettledSql().' past_settled,r.reversed_on,'.$this->allocatedSql().' allocated_cents FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.club_id=? AND e.id IN ('.implode(',',array_fill(0,count($page),'?')).')');
+            $q->execute([$club,...$page]);
+            foreach($q as $row)$entries[$row['id']]=$this->paymentState($row);
+        }
+        return $entries;
+    }
+
+    private function applyMatch(array $a,array $t,array $options,?array &$entries=null):bool
     {
         $id=$t['id'];$matches=$options['entries'];$people=$options['members'];
         foreach($options['suppliers'] as $entryId){
-            $candidate=$this->entry($entryId);
+            $candidate=$entries[$entryId]??$this->entry($entryId);
             if($candidate['payment_state']==='open'&&!$candidate['allocated_cents']&&$candidate['remaining_cents']===$t['remaining_cents'])$matches[]=$entryId;
         }
         if(!$people&&!$matches)$people=$options['names'];
@@ -103,10 +117,10 @@ trait AutomaticMatching
         if($people){
             $duesIds=$options['dues'];
             if($matches&&array_diff($matches,$duesIds))return false;
-            if(!$matches)foreach($duesIds as $duesId){$candidate=$this->entry($duesId);if($candidate['payment_state']==='open'&&!$candidate['allocated_cents']&&$candidate['remaining_cents']===$t['remaining_cents'])$matches[]=$candidate['id'];}
+            if(!$matches)foreach($duesIds as $duesId){$candidate=$entries[$duesId]??$this->entry($duesId);if($candidate['payment_state']==='open'&&!$candidate['allocated_cents']&&$candidate['remaining_cents']===$t['remaining_cents'])$matches[]=$candidate['id'];}
         }
         if(count($matches)!==1)return false;
-        $e=$this->entry($matches[0]);
+        $e=$entries[$matches[0]]??$this->entry($matches[0]);
         if($e['kind']==='contribution'){
             $dues=json_decode($e['notes'],true);
             if(!is_array($dues)||empty($dues['payer'])||empty($dues['year']))return false;
@@ -120,6 +134,7 @@ trait AutomaticMatching
         if($this->actor(true)['club_id']!==$a['club_id'])throw new \DomainException('Vereinszugang geändert.');
         $key=substr(hash('sha256','auto-allocation:'.$a['club_id'].':'.$id.':'.$e['id']),0,32);
         $allocation=$this->insertAllocation($id,(int)$t['version'],$e['id'],(int)$e['version'],self::decimal($t['remaining_cents']),$key);
+        if($entries!==null)unset($entries[$e['id']]);
         $this->audit($a,'finance.allocation.automatic',$allocation,1);return true;
     }
 
@@ -142,12 +157,17 @@ trait AutomaticMatching
                 $t['remaining_cents']=abs((int)$t['cents'])-(int)$t['allocated_cents'];
                 $rows[$id]=$t;
             }
-            $count=0;
-            foreach($this->matchingCandidates($club,$rows) as $id=>$options){
-                if(!array_filter($options))continue;
-                $count+=(int)$this->applyMatch($a,$rows[$id],$options);
-            }
-            return $count;
+            $candidates=$this->matchingCandidates($club,$rows);
+            $entries=$this->matchEntries($club,$candidates);
+            $this->matchingWriter=$a;
+            try{
+                $count=0;
+                foreach($candidates as $id=>$options){
+                    if(!array_filter($options))continue;
+                    $count+=(int)$this->applyMatch($a,$rows[$id],$options,$entries);
+                }
+                return $count;
+            }finally{$this->matchingWriter=null;}
         });
         DonationPreparation::afterTransactions($this->db,$this->actorId,$ids);
         return $count;
