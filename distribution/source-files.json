@@ -143,8 +143,8 @@
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "bytes": 29610,
-      "sha256": "b00c1b18bd4cdbe6ae8e5147b63c510b42513b658b85114df50d63b6d90d8607",
+      "bytes": 30917,
+      "sha256": "03f91b03cf096da22c13e3e7f42a066275a84450caab9cb6a3fe8fb98ec95a6b",
       "normalized_lf": true,
       "executable": false
     },
@@ -16110,8 +16110,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Accounting/PaymentFunding.php",
-      "bytes": 10602,
-      "sha256": "ed57bcbb4a52abfee10f5ab98da9b13bc827ed16f0158faa330a02a05c08fb68",
+      "bytes": 11667,
+      "sha256": "f8de01f6defb39855d1f3c2b7c3d47278805628eef858943d270f362b649d0a4",
       "normalized_lf": true,
       "executable": false
     },
@@ -17594,8 +17594,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Banking/BankCatalogue.php",
-      "bytes": 20047,
-      "sha256": "ba85d90db9d33409dcdf9f6aee77d0482dde1453e7afb4619306947b579f47a2",
+      "bytes": 20137,
+      "sha256": "cbf878cf38efdbb2ce4c5b2d76f7c581f539fb90d1d7452083de6ad837d6133e",
       "normalized_lf": true,
       "executable": false
     },
@@ -19316,8 +19316,8 @@
     },
     {
       "path": "vereinsverwaltung/src/People/Members/MemberBankVault.php",
-      "bytes": 36212,
-      "sha256": "6edde956d537c3b43ca7d12cad9c7ad0e297a8c4c7859b3739e38c0c2c52643d",
+      "bytes": 38678,
+      "sha256": "770eaea27f36207985de44c794baeae513c8b13f2ca0120f3c3b06fc77a80dbd",
       "normalized_lf": true,
       "executable": false
     },
@@ -19533,8 +19533,8 @@
     },
     {
       "path": "vereinsverwaltung/src/People/Members/member-bank-controller.php",
-      "bytes": 15014,
-      "sha256": "d0219a839da90e6542b11a88f76df2b47771fa092e08783641c291eab858fd19",
+      "bytes": 15513,
+      "sha256": "c672276f737756122bd8be40d0e4270fe5743ebb1088b9d4aec95c7e7ac8ee7c",
       "normalized_lf": true,
       "executable": false
     },
@@ -28381,8 +28381,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/member-bank-controller.php",
-      "bytes": 7237,
-      "sha256": "daf4eeb009c2a1c1b1c0aa0d6c1cdb4bf7971f10bd7404f5ac61368c8f348367",
+      "bytes": 8962,
+      "sha256": "1218eeae574534776200323242a39be156b5e27dc2c301ce8a63b9dfb5e62807",
       "normalized_lf": true,
       "executable": false
     },
@@ -31195,8 +31195,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/native-manager-concurrency.php",
-      "bytes": 17995,
-      "sha256": "17d4f7362543002ca2fc7b7c988a4be194a73baffd93e27060ebb5779082d9de",
+      "bytes": 23086,
+      "sha256": "ea3f134ec531927240140efdf191bb4d3ac5db8fb878e85b6539762561662c10",
       "normalized_lf": true,
       "executable": false
     },
@@ -31944,8 +31944,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/native-partial-payment-returns.php",
-      "bytes": 13680,
-      "sha256": "22c9a24283711e07a6568b5a1402a87a7b8320e8d2ade347cb844b398994d866",
+      "bytes": 14330,
+      "sha256": "763805658a1035a9c67540b4bda3441c86dae955f4f32d503d18ec5ebec782dd",
       "normalized_lf": true,
       "executable": false
     },

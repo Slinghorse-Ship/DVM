@@ -252,6 +252,75 @@ try{
         $check($choices['total']===1&&$choices['rows'][0]['id']==='p1'
             &&$choices['rows'][0]['summary']['version']===0&&$editor->pageRead()===$page,
             'masked bank choices are available inside a manager read-only page');
+        $check($vault->memberOverview('p1')['summary']===$vault->summary('p1'),'empty detail matches its masked summary');
+        // With no bank rows, a gap lock on the supremum would block every club.
+        // Probe both inserts on a separate connection and discard them before reading any data.
+        $other->beginTransaction();
+        try{
+            $insert=$other->prepare("INSERT INTO member_bank_records(club_id,contact_id,version,key_version,ciphertext,status,updated_at)
+                VALUES(?,?,1,1,'uncommitted fixture','saved','2026-01-01')");
+            $insert->execute(['b','foreign']);
+            $insert->execute(['a','p2']);
+            $check($insert->rowCount()===1,'empty summaries do not prevent first inserts for another club or contact');
+        }finally{$other->rollBack();}
+    }finally{$editor->rollBack();}
+
+    $db->exec("INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)
+        SELECT CONCAT('bank-',id),'a',id,CONCAT('Bank-',id),'aktiv','2020-01-01' FROM contacts
+        WHERE club_id='a' AND id IN ('p2','p3','p4','p5','p6','p7');
+        INSERT INTO contacts(id,club_id,kind,name) VALUES ('p1','b','person','Other');
+        INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)
+        VALUES('bank-foreign','b','p1','Bank-foreign','aktiv','2020-01-01')");
+    $bankData=['holder'=>'Synthetic Holder','iban'=>'DE89370400440532013000','bic'=>''];
+    $sessionHash=hash('sha256',random_bytes(16));
+    foreach([['a','p1'],['a','p7'],['b','p1']] as [$club,$contact]){
+        $grant=bin2hex(random_bytes(32));
+        $db->prepare('INSERT INTO member_bank_grants VALUES(?,?,?,?,?,?,?,?,?,NULL)')
+            ->execute([hash('sha256',$grant),$club,'admin-'.$club,$contact,'save',0,
+                \Kulturhus\Verein\MemberBankVault::payloadHash('save',$bankData),$sessionHash,time()+60]);
+        (new \Kulturhus\Verein\MemberBankVault($db,'admin-'.$club,$private.'/key'))->save($contact,0,$bankData,$grant,$sessionHash);
+    }
+    $db->exec("INSERT INTO member_bank_config(club_id,sepa_enabled,creditor_id,creditor_name,creditor_address)
+        VALUES('a',1,'Test','Local synthetic club','Local address'),('b',1,'Other','Other club','Other address')");
+    $expectedTerms=$vault->mandateTerms('p1');
+    $expected=$vault->memberChoices();
+    $editor->beginPageRead();
+    try{
+        \Kulturhus\Verein\Permissions::actor($editor,'admin-a');
+        $selects=static fn()=>(int)$editor->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+        $before=$selects();
+        $visible=$vault->memberChoices();
+        $check($selects()-$before===2 && count($visible['rows'])===6 && $visible===$expected,
+            'two picker queries return exactly the six original masked summaries');
+        $before=$selects();
+        $overview=$vault->memberOverview('p1');
+        $check($selects()-$before===1 && $overview===['name'=>$expected['rows'][0]['name'],
+            'summary'=>$expected['rows'][0]['summary'],'terms'=>$expectedTerms],
+            'one query for the selected name, masked account and current club mandate terms');
+        $check($vault->memberOverview('p8')===null && $vault->memberOverview('foreign')===null,
+            'missing membership and a foreign club contact never yield an overview');
+        $memberVault=new \Kulturhus\Verein\MemberBankVault($editor,'actor-p1',$private.'/key');
+        $check($memberVault->memberOverview('p1')===$overview,'member sees own masked data');
+        $deny(fn()=>$memberVault->memberOverview('p7'),'member cannot select another person');
+        $serialized=json_encode($visible,JSON_THROW_ON_ERROR);
+        $check(!str_contains($serialized,$bankData['iban'])&&!str_contains($serialized,$bankData['holder'])
+            && !str_contains($serialized,'ciphertext') && $visible['rows'][0]['summary']['version']===1,
+            'masked picker never returns plaintext or encrypted records');
+        $other->beginTransaction();
+        try{
+            $lock=$other->prepare("SELECT version FROM member_bank_records WHERE club_id=? AND contact_id=? FOR UPDATE NOWAIT");
+            foreach([['b','p1'],['a','p7']] as $pair){
+                $lock->execute($pair);
+                $check((int)$lock->fetchColumn()===1,'same ID in another club and next page remain independently writable');
+                $lock->closeCursor();
+            }
+            try{$lock->execute(['a','p1']);$check(false,'visible protected record must stay locked');}
+            catch(PDOException $error){$check(($error->errorInfo[1]??null)===3572,'visible record keeps its shared lock');}
+        }finally{$other->rollBack();}
+        $check($vault->memberChoices('Bank-p7')['rows'][0]['id']==='p7','member number selects the authorized person');
+        $check($vault->memberChoices('',2)['rows'][0]['id']==='p7','the next page is independently accessible');
+        $deny(fn()=>(new \Kulturhus\Verein\MemberBankVault($editor,'actor-p1',$private.'/key'))->memberChoices(),
+            'ordinary membership cannot grant access to the picker');
     }finally{$editor->rollBack();}
 }finally{
     if(is_file($private.'/key'))unlink($private.'/key');

@@ -15,14 +15,53 @@ final class MemberBankVault
  }
  private function q(string $sql,array $args=[]):\PDOStatement{$q=$this->db->prepare($sql);$q->execute($args);return $q;}
  private static function membershipDay():string{return (new \DateTimeImmutable('now',new \DateTimeZone('Europe/Berlin')))->format('Y-m-d');}
- private function access(string $contact):array
+ private const CURRENT_MEMBER="c.kind='person' AND c.archived_at IS NULL AND EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id AND m.status IN ('aktiv','passiv','ehemalig') AND m.starts_on<=? AND (m.ends_on IS NULL OR m.ends_on>=?))";
+ // A locking lookup of a missing primary key can block an unrelated club's first
+ // insert under REPEATABLE READ. Only lock the records visible in the page snapshot.
+ // The version check on save still detects an insert committed after this snapshot.
+ private const PAGE_RECORD_JOIN=' LEFT JOIN member_bank_records seen FORCE INDEX (PRIMARY)
+      ON seen.club_id=c.club_id AND seen.contact_id=c.id
+    LEFT JOIN member_bank_records b FORCE INDEX (PRIMARY)
+      ON b.club_id=seen.club_id AND b.contact_id=seen.contact_id ';
+ private function bankActor():array
  {
   if($this->identityGuard!==null)($this->identityGuard)();
   $a=Permissions::actor($this->db,$this->actor);if($a['role']==='editor')throw new DomainException('Kein Zugriff auf Mitgliedsbankdaten.');
-  $today=self::membershipDay();$c=$this->q("SELECT c.id FROM contacts c WHERE c.club_id=? AND c.id=? AND c.kind='person' AND c.archived_at IS NULL AND EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id AND m.status IN ('aktiv','passiv','ehemalig') AND m.starts_on<=? AND (m.ends_on IS NULL OR m.ends_on>=?))",[$a['club_id'],$contact,$today,$today])->fetch();
-  if(!$c)throw new DomainException('Aktuelle Mitgliedschaft erforderlich.');
-  if($a['contact_id']!==$contact&&!$this->mayManage($a))throw new DomainException('Nur eigene Bankdaten oder Verwaltung durch Superuser, Kassenwart oder bestätigtes Vorstandsamt erlaubt.');
   return $a;
+ }
+ private function requireOwnerOrManager(array $a,string $contact):void
+ {
+  if($a['contact_id']!==$contact&&!$this->mayManage($a))throw new DomainException('Nur eigene Bankdaten oder Verwaltung durch Superuser, Kassenwart oder bestätigtes Vorstandsamt erlaubt.');
+ }
+ private function access(string $contact):array
+ {
+  $a=$this->bankActor();
+  $today=self::membershipDay();
+  $c=$this->q('SELECT c.id FROM contacts c WHERE c.club_id=? AND c.id=? AND '.self::CURRENT_MEMBER,
+    [$a['club_id'],$contact,$today,$today])->fetchColumn();
+  if($c===false)throw new DomainException('Aktuelle Mitgliedschaft erforderlich.');
+  $this->requireOwnerOrManager($a,$contact);
+  return $a;
+ }
+ /** One selected person on an authenticated, read-only page. No full bank values leave this class. */
+ public function memberOverview(string $contact):?array
+ {
+  if(!$this->db instanceof MySqlDatabaseConnection || $this->db->pageRead()===null){
+   throw new \LogicException('Eine schreibgeschützte Mitgliederseite ist erforderlich.');
+  }
+  $actor=$this->bankActor();
+  $this->requireOwnerOrManager($actor,$contact);
+  $today=self::membershipDay();
+  $row=$this->q('SELECT c.name,b.club_id,b.contact_id,b.version,b.key_version,b.ciphertext,
+      cfg.sepa_enabled,cfg.creditor_id,cfg.creditor_name,cfg.creditor_address
+    FROM contacts c'.self::PAGE_RECORD_JOIN.'
+    LEFT JOIN member_bank_config cfg ON cfg.club_id=c.club_id
+    WHERE c.club_id=? AND c.id=? AND '.self::CURRENT_MEMBER.' FOR SHARE OF b NOWAIT',
+    [$actor['club_id'],$contact,$today,$today])->fetch(PDO::FETCH_ASSOC);
+  if(!$row)return null;
+  $this->key();
+  return ['name'=>$row['name'],'summary'=>$this->maskedSummary($row['contact_id']===null?null:$row),
+      'terms'=>self::terms($row)];
  }
  private function mayManage(array $actor):bool
  {
@@ -176,7 +215,7 @@ final class MemberBankVault
  public function availableMembers():array
  {
   if(!$this->canManageMembers())throw new DomainException('Mitgliederauswahl nur für Superuser, Kassenwart oder bestätigtes Vorstandsamt.');
-  $a=Permissions::actor($this->db,$this->actor);$today=self::membershipDay();$rows=$this->q("SELECT c.id,c.name FROM contacts c WHERE c.club_id=? AND c.kind='person' AND c.archived_at IS NULL AND EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id AND m.status IN ('aktiv','passiv','ehemalig') AND m.starts_on<=? AND (m.ends_on IS NULL OR m.ends_on>=?)) ORDER BY c.name,c.id",[$a['club_id'],$today,$today])->fetchAll();
+  $a=Permissions::actor($this->db,$this->actor);$today=self::membershipDay();$rows=$this->q("SELECT c.id,c.name FROM contacts c WHERE c.club_id=? AND ".self::CURRENT_MEMBER." ORDER BY c.name,c.id",[$a['club_id'],$today,$today])->fetchAll();
   return array_map(fn(array $c):array=>['id'=>$c['id'],'name'=>$c['name'],'summary'=>$this->summary($c['id'])],$rows);
  }
  /** Six actual current people per page; no implicit choice or whole-club decrypt. */
@@ -185,11 +224,28 @@ final class MemberBankVault
   if($this->identityGuard!==null)($this->identityGuard)();
   if(!$this->canManageMembers())throw new DomainException('Mitgliederauswahl nur für Superuser, Kassenwart oder bestätigtes Vorstandsamt.',403);
   if(!mb_check_encoding($search,'UTF-8')||mb_strlen($search)>200||preg_match('/[\x00-\x1f\x7f]/',$search)||$page<1||$page>1000000)throw new DomainException('Suche und Seite der Mitgliederauswahl prüfen.',422);
-  $a=Permissions::actor($this->db,$this->actor);$day=self::membershipDay();$where=" FROM contacts c WHERE c.club_id=? AND c.kind='person' AND c.archived_at IS NULL AND EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id AND m.status IN ('aktiv','passiv','ehemalig') AND m.starts_on<=? AND (m.ends_on IS NULL OR m.ends_on>=?))";$args=[$a['club_id'],$day,$day];
+  $a=Permissions::actor($this->db,$this->actor);$day=self::membershipDay();$where=" FROM contacts c WHERE c.club_id=? AND ".self::CURRENT_MEMBER;$args=[$a['club_id'],$day,$day];
   if($search!==''){$where.=" AND (INSTR(LOWER(c.name),LOWER(?))>0 OR EXISTS(SELECT 1 FROM memberships n WHERE n.club_id=c.club_id AND n.contact_id=c.id AND INSTR(LOWER(n.member_number),LOWER(?))>0))";$args[]=$search;$args[]=$search;}
   $total=(int)$this->q('SELECT COUNT(*)'.$where,$args)->fetchColumn();$pages=max(1,(int)ceil($total/6));if($page>$pages)throw new DomainException('Seite der Mitgliederauswahl nicht verfügbar. Bitte die erste Seite öffnen.',422);
-  $rows=$this->q('SELECT c.id,c.name'.$where.' ORDER BY c.name,c.id LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll();
-  return ['rows'=>array_map(fn(array$c):array=>$c+['summary'=>$this->summary($c['id'])],$rows),'page'=>$page,'pages'=>$pages,'total'=>$total,'search'=>$search];
+  $selection='SELECT c.club_id,c.id,c.name'.$where.' ORDER BY c.name,c.id LIMIT 6 OFFSET '.(($page-1)*6);
+  if($this->db instanceof MySqlDatabaseConnection && $this->db->pageRead()!==null){
+   // The read-only page already holds the actor and effective office. Materialize
+   // just the eligible people before taking current locks on their bank records.
+   $records=$this->q("SELECT c.id,c.name,b.club_id,b.contact_id,b.version,b.key_version,b.ciphertext
+      FROM ($selection) c".self::PAGE_RECORD_JOIN.'ORDER BY c.name,c.id FOR SHARE OF b NOWAIT',$args)->fetchAll(PDO::FETCH_ASSOC);
+   if($records)$this->key();
+   $rows=[];
+   foreach($records as $record){
+    $rows[]=['id'=>$record['id'],'name'=>$record['name'],
+        'summary'=>$this->maskedSummary($record['contact_id']===null?null:$record)];
+   }
+  }else{
+   // Standalone calls and writes revalidate the caller and each individual lock.
+   $people=$this->q($selection,$args)->fetchAll(PDO::FETCH_ASSOC);
+   $rows=array_map(fn(array $person):array=>['id'=>$person['id'],'name'=>$person['name'],
+       'summary'=>$this->summary($person['id'])],$people);
+  }
+  return ['rows'=>$rows,'page'=>$page,'pages'=>$pages,'total'=>$total,'search'=>$search];
  }
  /** Read an accepted mutation after a lost response; never reuses a proof or reveals bank data. */
  public function operationResult(string $contact,string $action,int $version,string $payloadHash,#[\SensitiveParameter]string $grant,string $sessionHash):?array
@@ -244,11 +300,17 @@ final class MemberBankVault
  }
  public function summary(string $contact):array
  {
+  if($this->db instanceof MySqlDatabaseConnection && $this->db->pageRead()!==null){
+   $view=$this->memberOverview($contact);
+   if($view===null)throw new DomainException('Aktuelle Mitgliedschaft erforderlich.');
+   return $view['summary'];
+  }
   $a=$this->access($contact);$this->key();
-  // Masked page summaries need a current shared read, compatible with READ ONLY.
-  // Keep the exclusive lock when the summary is part of a write.
-  $lock=$this->db instanceof MySqlDatabaseConnection&&$this->db->pageRead()!==null?' FOR SHARE NOWAIT':' FOR UPDATE NOWAIT';
-  $row=$this->q('SELECT * FROM member_bank_records WHERE club_id=? AND contact_id=?'.$lock,[$a['club_id'],$contact])->fetch();
+  $row=$this->q('SELECT * FROM member_bank_records WHERE club_id=? AND contact_id=? FOR UPDATE NOWAIT',[$a['club_id'],$contact])->fetch();
+  return $this->maskedSummary($row?:null);
+ }
+ private function maskedSummary(?array $row):array
+ {
   if(!$row)return ['version'=>0,'status'=>'empty','iban_masked'=>'','holder_masked'=>'','mandate_ref'=>''];$data=$this->decrypt($row);
   return ['version'=>(int)$row['version'],'status'=>$data['status'],'iban_masked'=>empty($data['bank'])?'':substr($data['bank']['iban'],0,2).' •••• '.substr($data['bank']['iban'],-4),'holder_masked'=>empty($data['bank'])?'':mb_substr($data['bank']['holder'],0,1).'…','mandate_ref'=>$data['mandate_ref']];
  }

@@ -112,6 +112,21 @@ Daten anderer Vereine dürfen weder über eine mitgeschickte Kennung noch
   `tests/manager-read-budget.php` prüft die Abfragezahl mit zusätzlichen
   Konten. `tests/native-appearance.php` prüft Abmeldung und Fehlerfälle.
 
+#### Bankdaten im Mitgliederportal
+
+In der schreibgeschützten Ansicht prüft der Manager das Konto und die
+Berechtigung zur Mitgliederauswahl. Ein SELECT zählt die Treffer. Ein zweiter
+begrenzt die Auswahl auf sechs aktuelle Mitglieder und verknüpft erst danach
+deren Bankdatensätze über Verein und Kontakt. Die Detailansicht lädt Name,
+Bankdatensatz und Mandatsbedingungen des Vereins in einer Abfrage.
+`MemberBankVault` gibt nur maskierte Bankangaben an die Seite zurück.
+Die ausgewählten Bankdatensätze bleiben bis zum Ende der Lesetransaktion
+mit `FOR SHARE OF b NOWAIT` geschützt. Der erste Indexzugriff prüft, welche
+Datensätze im Lesestand vorhanden sind. Erst der zweite sperrt diese Zeilen.
+So können andere Vereine auch bei leerer Tabelle ihre erste Bankverbindung
+speichern. Beim Schreiben gilt weiter die Versionsprüfung. Für Änderungen und die vollständige
+Anzeige bleibt die separate Bestätigung erforderlich.
+
 #### Mitgliederliste mit zwei SELECTs
 
 Bei GET und HEAD für die reguläre Mitgliederliste mit aktuellem MySQL-Schema,
@@ -322,6 +337,11 @@ berücksichtigt weiterhin sämtliche Treffer.
 Für die Bankübersicht ermittelt eine gemeinsame SQL-Abfrage die Anzahlen je
 Zuordnungsstatus und die sichtbaren IDs. Nur bei einem veralteten Seitenlink
 außerhalb des aktuellen Bereichs wird die letzte gültige Seite neu bestimmt.
+Innerhalb derselben Abfrage prüft MySQL für den angemeldeten Verein, ob es
+Umbuchungen, Rückzahlungen von Überschüssen oder Teilrückzahlungen gibt.
+Bei einer leeren Tabelle für diesen Verein entfallen die zugehörigen
+Einzelprüfungen pro Umsatz. Sobald Einträge vorliegen, gelten die vollständigen
+Berechnungen einschließlich Stornos und Teilbeträgen.
 Umbuchungen und Rückzahlungen von Überschüssen nutzen die getrennten Indizes
 der beiden Kontobewegungen. MySQL erhält für jede Teilabfrage einen Hinweis auf
 den Index für Verein und Umsatz. Auch bei veralteten Statistiken nach einem

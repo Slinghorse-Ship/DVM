@@ -180,7 +180,8 @@ trait BankCatalogue
             // A name search needs the account join. Otherwise the account is
             // already guaranteed by the composite foreign key on the movement.
             $accounts=$filter['q']!==''?'JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id':'';
-            $allocated=$this->transactionAllocatedSql();
+            [$allocated,$fundingArgs]=PaymentFunding::catalogueConsumption($this->db,$a['club_id']);
+            $args=[...$fundingArgs,...$args];
             $facts="WITH movements AS (
                 SELECT t.id,t.booked_on,t.cents,t.reversal_of,r.id AS reversed_by,$allocated AS allocated_cents
                 FROM finance_transactions t $accounts

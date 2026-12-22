@@ -38,9 +38,21 @@ try{
  if(!$bankPost&&$bankMayManage){$bankChoices=$bankVault->memberChoices(input($_GET,'member_q'),\Kulturhus\Verein\Web\MemberBankForm::version($_GET['member_page']??'1'));$bankMembers=$bankChoices['rows'];}
  // An administrator without an own current membership gets a deliberate chooser.
  // A POST never substitutes a different person, even after a list change.
- if(!$bankPost&&$bankMayManage&&!array_key_exists('person',$_GET)&&!$bankVault->canAccess($bankContact)){$bankContact='';$bankEmpty=true;return;}
- // Both summary and mandateTerms enforce the Vault's current membership/owner/treasurer ACL.
- $bankSummary=$bankVault->summary($bankContact);$bankOwn=($bankActor['contact_id']??'')===$bankContact;$nameQuery=$db->prepare('SELECT name FROM contacts WHERE club_id=? AND id=?');$nameQuery->execute([$bankActor['club_id'],$bankContact]);$bankContactLabel=(string)$nameQuery->fetchColumn();$bankTerms=$bankVault->mandateTerms($bankContact);
+ if(!$bankPost && $db instanceof \Kulturhus\Verein\MySqlDatabaseConnection && $db->pageRead()!==null){
+  $bankOverview=$bankVault->memberOverview($bankContact);
+  if($bankOverview===null){
+   if($bankMayManage&&!array_key_exists('person',$_GET)){$bankContact='';$bankEmpty=true;return;}
+   throw new DomainException('Aktuelle Mitgliedschaft erforderlich.');
+  }
+  $bankSummary=$bankOverview['summary'];
+  $bankContactLabel=$bankOverview['name'];
+  $bankTerms=$bankOverview['terms'];
+ }else{
+  if(!$bankPost&&$bankMayManage&&!array_key_exists('person',$_GET)&&!$bankVault->canAccess($bankContact)){$bankContact='';$bankEmpty=true;return;}
+  // Both summary and mandateTerms enforce the Vault's current membership/owner/treasurer ACL.
+  $bankSummary=$bankVault->summary($bankContact);$nameQuery=$db->prepare('SELECT name FROM contacts WHERE club_id=? AND id=?');$nameQuery->execute([$bankActor['club_id'],$bankContact]);$bankContactLabel=(string)$nameQuery->fetchColumn();$bankTerms=$bankVault->mandateTerms($bankContact);
+ }
+ $bankOwn=($bankActor['contact_id']??'')===$bankContact;
  $bankReceipt=$_SESSION['member_bank_last_attempt_v1']??null;
  if(is_array($bankReceipt)&&($bankReceipt['actor']??null)===(string)$_SESSION['actor']&&($bankReceipt['contact']??null)===$bankContact){
   $stored=$bankVault->operationResult($bankContact,$bankReceipt['action'],$bankReceipt['version'],$bankReceipt['payload_hash'],$bankReceipt['grant'],$bankSessionHash);

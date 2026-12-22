@@ -54,10 +54,33 @@ final class PaymentFunding
         return "COALESCE((SELECT /*+ JOIN_INDEX(refund partial_return_counter) */ SUM(refund.cents) FROM finance_partial_returns refund WHERE refund.club_id=$a.club_id AND refund.counter_id=$a.id AND refund.voided_at IS NULL),0)";
     }
 
+    private const ORIGINAL_CONSUMPTION='COALESCE((SELECT SUM(l.cents) FROM finance_allocations l WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL),0)';
+
     /** Whole original allocations stay consumed, plus neutral movements and actual refund parts. */
     public static function consumedSql(PDO $db):string
     {
-        return '(COALESCE((SELECT SUM(l.cents) FROM finance_allocations l WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL),0)+'.Finance::neutralAllocatedSql($db).'+'.self::returnedSql($db,'t').')';
+        return '('.self::ORIGINAL_CONSUMPTION.'+'.Finance::neutralAllocatedSql($db).'+'.self::returnedSql($db,'t').')';
+    }
+
+    /** Catalogue queries already filter t.club_id to this exact actor's club.
+     * Each uncorrelated existence check runs in the same statement as its sums.
+     * Avoid per-movement lookups in ledgers with no rows for this club.
+     * @return array{string,list<string>} SQL expression and its leading arguments
+     */
+    public static function catalogueConsumption(PDO $db,string $club):array
+    {
+        $parts=[self::ORIGINAL_CONSUMPTION];
+        $args=[];
+        foreach([
+            'finance_internal_movements'=>Finance::INTERNAL_ALLOCATED,
+            'finance_excess_returns'=>Finance::excessReturnAllocatedSql($db),
+            'finance_partial_returns'=>self::returnedSql($db),
+        ] as $table=>$amount){
+            if($amount==='0')continue; // Optional tables on older installations.
+            $parts[]="IF(EXISTS(SELECT 1 FROM $table WHERE club_id=?),$amount,0)";
+            $args[]=$club;
+        }
+        return ['('.implode('+',$parts).')',$args];
     }
 
     /**
