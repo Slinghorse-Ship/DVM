@@ -71,38 +71,88 @@ final class TaxReviewQueue
     public function pendingEntrySelection(string $yearFilter,string $search):array
     {
         $a=Permissions::finance($this->db,$this->actor,false);
-        $q=$this->db->prepare("SELECT e.id,e.display_number,e.number,e.document_date,e.kind,e.counterparty,e.amount_cents,
+        $years=[];
+        $rows=iterator_to_array($this->pendingReceipts($a['club_id'],$yearFilter,$search,$years),false);
+        return ['years'=>array_keys($years),'rows'=>$rows,'can_write'=>$a['finance_access']==='write'];
+    }
+
+    /** Keep group counts and the year picker complete even when showing only 25 receipts. */
+    public function pendingEntryPage(string $yearFilter,string $search,string $selected,int $page):array
+    {
+        $counts=['missing'=>0,'provisional'=>0,'check'=>0,'history'=>0];
+        if($selected!==''&&!isset($counts[$selected]))throw new DomainException('Ungültiger Filter.');
+        $a=Permissions::finance($this->db,$this->actor,false);
+        $years=[];$page=max(1,min(2000,$page));$size=25;
+        $include=$selected!==''?[$selected]:['missing','provisional','check'];
+        $groups=array_fill_keys($include,[]);
+        foreach($this->pendingReceipts($a['club_id'],$yearFilter,$search,$years) as $row){
+            $group=$row['group'];
+            $counts[$group]++;
+            // Rows beyond this prefix cannot enter this page, even if a later
+            // receipt belongs to a higher-priority group. Keep stale links valid.
+            if(isset($groups[$group])&&$counts[$group]<=$page*$size)$groups[$group][]=$row;
+        }
+        $total=$counts['missing']+$counts['provisional']+$counts['check'];
+        $pages=max(1,(int)ceil(($selected===''?$total:$counts[$selected])/$size));
+        $page=min($page,$pages);
+        $rows=array_slice(array_merge(...array_values($groups)),($page-1)*$size,$size);
+        return compact('counts','total','page','pages','rows')+['years'=>array_keys($years),'can_write'=>$a['finance_access']==='write'];
+    }
+
+    /** One ordered stream. Sort only the positions of a single receipt, so
+     * MySQL can follow the club/date/number index without a joined filesort. */
+    private function pendingReceipts(string $club,string $yearFilter,string $search,array &$years):\Generator
+    {
+        $sql="SELECT e.id,e.display_number,e.number,e.document_date,e.kind,e.counterparty,e.amount_cents,
             p.ordinal,p.account_code,p.account_name,p.sphere,p.catalog_year,p.tax_rate,p.booking_key,p.input_tax
             FROM finance_entries e LEFT JOIN accounting_positions p ON p.club_id=e.club_id AND p.entry_id=e.id
             WHERE e.club_id=? AND e.status<>'cancelled' AND NOT EXISTS
             (SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)
-            ORDER BY e.document_date DESC,e.number DESC,p.ordinal LIMIT 50001");
-        $q->execute([$a['club_id']]);
-        $rows=[];$years=[];$n=0;
-        foreach($q as $d){
-            if(++$n>50000)throw new DomainException('Über 50.000 Positionen. Bitte die Kassenprüfung nach Jahr öffnen.');
-            $year=(int)substr($d['document_date'],0,4);
-            $issues=self::reasons((string)$d['sphere'],(string)$d['account_code'],isset($d['catalog_year'])?(int)$d['catalog_year']:null,$year)+self::inputTaxReasons($d);
-            if(!$issues)continue;
-            $years[$year]=true;
-            if($yearFilter!==''&&(int)$yearFilter!==$year)continue;
-            $id=$d['id'];
-            $number=$d['display_number']?:sprintf('KH-%05d',$d['number']);
-            if($search!==''&&mb_stripos($number.' '.$d['counterparty'],$search)===false)continue;
-            $rows[$id]??=['id'=>$id,'number'=>$number,
-                'year'=>$year,'date'=>$d['document_date'],'amount'=>(int)$d['amount_cents'],'who'=>$d['counterparty'],'issues'=>[],'reference'=>true,'accounts'=>[]];
-            $rows[$id]['reference']=$rows[$id]['reference']&&$year<TaxCatalog::HISTORICAL_REFERENCE&&(int)$d['catalog_year']===TaxCatalog::HISTORICAL_REFERENCE;
-            if($d['account_code']!=='')$rows[$id]['accounts'][(string)$d['account_code']]=$d['account_name'];
-            $rows[$id]['issues']+=$issues;
+            ORDER BY e.document_date DESC,e.number DESC LIMIT 50001";
+        $buffered=$this->db->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
+        $q=null;
+        try{
+            $this->db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);
+            $q=$this->db->prepare($sql);
+            $q->execute([$club]);
+            $n=0;$item=null;$positions=[];
+            foreach($q as $d){
+                if(++$n>50000)throw new DomainException('Über 50.000 Positionen. Bitte die Kassenprüfung nach Jahr öffnen.');
+                if($item!==null&&$item['id']!==$d['id']){
+                    yield self::pendingReceipt($item,$positions);
+                    $item=null;$positions=[];
+                }
+                $year=(int)substr($d['document_date'],0,4);
+                $issues=self::reasons((string)$d['sphere'],(string)$d['account_code'],isset($d['catalog_year'])?(int)$d['catalog_year']:null,$year)+self::inputTaxReasons($d);
+                if(!$issues)continue;
+                $years[$year]=true;
+                if($yearFilter!==''&&(int)$yearFilter!==$year)continue;
+                $number=$d['display_number']?:sprintf('KH-%05d',$d['number']);
+                if($search!==''&&mb_stripos($number.' '.$d['counterparty'],$search)===false)continue;
+                $item??=['id'=>$d['id'],'number'=>$number,'year'=>$year,'date'=>$d['document_date'],
+                    'amount'=>(int)$d['amount_cents'],'who'=>$d['counterparty'],'issues'=>[],'reference'=>true,'accounts'=>[]];
+                $item['reference']=$item['reference']&&$year<TaxCatalog::HISTORICAL_REFERENCE&&(int)$d['catalog_year']===TaxCatalog::HISTORICAL_REFERENCE;
+                $positions[(int)$d['ordinal']]=[$issues,$d['account_code'],$d['account_name']];
+            }
+            if($item!==null)yield self::pendingReceipt($item,$positions);
+        }finally{
+            try{if($q)$q->closeCursor();}
+            finally{$this->db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,$buffered);}
         }
-        foreach($rows as &$item){
-            $issues=$item['issues'];
-            if($item['reference']&&array_keys($issues)===['unknown_catalog']){$item['group']='history';continue;}
-            $item['group']=array_intersect(['missing_account','missing_sphere','unknown_sphere'],array_keys($issues))?'missing':
-                (isset($issues['technical_sphere'])?'provisional':'check');
+    }
+
+    private static function pendingReceipt(array $item,array $positions):array
+    {
+        ksort($positions);
+        foreach($positions as [$issues,$code,$name]){
+            if($code!=='')$item['accounts'][(string)$code]=$name;
+            $item['issues']+=$issues;
         }
-        unset($item);
-        return ['years'=>array_keys($years),'rows'=>array_values($rows),'can_write'=>$a['finance_access']==='write'];
+        $issues=$item['issues'];
+        if($item['reference']&&array_keys($issues)===['unknown_catalog'])$item['group']='history';
+        else $item['group']=array_intersect(['missing_account','missing_sphere','unknown_sphere'],array_keys($issues))?'missing':
+            (isset($issues['technical_sphere'])?'provisional':'check');
+        return $item;
     }
 
     public function build(int $year):array

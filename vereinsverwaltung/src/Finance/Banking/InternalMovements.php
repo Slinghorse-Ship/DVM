@@ -10,10 +10,11 @@ trait InternalMovements
     use CashSettlement;
     // Each leg has its own (club_id, movement) index. Combining the legs
     // with OR can make MySQL read the club's entire history per transaction.
+    // Without current cardinalities MySQL can still choose only the club prefix.
     public const INTERNAL_ALLOCATED="(
-        COALESCE((SELECT SUM(m.cents) FROM finance_internal_movements m
+        COALESCE((SELECT /*+ JOIN_INDEX(m internal_outgoing) */ SUM(m.cents) FROM finance_internal_movements m
             WHERE m.club_id=t.club_id AND m.outgoing_id=t.id AND m.voided_at IS NULL),0)
-        + COALESCE((SELECT SUM(m.cents) FROM finance_internal_movements m
+        + COALESCE((SELECT /*+ JOIN_INDEX(m internal_incoming) */ SUM(m.cents) FROM finance_internal_movements m
             WHERE m.club_id=t.club_id AND m.incoming_id=t.id AND m.outgoing_id<>t.id AND m.voided_at IS NULL),0)
     )";
 

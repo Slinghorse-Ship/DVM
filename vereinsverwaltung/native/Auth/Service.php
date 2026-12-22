@@ -212,7 +212,7 @@ final class Service
             // Identity-only reads already omit the optional display tables.
             if ($identityOnly) throw $failure;
             // Preserve the existing module-specific fallbacks on incomplete installations.
-            if(!in_array((int)($failure->errorInfo[1]??0),[1054,1146],true))throw $failure;
+            if(!in_array((int)($failure->errorInfo[1]??0),[1054,1142,1146],true))throw $failure;
             [$sql,$args]=\Kulturhus\Verein\Permissions::managerPageQuery(false);
             $values=Db::run($db,$sql,[...$args,$hash,$now])->fetch(PDO::FETCH_ASSOC);
         }

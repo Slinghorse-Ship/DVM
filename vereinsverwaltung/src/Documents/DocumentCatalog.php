@@ -74,8 +74,18 @@ final class DocumentCatalog
     }
     public static function register(PDO $db,string $club,string $type,string $id): ?array
     {
-        $r=self::raw($db,$club,$type,$id);if(!$r||($type==='contact'&&!empty($r['archived_at']))){self::query($db,'UPDATE document_sources SET available=0 WHERE club_id=? AND source_type=? AND source_id=?',[$club,$type,$id]);return null;}
-        $old=self::query($db,'SELECT * FROM document_sources WHERE club_id=? AND source_type=? AND source_id=?',[$club,$type,$id])->fetch();$today=date('Y-m-d');$short=str_starts_with($id,'website:')?'web-'.substr($id,8):substr($id,0,8);
+        if($type==='entry'){
+            $r=self::query($db,"SELECT e.document_date,e.display_number,e.number,e.description,e.kind,s.folder_id
+                FROM finance_entries e LEFT JOIN document_sources s
+                  ON s.club_id=e.club_id AND s.source_type='entry' AND s.source_id=e.id
+                WHERE e.club_id=? AND e.id=?",[$club,$id])->fetch();
+            $old=$r;
+        }else{
+            $r=self::raw($db,$club,$type,$id);
+        }
+        if(!$r||($type==='contact'&&!empty($r['archived_at']))){self::query($db,'UPDATE document_sources SET available=0 WHERE club_id=? AND source_type=? AND source_id=?',[$club,$type,$id]);return null;}
+        if($type!=='entry')$old=self::query($db,'SELECT * FROM document_sources WHERE club_id=? AND source_type=? AND source_id=?',[$club,$type,$id])->fetch();
+        $today=date('Y-m-d');$short=str_starts_with($id,'website:')?'web-'.substr($id,8):substr($id,0,8);
         switch($type){
             case 'entry':$date=$r['document_date'];$number=$r['display_number']?:sprintf('KH-%05d',$r['number']);$label=$number.' · '.$r['description'];$scope='finance';$parts=$r['kind']==='donation'?['Spenden',substr($date,0,4),'Geldspenden',$number]:['Finanzen',substr($date,0,4),['expense'=>'Ausgaben','income'=>'Einnahmen','contribution'=>'Beiträge'][$r['kind']],$number];break;
             case 'goods':$date=$r['received_on'];$label=($r['designation']?:$r['description']).' · '.$short;$scope='finance';$parts=['Spenden',substr($date,0,4),'Sachspenden',self::segment($label)];break;

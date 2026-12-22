@@ -19,7 +19,7 @@ final class Permissions
                 FROM (SELECT 1) viewer LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id LIMIT 1";
             $args=[];
         } else {
-            [$facts,$args]=NavigationFacts::projection(null,null);
+            [$facts,$args]=NavigationFacts::projection(null,null,$withDisplay);
         }
         $display=$withDisplay?'display_settings.*,':'';
         $settings=$withDisplay?'JOIN LATERAL ('.\Kulturhus\Native\Integration\ManagerPageSettings::projection().') display_settings ON TRUE':'';

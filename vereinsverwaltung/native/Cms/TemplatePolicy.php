@@ -188,10 +188,31 @@ final class TemplatePolicy
         foreach([...array_values($pages),...$published] as $payload)self::family($payload,$templates,$pages);
     }
 
+    private static ?\WeakMap $pagePresentation=null;
+
     public static function presentation(array $payload,?PDO $db=null,?Access $access=null):array
     {
         $settings=$payload['template_definition']['policy']??[];
-        if($db!==null){if($access===null)throw new InvalidArgumentException('Vereinszugang für die Vorlagendarstellung angeben.');$access->require('website','read');$json=Db::run($db,"SELECT definition_json FROM khcms_definitions WHERE club_id=? AND kind='template' AND definition_key=?",[$access->club(),$payload['template']])->fetchColumn();if($json!==false)$settings=json_decode($json,true,512,JSON_THROW_ON_ERROR)['policy']??[];}
+        if($db!==null){
+            if($access===null)throw new InvalidArgumentException('Vereinszugang für die Vorlagendarstellung angeben.');
+            $club=$access->require('website','read')['club_id'];
+            $page=$access instanceof \Kulturhus\Native\Integration\WebsitePageAccess
+                && $db instanceof \Kulturhus\Verein\MySqlDatabaseConnection ? $db->pageRead() : null;
+            $key=$payload['template'];
+            if($page && isset(self::$pagePresentation[$page][$club][$key])){
+                $definition=self::$pagePresentation[$page][$club][$key];
+            }else{
+                $json=Db::run($db,"SELECT definition_json FROM khcms_definitions WHERE club_id=? AND kind='template' AND definition_key=?",[$club,$key])->fetchColumn();
+                $definition=$json===false ? false : (json_decode($json,true,512,JSON_THROW_ON_ERROR)['policy']??[]);
+                if($page){
+                    self::$pagePresentation??=new \WeakMap();
+                    self::$pagePresentation[$page]??=[];
+                    self::$pagePresentation[$page][$club][$key]=$definition;
+                }
+            }
+            // With no database definition each revision keeps its own policy.
+            if($definition!==false)$settings=$definition;
+        }
         $policy=array_replace(self::DEFAULTS,self::normalize($settings));return ['theme'=>$policy['theme'],'cache'=>$policy['cache']];
     }
 

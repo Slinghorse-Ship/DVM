@@ -6,6 +6,25 @@ namespace Kulturhus\Native\Web;
 /** One fixed registry shared by the native installed website and local router. */
 final class PublicAssets
 {
+    /** Only release metadata, never a list of permitted request paths. */
+    public static function versions(): array
+    {
+        if (getenv('VEREIN_MODE') !== 'production') return [];
+        static $versions;
+        if ($versions !== null) return $versions;
+        $index = dirname(__DIR__, 2) . '/src/Web/asset-versions.json';
+        return $versions = is_file($index)
+            ? json_decode(file_get_contents($index), true, 4, JSON_THROW_ON_ERROR)
+            : [];
+    }
+
+    /** For HTML links. The file response validates the actual bytes independently. */
+    public static function version(string $file): string
+    {
+        $path = str_replace(DIRECTORY_SEPARATOR, '/', substr($file, strlen(dirname(__DIR__, 2)) + 1));
+        return self::versions()[$path] ?? substr(hash_file('sha256', $file), 0, 16);
+    }
+
     public static function sources(): array
     {
         $site = __DIR__ . "/assets/site/";

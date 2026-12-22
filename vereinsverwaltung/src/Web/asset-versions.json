@@ -357,5 +357,6 @@
   "resources/photo-import/source-raw-worker.js": "f30239e3604a11a7",
   "resources/reel-aac/native-aac-worker.js": "10faec5e246aa1e0",
   "tests/dialogs-ui.js": "a3f4f5bad5edec2d",
-  "tests/document-deletion-ui.js": "831713cc85467fad"
+  "tests/document-deletion-ui.js": "831713cc85467fad",
+  "@website": "4c327fb33b141fb0668d148bdb92ba34092f35ffb5d7318520dad8a1f20d166d"
 }

@@ -203,6 +203,21 @@ try{
     $check(count($tables->rows($copy))===502,'multiple insert batches preserve the entire list');
     $event=$profiles->saveAppointment(null,0,['title'=>'Independent','start'=>'2031-02-01T10:00','end'=>'2031-02-01T11:00'],['p1']);
     $check($event!==''&&$clubA->inTransaction()&&!$editor->inTransaction(),'independent new event commits beside an open invoice');
+    $clubA->prepare("UPDATE appointments SET title='Uncommitted' WHERE club_id='a' AND id=?")->execute([$event]);
+    $editor->beginPageRead();
+    try{
+        $check($profiles->hasDashboardAppointment(),'calendar setup reads committed appointments alongside a concurrent edit');
+        $upcoming=$profiles->dashboardAppointments('2031-02-01','2031-02-02');
+        $check(array_column($upcoming['rows'],'title','id')[$event]==='Independent'&&$clubA->inTransaction(),
+            'staff dashboard reads the committed event without waiting or revealing an open edit');
+        $sources=(new \Kulturhus\Verein\EventVouchers($editor,'admin-a'))->sourcesPage(['query'=>$event]);
+        $check(array_column($sources['rows'],'title','id')===[$event=>'Independent']&&$clubA->inTransaction(),
+            'voucher picker sees only the committed event during an edit');
+        $deny(fn()=>(new \Kulturhus\Verein\EventVouchers($editor,'actor-p1'))->sourcesPage(),
+            'an invitation does not confer access to voucher administration');
+        $own=new Registry($editor,'actor-p1');
+        $deny(fn()=>$own->dashboardAppointments('2031-02-01','2031-02-02'),'individual calendar access still checks the locked appointment');
+    }finally{$editor->rollBack();}
     $deny(fn()=>$profiles->saveAppointment(null,0,['title'=>'Denied','start'=>'2031-02-01T10:00','end'=>'2031-02-01T11:00'],['foreign']),
         'foreign attendee denied on independent creation');
     $other->exec('SET SESSION innodb_lock_wait_timeout=1');

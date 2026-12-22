@@ -534,7 +534,7 @@ final class Finance
     private function createEntryLocked(array $data,string $key,?array $admissionActor=null,?bool &$wasCreated=null):string
     {
             $wasCreated=false;
-            $a=$admissionActor??$this->actor();if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Formular neu öffnen.');
+            $a=$admissionActor??$this->actor(true);if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Formular neu öffnen.');
             $q=$this->db->prepare('SELECT id FROM finance_entries WHERE club_id=? AND request_key=?');$q->execute([$a['club_id'],$key]);if($id=$q->fetchColumn())return $id;
             $kind=self::field($data,'kind',20,true);$description=self::field($data,'description',300,true);$counterparty=self::field($data,'counterparty',200);
             $category=self::field($data,'category',30,true);$notes=self::field($data,'notes',10000);
@@ -543,7 +543,7 @@ final class Finance
             if($due<$date)throw new DomainException('Fälligkeit liegt vor dem Belegdatum.');
             $positions=$admissionActor!==null
                 ? [['ordinal'=>1,'description'=>$description,'gross_cents'=>self::cents(self::field($data,'amount',30,true)),'tax_rate'=>0,'tax_cents'=>0,'sphere'=>'','account_code'=>'','account_name'=>'','account_category'=>'','catalog_year'=>null,'booking_key'=>'','booking_key_snapshot'=>'']]
-                : $this->normalizePositions($data['positions']??[['description'=>$description,'amount'=>self::field($data,'amount',30,true),'tax_rate'=>'0']],$kind,$date,[],$data['tax_rounding']??null);
+                : $this->normalizePositions($data['positions']??[['description'=>$description,'amount'=>self::field($data,'amount',30,true),'tax_rate'=>'0']],$kind,$date,[],$data['tax_rounding']??null,lockedClub:$a['club_id']);
             $amount=(int)array_sum(array_column($positions,'gross_cents'));
             // MAX with a locking read can visit the adjacent club's last
             // number. Seek inside the unique (club_id,number) index instead.

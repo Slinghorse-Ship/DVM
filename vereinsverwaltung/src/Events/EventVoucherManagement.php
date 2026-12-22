@@ -11,7 +11,11 @@ trait EventVoucherManagement
     {
         return $this->readContext(function()use($query):array{
             [$search,$page]=$this->pageInput($query);$actor=$this->manager();
-            $rows=$this->q('SELECT id,club_id,title,starts_at,ends_at,location,activity_state FROM appointments WHERE club_id=?'.$this->currentLock(),[$actor['club_id']])->fetchAll();
+            // The authorized picker only suggests events. Opening one checks
+            // the current locked source again, including its cancellation state.
+            $pageRead=$this->db instanceof MySqlDatabaseConnection&&$this->db->pageRead()!==null;
+            $lock=$pageRead?'':$this->currentLock();
+            $rows=$this->q('SELECT id,club_id,title,starts_at,ends_at,location,activity_state FROM appointments WHERE club_id=?'.$lock,[$actor['club_id']])->fetchAll();
             if($this->website)$rows=array_merge($rows,$this->website->choiceIndex($actor['club_id'],true,true));
             $events=$this->q('SELECT id,source_id,enabled FROM event_voucher_events WHERE club_id=?'.$this->currentLock(),[$actor['club_id']])->fetchAll();$existing=[];
             foreach($events as$event)$existing[$event['source_id']]=$event;

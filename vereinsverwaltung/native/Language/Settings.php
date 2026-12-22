@@ -12,12 +12,23 @@ final class Settings
         if(!is_string($code)||strlen($code)>16||!preg_match('/\A[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}\z/D',$code))throw new \InvalidArgumentException('Sprachkürzel wie de, en, en-gb oder zh-hant-tw verwenden.');
         return $code;
     }
+    private static ?\WeakMap $pageSettings=null;
     public function state():array
     {
         $this->access->require('website','read');
-        try{$row=Db::run($this->db,'SELECT version,config_json FROM native_language_settings WHERE club_id=?',[$this->access->club()])->fetch();}
+        $club=$this->access->club();
+        $page=$this->access instanceof \Kulturhus\Native\Integration\WebsitePageAccess
+            && $this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection ? $this->db->pageRead() : null;
+        if($page && isset(self::$pageSettings[$page][$club]))return self::$pageSettings[$page][$club];
+        try{$row=Db::run($this->db,'SELECT version,config_json FROM native_language_settings WHERE club_id=?',[$club])->fetch();}
         catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$row=false;}
-        return $row?['version'=>(int)$row['version'],'config'=>json_decode($row['config_json'],true,32,JSON_THROW_ON_ERROR)]:['version'=>0,'config'=>['source'=>'de','languages'=>[['code'=>'de','label'=>'Deutsch','enabled'=>true,'fallback'=>null,'messages'=>[]]]]];
+        $state=$row?['version'=>(int)$row['version'],'config'=>json_decode($row['config_json'],true,32,JSON_THROW_ON_ERROR)]:['version'=>0,'config'=>['source'=>'de','languages'=>[['code'=>'de','label'=>'Deutsch','enabled'=>true,'fallback'=>null,'messages'=>[]]]]];
+        if($page){
+            self::$pageSettings??=new \WeakMap();
+            self::$pageSettings[$page]??=[];
+            self::$pageSettings[$page][$club]=$state;
+        }
+        return $state;
     }
     public function language(string $locale,bool $enabled=true):array
     {

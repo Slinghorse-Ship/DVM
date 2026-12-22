@@ -128,6 +128,7 @@ foreach(['/feeds/termine/','/feeds/events.ics'] as $uri){[, $status,$body]=$call
 [, $status]=$call('/feeds/termine/?event[]=bad');$check($status===400,'array calendar identity rejected');
 [, $status]=$call('/veranstaltungen/?q[]=bad');$check($status===400,'array programme query rejected');
 [, $status]=$call('/veranstaltungen/?seite=-1');$check($status===400,'invalid programme pagination rejected');
+require __DIR__."/support/website-page-read.php";
 $state=['manager_club'=>$club,'reader'=>$club.'-reader','runtime'=>$root,'media_root'=>$root.'/media','public_media'=>$asset['id'],'draft_media'=>$draftAsset['id'],'native_asset_hash'=>substr(hash_file('sha256',dirname(__DIR__).'/native/Integration/assets/manager.js'),0,16)];
 file_put_contents(dirname($root).'/current.json',json_encode($state,JSON_THROW_ON_ERROR));
 if(getenv('DVM_PUBLIC_ROUTER_HTTP')==='1'){

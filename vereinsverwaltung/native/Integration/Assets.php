@@ -76,7 +76,7 @@ final class Assets
         $sources["native-video-studio.js"] = $web . "video-studio.js";
         return $sources;
     }
-    public static function tags(string $view = ''): string
+    public static function tags(string $view = '', array $managerAssets = []): string
     {
         $html = "";
         // Keep unknown and editorial routes fully equipped, including all editor dependencies.
@@ -126,7 +126,7 @@ final class Assets
                         '" data-room-url="/vereinsverwaltung/?view=chat&amp;native_item="'
                     : "";
             $html .= str_ends_with($name, ".css")
-                ? '<link rel="stylesheet" href="' . $name . '?v=' . substr(hash_file('sha256',$path),0,16) . '">'
+                ? '<link rel="stylesheet" href="' . htmlspecialchars($managerAssets[$name]['url'] ?? $name . '?v=' . substr(hash_file('sha256',$path),0,16), ENT_QUOTES, 'UTF-8') . '">'
                 : '<script src="' . $name . '"' . $attrs . " defer></script>";
         }
         return $html;

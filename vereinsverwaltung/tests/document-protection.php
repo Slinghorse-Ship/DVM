@@ -26,5 +26,21 @@ denied(fn()=>$limited->generated('Bank.pdf','%PDF-1.4',$meta,$key(),$bank),'gene
 denied(fn()=>$limited->generated('Unklar.pdf','%PDF-1.4',$meta,$key(),[]),'unknown preview provenance fails closed');
 check(count($limited->listing())===1,'rejected archive writes leave no documents');
 foreach(['VEREINS_BIC','KONTOINHABER','GLAEUBIGER_ID','PAYPAL_LINK'] as $field){$one=$empty;$one['values'][$field]='TEST';check(DocumentProtection::previewScopes($one)===['finance','settings'],$field.' protected');}
+$parent=null;
+$add=$db->prepare("INSERT INTO document_folders(club_id,id,parent_id,name,scope,admission_only) VALUES('a',?,?,?,'finance',?)");
+for($i=0;$i<8;$i++){
+    $folder='proof-'.$i;
+    $add->execute([$folder,$parent,$folder,(int)($i===1)]);
+    $parent=$folder;
+}
+check(!DocumentProtection::folderRestricted($db,'a','proof-0')&&DocumentProtection::folderRestricted($db,'a','proof-7'),
+    'protection inherited beyond two batches of ancestors');
+denied(fn()=>DocumentProtection::folderRestricted($db,'a','unknown'),'missing folder rejected');
+$db->beginTransaction();
+try{
+    check(DocumentProtection::folderRestricted($db,'a','proof-7',true),'locked read includes all ancestors');
+    $db->exec("UPDATE document_folders SET parent_id='proof-7' WHERE club_id='a' AND id='proof-0'");
+    denied(fn()=>DocumentProtection::folderRestricted($db,'a','proof-7',true),'cycle rejected even above a protected folder');
+}finally{$db->rollBack();}
 check(\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db)===[],'foreign keys preserved');
 echo "$tests document protection checks passed\n";

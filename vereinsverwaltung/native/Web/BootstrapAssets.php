@@ -21,15 +21,12 @@ final class BootstrapAssets
                 $vendor . "bootstrap-" . self::VERSION . ".bundle.min.js",
         ];
     }
-    public static function tags(string $prefix = "/assets/"): string
+    public static function tags(string $prefix = "/assets/", array $managerAssets = []): string
     {
         $html = "";
         foreach (self::sources() as $name => $path) {
             $url = Html::e(
-                $prefix .
-                    $name .
-                    "?v=" .
-                    substr(hash_file("sha256", $path), 0, 16),
+                $prefix . ($managerAssets[$name]['url'] ?? $name . "?v=" . substr(hash_file("sha256", $path), 0, 16)),
             );
             $html .= str_ends_with($name, ".css")
                 ? '<link rel="stylesheet" href="' . $url . '">'
@@ -45,7 +42,7 @@ final class BootstrapAssets
             if (!in_array($name, ['bootstrap-' . self::VERSION . '.min.css', 'bootstrap-dvm.css'], true)) {
                 continue;
             }
-            $url = Html::e($prefix . $name . '?v=' . substr(hash_file('sha256', $path), 0, 16));
+            $url = Html::e($prefix . $name . '?v=' . PublicAssets::version($path));
             $html .= '<link rel="stylesheet" href="' . $url . '">';
         }
         return $html;

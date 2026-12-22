@@ -411,20 +411,28 @@ final class Registry
     }
     /** Small current dashboard event metadata, without descriptions or participant bodies. */
     private ?\WeakMap $dashboardCalendar=null;
+    private function dashboardAppointmentLock(array $actor,?object $page):string
+    {
+        // Only a read-only manager page with club-wide calendar access can
+        // use committed event data. Individual invitations are access grants
+        // and must still be checked against the current locked row.
+        return $page!==null&&$actor['role']==='members'?'':$this->overviewLock();
+    }
+
     public function dashboardAppointments(string $from,string $to):array
     {
         self::date($from);self::date($to);if($from>=$to)throw new DomainException('Ungültiger Zeitraum.');
         return$this->overviewRead(function()use($from,$to):array{
             $a=$this->calendarActor();$zone=new \DateTimeZone('Europe/Berlin');$utc=new \DateTimeZone('UTC');
             $until=(new \DateTimeImmutable($to.' 00:00:00',$zone))->setTimezone($utc)->format('Y-m-d\TH:i:s\Z');$now=max(gmdate('Y-m-d\TH:i:s\Z'),(new \DateTimeImmutable($from.' 00:00:00',$zone))->setTimezone($utc)->format('Y-m-d\TH:i:s\Z'));
-            $lock=$this->overviewLock();
+            $page=$this->db instanceof MySqlDatabaseConnection?$this->db->pageRead():null;
+            $lock=$this->dashboardAppointmentLock($a,$page);
             $sql="SELECT e.id,e.title,e.starts_at,e.ends_at,e.location,COUNT(*) OVER () AS match_count
                 FROM appointments e WHERE e.club_id=? AND e.activity_state<>'cancelled' AND e.starts_at<? AND e.ends_at>=?
                 AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t
                     WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?$lock))
                 ORDER BY e.starts_at,e.id LIMIT 4$lock";
             $params=[$a['club_id'],$until,$now,$a['role'],$a['contact_id']];
-            $page=$this->db instanceof MySqlDatabaseConnection?$this->db->pageRead():null;
             // Setup counts earlier and later appointments too, but only staff can
             // see that indicator. Do not fetch any out-of-range event details.
             $setup=$page && $a['role']==='members' && $this->canWriteCalendar();
@@ -466,7 +474,8 @@ final class Registry
             $page=$this->db instanceof MySqlDatabaseConnection?$this->db->pageRead():null;
             $known=$page?($this->dashboardCalendar[$page]??null):null;
             if($known!==null)return ['exists'=>$known];
-            $q=$this->db->prepare("SELECT e.id FROM appointments e WHERE e.club_id=? AND e.activity_state<>'cancelled' AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?".$this->overviewLock().")) ORDER BY e.id LIMIT 1".$this->overviewLock());$q->execute([$a['club_id'],$a['role'],$a['contact_id']]);if($q->fetchColumn())return ['exists'=>true];
+            $lock=$this->dashboardAppointmentLock($a,$page);
+            $q=$this->db->prepare("SELECT e.id FROM appointments e WHERE e.club_id=? AND e.activity_state<>'cancelled' AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?$lock)) ORDER BY e.id LIMIT 1$lock");$q->execute([$a['club_id'],$a['role'],$a['contact_id']]);if($q->fetchColumn())return ['exists'=>true];
             foreach($this->websiteCalendar?->choiceIndex($a['club_id'],true)??[]as$row)if(!$row['cancelled'])return ['exists'=>true];return ['exists'=>false];
         })['exists'];
     }

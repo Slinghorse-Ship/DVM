@@ -42,6 +42,25 @@ denied(fn()=>$f->updatePositions('entry',$id,4,[$p('0,10','40450'),$p('0,20','40
 denied(fn()=>$f->saveTaxAccount('40450','stale',true,0),'account optimistic version');
 $f->saveTaxAccount('40401','Eigene Spendenaktion',true,0);check($f->taxAccounts()['40401']['custom']===1&&$f->taxAccounts()['40401']['category']==='revenue','five-digit custom subaccount');
 check(!isset($g->taxAccounts()['40401']),'custom accounts tenant scoped');
+// Hold one account with a separate SQL transaction, without the application-wide maintenance lock.
+$other=\Kulturhus\Verein\Tests\MySqlFixture::existing(\Kulturhus\Verein\Tests\MySqlFixture::dsn($db));
+$other->exec('START TRANSACTION');
+try{
+    $other->exec("UPDATE tax_account_settings SET name='Uncommitted' WHERE club_id='a' AND year=2026 AND code='40401'");
+    $free=$f->createEntry($data+['positions'=>[$p()]],$key());
+    check($other->inTransaction()&&$f->positions('entry',$free)[0]['account_code']==='40400','unrelated account edits do not block receipt entry');
+    $blockedKey=$key();
+    try{
+        $f->createEntry($data+['positions'=>[$p('1','40401')]],$blockedKey);
+        throw new RuntimeException('Busy account was used');
+    }catch(DomainException $busy){
+        check($busy->getCode()===503&&!$db->inTransaction(),'busy selected account rolls back the receipt');
+    }
+}finally{$other->rollBack();}
+$custom=$f->createEntry($data+['positions'=>[$p('1','40401'),$p('2','40401')]],$blockedKey);
+check(array_column($f->positions('entry',$custom),'account_name')===['Eigene Spendenaktion','Eigene Spendenaktion'],
+    'retry uses the committed club account on both positions');
+denied(fn()=>$g->createEntry($data+['positions'=>[$p('1','40401')]],$key()),'another club cannot post to the custom account');
 foreach(['1234','123456','40,01','80000','<img>'] as $bad)denied(fn()=>$f->saveTaxAccount($bad,'bad',true,0),'malformed account number rejected');
 $cash=$f->createAccount('Cash','cash','0','2026-01-01');$cashEntry=$f->createEntry($data+['positions'=>[$p()]],$key());$f->recordPayment($cashEntry,1,$cash,'2026-08-01');$f->closeCashbook($cash,'2026-08-01','10');
 denied(fn()=>$f->updatePositions('entry',$cashEntry,2,[$p()],'closed'),'cash closure freezes assigned document classification');

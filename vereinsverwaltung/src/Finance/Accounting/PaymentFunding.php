@@ -51,7 +51,7 @@ final class PaymentFunding
     public static function returnedSql(PDO $db,string $alias='t'):string
     {
         $a=self::alias($alias);if(!self::available($db))return '0';
-        return "COALESCE((SELECT SUM(refund.cents) FROM finance_partial_returns refund WHERE refund.club_id=$a.club_id AND refund.counter_id=$a.id AND refund.voided_at IS NULL),0)";
+        return "COALESCE((SELECT /*+ JOIN_INDEX(refund partial_return_counter) */ SUM(refund.cents) FROM finance_partial_returns refund WHERE refund.club_id=$a.club_id AND refund.counter_id=$a.id AND refund.voided_at IS NULL),0)";
     }
 
     /** Whole original allocations stay consumed, plus neutral movements and actual refund parts. */

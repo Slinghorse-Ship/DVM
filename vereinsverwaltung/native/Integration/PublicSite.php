@@ -23,24 +23,18 @@ final class PublicSite
         if (ApiRoutes::serve($db,$managerClub,$origin,$mediaRoot)) return true;
         if (CommentsRoutes::serve($db,$publicAccess,$runtime,$managerClub,$origin)) return true;
         $requestOrigin=$origin;$origin=$siteBase??$origin;
-        $asset = self::assets()[$path] ?? null;
-        if ($asset !== null) {
-            if (!self::method($method, false)) return true;
-            self::headers();
-            $mime = \Kulturhus\Native\Web\PublicAssets::mime($asset);
-            if($path==='/assets/saxophone.jpg'&&$siteBase===null){
-                $assetSite=\Kulturhus\Native\Shared\Identity::forClub($db,$publicAccess->club());
-                $assetSite['website_indexing']=\Kulturhus\Native\Cms\WebsiteSettings::forClub($db,$publicAccess->club())['enabled'];
-                self::headers(Indexing::enabled($assetSite,$origin));
+        if($path==='/assets/saxophone.jpg'){
+            if(!self::method($method,false))return true;
+            $indexable=false;
+            if($siteBase===null){
+                $club=$publicAccess->club();
+                $assetSite=\Kulturhus\Native\Shared\Identity::forClub($db,$club);
+                $assetSite['website_indexing']=\Kulturhus\Native\Cms\WebsiteSettings::forClub($db,$club)['enabled'];
+                $indexable=Indexing::enabled($assetSite,$origin);
             }
-            if (!is_file($asset)) return self::error(404, 'Datei nicht gefunden.', $method);
-            header('Content-Type: ' . $mime);
-            $version=$_GET['v']??null;
-            $fingerprinted=is_string($version) && in_array($path,self::SHELL_ASSETS,true)
-                && hash_equals(substr(hash_file('sha256',$asset),0,16),$version);
-            header($fingerprinted ? 'Cache-Control: public, max-age=86400, immutable' : 'Cache-Control: public, max-age=0, must-revalidate');
-            return self::file($asset, $method);
+            return self::sendAsset($path,self::assets()[$path],$method,$indexable);
         }
+        if(self::staticAsset($path,$method))return true;
         // These spaces are exclusively owned by the authenticated manager/account dispatcher.
         if (preg_match('~^/(?:vereinsverwaltung|login|logout|account|accounts|invite|reset|forgot|design-preview|home-preview|sections-preview|preview|media-preview|media-removed|media-storage|website-document-preview|chat-file|chat-image|chat-status|model-fields|reference-options|page-photo-status|album-photo-status|social-credit)(?:/|$)~D', $path)) return false;
 
@@ -217,7 +211,7 @@ final class PublicSite
 
     /** Fixed project-authored assets only; paths never come from request interpolation. */
     // Only public styles and scripts used by the site shell have immutable URLs.
-    // The fingerprint is computed from the actual response file, never from a timestamp.
+    // Only the listed shell files can use immutable caching after verifying the response bytes.
     private const SHELL_ASSETS=[
         '/assets/bootstrap-6.0.0-alpha.1.min.css','/assets/bootstrap-dvm.css',
         '/assets/kulturhus-site.css','/assets/kulturhus-themes.css','/assets/kulturhus-enhancements.css',
@@ -235,13 +229,37 @@ final class PublicSite
             $url=$tag->getAttribute($attr);
             $path=explode('?',$url,2)[0];
             if (!in_array($path,self::SHELL_ASSETS,true) || !isset($assets[$path]) || !is_file($assets[$path])) continue;
-            $tag->setAttribute($attr,$path.'?v='.substr(hash_file('sha256',$assets[$path]),0,16));
+            $tag->setAttribute($attr,$path.'?v='.\Kulturhus\Native\Web\PublicAssets::version($assets[$path]));
         }
     }
 
     public static function assets(): array
     {
         return \Kulturhus\Native\Web\PublicAssets::sources();
+    }
+
+    /** Exact bundled paths only. The JPEG's indexing directive depends on current club settings. */
+    public static function staticAsset(string $path,string $method):bool
+    {
+        if($path==='/assets/saxophone.jpg'||($path!=='/favicon.ico'&&!str_starts_with($path,'/assets/')
+            &&!str_starts_with($path,'/site/assets/')))return false;
+        $asset=self::assets()[$path]??null;
+        if($asset===null)return false;
+        if(!self::method($method,false))return true;
+        return self::sendAsset($path,$asset,$method,false);
+    }
+
+    private static function sendAsset(string $path,string $asset,string $method,bool $indexable):bool
+    {
+        self::headers($indexable);
+        if(!is_file($asset))return self::error(404,'Datei nicht gefunden.',$method);
+        header('Content-Type: '.\Kulturhus\Native\Web\PublicAssets::mime($asset));
+        $hash=hash_file('sha256',$asset);
+        $version=$_GET['v']??null;
+        $fingerprinted=is_string($version)&&in_array($path,self::SHELL_ASSETS,true)
+            &&hash_equals(substr($hash,0,16),$version);
+        header($fingerprinted?'Cache-Control: public, max-age=86400, immutable':'Cache-Control: public, max-age=0, must-revalidate');
+        return self::file($asset,$method,$hash);
     }
 
     private static function method(string $method, bool $membership): bool
@@ -267,9 +285,9 @@ final class PublicSite
         return true;
     }
 
-    private static function file(string $path, string $method): bool
+    private static function file(string $path, string $method, ?string $hash=null): bool
     {
-        $etag = '"' . hash_file('sha256', $path) . '"'; header('ETag: ' . $etag);
+        $etag = '"' . ($hash??hash_file('sha256', $path)) . '"'; header('ETag: ' . $etag);
         if (HttpValidators::unchanged($method,$_SERVER['HTTP_IF_NONE_MATCH']??'',$etag)) { http_response_code(304); return true; }
         header('Content-Length: ' . filesize($path));
         if ($method !== 'HEAD') readfile($path);

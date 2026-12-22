@@ -62,7 +62,27 @@ final class ProductionSite
             require $root.'/vereinsverwaltung/public/index.php';
             return;
         }
+        // Host, HTTPS, origin and maintenance checks also apply to public files.
+        if (PublicSite::staticAsset($path,$method)) return;
+        if ($path === '/assets/account.css') {
+            header('Content-Type: text/css; charset=utf-8'); if ($method !== 'HEAD') readfile(__DIR__.'/../Web/assets/account.css'); return;
+        }
         $db??=\Kulturhus\Verein\Database::connect(ProductionRuntime::database());
+        if ($db instanceof \Kulturhus\Verein\MySqlDatabaseConnection && !$db->inTransaction()
+            && WebsitePageAccess::supports($path,$method) && !\Kulturhus\Native\Demo\Runtime::active()) {
+            // Release shared account/grant locks before sending HTML to a slow client.
+            $page=$db->beginPageRead();
+            ob_start();
+            try {
+                $reader=new WebsitePageAccess($db,$club);
+                $handled=PublicSite::serve($db,$reader,$media,$private,$club,$origin);
+                $body=ob_get_contents();
+            } finally {
+                ob_end_clean();
+                if($db->pageRead()===$page)$db->rollBack();
+            }
+            if($handled){echo $body;return;}
+        }
         $public = new Access($db, self::publicActor($club));
         if (PublicSite::serve($db, $public, $media, $private, $club, $origin, \Kulturhus\Native\Demo\Runtime::active()?$origin.'/demo':null)) return;
         $accountPath = rtrim($path,'/');
@@ -93,9 +113,6 @@ final class ProductionSite
                 if ($method !== 'HEAD') echo $html;
             } catch (\DomainException) { http_response_code(403); echo 'Kontozugang nicht verfügbar.'; }
             return;
-        }
-        if ($path === '/assets/account.css') {
-            header('Content-Type: text/css; charset=utf-8'); if ($method !== 'HEAD') readfile(__DIR__.'/../Web/assets/account.css'); return;
         }
         if(!preg_match('~^/(?:assets|media|feeds|api|system|preview|meta-webhook|site/assets)(?:/|$)|\.(?:png|webp|jpg|gif|js|css|svg|ico|json|xml|woff2?|pdf)$~i',$path)){
             PublicSite::missingPage($db,$public,$origin,$method);return;

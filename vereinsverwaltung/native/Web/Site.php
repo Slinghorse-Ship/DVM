@@ -36,6 +36,58 @@ final class Site
         $identity['origin']=$this->origin;
         return (new Website\DraftPagePreview($this->pages,$this->media,$identity,$this->managerUrl,$this->articles))->render($payload,$privateMediaUrl);
     }
+    /** Production uses the verified package stamp. Local edits still invalidate the cache immediately. */
+    private static function rendererHash(): string
+    {
+        $version = PublicAssets::versions()['@website'] ?? null;
+        if ($version !== null) return $version;
+        $hash = hash_init('sha256');
+        foreach ([
+            dirname(__DIR__) . "/Routing/Markup.php",
+            dirname(__DIR__) . "/Routing/Links.php",
+            dirname(__DIR__) . "/Routing/Policy.php",
+            dirname(__DIR__) . "/Routing/Context.php",
+            dirname(__DIR__) . "/Routing/Resolver.php",
+            dirname(__DIR__) . "/Routing/RequestPath.php",
+            dirname(__DIR__) . "/Routing/TemplatePolicies.php",
+            dirname(__DIR__) . "/Routing/Transport.php",
+            __FILE__,
+            __DIR__ . "/MediaCredit.php",
+            dirname(__DIR__) . "/Cms/MediaMetadata.php",
+            __DIR__ . "/Website/HomePage.php",
+            __DIR__ . "/Website/ContentSectionsView.php",
+            __DIR__ . "/Website/ContentSectionCrop.php",
+            __DIR__ . "/Website/PublishedFields.php",
+            dirname(__DIR__) . "/Cms/HomeLayout.php",
+            dirname(__DIR__) . "/Cms/Navigation.php",
+            __DIR__ . "/PublicLayout.php",
+            __DIR__ . "/assets/site/site.css",
+            __DIR__ . "/LanguageMarkup.php",
+            __DIR__ . "/PublishedLanguage.php",
+            dirname(__DIR__) . "/Language/PublicResolver.php",
+            __DIR__ . "/WebsiteManifest.php",
+            __DIR__ . "/BootstrapAssets.php",
+            __DIR__ . "/Indexing.php",
+            __DIR__ . "/Events.php",
+            dirname(__DIR__) . "/Cms/Media.php",
+            __DIR__ . "/assets/program-filter.js",
+            __DIR__ . "/PublicSeo.php",
+            __DIR__ . "/VisitorLinks.php",
+            dirname(__DIR__) . "/Cms/EventDetails.php",
+            dirname(__DIR__) . "/Cms/Events.php",
+            __DIR__ . "/Gallery.php",
+            dirname(__DIR__) . "/Cms/PublishedAlbums.php",
+            dirname(__DIR__) . "/Cms/AlbumOrder.php",
+            __DIR__ . "/Articles.php",
+            dirname(__DIR__) . "/Cms/Articles.php",
+            __DIR__ . "/Html.php",
+            dirname(__DIR__) . "/Shared/RichText.php",
+        ] as $file) {
+            hash_update($hash, hash_file('sha256', $file));
+        }
+        return hash_final($hash);
+    }
+
     public function page(
         string $slug,
         int $pageNumber = 1,
@@ -75,48 +127,9 @@ final class Site
                 $rendererStamp??'native',
                 hash('sha256',json_encode($eventQuery,JSON_THROW_ON_ERROR)),
                 $routing?->fingerprint()??"exact",
-                hash_file("sha256", dirname(__DIR__) . "/Routing/Markup.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Routing/Links.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Routing/Policy.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Routing/Context.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Routing/Resolver.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Routing/RequestPath.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Routing/TemplatePolicies.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Routing/Transport.php"),
-                hash_file("sha256", __FILE__),
-                hash_file("sha256", __DIR__ . "/MediaCredit.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/MediaMetadata.php"),
-                hash_file("sha256", __DIR__ . "/Website/HomePage.php"),
-                hash_file("sha256", __DIR__ . "/Website/ContentSectionsView.php"),
-                hash_file("sha256", __DIR__ . "/Website/ContentSectionCrop.php"),
-                hash_file("sha256", __DIR__ . "/Website/PublishedFields.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/HomeLayout.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/Navigation.php"),
-                hash_file("sha256", __DIR__ . "/PublicLayout.php"),
-                hash_file("sha256", __DIR__ . "/assets/site/site.css"),
-                hash_file("sha256", __DIR__ . "/LanguageMarkup.php"),
-                hash_file("sha256", __DIR__ . "/PublishedLanguage.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Language/PublicResolver.php"),
-                hash_file("sha256", __DIR__ . "/WebsiteManifest.php"),
-                hash_file("sha256", __DIR__ . "/BootstrapAssets.php"),
-                hash_file("sha256", __DIR__ . "/Indexing.php"),
                 Indexing::enabled($this->identity, $this->origin)
                     ? "indexable"
                     : "blocked",
-                hash_file("sha256", __DIR__ . "/Events.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/Media.php"),
-                hash_file("sha256", __DIR__ . "/assets/program-filter.js"),
-                hash_file("sha256", __DIR__ . "/PublicSeo.php"),
-                hash_file("sha256", __DIR__ . "/VisitorLinks.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/EventDetails.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/Events.php"),
-                hash_file("sha256", __DIR__ . "/Gallery.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/PublishedAlbums.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/AlbumOrder.php"),
-                hash_file("sha256", __DIR__ . "/Articles.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Cms/Articles.php"),
-                hash_file("sha256", __DIR__ . "/Html.php"),
-                hash_file("sha256", dirname(__DIR__) . "/Shared/RichText.php"),
                 $this->origin,
                 $this->club,
                 hash(
@@ -153,7 +166,7 @@ final class Site
                 ? ($skipCache
                     ? $this->renderRouted($page, max(1, $pageNumber), $eventQuery,$routing)
                     : $this->cache->remember(
-                        $key,
+                        $key.'|'.self::rendererHash(),
                         fn() => $this->renderRouted($page, max(1, $pageNumber),$programme?$eventQuery:[],$routing),
                         $this->club,
                         ['publication'=>$generation],

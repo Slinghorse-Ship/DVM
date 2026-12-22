@@ -7,12 +7,26 @@ final class DocumentProtection
     /** Read inherited protection before authorizing a move, even on older data. */
     public static function folderRestricted(\PDO $db,string $club,string $folder,bool $current=false):bool
     {
+        if($folder==='')return false;
+        // A receipt usually has three ancestor folders. Lock the actual rows, including
+        // ancestors above a protected node. Longer paths continue in groups of three.
+        $q=$db->prepare('SELECT f.id,f.parent_id,f.admission_only,
+                p.id,p.parent_id,p.admission_only,g.id,g.parent_id,g.admission_only
+            FROM document_folders f
+            LEFT JOIN document_folders p ON p.club_id=f.club_id AND p.id=f.parent_id AND f.parent_id<>\'\'
+            LEFT JOIN document_folders g ON g.club_id=p.club_id AND g.id=p.parent_id AND p.parent_id<>\'\'
+            WHERE f.club_id=? AND f.id=?'.($current?' FOR SHARE':''));
         $seen=[];$restricted=false;
         while($folder!==''){
-            if(isset($seen[$folder])||count($seen)>30)throw new \DomainException('Ungültige Ordnerstruktur.');$seen[$folder]=true;
-            $q=$db->prepare('SELECT parent_id,admission_only FROM document_folders WHERE club_id=? AND id=?'.($current?' FOR SHARE':''));$q->execute([$club,$folder]);$row=$q->fetch();
-            if(!$row)throw new \DomainException('Ordner nicht verfügbar.');
-            $restricted=$restricted||(bool)$row['admission_only'];$folder=(string)($row['parent_id']??'');
+            $q->execute([$club,$folder]);
+            $row=$q->fetch(\PDO::FETCH_NUM);
+            for($i=0;$i<9 && $folder!=='';$i+=3){
+                if(isset($seen[$folder])||count($seen)>30)throw new \DomainException('Ungültige Ordnerstruktur.');
+                if(!isset($row[$i]))throw new \DomainException('Ordner nicht verfügbar.');
+                $seen[$folder]=true;
+                $restricted=$restricted||(bool)$row[$i+2];
+                $folder=(string)($row[$i+1]??'');
+            }
         }
         return $restricted;
     }

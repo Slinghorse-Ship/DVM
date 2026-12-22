@@ -26,6 +26,42 @@ class InventoryContracts(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
 
+    def test_account_offsets_use_normalized_utf8_bytes(self):
+        rows = [{'code': '01000', 'name': 'Förderung {€}', 'alternatives': [{'name': 'Ä'}]},
+                {'code': '40400', 'name': 'Beiträge'}]
+        for year in (2025, 2026):
+            raw = json.dumps({'year': year, 'accounts': rows}, ensure_ascii=False, indent=2).encode()
+            self.write(f'vereinsverwaltung/data/skr42-{year}.json', raw.replace(b'\n', b'\r\n'))
+        compiled = module.account_index(self.root)
+        for row in rows:
+            start = raw.index(b'{', raw.index(b'"accounts"')) if row is rows[0] else raw.rindex(b'{')
+            size = raw.index(b'\n    }', start) + len(b'\n    }') - start
+            self.assertEqual(json.loads(raw[start:start+size]), row)
+            self.assertEqual(compiled.count(f"'{row['code']}'=>[{start},{size}],".encode()), 2)
+        self.assertIn(hashlib.sha256(raw).hexdigest().encode(), compiled)
+
+    def test_duplicate_account_codes_are_rejected(self):
+        accounts = [{'code': '01000'}, {'code': '01000'}]
+        self.write('vereinsverwaltung/data/skr42-2025.json', json.dumps({'year': 2025, 'accounts': accounts}).encode())
+        with self.assertRaises(ValueError):
+            module.account_index(self.root)
+
+    def test_website_stamp_tracks_code_and_assets(self):
+        renderer = 'vereinsverwaltung/native/Web/Site.php'
+        layout = 'vereinsverwaltung/native/Web/assets/site/site.css'
+        self.write(renderer, b'first')
+        self.write(layout, b'body{}')
+        def stamp():
+            assets = module.inventory(self.root, [layout])['files']
+            return module.website_version(self.root, [renderer, layout], assets)
+
+        first = stamp()
+        self.write(renderer, b'second')
+        second = stamp()
+        self.assertNotEqual(first, second)
+        self.write(layout, b'html{}')
+        self.assertNotEqual(second, stamp())
+
     def test_native_code_assets_and_license_are_included(self):
         paths = ['vereinsverwaltung/native/Auth/Service.php', 'vereinsverwaltung/native/Web/assets/image-export.js',
                  'vereinsverwaltung/resources/mediabunny/library.mjs', 'vereinsverwaltung/resources/mediabunny/LICENSE']

@@ -1,8 +1,6 @@
 <?php declare(strict_types=1);
 // Existing authenticated manager session and its CSRF validation are authoritative.
-require_once __DIR__.'/ManagerDocumentWorkflows.php';
 if (($_GET['view']??'')==='documents'&&in_array($_GET['tab']??'',['workflows','inspections','checks'],true)) header('Referrer-Policy: same-origin');
-require_once dirname(__DIR__, 1).'/Communication/WorkflowReminderMail.php';
 $workflowManager=null;$workflowMailPreview=null;$workflowInspectionsReady=false;
 // Files and actions always use the full controller. Only the reviewed page reads can skip it.
 $workflowModules=null;
@@ -11,6 +9,8 @@ if (($finishPageRead??null)!==null) {
         && !(($_GET['view']??'')==='portal' && in_array($_GET['tab']??'',['documents','signatures'],true))) return;
     $workflowModules=\Kulturhus\Verein\Permissions::pageModules($db);
 }
+require_once __DIR__.'/ManagerDocumentWorkflows.php';
+require_once dirname(__DIR__, 1).'/Communication/WorkflowReminderMail.php';
 if($workflowModules['workflows']??\Kulturhus\Verein\ManagerDocumentWorkflows::installed($db)){
     $workflowGuard=($nativeManagerEnabled??false)?static function()use($nativeBridge):void{$nativeBridge->managerActor();}:null;
     $workflowManager=new \Kulturhus\Verein\ManagerDocumentWorkflows($db,(string)$_SESSION['actor'],$workflowGuard);

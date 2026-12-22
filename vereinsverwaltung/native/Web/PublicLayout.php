@@ -10,7 +10,7 @@ final class PublicLayout
         if($canonicalPath!==null&&(strlen($canonicalPath)>181||!preg_match('~\A/[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)*/?\z~D',$canonicalPath)))throw new \InvalidArgumentException('Kanonischen Websitepfad prüfen.');
         $canonical=$origin.($canonicalPath??('/site/'.$current.($pageNumber>1?'?page='.$pageNumber:'')));
         $framework=BootstrapAssets::styles();
-        $styleVersion=substr(hash_file('sha256',__DIR__.'/assets/site/site.css'),0,16);
+        $styleVersion=PublicAssets::version(__DIR__.'/assets/site/site.css');
         $e=Html::e(...); $nav='';
         $design=\Kulturhus\Native\Cms\WebsiteDesign::template($identity['website_design']??'kulturhus');
         $robots = Indexing::directive($identity, $origin, $pageNoindex, $current);
@@ -26,12 +26,12 @@ final class PublicLayout
         $membership=$current==='mitglied-werden';
         $assets=$current==='newsletter'?'<link rel="stylesheet" href="/assets/newsletter-forms.css">':($membership?'<link rel="stylesheet" href="/assets/membership.css"><link rel="stylesheet" href="/assets/application-form.css"><script defer src="/assets/application-form.js"></script>':'<link rel="stylesheet" href="/assets/gallery.css"><link rel="stylesheet" href="/assets/articles.css"><link rel="stylesheet" href="/assets/richtext.css"><script defer src="/assets/gallery.js"></script>');
         if($current==='search'){
-            $css=substr(hash_file('sha256',__DIR__.'/assets/search-public.css'),0,16);
-            $js=substr(hash_file('sha256',__DIR__.'/assets/search-public.js'),0,16);
+            $css=PublicAssets::version(__DIR__.'/assets/search-public.css');
+            $js=PublicAssets::version(__DIR__.'/assets/search-public.js');
             $assets='<link rel="stylesheet" href="/assets/search-public.css?v='.$css.'"><script defer src="/assets/search-public.js?v='.$js.'"></script>';
         }
         if ($current==='veranstaltungen' && str_contains($main,'data-kh-program')) {
-            $version=substr(hash_file('sha256',__DIR__.'/assets/program-filter.js'),0,16);
+            $version=PublicAssets::version(__DIR__.'/assets/program-filter.js');
             $assets.='<script defer src="/assets/program-filter.js?v='.$version.'"></script>';
         }
         $footerLinks='';

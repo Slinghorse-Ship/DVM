@@ -15,7 +15,16 @@ final class Runtime
     public function __construct(private readonly \PDO $db,private readonly string $club,?Catalog $catalog=null,array $requested=[])
     {
         $catalog??=self::catalog();$this->failures=$catalog->diagnostics();$this->hooks=new Hooks();$this->urls=new Urls($this->hooks);$this->renderers=new \Kulturhus\Native\TemplateRenderers\Registry();if(class_exists(\Kulturhus\Native\Fieldtypes\Registry::class))$this->fieldtypes=new \Kulturhus\Native\Fieldtypes\Registry();
-        $publicGuard=fn():bool=>(bool)Db::run($this->db,'SELECT 1 FROM clubs WHERE id=?',[$this->club])->fetchColumn();
+        // Hooks validate their host before and after each callback. Only reuse
+        // a positive result while MySQL still holds this club's shared row lock.
+        $publicGuard=function():bool{
+            static $checkedPage=null;
+            $page=$this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection ? $this->db->pageRead() : null;
+            if($page!==null && $page===$checkedPage)return true;
+            $found=(bool)Db::run($this->db,'SELECT 1 FROM clubs WHERE id=?'.($page?' FOR SHARE':''),[$this->club])->fetchColumn();
+            if($found)$checkedPage=$page;
+            return $found;
+        };
         $this->hooks->define(new Contract('site.title','property',$publicGuard,static fn(array $args):bool=>count($args)===1&&is_string($args['value']??null)&&mb_strlen($args['value'])<=500,static fn(mixed $value):bool=>is_string($value)&&mb_strlen($value)<=500));
         $this->hooks->define(new Contract('site.response','method',$publicGuard,static fn(array $args):bool=>array_keys($args)===['response']&&self::validResponse($args['response']),self::validResponse(...)));
         $states=[];foreach(Db::run($db,'SELECT * FROM native_extensions WHERE club_id=?',[$club])->fetchAll() as $row)$states[$row['plugin_id']]=$row;
@@ -38,7 +47,9 @@ final class Runtime
                     foreach($dependencyGuards as $dependencyGuard)if(!$dependencyGuard())return false;
                     if(!hash_equals($row['source_hash'],$catalog->fingerprint($id)))return false;
                     $actor=(new Access($this->db,$row['updated_by']))->actor();if($actor['club_id']!==$this->club)return false;
-                    $current=Db::run($this->db,'SELECT enabled,revision,source_hash,updated_by FROM native_extensions WHERE club_id=? AND plugin_id=?',[$this->club,$id])->fetch();
+                    // The page snapshot must not mask a concurrent extension revocation.
+                    $lock=$this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection && $this->db->pageRead() ? ' FOR SHARE' : '';
+                    $current=Db::run($this->db,'SELECT enabled,revision,source_hash,updated_by FROM native_extensions WHERE club_id=? AND plugin_id=?'.$lock,[$this->club,$id])->fetch();
                     return $current&&(bool)$current['enabled']&&(int)$current['revision']===(int)$row['revision']&&hash_equals($current['source_hash'],$row['source_hash'])&&$current['updated_by']===$row['updated_by'];
                 }catch(\Throwable){return false;}
             };

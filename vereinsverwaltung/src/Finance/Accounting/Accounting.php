@@ -7,13 +7,43 @@ trait Accounting
 {
     public function taxAccounts(int $year=TaxCatalog::YEAR):array
     {
-        $a=$this->actor();if(!TaxCatalog::hasYear($year))return [];$rows=TaxCatalog::accounts($year);$q=$this->db->prepare('SELECT * FROM tax_account_settings WHERE club_id=? AND year=?'.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));
-        try{$q->execute([$a['club_id'],$year]);}catch(\PDOException $failure){if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Steuerkonten werden gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw$failure;}
-        foreach($q->fetchAll() as $r){$rows[$r['code']]=array_replace($rows[$r['code']]??[],$r);if($rows[$r['code']]['blocked']??false)$rows[$r['code']]['active']=0;}ksort($rows,SORT_STRING);return $rows;
+        return $this->clubAccounts($this->actor()['club_id'],$year);
+    }
+
+    /** A position needs only its exact club/year/code keys. The editor still lists all accounts. */
+    private function clubAccounts(string $club,int $year,?array $codes=null):array
+    {
+        if(!TaxCatalog::hasYear($year))return [];
+        $rows=$codes===null?TaxCatalog::accounts($year):TaxCatalog::selectedAccounts($year,$codes);
+        if($codes===[])return [];
+        $sql='SELECT * FROM tax_account_settings WHERE club_id=? AND year=?';
+        $params=[$club,$year];
+        if($codes!==null){
+            $sql.=' AND code IN ('.implode(',',array_fill(0,count($codes),'?')).')';
+            array_push($params,...$codes);
+        }
+        $q=$this->db->prepare($sql.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));
+        try{$q->execute($params);}
+        catch(\PDOException $failure){
+            if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))
+                throw new DomainException('Steuerkonten werden gerade bearbeitet. Bitte erneut prüfen.',503,$failure);
+            throw $failure;
+        }
+        foreach($q as $r){
+            $code=$r['code'];
+            $rows[$code]=array_replace($rows[$code]??[],$r);
+            if($rows[$code]['blocked']??false)$rows[$code]['active']=0;
+        }
+        if($codes===null)ksort($rows,SORT_STRING);
+        return $rows;
     }
     public function inputTaxDefault():string
     {
         $this->actor();$data=(new Settings($this->db,$this->actorId))->section('tax')['data'];
+        return self::defaultInputTax($data);
+    }
+    private static function defaultInputTax(array $data):string
+    {
         if(($data['input_tax_eligibility']??'')==='no')return 'none';
         return InputTaxTreatment::validate($data['input_tax_default']??'unknown','expense');
     }
@@ -21,19 +51,23 @@ trait Accounting
     public function inputTaxEligibility():string
     {
         $this->actor();$value=(new Settings($this->db,$this->actorId))->section('tax')['data']['input_tax_eligibility']??'';
+        return self::checkedEligibility($value);
+    }
+    private static function checkedEligibility(mixed $value):string
+    {
         if(!in_array($value,['','no','yes'],true))throw new DomainException('Vorsteuerabzugsberechtigung in den Vereinseinstellungen prüfen.');
         return $value;
     }
     public function saveTaxAccount(string $code,string $name,bool $active,int $version,bool $createOnly=false):void
     {
-        $this->transaction(function()use($code,$name,$active,$version,$createOnly){$a=$this->actor();$name=trim($name);
+        $this->transaction(function()use($code,$name,$active,$version,$createOnly){$a=$this->actor(true);$name=trim($name);
             if(!preg_match('/^[0-79][0-9]{4}$/D',$code)||$name===''||strlen($name)>200)throw new DomainException('Fünfstellige Kontonummer und Bezeichnung prüfen.');
-            $category=TaxCatalog::group($code);$current=$this->taxAccounts()[$code]??null;
+            $category=TaxCatalog::group($code);$current=$this->clubAccounts($a['club_id'],TaxCatalog::YEAR,[$code])[$code]??null;
             if($createOnly&&$current)throw new DomainException('Kontonummer bereits vorhanden. Zum Ändern den bestehenden Eintrag öffnen.');
             if($active&&($current['blocked']??false))throw new DomainException('Reserviertes oder widersprüchliches Quellkonto kann nicht aktiviert werden.');
             if(!$current&&TaxCatalog::reserved($code))throw new DomainException('Unterkonten eines reservierten Quellbereichs benötigen erst eine geprüfte Kontenfunktion.');
             if((int)($current['version']??0)!==$version)throw new DomainException('Steuerkonto inzwischen geändert. Bitte neu laden.');
-            $this->db->prepare('INSERT INTO tax_account_settings(club_id,year,code,name,category,active,custom,version) VALUES(?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),active=VALUES(active),version=VALUES(version)')->execute([$a['club_id'],TaxCatalog::YEAR,$code,$name,$category,(int)$active,isset(TaxCatalog::accounts()[$code])?0:1,$version+1]);
+            $this->db->prepare('INSERT INTO tax_account_settings(club_id,year,code,name,category,active,custom,version) VALUES(?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),active=VALUES(active),version=VALUES(version)')->execute([$a['club_id'],TaxCatalog::YEAR,$code,$name,$category,(int)$active,(int)($current['custom']??1),$version+1]);
             $this->audit($a,'finance.tax-account.saved',$code,$version+1);
         });
     }
@@ -78,11 +112,25 @@ trait Accounting
     {
         self::positionColumn($type);$a=$this->actor();$table=$type==='entry'?'finance_entries':'goods_donations';$q=$this->db->prepare('SELECT * FROM '.$table.' WHERE club_id=? AND id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);$source=$q->fetch();if(!$source)throw new DomainException($type==='entry'?'Beleg nicht verfügbar.':'Sachspende nicht verfügbar.',404);if($type==='entry')$source=$this->currentEntry($id);$positions=$this->positions($type,$id,true);$q=$this->db->prepare('SELECT * FROM accounting_revisions WHERE club_id=? AND object_type=? AND object_id=? ORDER BY version DESC FOR SHARE NOWAIT');$q->execute([$a['club_id'],$type,$id]);$state=['source'=>$source,'positions'=>$positions,'history'=>$q->fetchAll()];return$state+['hash'=>hash('sha256',json_encode($state,JSON_THROW_ON_ERROR))];
     }
-    private function normalizePositions(array $input,string $kind,string $date,array $previous=[],?array $rounding=null,bool $refreshReference=false):array
+    private function normalizePositions(array $input,string $kind,string $date,array $previous=[],?array $rounding=null,bool $refreshReference=false,?string $lockedClub=null):array
     {
         self::date($date);
         if(!array_is_list($input)||count($input)<1||count($input)>50)throw new DomainException('Bitte 1 bis 50 Positionen erfassen.');
-        $documentYear=TaxCatalog::documentYear($date);$catalogYear=TaxCatalog::assignmentYear($documentYear);$catalog=$this->taxAccounts($catalogYear);$rows=[];$sum=0;$eligibility=$kind==='expense'?$this->inputTaxEligibility():'';$default=$kind==='expense'&&$previous===[]?$this->inputTaxDefault():'unknown';
+        $club=$lockedClub??$this->actor()['club_id'];
+        $catalogYear=TaxCatalog::assignmentYear(TaxCatalog::documentYear($date));
+        $codes=[];
+        foreach($input as $position){
+            if(!is_array($position))throw new DomainException('Ungültige Position.');
+            $code=self::field($position,'account',5);
+            if($code!=='')$codes[$code]=$code;
+        }
+        $catalog=$this->clubAccounts($club,$catalogYear,array_values($codes));
+        $rows=[];$sum=0;$eligibility='';$default='unknown';
+        if($kind==='expense'){
+            $tax=(new Settings($this->db,$this->actorId))->section('tax')['data'];
+            $eligibility=self::checkedEligibility($tax['input_tax_eligibility']??'');
+            if($previous===[])$default=self::defaultInputTax($tax);
+        }
         foreach($input as $i=>$p){if(!is_array($p))throw new DomainException('Ungültige Position.');
             $description=self::field($p,'description',300,true);$gross=self::cents(self::field($p,'amount',30,true));$sphere=self::field($p,'sphere',2);$code=self::field($p,'account',5);$rate=self::field($p,'tax_rate',2,true);
             if(!$gross||!in_array($rate,['0','7','19'],true)||(in_array($kind,['donation','goods'],true)&&$rate!=='0'))throw new DomainException('Spenden mit 0 % und alle Positionen mit positivem Betrag erfassen.');
@@ -105,7 +153,8 @@ trait Accounting
             $bookingKey=self::field($p,'booking_key',4);$bookingSnapshot='';
             if($bookingKey!==''){
                 if($code===''||in_array($kind,['donation','goods','contribution'],true))throw new DomainException('Für diesen Beleg keinen Umsatzsteuer-/Vorsteuerschlüssel verwenden.');
-                $rule=TaxCatalog::supportedKeys($catalogYear)[$bookingKey]??null;
+                $keys??=TaxCatalog::supportedKeys($catalogYear);
+                $rule=$keys[$bookingKey]??null;
                 if(!$rule&&!empty($unchanged)&&$old['booking_key_snapshot']!=='')$rule=json_decode($old['booking_key_snapshot'],true,64,JSON_THROW_ON_ERROR);
                 if(!$rule)throw new DomainException('Dieser Schlüssel benötigt einen noch nicht umgesetzten Steuerablauf. Die vollständige Referenzliste steht unter Buchungsschlüssel.');
                 if(($kind==='expense'?'expense':'income')!==$rule['direction']||(int)$rate!==$rule['local_rate'])throw new DomainException('Steuerschlüssel, Belegart und Steuersatz passen nicht zusammen.');

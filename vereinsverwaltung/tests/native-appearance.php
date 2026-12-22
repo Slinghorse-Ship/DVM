@@ -179,7 +179,26 @@ try {
         $before=$selects();
         appearanceCheck($picker->participants()===$expectedPeople && $selects()-$before===2,
             'workflow names and document rights match per-account checks with two bulk reads');
+        $modules=\Kulturhus\Verein\Permissions::pageModules($manager);
+        appearanceCheck($modules['inspections'] && $modules['workflows'] && (int)$modules['funding_tables']===3,
+            'installed modules are detected during the normal page read');
     }finally{$endNormal();}
+    // Exercise the compatibility path on the disposable schema, then reuse the same connection.
+    $db->exec('RENAME TABLE dwf_inspection_versions TO own_missing_inspection_versions');
+    try{
+        [,,,$incompleteAccess,$releaseIncomplete]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+        try{
+            $partial=\Kulturhus\Verein\Permissions::pageModules($manager);
+            appearanceCheck($partial!==null && !$partial['inspections'] && $partial['workflows']
+                && (int)$partial['funding_tables']===3 && $incompleteAccess->managerActor()===$owner['actor'],
+                'missing optional table disables only the affected module on a verified page');
+        }finally{$releaseIncomplete();}
+    }finally{$db->exec('RENAME TABLE own_missing_inspection_versions TO dwf_inspection_versions');}
+    [,,,,$releaseRestored]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        appearanceCheck(\Kulturhus\Verein\Permissions::pageModules($manager)===$modules,
+            'restored module is visible on the next page without restarting PHP');
+    }finally{$releaseRestored();}
     Db::run($manager,'INSERT INTO finance_accounts VALUES(?,?,?,?,?,?)',['budget-bank',$club,'Synthetic notice','offline',0,'2026-01-01']);
     Db::run($manager,'INSERT INTO bank_account_mappings VALUES(?,?,?,?,?,?,?,?,?)',
         [$club,'budget-map','fints','PRODUCTION',hash('sha256','local-fixture'),'budget-bank','Synthetic notice',$owner['actor'],gmdate('c')]);

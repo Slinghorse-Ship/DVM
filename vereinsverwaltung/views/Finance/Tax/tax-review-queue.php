@@ -9,17 +9,9 @@ if(input($_GET,'tax_entries')==='1'){
     if(($yearFilter!==''&&!preg_match('/^\d{4}$/D',$yearFilter))||($selected!==''&&!isset($labels[$selected]))){
         ?><p role="alert" class="error">Ungültiger Filter. <a href="<?= e(url($route)) ?>">Alle offenen Belege anzeigen</a></p><?php return;
     }
-    $result=(new \Kulturhus\Verein\TaxReviewQueue($db,(string)$_SESSION['actor']))->pendingEntrySelection($yearFilter,$search);
-    $years=$result['years'];
-    $groups=array_fill_keys(array_keys($labels),[]);
-    foreach($result['rows'] as $item){
-        $groups[$item['group']][]=$item;
-    }
+    $result=(new \Kulturhus\Verein\TaxReviewQueue($db,(string)$_SESSION['actor']))->pendingEntryPage($yearFilter,$search,$selected,(int)input($_GET,'p'));
+    ['years'=>$years,'counts'=>$counts,'total'=>$total,'rows'=>$rows,'page'=>$page,'pages'=>$pages]=$result;
     $filtered=$route+['year'=>$yearFilter,'q'=>$search];
-    $pending=array_diff_key($groups,['history'=>true]);
-    $total=array_sum(array_map('count',$pending));
-    $rows=$selected!==''?$groups[$selected]:array_merge(...array_values($pending));
-    $pages=max(1,(int)ceil(count($rows)/25));$page=min($pages,max(1,(int)input($_GET,'p')));
     ?>
     <div class="page-heading"><h1>Steuer · Offene Belegzuordnung</h1></div>
     <div class="content">
@@ -30,14 +22,14 @@ if(input($_GET,'tax_entries')==='1'){
     <label>Belegnummer oder Name<input class="form-control" name="q" maxlength="100" value="<?= e($search) ?>"></label>
     <button class="btn btn-solid theme-primary">Suchen</button><a href="<?= e(url($route)) ?>">Zurücksetzen</a></form>
     <nav class="module-tabs" aria-label="Was fehlt?">
-    <?php foreach([''=>'Alle offenen']+$labels as $key=>$label): ?><a class="nav-link <?= $selected===$key?'active':'' ?>" <?= $selected===$key?'aria-current="page"':'' ?> href="<?= e(url($filtered+['issue'=>$key])) ?>"><?= e($label) ?> (<?= $key===''?$total:count($groups[$key]) ?>)</a><?php endforeach ?>
+    <?php foreach([''=>'Alle offenen']+$labels as $key=>$label): ?><a class="nav-link <?= $selected===$key?'active':'' ?>" <?= $selected===$key?'aria-current="page"':'' ?> href="<?= e(url($filtered+['issue'=>$key])) ?>"><?= e($label) ?> (<?= $key===''?$total:$counts[$key] ?>)</a><?php endforeach ?>
     </nav>
-    <?php if($groups['history']): ?><p>Für <?= count($groups['history']) ?> ältere Belege ist die interne Zuordnung nach SKR42 <?= \Kulturhus\Verein\TaxCatalog::HISTORICAL_REFERENCE ?> erfasst. Den Kontenplan des jeweiligen Belegjahres vor dem Export prüfen. <a href="<?= e(url($filtered+['issue'=>'history'])) ?>">Historische Belege ansehen</a></p><?php endif ?>
+    <?php if($counts['history']): ?><p>Für <?= $counts['history'] ?> ältere Belege ist die interne Zuordnung nach SKR42 <?= \Kulturhus\Verein\TaxCatalog::HISTORICAL_REFERENCE ?> erfasst. Den Kontenplan des jeweiligen Belegjahres vor dem Export prüfen. <a href="<?= e(url($filtered+['issue'=>'history'])) ?>">Historische Belege ansehen</a></p><?php endif ?>
     <p>Weitere offene Vorgänge findest du im <a href="<?= e(url(['view'=>'finance','tab'=>'inbox','status'=>'open'])) ?>">Rechnungseingang</a> und bei der <a href="<?= e(url(['view'=>'finance','tab'=>'bank','assignment'=>'pending'])) ?>">Bankzuordnung</a>.</p>
     </section>
     <?php if(!$rows): ?><p role="status"><?= $selected==='history'?'Keine historischen Belege für diese Auswahl.':'Für diese Auswahl gibt es keine offenen Belegzuordnungen.' ?></p>
     <?php else: ?><section class="card"><div class="table-scroll"><table class="table"><thead><tr><th>Beleg</th><th>Betrag</th><th><?= $selected==='history'?'Vergleichskonto':'Was fehlt?' ?></th><th>Aktion</th></tr></thead><tbody>
-    <?php foreach(array_slice($rows,($page-1)*25,25) as $row):
+    <?php foreach($rows as $row):
         $receipt=['view'=>'finance','tab'=>'receipts','entry'=>$row['id']]; ?>
     <tr><td><a href="<?= e(url($receipt)) ?>"><?= e($row['number']) ?></a><br><?= e(dateDe($row['date']).' · '.$row['who']) ?></td>
     <td><?= e(euro($row['amount'])) ?></td><td><?php if($selected==='history'): foreach($row['accounts'] as $code=>$name): ?><div><?= e($code.' · '.$name) ?></div><?php endforeach;else: foreach($row['issues'] as $code=>$msg): ?><div><?= e(match($code){

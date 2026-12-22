@@ -260,6 +260,7 @@ final class FinanceReports
     private static function positionAmounts(int $amount,int $total,array $positions):array
     {
         if($total<=0||$amount<=0||$amount>$total||array_sum(array_column($positions,'gross_cents'))!==$total)throw new DomainException('Belegpositionen und Zahlungszuordnung stimmen nicht überein.');
+        if($amount===$total)return array_map('intval',array_column($positions,'gross_cents'));
         $parts=[];$used=0;
         foreach($positions as $i=>$p){[$part]=self::productDivision($amount,(int)$p['gross_cents'],$total);$parts[$i]=$part;$used+=$part;}
         // D'Hondt is monotone as cumulative paid cents increase; lower quotas leave <50 seats.
@@ -327,17 +328,22 @@ final class FinanceReports
             $sql="WITH selected_payments AS (SELECT t.club_id,t.id,t.reversal_of FROM finance_transactions t WHERE $where),
                        links AS ($links)
                   SELECT DISTINCT l.id,l.transaction_id,l.entry_id,l.cents,l.funding_allocation_id,l.refund_id,
-                         l.refund_item_id,e.amount_cents,e.number,e.display_number,e.description AS entry_description,e.kind
+                         l.refund_item_id,e.amount_cents,e.number,e.display_number,e.description AS entry_description,e.kind,
+                         l.refund_id IS NULL AND NOT EXISTS (
+                            SELECT 1 FROM finance_allocations other
+                            WHERE other.club_id=l.club_id AND other.entry_id=l.entry_id
+                              AND other.voided_at IS NULL AND other.id<>l.id
+                         ) AS sole_allocation
                   FROM links l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
                   ORDER BY l.transaction_id,l.id";
             foreach($this->query($sql,$params) as $l){
                 $allocations[$l['transaction_id']][]=$l;
                 $selected[$l['id']]=true;
-                $entries[$l['entry_id']]=true;
+                $entries[$l['entry_id']]=$l['sole_allocation']?$l:null;
             }
         }
-        // Each entry belongs to one batch. Always include its entire payment
-        // history, even if the date, account or tag filter selected one instalment.
+        // The sibling check above deliberately ignores date, account and tag filters.
+        // An instalment outside this report still affects the original cent distribution.
         $distribution=[];$positionPaid=[];$funding=[];$refundFirsts=[];
         $hasFunding=$entries && PaymentFunding::available($this->db);
         foreach(array_chunk(array_keys($entries),1000) as $batch){
@@ -348,6 +354,26 @@ final class FinanceReports
             $sources=$hasFunding?$this->journalFunding($actor['club_id'],$batch):[];
             $funding+=$sources;
             $fundedEntries=array_fill_keys(array_column($sources,'entry_id'),true);
+            $history=[];
+            foreach($batch as $entry){
+                $only=$entries[$entry];
+                if(!$only||isset($fundedEntries[$entry])){
+                    $history[]=$entry;
+                    continue;
+                }
+                // No earlier instalment or separate funding proof. A reversal
+                // uses the same slice as the original allocation, starting at zero.
+                $amount=(int)$only['cents'];
+                $total=(int)$only['amount_cents'];
+                if($amount>$total)throw new DomainException('Beleg ist über seinen Betrag hinaus zugeordnet.');
+                if(empty($positions[$entry]))continue;
+                $parts=self::positionAmounts($amount,$total,$positions[$entry]);
+                $distribution[$only['id']]=$parts;
+                foreach($parts as $i=>$part)$positionPaid[$only['id']][$i]=['before'=>0,'after'=>$part];
+            }
+            if(!$history)continue;
+            $marks=implode(',',array_fill(0,count($history),'?'));
+            $params=[$actor['club_id'],...$history];
             $allSql="SELECT whole.id,whole.entry_id,whole.transaction_id,whole.cents,e.amount_cents,
                        EXISTS(SELECT 1 FROM finance_transactions returned
                               WHERE returned.club_id=payment.club_id AND returned.reversal_of=payment.id) AS returned

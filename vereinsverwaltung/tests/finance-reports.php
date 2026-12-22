@@ -49,6 +49,9 @@ $saleRows=array_values(array_filter($journal['rows'],fn($r)=>$r['entry_id']===$s
 check($positions===['Position A'=>1001,'Position B'=>1999],'all partial payments add to each position exact gross amount');
 $incomeRow=array_values(array_filter($journal['rows'],fn($r)=>$r['entry_id']===$sale))[0];check($incomeRow['debit_account_number']===''&&$incomeRow['debit_account_name']==='Synthetisches Bankkonto'&&$incomeRow['credit_account_number']==='40000','incoming journal shows actual debit bank and credit position without invented bank code');
 $expenseRow=array_values(array_filter($journal['rows'],fn($r)=>$r['entry_id']===$expense))[0];check($expenseRow['debit_account_number']==='68150'&&$expenseRow['credit_account_number']===''&&$expenseRow['credit_account_name']==='Synthetisches Bankkonto','expense journal reverses debit and credit sides');
+check($expenseRow['position_paid_before_cents']===0&&$expenseRow['position_paid_after_cents']===900,'single allocation covers exactly the original position');
+$secondOnly=$report->journal(['from'=>'2026-01-20','to'=>'2026-01-20'])['rows'];
+check($secondOnly===array_values(array_filter($saleRows,fn($row)=>$row['transaction_id']===$second))&&array_sum(array_column($secondOnly,'position_paid_before_cents'))===2000,'earlier instalment remains part of each position even outside the selected period');
 $correctionRows=$report->journal(['from'=>'2026-02-01','to'=>'2026-02-28'])['rows'];check(count($correctionRows)===1&&$correctionRows[0]['signed_cents']===-500&&str_contains($correctionRows[0]['info'],'Gegenbuchung'),'correction journal uses original allocation with opposite signed amount');
 check(count(array_filter($journal['rows'],fn($r)=>$r['entry_id']===null&&$r['amount_cents']===6000))===1,'unassigned remainder is a separate journal line');
 check((int)$db->query('SELECT COUNT(*) FROM audit_events')->fetchColumn()===$beforeAudit,'reporting makes no audit or business data writes');

@@ -66,6 +66,19 @@ Daten anderer Vereine dürfen weder über eine mitgeschickte Kennung noch
   Sitzung. Die Lesesperren für die Identität beziehen sich auf die
   äußere Abfrage. Eine Liste mit mehreren Einträgen vervielfacht die
   Sitzungsdaten dadurch nicht.
+- Für die Modulprüfung löst MySQL beim Vorbereiten der Seitenabfrage
+  die Tabellennamen aus `NavigationFacts::MODULE_TABLES` auf. Die
+  Bedingung `WHERE FALSE` schließt das Lesen von Modulzeilen aus.
+  Fehlt eine optionale Tabelle oder ihr Leserecht, prüft der Manager
+  die verfügbaren Module über `information_schema.tables` und lädt
+  die Anzeigeeinstellungen separat. Die Sitzung und die Rechte werden
+  auch dabei vollständig geprüft. Der nächste Seitenaufruf erkennt
+  eine inzwischen abgeschlossene Installation.
+- Beim Aufbau der Seite verwenden die Bootstrap- und Modulvorlagen
+  dieselben Dateiversionen wie die Navigation. Die Produktionsversion
+  liest die Prüfsummen aus dem mitgelieferten Verzeichnis
+  `src/Web/asset-versions.json`. Eigenständige Aufrufe ohne Verzeichnis
+  berechnen die Prüfsummen weiterhin aus den Dateien.
 - `ManagerPage::directory()` erkennt unterstützte Anfragen für Chat,
   Kontoeinstellungen und Rollenverwaltung. In derselben Lesetransaktion
   vergleicht `verifiedDirectory()` die nativen Konten und Rechte mit den
@@ -132,7 +145,13 @@ können weitere Prüfungen und Abfragen auslösen.
   nächsten Geburtstage und Jubiläen gemeinsam. Bei gleichem Datum
   entscheidet die bisherige Sortierung in PHP. Die Terminabfrage lädt
   höchstens vier interne Termine und die Gesamtzahl vor dem Zusammenführen
-  mit dem Website-Kalender.
+  mit dem Website-Kalender. Wer alle Vereinstermine sehen darf, liest auf
+  der schreibgeschützten Managerseite die zuletzt bestätigten Termine.
+  Laufende Änderungen an einem Termin blockieren diese Übersicht nicht.
+  Beim Zugriff über eine persönliche Einladung prüft die Anwendung die
+  aktuelle Zuordnung weiterhin mit einer Lesesperre. Auch die Terminauswahl
+  der Gutscheinverwaltung liest bestätigte Daten. Das Öffnen einer Veranstaltung
+  prüft den aktuellen Termin und mögliche Absagen erneut unter Sperre.
 - Die Finanzübersicht summiert Beträge in Cent bereits in MySQL.
   SEPA-Prüfungen laden Originale in Gruppen und prüfen weiterhin jede
   Zuordnung. Für Buchungen bleiben Sperren und Versionsprüfungen aktiv.
@@ -252,7 +271,39 @@ unter der bestehenden Wartungssperre. Die logische Schemaversion bleibt
 gleich. Ältere Datenbanken können die Abfragen auch ohne die Indizes
 ausführen. Bei großen Beständen Platz für den Indexaufbau einplanen.
 
+### Bildvorschau der Social-Media-Vorlagen
+
+Die Übersicht lädt den Inhalt von höchstens sechs sichtbaren Vorlagen gemeinsam.
+Eine separat ausgewählte Vorlage außerhalb der Seite wird einzeln mit
+Leserechten geladen. Vereinsname, Logo-ID und Webadresse werden innerhalb des
+Aufrufs wiederverwendet. Der Abruf der Medien prüft weiterhin die Berechtigungen.
+Die Vorschau berechnet Zeilenumbrüche und Ausschnitt in Originalgröße und
+zeichnet direkt mit 270 oder 540 Pixeln Breite. Die klassische Vereinskarte
+benötigt für ihre Fotoeffekte weiterhin die volle Auflösung. Der
+Veröffentlichungsweg verwendet immer die volle Auflösung.
+
 ### Belege und Bankumsätze
+
+Beim Speichern und Prüfen von Belegpositionen lädt der Manager die
+abweichenden Kontoeinstellungen für Verein, Katalogjahr und die verwendeten
+Kontonummern gemeinsam. Bei Ausgaben stammen Vorsteuerberechtigung und
+Vorgabe aus derselben Einstellung. Der vollständige Kontenplan steht in
+den Einstellungen weiterhin zur Verfügung.
+
+`distribution/build-source-manifest.py` erzeugt und prüft den Index
+`src/Finance/Tax/compiled-account-index.php` aus beiden SKR42-Dateien.
+Er enthält nur Prüfsummen und die Positionen der Konten im Original.
+Der Manager prüft die gesamte Datei nach Vereinheitlichung der Zeilenenden
+und liest die angeforderten Konten aus genau diesen Bytes. Für 2025 prüft
+er zusätzlich den Originalnachweis für die sechs Vergleichskonten.
+`tests/datev-comparison-cache.php` vergleicht jeden Eintrag mit dem
+vollständigen Katalog und simuliert geänderte Quellen und Nachweise.
+
+Beim Erstellen des Belegordners prüft MySQL bis zu drei übergeordnete
+Ordner je Abfrage. Bei einem längeren Pfad folgen weitere Abfragen bis
+zur Wurzel. Fehlende Ordner und Zyklen brechen den Vorgang ab.
+Die gemeinsame Transaktion für Nummernvergabe, Positionen, Ordner und
+Protokoll bleibt bestehen.
 
 Die Belegliste berechnet Anzahl und Summen für den gesamten Suchbereich in MySQL.
 Stornierte Belege bleiben aus den Summen heraus. Bestätigte historische Ausgaben
@@ -272,7 +323,10 @@ Für die Bankübersicht ermittelt eine gemeinsame SQL-Abfrage die Anzahlen je
 Zuordnungsstatus und die sichtbaren IDs. Nur bei einem veralteten Seitenlink
 außerhalb des aktuellen Bereichs wird die letzte gültige Seite neu bestimmt.
 Umbuchungen und Rückzahlungen von Überschüssen nutzen die getrennten Indizes
-der beiden Kontobewegungen. Alle Teilschritte lesen denselben Datenstand.
+der beiden Kontobewegungen. MySQL erhält für jede Teilabfrage einen Hinweis auf
+den Index für Verein und Umsatz. Auch bei veralteten Statistiken nach einem
+Import soll die Datenbank beide Schlüsselspalten verwenden. Alle Teilschritte
+lesen denselben Datenstand.
 
 ### Zahlungsberichte und Kassenabschluss
 
@@ -282,7 +336,18 @@ die Originalbewegung bei einer Stornierung. Die explizite Datenbankmigration erg
 den Index `transactions_club_day` auf `(club_id, booked_on, id)`. Die Jahresauswertung
 verwendet Tageswerte für die betroffenen Zeiträume gemeinsam. Für den bezahlten
 Betrag eines Belegs zählen auch frühere Zahlungen außerhalb des Berichtszeitraums.
-Die Abfrage lädt diese Historie für jeweils bis zu 1.000 Belege.
+Für jeweils bis zu 1.000 Belege prüft das Journal, ob weitere aktive
+Zuordnungen oder separate Zahlungsnachweise existieren. Nur wenn beides fehlt,
+beginnt die Verteilung direkt bei null. Bei vollständiger Zahlung übernimmt das
+Journal nach der Summenprüfung die gespeicherten Positionsbeträge. Teilzahlungen
+verwenden weiter die kumulierte Verteilung der Centbeträge.
+
+Die Nacharbeitsliste der Steuerkonten verarbeitet einen Beleg nach dem anderen.
+Die Datenbank liefert nach Datum und Belegnummer sortierte Zeilen. PHP ordnet
+die Positionen innerhalb jedes Belegs nach ihrer ursprünglichen Reihenfolge.
+Die Übersicht zählt alle Gruppen und behält pro angezeigter Gruppe höchstens
+die Treffer bis zum Ende der angeforderten Seite. Die Jahresauswahl bleibt
+auch bei gefilterten Treffern vollständig.
 
 Bei einer rückdatierten Ausgabe prüft die Kasse die Tagesendsalden ab dem Buchungstag.
 Der Abschluss sperrt das betroffene Konto und prüft die Bewegungen in Gruppen von
@@ -343,6 +408,20 @@ zeitliche Planung und tatsächliche Veröffentlichung bleiben getrennte Schritte
 Der Browser lädt Bootstrap6 sowie die benötigten eigenen Skripte und Dateien
 von der eigenen Installation. Aktive PHP-, Bild-, PDF-, Video-, Bank- und
 Anbieterbibliotheken stehen mit ihren Lizenznachweisen im geprüften Paket.
+
+Die Startseite und die öffentlichen Standardseiten verwenden für GET und HEAD
+eine eigene schreibgeschützte MySQL-Transaktion. `WebsitePageAccess` prüft
+das aktive öffentliche Konto, den Verein und das Leserecht gemeinsam.
+Die Freigabe endet mit der Transaktion vor der HTML-Ausgabe. Auch ein Treffer
+im Seitencache benötigt erneut diese Prüfung. Anträge, Konten, API und POST
+verwenden weiter ihre eigenen Prüfungen.
+
+Der Paketbau hinterlegt die Versionskennung für Website-Code und Stylesheets
+in `src/Web/asset-versions.json`. Lokale Änderungen ohne Produktionsmodus
+werden zur Laufzeit geprüft. Nach der Prüfung von Domain, HTTPS und Wartung
+kann der Router fest registrierte öffentliche Dateien ohne Datenbank ausliefern.
+Die unveränderliche Cache-Freigabe erfordert einen passenden Hash der Datei.
+Für `/assets/saxophone.jpg` bleibt die Indexierungsfreigabe des Vereins maßgeblich.
 
 Im Manager verwenden geeignete Seitenmenü- und Suchtreffer die bestehende
 Teilnavigation. Jede Anfrage prüft Sitzung und Rechte und liefert den

@@ -11,12 +11,22 @@ final class Numbering
     public static function allocate(PDO $db,string $club,string $kind,string $date,string $object,int $fallback=0):string
     {
         if(!$db->inTransaction()||!in_array($kind,['invoice','expense','member'],true))throw new DomainException('Nummernvergabe benötigt einen eigenen laufenden Fachvorgang.');
-        try{$clubLock=$db->prepare('SELECT id FROM clubs WHERE id=? FOR SHARE NOWAIT');$clubLock->execute([$club]);if(!$clubLock->fetchColumn())throw new DomainException('Eigenen aktiven Verein auswählen.',403);}
-        catch(\PDOException $failure){if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Nummernkreis wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw$failure;}
-        $q=$db->prepare("SELECT payload FROM club_settings WHERE club_id=? AND section='numbers' FOR SHARE NOWAIT");$q->execute([$club]);$payload=$q->fetchColumn();$rules=$payload?json_decode($payload,true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults('numbers');
+        try{
+            $q=$db->prepare("SELECT c.id,s.payload FROM clubs c LEFT JOIN club_settings s
+                ON s.club_id=c.id AND s.section='numbers' WHERE c.id=? FOR SHARE NOWAIT");
+            $q->execute([$club]);
+            $row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$row)throw new DomainException('Eigenen aktiven Verein auswählen.',403);
+        }catch(\PDOException $failure){
+            if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))
+                throw new DomainException('Nummernkreis wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);
+            throw $failure;
+        }
+        $payload=$row['payload'];
         $namespace=$kind==='member'?'member':'receipt';
         if(!$payload&&$fallback>0)$value=sprintf('KH-%05d',$fallback);
         else{
+            $rules=$payload?json_decode($payload,true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults('numbers');
             $db->prepare('INSERT INTO number_counters(club_id,kind,next_number)VALUES(?,?,?)ON DUPLICATE KEY UPDATE next_number=next_number')->execute([$club,$kind,(int)$rules[$kind]['next']]);
             $q=$db->prepare('SELECT next_number FROM number_counters WHERE club_id=? AND kind=? FOR UPDATE NOWAIT');$q->execute([$club,$kind]);$n=max((int)($q->fetchColumn()?:1),(int)$rules[$kind]['next']);if($n>999999999)throw new DomainException('Nummernkreis ausgeschöpft.');
             $value=self::format($rules[$kind],$n,$date);

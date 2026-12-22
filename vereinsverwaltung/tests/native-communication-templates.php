@@ -49,6 +49,21 @@ foreach(['press','newsletter']as$module){
     for($i=0;$i<12;$i++)$w->saveTemplate(['id'=>$t['id'],'name'=>'Human revision '.$i,'title'=>'Subject','body'=>'History '.$i],4+$i);
     $hp=TemplateCatalogue::history($db,$reader,$module,$t['id'],1000);templateCheck($hp['total']===16&&$hp['pages']===3&&count($hp['rows'])===4&&TemplateCatalogue::revision($db,$reader,$module,$t['id'],1)['body_html']===$t['body_html'],$module.' all original history stays reachable in six-row metadata pages');
 }
+$social=new Workspace($db,$access,'social',$root.'/media');
+$other=new Workspace($db,new Access($db,'outsider'),'social',$root.'/media');
+$other->saveTemplate(['name'=>'Catalogue preview foreign','title'=>'Foreign original','body'=>'Other club']);
+for($i=0;$i<7;$i++)$social->saveTemplate(['name'=>'Catalogue preview '.$i,'title'=>'Visible '.$i,'body'=>'Own club']);
+$cards=TemplateCatalogue::socialPage($db,$reader,['query'=>'Catalogue preview']);
+$last=TemplateCatalogue::socialPage($db,$reader,['query'=>'Catalogue preview','page'=>99]);
+$ownCards=array_merge($cards['rows'],$last['rows']);
+templateCheck($cards['total']===7&&count($cards['rows'])===6&&$last['page']===2&&count(array_unique(array_column($ownCards,'id')))===7,'social cards load six visible originals and exclude the other club');
+foreach($ownCards as $card)templateCheck($card==$social->getTemplate($card['id']),'visible version and full card match the stored original');
+$metadata=TemplateCatalogue::page($db,$reader,'social',['query'=>'Catalogue preview']);
+templateCheck(!isset($metadata['rows'][0]['body'])&&array_column($metadata['rows'],'id')===array_column($cards['rows'],'id'),'ordinary catalogue still returns only metadata in the same order');
+$_GET=['template_query'=>'Catalogue preview','template_preview'=>$last['rows'][0]['id']];
+$html=(new Templates($db,$reader,$root.'/media','own-csrf'))->manager('social');
+templateCheck(str_contains($html,'data-social-template-preview')&&str_contains($html,$last['rows'][0]['title'])&&!str_contains($html,'Foreign original')&&!str_contains($html,'communication-from-template'),'reader can preview an off-page original without editing or exposing foreign data');
+$_GET=[];
 $w=new Workspace($db,$access,'press');for($i=0;$i<507;$i++)$w->saveTemplate(['name'=>'Own paged template '.str_pad((string)$i,4,'0',STR_PAD_LEFT),'title'=>'Subject','body'=>'Actual original body']);$p=TemplateCatalogue::page($db,$reader,'press',['query'=>'','page'=>1000000]);templateCheck($p['total']===510&&$p['pages']===85&&count($p['rows'])===6,'actual own template originals beyond 500 remain reachable without full-payload catalogue reads');
 require __DIR__.'/support/template-usability.php';
 $race=$w->saveTemplate(['name'=>'Own simultaneous original','title'=>'First','body'=>'First human body']);$w->saveTemplate(['id'=>$race['id'],'name'=>'Own simultaneous edit','title'=>'Second','body'=>'Second human body'],1);

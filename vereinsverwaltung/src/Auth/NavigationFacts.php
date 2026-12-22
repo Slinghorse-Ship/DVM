@@ -10,8 +10,40 @@ use PDO;
  */
 final class NavigationFacts
 {
+    private const MODULE_TABLES = [
+        'inspections'=>['dwf_inspections','dwf_inspection_versions'],
+        'workflows'=>['dwf_folders','dwf_templates','dwf_template_versions','dwf_documents',
+            'dwf_document_versions','dwf_activities','dwf_attachments','dwf_signatures','dwf_signature_files','dwf_reminders'],
+        'wallets'=>['member_card_wallet_accounts'],
+        'cards'=>['member_card_heads'],
+        'fints'=>['fints_sync_runs'],
+        'funding_tables'=>['finance_allocation_funding','finance_partial_returns','finance_partial_return_items'],
+    ];
+
+    /** MySQL resolves table names at prepare time even for an impossible predicate.
+     * A missing module takes the existing fallback in Auth\Service. No business
+     * rows are read here and no check is cached across transactions. */
+    private static function moduleProjection(bool $complete):string
+    {
+        $columns=[];
+        $tables=array_merge(...array_values(self::MODULE_TABLES));
+        foreach(self::MODULE_TABLES as $field=>$names){
+            $size=count($names);
+            if($complete){
+                $value=$field==='funding_tables'?$size:1;
+            }else{
+                $value="COUNT(CASE WHEN table_name IN ('".implode("','",$names)."') THEN 1 END)";
+                if($field!=='funding_tables')$value.="=$size";
+            }
+            $columns[]="$value AS $field";
+        }
+        $select='SELECT '.implode(', ',$columns);
+        if($complete)return $select.' WHERE NOT EXISTS (SELECT 1 FROM '.implode(',',$tables).' WHERE FALSE)';
+        return $select." FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('".implode("','",$tables)."')";
+    }
+
     /** Returns the same projection for a standalone menu or a joined viewer read. */
-    public static function projection(?string $club,?string $id): array
+    public static function projection(?string $club,?string $id,bool $complete=false): array
     {
         $today=date('Y-m-d');
         $berlin=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Berlin')))->format('Y-m-d');
@@ -20,6 +52,7 @@ final class NavigationFacts
         // On a bound manager page the session supplies both identifiers.
         $native=$club===null?'u.id=nu.id AND u.club_id=nu.club_id':'u.id=? AND u.club_id=?';
         $manager=$club===null?'a.club_id=mi.manager_club_id AND a.id=mi.manager_actor_id':'a.club_id=? AND a.id=?';
+        $modules=self::moduleProjection($complete);
         $sql=<<<SQL
             SELECT
               EXISTS(SELECT 1 FROM admission_board b
@@ -44,20 +77,7 @@ final class NavigationFacts
             LEFT JOIN club_settings s ON s.club_id=a.club_id AND s.section='tax'
             LEFT JOIN native_users u ON $native
             LEFT JOIN native_auth_accounts n ON n.actor_id=u.id
-            CROSS JOIN (
-              SELECT COUNT(CASE WHEN table_name IN ('dwf_inspections','dwf_inspection_versions') THEN 1 END)=2 AS inspections,
-                COUNT(CASE WHEN table_name IN ('dwf_folders','dwf_templates','dwf_template_versions','dwf_documents',
-                  'dwf_document_versions','dwf_activities','dwf_attachments','dwf_signatures','dwf_signature_files','dwf_reminders') THEN 1 END)=10 AS workflows,
-                MAX(table_name='member_card_wallet_accounts') AS wallets,
-                MAX(table_name='member_card_heads') AS cards,
-                MAX(table_name='fints_sync_runs') AS fints,
-                COUNT(CASE WHEN table_name IN ('finance_allocation_funding','finance_partial_returns','finance_partial_return_items') THEN 1 END) AS funding_tables
-              FROM information_schema.tables WHERE table_schema=DATABASE()
-                AND table_name IN ('dwf_inspections','dwf_inspection_versions','dwf_folders','dwf_templates',
-                    'dwf_template_versions','dwf_documents','dwf_document_versions','dwf_activities','dwf_attachments',
-                    'dwf_signatures','dwf_signature_files','dwf_reminders','member_card_wallet_accounts','member_card_heads',
-                    'fints_sync_runs','finance_allocation_funding','finance_partial_returns','finance_partial_return_items')
-            ) modules
+            CROSS JOIN ($modules) modules
             WHERE $manager AND a.active=1
             SQL;
         if ($club===null) return [$sql,[...$offices,$today,$today,$berlin,$berlin]];

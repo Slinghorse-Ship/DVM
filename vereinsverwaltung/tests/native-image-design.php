@@ -7,6 +7,31 @@ $root=dirname(__DIR__,2).'/.local/cloud-results/image-design';if(!is_dir($root))
 $source=imagecreatetruecolor(1200,600);imagefilledrectangle($source,0,0,599,599,imagecolorallocate($source,220,40,30));imagefilledrectangle($source,600,0,1199,599,imagecolorallocate($source,30,40,220));imagepng($source,$root.'/crop-source.png');unset($source);$picture=['path'=>$root.'/crop-source.png'];
 $identity=['name'=>'Synthetischer Kulturverein','origin'=>'https://example.invalid'];$slide=['title'=>'Kultur gemeinsam erleben','text'=>'Musik, Begegnungen und neue Ideen.'];
 foreach(['editorial','poster','photo','classic'] as $layout)foreach([1350,1920] as $height){$options=ImageDesign::options(['layout'=>$layout]);$im=ImageDesign::canvas($slide,$height,$picture,null,$identity,$identity['origin'],$options);$file=$root.'/'.$layout.'-'.$height.'.png';imagepng($im,$file);unset($im);$size=getimagesize($file);check($size[0]===1080&&$size[1]===$height,$layout.' real PNG format '.$height);}
+foreach([270,540] as $width)foreach([1350,1920] as $height){
+    $thumb=ImageDesign::thumbnail($slide,$height,$picture,null,$identity,$identity['origin'],['layout'=>'photo','focal_x'=>100],$width);
+    $pixel=imagecolorsforindex($thumb,imagecolorat($thumb,5,5));
+    check(imagesx($thumb)===$width&&imagesy($thumb)===(int)round($height*$width/1080)&&$pixel['blue']===220,'preview keeps the selected crop at the requested dimensions');
+}
+// A selected template and its neighbours may use different QR destinations,
+// different captions, and a mixture of detail and card sizes.
+$previews=new ImageDesign();
+$png=static function(GdImage $im):string{ob_start();imagepng($im);return ob_get_clean();};
+$first=null;
+foreach([['/a',270],['/a',540],['/b',270],['/a',270]] as [$path,$width]){
+    $destination=$identity['origin'].$path;
+    $args=[$slide,1350,null,null,$identity,$destination,[],$width];
+    $actual=$png($previews->preview(...$args));
+    check($actual===$png(ImageDesign::thumbnail(...$args)),'batch matches single preview for '.$path.' at '.$width);
+    $first??=$actual;
+    if($path==='/b')check($actual!==$first,'a new destination must produce a different QR code');
+}
+denied(fn()=>$previews->preview($slide,1350,null,null,$identity,'',[],270),'an invalid destination cannot reuse a previous QR code');
+$changed=$slide;
+$changed['title']='Anderes Motiv';
+check($png($previews->preview($changed,1350,null,null,$identity,$identity['origin'].'/a',[],270))!==$first,
+    'a different title is drawn independently at the same destination');
+denied(fn()=>ImageDesign::thumbnail($slide,1350,null,null,$identity,$identity['origin'],[],5000),'unbounded preview dimensions rejected');
+denied(fn()=>ImageDesign::thumbnail($slide,1350,null,null,$identity,$identity['origin'],['layout'=>'photo'],270),'photo preview keeps the missing media check');
 foreach([0=>[220,40,30],100=>[30,40,220]] as $focal=>$expected){$im=imagecreatetruecolor(200,600);ImageDesign::crop($im,$picture,0,0,200,600,ImageDesign::options(['focal_x'=>$focal]));$pixel=imagecolorsforindex($im,imagecolorat($im,100,300));check([$pixel['red'],$pixel['green'],$pixel['blue']]===$expected,'focal point selects actual source pixels at '.$focal);unset($im);}
 denied(fn()=>ImageDesign::canvas($slide,1350,null,null,$identity,$identity['origin'],['layout'=>'photo']),'photo template rejects unavailable real photo');
 denied(fn()=>ImageDesign::options(['focal_x'=>101]),'out-of-range crop rejected');

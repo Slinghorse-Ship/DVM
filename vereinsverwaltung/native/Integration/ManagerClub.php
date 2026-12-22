@@ -9,6 +9,22 @@ final class ManagerClub
 {
     public static function id(PDO $db, string $nativeClub): ?string
     {
+        // A configured public page knows the original club. Resolve its exact indexed
+        // key without taking shared locks on other clubs' identities during a hash scan.
+        if ($db instanceof \Kulturhus\Verein\MySqlDatabaseConnection && $db->pageRead()!==null) {
+            $club=(string)getenv('VEREIN_CLUB');
+            if ($club!=='' && hash_equals(ManagerBridge::clubKey($club),$nativeClub)) {
+                try {
+                    $found=Db::run($db,'SELECT manager_club_id FROM native_manager_identities
+                        WHERE manager_club_id=? AND CAST(manager_club_id AS BINARY)=CAST(? AS BINARY)
+                        LIMIT 1 FOR SHARE',[$club,$club])->fetchColumn();
+                    return $found===false ? null : $club;
+                } catch (\PDOException $error) {
+                    if (($error->errorInfo[1]??null)===1146) return null;
+                    throw $error;
+                }
+            }
+        }
         if (!self::hasTable($db, "native_manager_identities")) {
             return null;
         }

@@ -30,6 +30,16 @@ check($selection['years']===[2025,2022]&&array_column($selection['rows'],'id')==
 $number=$selection['rows'][0]['number'];
 $matching=array_values(array_filter($pending['rows'],fn($row)=>mb_stripos($row['number'].' '.$row['who'],$number)!==false));
 check($queue->pendingEntrySelection('',$number)['rows']===$matching,'receipt search preserves detail, grouping and sort order');
+$buffered=$db->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
+$front=$queue->pendingEntryPage('','','',1);
+$expected=[];
+foreach(['missing','provisional','check'] as $group)foreach($pending['rows'] as $row)if($row['group']===$group)$expected[]=$row;
+check($front['rows']===$expected&&$front['total']===count($expected)&&$front['counts']['provisional']>0,'group priority and counts agree with the entire queue');
+check($queue->pendingEntryPage('2022',$number,'missing',99999)['rows']===$selection['rows'],'stale filtered page resolves to the same original');
+check($db->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY)===$buffered,'queue restores connection buffering for subsequent operations');
+check(!(new TaxReviewQueue($db,'reader'))->pendingEntryPage('','','',1)['can_write'],'reader has no correction action on receipt pages');
+check((new TaxReviewQueue($db,'foreign'))->pendingEntryPage('','','',1)['total']===0,'other clubs see no receipt counts');
+denied(fn()=>$queue->pendingEntryPage('','','invalid',1),'unknown issue filter is refused');
 check($snapshot()===$before,'queue uses native read-only transactions and leaves every table unchanged');
 check(!(new TaxReviewQueue($db,'reader'))->build(2025)['can_write'],'read-only finance actor can inspect without write claim');
 denied(fn()=>(new TaxReviewQueue($db,'member'))->build(2025),'ordinary member denied');

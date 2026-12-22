@@ -60,9 +60,41 @@ final class TaxCatalog
         if(!self::hasYear($year))return [];
         $data=self::sourceData('skr42-'.$year.'.json');$comparison=DatevComparisonCatalog::codes($year,$data);
         static $cache=[];if(isset($cache[$year]))return $cache[$year];$rows=[];
-        foreach($data['accounts'] as $r){$blocked=$r['function']==='R'||isset($r['alternatives'])||isset($r['range_issue'])||in_array($r['code'],$comparison,true);$rows[$r['code']]=$r+['category'=>self::group($r['code']),'year'=>$year,'active'=>(int)!$blocked,'custom'=>0,'version'=>0,'blocked'=>$blocked,'comparison_only'=>in_array($r['code'],$comparison,true)];}
+        foreach($data['accounts'] as $row)$rows[$row['code']]=self::account($row,$year,$comparison);
         ksort($rows,SORT_STRING);return $cache[$year]=$rows;
     }
+
+    /** Validate the same original proof as the full catalogue, including on repeated calls. */
+    public static function selectedAccounts(int $year,array $codes):array
+    {
+        if(!self::hasYear($year))return [];
+        static $indices=null;
+        $indices??=require __DIR__.'/compiled-account-index.php';
+        $index=$indices[$year];
+        $raw=str_replace("\r\n","\n",file_get_contents(dirname(__DIR__,2).'/../data/skr42-'.$year.'.json'));
+        $hash=hash('sha256',$raw);
+        if(!hash_equals($index['sha256'],$hash))throw new \DomainException('Kontenquelle und Kontenindex stimmen nicht überein.');
+        // For 2025 the original review pins the whole source, including its footnotes.
+        $comparison=$year===2025?DatevComparisonCatalog::verifiedReview($hash)['codes']:[];
+        $rows=[];
+        foreach($codes as $code){
+            if(!isset($index['rows'][$code]))continue;
+            [$start,$size]=$index['rows'][$code];
+            $row=json_decode(substr($raw,$start,$size),true,512,JSON_THROW_ON_ERROR);
+            if($row['code']!==(string)$code)throw new \DomainException('Kontenindex prüfen.');
+            $rows[$code]=self::account($row,$year,$comparison);
+        }
+        return $rows;
+    }
+
+    private static function account(array $row,int $year,array $comparison):array
+    {
+        $only=in_array($row['code'],$comparison,true);
+        $blocked=$row['function']==='R'||isset($row['alternatives'])||isset($row['range_issue'])||$only;
+        return $row+['category'=>self::group($row['code']),'year'=>$year,'active'=>(int)!$blocked,
+            'custom'=>0,'version'=>0,'blocked'=>$blocked,'comparison_only'=>$only];
+    }
+
     public static function sourceData(string $file):array
     {
         $allowed=array_map(static fn($year)=>'skr42-'.$year.'.json',self::YEARS);$allowed[]='datev-keys-2026.json';$allowed[]='datev-keys-2025.json';
@@ -120,7 +152,7 @@ final class TaxCatalog
     public static function commonInvoiceAccounts(int $year=self::YEAR):array
     {
         if(!self::hasYear($year))return [];
-        $all=self::accounts($year);$rows=[];
+        $all=self::selectedAccounts($year,self::commonInvoiceCodes());$rows=[];
         foreach(self::commonInvoiceCodes() as $code){$account=$all[$code]??null;if($account&&$account['active'])$rows[$code]=$account;}
         return $rows;
     }

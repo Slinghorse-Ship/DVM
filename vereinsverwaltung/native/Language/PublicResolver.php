@@ -12,13 +12,19 @@ final class PublicResolver
         $id=$published['id']??null;$revision=$published['published_revision']??$published['published_version']??$published['version']??null;
         if(!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id)||!is_int($revision))return null;
         $row=$this->publicOriginal('p.id=?',[$id]);if(!$row||(int)$row['published_revision']!==$revision)return null;
+        return $this->contextForOriginal($row);
+    }
+
+    private function contextForOriginal(array $row):array
+    {
         $config=(new Settings($this->db,$this->access))->state()['config'];$payload=json_decode($row['payload_json'],true,64,JSON_THROW_ON_ERROR);
         return ['locale'=>$config['source'],'content_locale'=>$config['source'],'path'=>$payload['slug'],'canonical_path'=>$payload['slug'],'redirect'=>null,'alternates'=>$this->alternates($row,$config)];
     }
     public function contextBySourceSlug(string $slug):?array
     {
         if(strlen($slug)>180||!preg_match('~\A[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)*\z~D',$slug))return null;
-        $row=$this->publicOriginal('p.published_slug=?',[$slug]);if(!$row)return null;return $this->sourceContext(['id'=>$row['id'],'published_revision'=>(int)$row['published_revision']]);
+        $row=$this->publicOriginal('p.published_slug=?',[$slug]);if(!$row)return null;
+        return $this->contextForOriginal($row);
     }
     /** Renderer adapter: validates identity/revision, then rereads public data rather than trusting caller text. */
     public function project(array $published,string $locale):?array
