@@ -35,8 +35,38 @@ final class PaymentFunding
 
     public static function paidSql(PDO $db,string $alias='e'):string
     {
-        $a=self::alias($alias);
-        return "(COALESCE((SELECT SUM(l.cents) FROM finance_allocations l WHERE l.club_id=$a.club_id AND l.entry_id=$a.id AND l.voided_at IS NULL AND NOT EXISTS(SELECT 1 FROM finance_transactions returned WHERE returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id)),0)-".self::entryReturnedSql($db,$a).')';
+        return self::netPaid(self::alias($alias),self::entryReturnedSql($db,$alias));
+    }
+
+    private static function netPaid(string $a,string $returned):string
+    {
+        return "(COALESCE((SELECT SUM(l.cents) FROM finance_allocations l WHERE l.club_id=$a.club_id AND l.entry_id=$a.id AND l.voided_at IS NULL AND NOT EXISTS(SELECT 1 FROM finance_transactions returned WHERE returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id)),0)-$returned)";
+    }
+
+    /** Unfiltered active receipts only. Sum each ledger once without multiplying
+     * allocations by refund items. Keep the per-entry expression for page rows
+     * and confirmed historical expenses, all within the catalogue snapshot.
+     * @return array{string,string,list<string>} Row amount, club total and leading arguments.
+     */
+    public static function cataloguePayments(PDO $db,string $club):array
+    {
+        $returned=self::entryReturnedSql($db);
+        $active="e.status<>'cancelled' AND NOT EXISTS(
+            SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)";
+        $paid="(SELECT COALESCE(SUM(l.cents),0) FROM finance_allocations l
+            JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
+            WHERE l.club_id=? AND l.voided_at IS NULL AND $active
+            AND (NOT EXISTS(SELECT 1 FROM finance_transactions WHERE club_id=? AND reversal_of IS NOT NULL)
+                OR NOT EXISTS(SELECT 1 FROM finance_transactions t WHERE t.club_id=l.club_id AND t.reversal_of=l.transaction_id)))";
+        $args=[$club,$club];
+        if($returned!=='0'){
+            $paid.="-(SELECT COALESCE(SUM(part.cents),0) FROM finance_partial_return_items part
+                JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id
+                JOIN finance_entries e ON e.club_id=part.club_id AND e.id=part.entry_id
+                WHERE part.club_id=? AND refund.voided_at IS NULL AND $active)";
+            $args[]=$club;
+        }
+        return [self::netPaid('e',$returned),$paid,$args];
     }
 
     /** Use physical current rows when a mail, certificate or other decision needs the live balance. */

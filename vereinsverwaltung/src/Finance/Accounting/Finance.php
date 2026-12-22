@@ -432,14 +432,15 @@ final class Finance
 
     /** Match paymentState and entryTotals without transferring every receipt to PHP.
      * Historical confirmations settle only an otherwise unallocated expense. */
-    private function catalogueTotals(string $scope,array $params,string $allocated):array
+    private function catalogueTotals(string $scope,array $params,string $allocated,?string $clubPaid):array
     {
         $settled=self::pastSettledSql();
         $active="e.status<>'cancelled' AND r.reversed_on IS NULL";
+        $paid=$clubPaid??"SUM(IF($active,$allocated,0))";
         $q=$this->db->prepare("SELECT COUNT(*) AS matches,
             SUM(IF($active AND e.kind<>'expense',e.amount_cents,0)) AS income,
             SUM(IF($active AND e.kind='expense',e.amount_cents,0)) AS expense,
-            SUM(IF($active,$allocated,0)) AS allocated,
+            $paid AS allocated,
             SUM(IF($active AND $settled,IF($allocated=0,e.amount_cents,0),0)) AS historical
             $scope");
         $q->execute($params);
@@ -470,8 +471,16 @@ final class Finance
         [$where,$params]=$this->entryWhere($filter);$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION');}
         try{
             $scope='FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE '.$where;
-            $allocated=$this->allocatedSql();
-            [$total,$totals]=$this->catalogueTotals($scope,$params,$allocated);
+            // The search term "0" is a real filter. Only the complete active list
+            // can use the club-wide payment total.
+            if(array_filter($filter,static fn($value)=>$value!=='')){
+                $allocated=$this->allocatedSql();
+                $clubPaid=null;
+                $args=[];
+            }else{
+                [$allocated,$clubPaid,$args]=PaymentFunding::cataloguePayments($this->db,$params[0]);
+            }
+            [$total,$totals]=$this->catalogueTotals($scope,[...$args,...$params],$allocated,$clubPaid);
             $pages=max(1,(int)ceil($total/$size));
             $page=min((int)$page,$pages);
             $offset=($page-1)*$size;

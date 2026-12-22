@@ -13,7 +13,10 @@ $registry=new Registry($db,'own-list-admin');$collections=new DonationCollection
 $unrelated=$registry->saveContact(null,0,'person','Unrelated private member','private@example.invalid',"Private road 2\n12345 Private city");
 $make=static function(string$tag,bool$waiverOnly=false)use($registry,$finance,$account,$key,$collections,$waivers,$documents,$pdf):array{
     $contact=$registry->saveContact(null,0,'person','Sammelbestätigung und Aufwandsverzicht',$tag.'@example.invalid',"Own donor road 1\n12345 Own city");$payments=[];
-    foreach([2025,2026]as$year){$entry=$finance->createEntry(['kind'=>'donation','description'=>'0','counterparty'=>'Own donor','amount'=>'50','category'=>'donations','document_date'=>$year.'-09-01','due_date'=>$year.'-09-01'],$key());$finance->assignDonationContact('entry',$entry,1,$contact);$finance->recordPayment($entry,2,$account,$year.'-09-02');$payments[$year]=$finance->allocations($entry)[0]['id'];}
+    // Separate actual payments so the duplicate bank movement guard stays active.
+    static $day=1;
+    $booked=sprintf('-09-%02d',++$day);
+    foreach([2025,2026]as$year){$entry=$finance->createEntry(['kind'=>'donation','description'=>'0','counterparty'=>'Own donor','amount'=>'50','category'=>'donations','document_date'=>$year.'-09-01','due_date'=>$year.'-09-01'],$key());$finance->assignDonationContact('entry',$entry,1,$contact);$finance->recordPayment($entry,2,$account,$year.$booked);$payments[$year]=$finance->allocations($entry)[0]['id'];}
     $claim=$documents->upload('own-claim.pdf',$pdf('entitlement '.$tag),['title'=>'0','kind'=>'other','scope'=>'finance','document_date'=>'2026-08-01','links'=>[]],$key());$declaration=$documents->upload('own-waiver.pdf',$pdf('waiver '.$tag),['title'=>'Own complete waiver evidence','kind'=>'other','scope'=>'finance','document_date'=>'2026-08-04','links'=>[]],$key());
     $waiverInput=['contact_id'=>$contact,'amount'=>'25','agreed_on'=>'2026-08-01','incurred_on'=>'2026-08-02','due_on'=>'2026-08-03','waived_on'=>'2026-08-04','regular'=>'0','claim_document_id'=>$claim,'waiver_document_id'=>$declaration,'description'=>' Own full entitlement and actual expense 0 ','unconditional'=>'1','payable_when_granted'=>'1','payable_when_waived'=>'1','reviewed'=>'1'];$waiver=$waivers->save($waiverInput,$key());
     $data=['contact_id'=>$contact,'from'=>'2026-01-01','to'=>'2026-12-31','payment_ids'=>$waiverOnly?[]:[$payments[2026]],'waiver_ids'=>[$waiver],'reviewed'=>'1'];$data['to']=min(date('Y-m-d'),$data['to']);
@@ -22,6 +25,46 @@ $make=static function(string$tag,bool$waiverOnly=false)use($registry,$finance,$a
 };
 $cases=['fresh'=>$make('fresh'),'create-front-js-en'=>$make('front-create'),'create-direct-nojs-de'=>$make('direct-create',true),'issued'=>$make('issued')];
 $preview=$collections->build($cases['issued']['data']);$issued=$collections->issue($cases['issued']['data'],$key(),hash('sha256',json_encode($preview,JSON_THROW_ON_ERROR)));$cases['issued']['document']=$issued;$cases['issued']['original']=$documents->file($issued,1);
+// A single page must resolve linked payers without reading each financial entry separately.
+$selects=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$issuedContact=$cases['issued']['contact'];
+$start=$selects();
+$page=$collections->overview($issuedContact,2026);
+$baseQueries=$selects()-$start;
+$check($page['error']===''&&count($page['choices']['payments'])===1&&$page['choices']['payments'][0]['receipt_id']!==null,'one claimed payment for the selected year and donor');
+$check($page['choices']===$collections->choices($issuedContact,2026)&&$page['donors']===$collections->donors(),'same choices and donors via standalone services');
+$foreign=(new DonationCollections($db,'own-list-foreign'))->overview($issuedContact,2026);
+$check($foreign['error']!==''&&!$foreign['donors']&&!$foreign['choices']['payments'],'other club cannot see a linked donor or their payments');
+$db->beginTransaction();
+try{
+    $recipient=$cases['fresh']['contact'];
+    $payment=$cases['fresh']['payments'][2025];
+    $entryId=$db->query("SELECT entry_id FROM finance_allocations WHERE club_id='own-list-club' AND id='$payment'")->fetchColumn();
+    $db->exec("UPDATE finance_entries SET kind='contribution',notes=JSON_OBJECT('payer','$recipient','year',2024,'family',1)
+        WHERE club_id='own-list-club' AND id='$entryId'");
+    $db->exec("DELETE FROM donation_contacts WHERE club_id='own-list-club' AND source_type='entry' AND source_id='$entryId'");
+    $db->exec("INSERT INTO member_dues_people VALUES ('own-list-club','$unrelated',2024,'$entryId'),('own-list-club','$recipient',2024,'$entryId')");
+    $page=$collections->overview($recipient,2025);
+    $group=$page['annual']['groups'][0];
+    $check(count($page['annual']['groups'])===1&&$group['id']===$recipient&&$group['year']===2025&&$group['available']===5000
+        &&isset($group['periods']['Familienbeitrag 2024']),'family members share one payment attributed to the actual payer and payment year');
+    $check(!$page['choices']['payments']&&!in_array($unrelated,array_column($page['donors'],'id'),true),'covered member stays private and non-deductible dues stay unavailable');
+    $db->exec("UPDATE club_settings SET payload=JSON_SET(payload,'$.membership_deductible','yes') WHERE club_id='own-list-club' AND section='tax'");
+    $db->exec("INSERT INTO contribution_invoices VALUES ('own-list-club','$entryId','$notice','$issuedContact','',2024,'draft','[]','2025-01-01')");
+    $start=$selects();
+    $page=$collections->overview($issuedContact,2025);
+    $check($selects()-$start<=$baseQueries,'no extra SELECT per payer or family link');
+    $check(count($page['annual']['groups'])===1&&$page['annual']['groups'][0]['id']===$issuedContact
+        &&$page['annual']['groups'][0]['available']===5000&&in_array($payment,array_column($page['choices']['payments'],'id'),true)
+        &&!$collections->choices($recipient,2025)['payments'],'invoice recipient takes precedence and linked dues count once');
+    $db->exec("UPDATE contacts SET archived_at='2025-12-01' WHERE club_id='own-list-club' AND id='$issuedContact'");
+    $page=$collections->overview($issuedContact,2025);
+    $check($page['error']!==''&&!$page['annual']['groups']&&!$page['choices']['payments'],'archived recipient unavailable without fallback to covered member');
+    $db->exec("DELETE FROM contribution_invoices WHERE club_id='own-list-club' AND entry_id='$entryId'");
+    $db->exec("UPDATE finance_entries SET notes='legacy text' WHERE club_id='own-list-club' AND id='$entryId'");
+    $page=$collections->overview($recipient,2025);
+    $check(!$page['annual']['groups']&&!$page['choices']['payments'],'legacy notes never supply an implicit payer');
+}finally{$db->rollBack();}
 $c=$cases['fresh'];$post=['action'=>'donation-collection-preview','request_key'=>$key(),'data'=>array_replace($c['data'],['from'=>'2025-01-01','to'=>'2025-12-31','payment_ids'=>[$c['payments'][2025]],'waiver_ids'=>[],'reviewed'=>''])];
 $state=DonationCollectionState::read($post,$c['query']);$check($state['year']==='2025'&&$state['selected']['payment_ids']===[$c['payments'][2025]],'original posted period and selection take priority over a different URL year');
 $edited=$post;$edited['collection_year']='2026';$state=DonationCollectionState::read($edited,$c['query']);$check($state['year']==='2026'&&$state['data']['from']==='2025-01-01','explicit original source year survives later edits of the period');

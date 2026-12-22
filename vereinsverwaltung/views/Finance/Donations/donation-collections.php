@@ -4,12 +4,16 @@ $collectionMessages=isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog
 $collectionText=static fn(string $source):string=>\Kulturhus\Native\Language\DonationCollectionMessages::text($source,$collectionMessages);
 $ct=static fn(string $source):string=>e($collectionText($source));
 
-try{$collectionDonors=$collectionService->donors();}catch(DomainException $e){echo '<p class="error">'.$ct($e->getMessage()).'</p>';return;}
 $collectionState=\Kulturhus\Verein\Web\DonationCollectionState::read($_POST,$_GET);
-$collectionData=$collectionState['data'];$collectionContact=$collectionState['contact'];$collectionYear=$collectionState['year'];$collectionChoices=['payments'=>[],'waivers'=>[]];
-if($collectionContact!==''&&$collectionState['valid_year'])try{$collectionChoices=$collectionService->choices($collectionContact,(int)$collectionYear);}catch(DomainException $e){$collectionError=$collectionError?:$e->getMessage();}
+$collectionData=$collectionState['data'];$collectionContact=$collectionState['contact'];$collectionYear=$collectionState['year'];
+try{
+ $overview=$collectionService->overview($collectionContact,$collectionState['valid_year']?(int)$collectionYear:null);
+}catch(DomainException $e){echo '<p class="error">'.$ct($e->getMessage()).'</p>';return;}
+$collectionDonors=$overview['donors'];
+$annualDues=$overview['annual'];
+$collectionChoices=$overview['choices'];
+$collectionError=$collectionError?:$overview['error'];
 if(!$collectionState['valid_year'])$collectionError=$collectionError?:$collectionText('Jahr prüfen.');
-$annualDues=$collectionService->annualContributions();
 require_once __DIR__.'/../../../src/Documents/AnnualDonations.php';
 $annualGifts=(new \Kulturhus\Verein\AnnualDonations($db,(string)$_SESSION['actor']))->finance();
 if(!$_POST&&input($_GET,'annual_gifts')==='1'&&isset($annualGifts[$collectionContact.'/'.$collectionYear])){

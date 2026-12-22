@@ -15970,8 +15970,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Accounting/Finance.php",
-      "bytes": 85332,
-      "sha256": "f4451aa899cfd51528062b675f445d2ab27b9ea7df85a4586c0f24def99d6f01",
+      "bytes": 85810,
+      "sha256": "5af9bbabd33fb22a2f1825bad20165f9949db26b4b1e9b31bb86d787ffc1f496",
       "normalized_lf": true,
       "executable": false
     },
@@ -16110,8 +16110,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Accounting/PaymentFunding.php",
-      "bytes": 11667,
-      "sha256": "f8de01f6defb39855d1f3c2b7c3d47278805628eef858943d270f362b649d0a4",
+      "bytes": 13396,
+      "sha256": "91f27fafcba1e9431eafbb626f24ad36550b99390a3866e84301c424d556a10c",
       "normalized_lf": true,
       "executable": false
     },
@@ -18147,8 +18147,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Donations/DonationCollections.php",
-      "bytes": 15864,
-      "sha256": "5e47f42e7012338217988912ba9f2f247f8974f8692babe9fa36f0bdd4fc77b8",
+      "bytes": 17806,
+      "sha256": "16f99d06e3864a2fb6793388bb1f499d808b045377684db9e826339215855f52",
       "normalized_lf": true,
       "executable": false
     },
@@ -24111,8 +24111,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/donation-collection-interface-browser.mjs",
-      "bytes": 10792,
-      "sha256": "6e588787d56b242f996c3768a3dadd2a298356dc9b07110e5565e972b2971a01",
+      "bytes": 10798,
+      "sha256": "ced7d62e08154f57a731fd8b8e994dc9b287bcf6fb423cf5a160ab8a645318d2",
       "normalized_lf": true,
       "executable": false
     },
@@ -29935,8 +29935,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/native-donation-collection-interface.php",
-      "bytes": 13329,
-      "sha256": "3ba2a44c85bfb26e7c37d8b6a072c5223466c70366cc4aa5763cb3b20c74f4f4",
+      "bytes": 17210,
+      "sha256": "ea411c7d55efbf3c2802bf03fc65549f57b02f26dffa405065b9e5de07845ec1",
       "normalized_lf": true,
       "executable": false
     },
@@ -31944,8 +31944,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/native-partial-payment-returns.php",
-      "bytes": 14330,
-      "sha256": "763805658a1035a9c67540b4bda3441c86dae955f4f32d503d18ec5ebec782dd",
+      "bytes": 14611,
+      "sha256": "bb98c6b6165c7c017e2867afa00eace09773c79b10d5bf20f6310a38ade9ac19",
       "normalized_lf": true,
       "executable": false
     },
@@ -31979,8 +31979,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/native-payment-reversals.php",
-      "bytes": 33711,
-      "sha256": "89f5148fe55f15d9250a7c84f4d97f0f6f03f40588967807ffe4d99d8572b517",
+      "bytes": 33999,
+      "sha256": "c82df18fdc5091343268eb88a18db40dace3c2f0b63c47f8fa230f0179a247b5",
       "normalized_lf": true,
       "executable": false
     },
@@ -43991,8 +43991,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Donations/donation-collections.php",
-      "bytes": 17466,
-      "sha256": "84174967c112915eff1fc5042046e7201c3b2fdb802f7a32378ee107fb831d13",
+      "bytes": 17369,
+      "sha256": "b160a0c9aebd92c5da736f6f824cfa1d70dc2f7ab260db34808132b17431dc89",
       "normalized_lf": true,
       "executable": false
     },

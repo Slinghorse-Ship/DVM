@@ -11,34 +11,52 @@ final class DonationCollections
  private function q(string $sql,array $args=[]):\PDOStatement{return DocumentCatalog::query($this->db,$sql,$args);}
  public function receipts():array{$a=$this->access();return $this->q('SELECT r.* FROM donation_receipts r WHERE r.club_id=? AND EXISTS(SELECT 1 FROM donation_receipt_sources s WHERE s.club_id=r.club_id AND s.receipt_id=r.id) ORDER BY r.issued_at DESC,r.id DESC LIMIT 200',[$a['club_id']])->fetchAll();}
  public function cancel(string $id,string $reason):void{$a=$this->access(true);if(!$this->q('SELECT 1 FROM donation_receipt_sources WHERE club_id=? AND receipt_id=? LIMIT 1',[$a['club_id'],$id])->fetchColumn())throw new DomainException('Sammelbestätigung nicht verfügbar.');(new DonationReceipts($this->db,$this->actor))->cancel($id,$reason);}
+ /** The invoice recipient takes precedence over a historical, string-valued payer. */
+ private static function payerSql():string
+ {
+  $payer="JSON_EXTRACT(IF(JSON_VALID(e.notes),e.notes,'{}'),'$.payer')";
+  return "CASE WHEN i.recipient_contact_id NOT IN ('','0') THEN i.recipient_contact_id
+    WHEN JSON_TYPE($payer)='STRING' THEN JSON_UNQUOTE($payer) COLLATE utf8mb4_unicode_ci END";
+ }
  /** Group by actual payment year and debtor, never by covered family member. */
  public function annualContributions():array
  {
   $a=$this->access();
   $tax=(new Settings($this->db,$this->actor))->section('tax')['data'];
+  return $this->contributions($a['club_id'],$tax);
+ }
+ private function contributions(string $club,array $tax):array
+ {
   $enabled=($tax['membership_deductible']??'')==='yes'&&!empty($tax['receipt_authority_reviewed'])
    &&!empty($tax['notice_document_id']);
   $net=PaymentFunding::remainingSql($this->db,'l');
-  $rows=$this->q("SELECT YEAR(t.booked_on) payment_year,t.counterparty,e.id,e.notes,i.year invoice_year,i.recipient_contact_id,
-    $net paid,c.receipt_id FROM finance_allocations l
-    JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
+  // Start with linked entries. UNION counts a family or invoiced dues payment only once.
+  $payerSql=self::payerSql();
+  $rows=$this->q("SELECT YEAR(t.booked_on) payment_year,t.counterparty,e.notes,i.year invoice_year,
+    $payerSql payer,p.name,
+    $net paid,c.receipt_id FROM (
+      SELECT club_id,entry_id FROM contribution_invoices WHERE club_id=?
+      UNION SELECT club_id,entry_id FROM member_dues_people WHERE club_id=?
+    ) dues
+    JOIN finance_entries e ON e.club_id=dues.club_id AND e.id=dues.entry_id
+    JOIN finance_allocations l ON l.club_id=e.club_id AND l.entry_id=e.id
     JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
     LEFT JOIN contribution_invoices i ON i.club_id=e.club_id AND i.entry_id=e.id
+    JOIN contacts p ON p.club_id=e.club_id AND p.id=($payerSql) AND p.archived_at IS NULL
     LEFT JOIN donation_receipt_claims c ON c.club_id=l.club_id AND c.source_type='payment' AND c.source_id=l.id
-    WHERE l.club_id=? AND e.kind='contribution' AND e.status!='cancelled' AND l.voided_at IS NULL
-    AND t.cents>0 AND t.reversal_of IS NULL AND t.booked_on<=? AND $net>0
+    WHERE e.kind='contribution' AND e.status!='cancelled' AND l.voided_at IS NULL
+    AND t.cents>0 AND t.reversal_of IS NULL AND t.booked_on<=?
     AND NOT EXISTS(SELECT 1 FROM finance_transactions r WHERE r.club_id=t.club_id AND r.reversal_of=t.id)
     AND NOT EXISTS(SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)
-    AND (i.entry_id IS NOT NULL OR EXISTS(SELECT 1 FROM member_dues_people d WHERE d.club_id=e.club_id AND d.entry_id=e.id))
-    ORDER BY t.booked_on DESC,l.id",[$a['club_id'],Finance::today()]);
+    HAVING paid>0 ORDER BY t.booked_on DESC,l.id",[$club,$club,Finance::today()]);
   $groups=[];
   foreach($rows as $row){
    $details=json_decode($row['notes'],true);
-   $payer=$row['recipient_contact_id']?:($details['payer']??null);
+   $payer=$row['payer'];
    if(!is_string($payer)||$payer==='')continue;
    $key=$row['payment_year'].'/'.$payer;
    if(!isset($groups[$key])){
-    $name=$this->q('SELECT name FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL',[$a['club_id'],$payer])->fetchColumn();
+    $name=$row['name'];
     if(!$name)continue;
     $groups[$key]=['id'=>$payer,'name'=>$name,'year'=>(int)$row['payment_year'],'available'=>0,'claimed'=>0,'periods'=>[],'senders'=>[]];
    }
@@ -53,19 +71,76 @@ final class DonationCollections
 
  public function donors():array
  {
+  return $this->overview()['donors'];
+ }
+ /** Share one calculation within this render, including after a preview or a correction. */
+ public function overview(string $contact='',?int $year=null):array
+ {
   $a=$this->access();
-  // Finance readers only see already linked financial donors, not the entire member address book.
-  $donors=$this->q("SELECT DISTINCT c.id,c.name FROM contacts c WHERE c.club_id=? AND c.archived_at IS NULL AND (EXISTS(SELECT 1 FROM donation_contacts d WHERE d.club_id=c.club_id AND d.contact_id=c.id) OR EXISTS(SELECT 1 FROM donation_waivers w WHERE w.club_id=c.club_id AND w.contact_id=c.id) OR EXISTS(SELECT 1 FROM contribution_invoices i WHERE i.club_id=c.club_id AND i.recipient_contact_id=c.id)) ORDER BY c.name,c.id LIMIT 1000",[$a['club_id']])->fetchAll();
-  $byId=array_column($donors,null,'id');
-  foreach($this->annualContributions()['groups'] as $payer)$byId[$payer['id']]=['id'=>$payer['id'],'name'=>$payer['name']];
-  return array_values($byId);
+  [$annual,$donors,$tax]=$this->sources($a['club_id']);
+  $choices=['payments'=>[],'waivers'=>[]];
+  $error='';
+  if($contact!==''&&$year!==null){
+   try{$choices=$this->readChoices($a,$contact,$year,$donors,$tax);}
+   catch(DomainException $e){$error=$e->getMessage();}
+  }
+  return compact('donors','annual','choices','error');
  }
  public function choices(string $contact,int $year):array
  {
-  $a=$this->access();if($year<2000||$year>(int)date('Y'))throw new DomainException('Jahr prüfen.');$allowed=array_column($this->donors(),'id');if(!in_array($contact,$allowed,true))throw new DomainException('Zugeordneten Spender auswählen.');
-  $rows=$this->q("SELECT l.id,l.entry_id,e.kind,e.description,t.booked_on,".PaymentFunding::remainingSql($this->db,'l')." cents,c.receipt_id FROM finance_allocations l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id LEFT JOIN donation_receipt_claims c ON c.club_id=l.club_id AND c.source_type='payment' AND c.source_id=l.id WHERE l.club_id=? AND e.kind IN('donation','contribution') AND e.status!='cancelled' AND NOT EXISTS(SELECT 1 FROM finance_reversals x WHERE x.club_id=e.club_id AND x.entry_id=e.id) AND l.voided_at IS NULL AND ".PaymentFunding::remainingSql($this->db,'l').">0 AND t.cents>0 AND t.reversal_of IS NULL AND t.booked_on BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM finance_transactions r WHERE r.club_id=t.club_id AND r.reversal_of=t.id) ORDER BY t.booked_on,l.id LIMIT 2001",[$a['club_id'],$year.'-01-01',$year.'-12-31'])->fetchAll();
-  if(count($rows)>2000)throw new DomainException('Mehr als 2000 Spendenzahlungen im Jahr; Auswahl eingrenzen lassen.');$forms=new DonationForms($this->db,$this->actor);$finance=new Finance($this->db,$this->actor);$out=[];$deductible=((new Settings($this->db,$this->actor))->section('tax')['data']['membership_deductible']??'')==='yes';
-  foreach($rows as $r){if($r['kind']==='contribution'&&!$deductible)continue;$p=$r['kind']==='donation'?$finance->donationContact('entry',$r['entry_id']):$forms->contributionPayer($r['entry_id']);if(($p['id']??'')===$contact)$out[]=$r;}
+  $a=$this->access();
+  [,$donors,$tax]=$this->sources($a['club_id']);
+  return $this->readChoices($a,$contact,$year,$donors,$tax);
+ }
+ private function sources(string $club):array
+ {
+  $tax=(new Settings($this->db,$this->actor))->section('tax')['data'];
+  $annual=$this->contributions($club,$tax);
+  // Only financial links may make a contact visible to a finance reader.
+  $donors=$this->q("SELECT c.id,c.name FROM (
+    SELECT club_id,contact_id FROM donation_contacts WHERE club_id=?
+    UNION SELECT club_id,contact_id FROM donation_waivers WHERE club_id=?
+    UNION SELECT club_id,recipient_contact_id FROM contribution_invoices WHERE club_id=?
+   ) linked JOIN contacts c ON c.club_id=linked.club_id AND c.id=linked.contact_id
+   WHERE c.archived_at IS NULL ORDER BY c.name,c.id LIMIT 1000",[$club,$club,$club])->fetchAll();
+  $byId=array_column($donors,null,'id');
+  foreach($annual['groups'] as $payer)$byId[$payer['id']]=['id'=>$payer['id'],'name'=>$payer['name']];
+  return [$annual,array_values($byId),$tax];
+ }
+ private function readChoices(array $a,string $contact,int $year,array $donors,array $tax):array
+ {
+  if($year<2000||$year>(int)date('Y'))throw new DomainException('Jahr prüfen.');
+  if(!in_array($contact,array_column($donors,'id'),true))throw new DomainException('Zugeordneten Spender auswählen.');
+  $net=PaymentFunding::remainingSql($this->db,'l');
+  $payer=self::payerSql();
+  // Keep the 2000-payment check across all donors. Resolve only one contact per allocation.
+  $rows=$this->q("SELECT * FROM (
+    SELECT l.id,l.entry_id,e.kind,e.description,t.booked_on,$net cents,c.receipt_id,p.id payer
+    FROM finance_allocations l
+    JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
+    JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
+    LEFT JOIN donation_receipt_claims c ON c.club_id=l.club_id AND c.source_type='payment' AND c.source_id=l.id
+    LEFT JOIN donation_contacts d ON d.club_id=e.club_id AND d.source_type='entry' AND d.source_id=e.id
+    LEFT JOIN contribution_invoices i ON i.club_id=e.club_id AND i.entry_id=e.id
+    LEFT JOIN contacts p ON p.club_id=e.club_id AND p.archived_at IS NULL AND p.id=(
+      CASE WHEN e.kind='donation' THEN d.contact_id
+       WHEN i.recipient_contact_id NOT IN ('','0') OR EXISTS(
+        SELECT 1 FROM member_dues_people m WHERE m.club_id=e.club_id AND m.entry_id=e.id
+       ) THEN NULLIF(($payer),'0') END)
+    WHERE l.club_id=? AND e.kind IN('donation','contribution') AND e.status!='cancelled'
+    AND NOT EXISTS(SELECT 1 FROM finance_reversals x WHERE x.club_id=e.club_id AND x.entry_id=e.id)
+    AND l.voided_at IS NULL AND t.cents>0 AND t.reversal_of IS NULL AND t.booked_on BETWEEN ? AND ?
+    AND NOT EXISTS(SELECT 1 FROM finance_transactions r WHERE r.club_id=t.club_id AND r.reversal_of=t.id)
+   ) payments WHERE cents>0 ORDER BY booked_on,id LIMIT 2001",[$a['club_id'],$year.'-01-01',$year.'-12-31']);
+  $out=[];
+  $deductible=($tax['membership_deductible']??'')==='yes';
+  $count=0;
+  foreach($rows as $r){
+   if(++$count>2000)throw new DomainException('Mehr als 2000 Spendenzahlungen im Jahr; Auswahl eingrenzen lassen.');
+   if($r['payer']!==$contact||($r['kind']==='contribution'&&!$deductible))continue;
+   unset($r['payer']);
+   $out[]=$r;
+  }
   $waivers=$this->q('SELECT w.*,c.receipt_id FROM donation_waivers w LEFT JOIN donation_waiver_receipt_claims c ON c.club_id=w.club_id AND c.waiver_id=w.id WHERE w.club_id=? AND w.contact_id=? AND w.cancelled_at IS NULL AND w.waived_on BETWEEN ? AND ? ORDER BY w.waived_on,w.id',[$a['club_id'],$contact,$year.'-01-01',$year.'-12-31'])->fetchAll();
   return ['payments'=>$out,'waivers'=>$waivers];
  }
