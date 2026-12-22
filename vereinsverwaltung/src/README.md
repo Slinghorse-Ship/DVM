@@ -3,8 +3,8 @@
 Mit `bootstrap.php` beginnen. Es registriert `autoload.php` und lädt die bereits
 benötigten Fachklassen. `SourceFiles.php` und `module-files.json` halten die
 bestehenden `Kulturhus\Verein`-Klassennamen beim Ordnerumzug erreichbar.
-Das Inventar enthält 402 bestehende Klassen-/Controllerdateien; zusätzliche
-Unterklassen und das vorhandene `DocumentWorkflow` verwenden ihre direkten Pfade.
+Für den HTTP-Einstieg genügt `autoload.php`. Das Inventar muss auch Klassen,
+Schnittstellen und Traits mit abweichenden Dateinamen oder Pfaden enthalten.
 
 | Ordner | Zuständigkeit / wichtige Einstiege |
 |---|---|

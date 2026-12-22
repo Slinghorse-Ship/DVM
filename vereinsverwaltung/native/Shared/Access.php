@@ -20,6 +20,11 @@ class Access
         }
         return $user;
     }
+    public function requireChatWriter():array
+    {
+        $this->require('chat','read');
+        return $this->require('chat','edit');
+    }
     public function directory(string $module): array
     {
         $user = $this->require($module, 'read');

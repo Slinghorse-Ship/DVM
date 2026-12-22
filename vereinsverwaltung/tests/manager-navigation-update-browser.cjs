@@ -1,7 +1,7 @@
 'use strict';
 // Local regression for stable branding and a new build arriving in an open tab.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'../..');
 const fixtureFile=process.env.KULTURHUS_NAVIGATION_FIXTURE||path.join(root,'.local/manager-navigation-fixture/fixture.json');
 const fixture=JSON.parse(fs.readFileSync(fixtureFile,'utf8')),base=new URL(fixture.base);
@@ -22,7 +22,8 @@ async function updateNextResponse(context,q,gate) {
  const handler=async route=>{
   if(route.request().headers()['x-kulturhus-navigation']!=='1')return route.continue();
   await context.unroute(target,handler);
-  const response=await route.fetch();
+  // A changed deployment responds with the full registry.
+  const response=await route.fetch({headers:{...route.request().headers(),'x-kulturhus-interface':'0'.repeat(64)}});
   const body=(await response.text()).replace(/(manager-navigation\.js\?v=)[a-f0-9]+/g,'$1ffffffffffffffff');
   if(gate)await gate();
   await route.fulfill({response,body}).catch(()=>{});
@@ -50,6 +51,68 @@ async function updateNextResponse(context,q,gate) {
   finally{await context.close();}
  };
  try{
+  await run('Sidebar clicks keep the document and do not retry an overloaded server',async({page,context,documents})=>{
+   const target=href('?view=calendar');
+   const calendar=page.locator('#navigation .subnav a[href$="?view=calendar"]').first();
+   await calendar.evaluate(a=>{a.closest('details').open=true;});
+   const response=page.waitForResponse(r=>r.url()===target&&r.request().headers()['x-kulturhus-navigation']==='1');
+   await calendar.click();
+   assert.equal((await response).status(),200);
+   await page.waitForURL(target);
+   await ready(page);
+   assert.equal(documents(),1);
+   const other=href('?view=dashboard');
+   for(const status of [429,503]){
+    let attempts=0;
+    const overload=route=>{attempts++;return route.fulfill({status,contentType:'text/html',body:'Synthetic busy response'});};
+    await context.route(other,overload);
+    try{
+     assert.equal(await page.evaluate(url=>window.KulturhusNavigation.navigate(url),other),false);
+     assert.equal(attempts,1);
+     assert.equal(await page.locator('[data-manager-navigation-error]').count(),1);
+     assert.equal(page.url(),target);
+     assert.equal(documents(),1);
+    }finally{await context.unroute(other,overload);}
+   }
+   await nav(page,'?view=dashboard');
+   assert.equal(await page.locator('[data-manager-navigation-error]').count(),0);
+   assert.equal(documents(),1);
+   await page.setViewportSize({width:390,height:844});
+   await page.locator('[data-menu]').click();
+   await calendar.evaluate(a=>{a.closest('details').open=true;});
+   await calendar.click();
+   await page.waitForURL(target);
+   await ready(page);
+   assert.equal(await page.locator('.app').evaluate(e=>e.inert),false);
+   assert.equal(documents(),1);
+   await page.locator('[data-menu]').click();
+   const home=page.locator('#navigation .subnav a[href$="?view=dashboard"]').first();
+   await home.evaluate(a=>{a.closest('details').open=true;});
+   await context.route(other,r=>r.fulfill({status:503,body:'Busy'}),{times:1});
+   await home.click();
+   await page.locator('[data-manager-navigation-error]:focus').waitFor();
+   assert.equal(await page.locator('.app').evaluate(e=>e.inert),false);
+   assert.equal(documents(),1);
+  });
+  await run('Unchanged browser labels stay mounted and stale versions refresh',async({page})=>{
+   const labels=page.locator('meta[name="manager-interface"]');
+   const original=await labels.getAttribute('content');
+   const version=await labels.getAttribute('data-version');
+   assert.match(version,/^[a-f0-9]{64}$/);assert(original);
+   for(const [route,changed] of [['?view=calendar',false],['?view=members',true],['?view=dashboard',false]]){
+    if(changed)await labels.evaluate(node=>{node.dataset.version='0'.repeat(64);});
+    const response=page.waitForResponse(r=>r.url()===href(route)&&r.request().headers()['x-kulturhus-navigation']==='1');
+    await nav(page,route);
+    const body=await (await response).text();
+    assert.equal(body.includes('data-unchanged="1"'),!changed);
+    const manifest=await page.evaluate(html=>JSON.parse(new DOMParser().parseFromString(html,'text/html')
+      .querySelector('meta[name=manager-navigation]').content),body);
+    assert.equal(manifest.reuseAssets===true,!changed);
+    assert.equal(Object.hasOwn(manifest,'assets'),changed);
+    assert.equal((await labels.getAttribute('content'))===original,true);
+    assert.equal(await labels.getAttribute('data-version'),version);
+   }
+  });
   await run('Bank appearance matches direct load before and after module revisits',async({page,context,documents})=>{
    const direct=await context.newPage();await direct.goto(href('?view=finance&tab=bank'));await ready(direct);const expected=await appearance(direct);await direct.close();
    await nav(page,'?view=finance&tab=bank');assert.deepEqual(await appearance(page),expected);
@@ -58,7 +121,14 @@ async function updateNextResponse(context,q,gate) {
   });
   await run('Explicit brand, empty original brand and absent brand remain distinct',async({page,context,documents})=>{
    for(const brand of ['sport','',null]){
-    await context.route(href('?view=dashboard'),async route=>{const response=await route.fetch();await route.fulfill({response,body:(await response.text()).replace(/<body data-brand="[^"]*">/,brand===null?'<body>':`<body data-brand="${brand}">`)});},{times:1});
+    await context.route(href('?view=dashboard'),async route=>{
+     const response=await route.fetch();
+     const original=await response.text();
+     // Preserve the account-specific appearance attributes following data-brand.
+     assert.match(original,/<body data-brand="[^"]*"/);
+     const body=original.replace(/<body data-brand="[^"]*"/,brand===null?'<body':`<body data-brand="${brand}"`);
+     await route.fulfill({response,body});
+    },{times:1});
     await nav(page,'?view=dashboard');assert.equal(await page.locator('body').getAttribute('data-brand'),brand);
    }
    assert.equal(documents(),1);

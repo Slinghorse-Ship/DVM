@@ -5,12 +5,12 @@ namespace Kulturhus\Verein;
 final class DocumentProtection
 {
     /** Read inherited protection before authorizing a move, even on older data. */
-    public static function folderRestricted(\PDO $db,string $club,string $folder):bool
+    public static function folderRestricted(\PDO $db,string $club,string $folder,bool $current=false):bool
     {
         $seen=[];$restricted=false;
         while($folder!==''){
             if(isset($seen[$folder])||count($seen)>30)throw new \DomainException('Ungültige Ordnerstruktur.');$seen[$folder]=true;
-            $q=$db->prepare('SELECT parent_id,admission_only FROM document_folders WHERE club_id=? AND id=?');$q->execute([$club,$folder]);$row=$q->fetch();
+            $q=$db->prepare('SELECT parent_id,admission_only FROM document_folders WHERE club_id=? AND id=?'.($current?' FOR SHARE':''));$q->execute([$club,$folder]);$row=$q->fetch();
             if(!$row)throw new \DomainException('Ordner nicht verfügbar.');
             $restricted=$restricted||(bool)$row['admission_only'];$folder=(string)($row['parent_id']??'');
         }

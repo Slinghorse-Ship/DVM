@@ -30,7 +30,7 @@ final class ManagerDocumentWorkflows
     public function allows(bool $personal=false):bool
     {
         $a=$this->access->actor();
-        return $personal?in_array($a['id'],array_column($this->signatures->members(),'id'),true):in_array($a['access'],['read','write'],true);
+        return $personal?in_array($a['id'],array_column($this->signatures->members(true),'id'),true):in_array($a['access'],['read','write'],true);
     }
     /** Read-through catalogue. Metadata and links only; no copies or PDF rendering. */
     public function library():array

@@ -15,6 +15,16 @@ final class Db
     ): \PDOStatement {
         return PreparedQueries::run($db, $sql, $parameters);
     }
+    public static function read(PDO $db, callable $operation): mixed
+    {
+        return Transactions::read($db, $operation);
+    }
+
+    public static function rowLocked(PDO $db, callable $operation): mixed
+    {
+        return Transactions::rowLocked($db, $operation);
+    }
+
     public static function atomic(PDO $db, callable $operation): mixed
     {
         return Transactions::run($db, $operation);

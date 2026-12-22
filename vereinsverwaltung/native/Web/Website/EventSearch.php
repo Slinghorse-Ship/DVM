@@ -34,7 +34,7 @@ final class EventSearch
                 "Veranstaltungszeitraum, Jahr und Sortierung prüfen.",
             );
         }
-        return Db::atomic($this->db, function () use (
+        return Db::read($this->db, function () use (
             $filters,
             $size,
             $search,

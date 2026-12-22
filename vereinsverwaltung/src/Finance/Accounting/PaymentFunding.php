@@ -9,7 +9,7 @@ final class PaymentFunding
 {
     public static function available(PDO $db):bool
     {
-        $found=(int)$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('finance_allocation_funding','finance_partial_returns','finance_partial_return_items')")->fetchColumn();
+        $found=(int)(Permissions::pageModules($db)['funding_tables']??$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('finance_allocation_funding','finance_partial_returns','finance_partial_return_items')")->fetchColumn());
         if($found!==0&&$found!==3)throw new DomainException('Die Zuordnung von Teilrückzahlungen benötigt die vollständig abgeschlossene Paketwartung. Ursprünglichen Stand zuerst prüfen.',503);
         return $found===3;
     }
@@ -70,6 +70,32 @@ final class PaymentFunding
         $normal='SELECT original.id,original.club_id,original.transaction_id,original.entry_id,original.cents,original.request_key,original.voided_at,original.void_reason,original.id AS funding_allocation_id,NULL AS refund_id,NULL AS refund_item_id FROM finance_allocations original';
         if(!self::available($db))return '('.$normal.')';
         return '('.$normal." UNION ALL SELECT CONCAT('refund:',part.id),part.club_id,refund.counter_id,part.entry_id,-part.cents,CONCAT('refund:',refund.request_key,':',part.ordinal),refund.voided_at,IF(refund.voided_at IS NULL,NULL,refund.void_reason),part.allocation_id,refund.id,part.id FROM finance_partial_return_items part JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id)";
+    }
+
+    /**
+     * Read-only allocations for a selected_payments CTE (club_id, id, reversal_of).
+     * Both branches first match the selected movement and its original against
+     * physical indexes. Joining a global UNION on COALESCE afterwards can make
+     * MySQL rescan every allocation of the club for every movement.
+     * Financial decisions must still lock their physical sources separately.
+     */
+    public static function movementRows(PDO $db):string
+    {
+        $normal=<<<'SQL'
+            SELECT t.id AS movement_id,t.reversal_of,a.club_id,a.id,a.transaction_id,a.entry_id,a.cents,
+                   a.id AS funding_allocation_id,NULL AS refund_id,NULL AS refund_item_id
+            FROM selected_payments t JOIN finance_allocations a
+              ON a.club_id=t.club_id AND a.transaction_id=COALESCE(t.reversal_of,t.id) AND a.voided_at IS NULL
+            SQL;
+        if(!self::available($db))return $normal;
+        $returned=<<<'SQL'
+            SELECT t.id,t.reversal_of,r.club_id,CONCAT('refund:',p.id),r.counter_id,p.entry_id,
+                   -p.cents,p.allocation_id,r.id,p.id
+            FROM selected_payments t JOIN finance_partial_returns r
+              ON r.club_id=t.club_id AND r.counter_id=COALESCE(t.reversal_of,t.id) AND r.voided_at IS NULL
+            JOIN finance_partial_return_items p ON p.club_id=r.club_id AND p.return_id=r.id
+            SQL;
+        return $normal.' UNION ALL '.$returned;
     }
 
     /** Explicit posting facts for the balance journal, with physical current proof reads. */

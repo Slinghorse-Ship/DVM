@@ -7,3 +7,10 @@ interface WorkflowSignatureAccess extends WorkflowAccess
     /** @return list<array{id:string,name:string}> */
     public function signatureMembers(): array;
 }
+
+/** Optional fast path for hosts that can resolve the signed-in person directly. */
+interface PersonalSignatureAccess extends WorkflowSignatureAccess
+{
+    /** @return array{id:string,name:string}|null */
+    public function ownSignatureMember(): ?array;
+}

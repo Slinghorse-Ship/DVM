@@ -5,6 +5,7 @@ services:
     ports:
       - "127.0.0.1:${DVM_HTTP_PORT:-8080}:80"
     environment:
+      DVM_WEB_WORKERS: "${DVM_WEB_WORKERS:-}"
       DVM_TRUSTED_PROXIES: ${DVM_TRUSTED_PROXIES:-}
     volumes:
       - dvm:/var/lib/dvm

@@ -3,7 +3,6 @@ namespace Kulturhus\Verein;
 
 use DomainException;
 use PDO;
-use Throwable;
 
 /** Read-only preparation from recorded payments, not a tax return or tax calculation. */
 final class TaxAnnualReport
@@ -14,19 +13,13 @@ final class TaxAnnualReport
 
     public function build(int $year):array
     {
-        $own=!$this->db->inTransaction();
-        if($own)$this->db->exec('START TRANSACTION READ ONLY');
-        try{
-            $actor=Permissions::actor($this->db,$this->actor);
-            if(!in_array($actor['finance_access'],['read','write'],true))throw new DomainException('Finanz-Leserecht für die Jahresauswertung erforderlich.');
-            if($year<2000||$year>(int)date('Y'))throw new DomainException('Kalenderjahr zwischen 2000 und dem laufenden Jahr auswählen.');
-            $result=$this->read($year);
-            if($own)$this->db->commit();
-            return $result;
-        }catch(Throwable $e){
-            if($own&&$this->db->inTransaction())$this->db->rollBack();
-            throw $e;
+        if(!$this->db->inTransaction()){
+            return Permissions::lockedRead($this->db,$this->actor,fn()=>$this->build($year));
         }
+        $actor=Permissions::actor($this->db,$this->actor);
+        if(!in_array($actor['finance_access'],['read','write'],true))throw new DomainException('Finanz-Leserecht für die Jahresauswertung erforderlich.');
+        if($year<2000||$year>(int)date('Y'))throw new DomainException('Kalenderjahr zwischen 2000 und dem laufenden Jahr auswählen.');
+        return $this->read($year);
     }
 
     private static function group(array $identity):array
@@ -53,8 +46,7 @@ final class TaxAnnualReport
         $period=['from'=>$year.'-01-01','to'=>$year.'-12-31'];
         $reports=new FinanceReports($this->db,$this->actor);
         // One shared read snapshot preserves both journal rounding and reversal direction.
-        $journal=$reports->journal($period);
-        $detail=$reports->drilldown($period);
+        [$journal,$detail]=$reports->recordedPayments($period);
         return self::fromRecordedPayments($year,$journal,$detail);
     }
 

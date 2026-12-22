@@ -9,7 +9,7 @@ use Kulturhus\Native\Web\{Account,Accounts};
 /** Native HTTPS front controller. No fixture, schema installation or legacy bootstrap. */
 final class ProductionSite
 {
-    public static function serve(\PDO $db): void
+    public static function serve(?\PDO $db=null): void
     {
         try { $gate=\Kulturhus\Native\Shared\OperationGate::shared((string)getenv('VEREIN_PRIVATE_ROOT')); }
         catch (\DomainException) { http_response_code(503); header('Retry-After: 60'); echo 'Kurze Wartung. Bitte später erneut versuchen.'; return; }
@@ -18,7 +18,7 @@ final class ProductionSite
         try { self::dispatch($db); } finally { $gate->close(); }
     }
 
-    private static function dispatch(\PDO $db): void
+    private static function dispatch(?\PDO $db): void
     {
         require_once dirname(__DIR__,2).'/src/autoload.php';
         require_once dirname(__DIR__,2).'/src/Infrastructure/Runtime/ProductionRuntime.php';
@@ -49,6 +49,20 @@ final class ProductionSite
         $private = (string)getenv('VEREIN_PRIVATE_ROOT');
         $media = (string)getenv('KH_NATIVE_MANAGER_MEDIA_ROOT');
         $club = ProductionRuntime::club();
+        // The reserved manager namespace needs neither a public actor nor
+        // the website router. Static assets never open a database connection
+        // with the lazy entry. Existing deployments may still supply a PDO.
+        if (str_starts_with($path,'/vereinsverwaltung/')) {
+            $relative=rawurldecode(substr($path,strlen('/vereinsverwaltung/')));
+            if ($relative!=='' && $relative!=='index.php') {
+                self::managerAsset($root,$relative);
+                return;
+            }
+            $managerSiteConnection=$db;
+            require $root.'/vereinsverwaltung/public/index.php';
+            return;
+        }
+        $db??=\Kulturhus\Verein\Database::connect(ProductionRuntime::database());
         $public = new Access($db, self::publicActor($club));
         if (PublicSite::serve($db, $public, $media, $private, $club, $origin, \Kulturhus\Native\Demo\Runtime::active()?$origin.'/demo':null)) return;
         $accountPath = rtrim($path,'/');
@@ -83,14 +97,14 @@ final class ProductionSite
         if ($path === '/assets/account.css') {
             header('Content-Type: text/css; charset=utf-8'); if ($method !== 'HEAD') readfile(__DIR__.'/../Web/assets/account.css'); return;
         }
-        if (!str_starts_with($path,'/vereinsverwaltung/')) {
-            if(!preg_match('~^/(?:assets|media|feeds|api|system|preview|meta-webhook|site/assets)(?:/|$)|\.(?:png|webp|jpg|gif|js|css|svg|ico|json|xml|woff2?|pdf)$~i',$path)){
-                PublicSite::missingPage($db,$public,$origin,$method);return;
-            }
-            http_response_code(404);return;
+        if(!preg_match('~^/(?:assets|media|feeds|api|system|preview|meta-webhook|site/assets)(?:/|$)|\.(?:png|webp|jpg|gif|js|css|svg|ico|json|xml|woff2?|pdf)$~i',$path)){
+            PublicSite::missingPage($db,$public,$origin,$method);return;
         }
-        $relative = rawurldecode(substr($path,strlen('/vereinsverwaltung/')));
-        if ($relative === '' || $relative === 'index.php') { require $root.'/vereinsverwaltung/public/index.php'; return; }
+        http_response_code(404);
+    }
+
+    private static function managerAsset(string $root,string $relative): void
+    {
         if (Assets::serve($relative)) return;
         if (str_contains($relative,"\0") || str_contains($relative,'\\') || in_array('..',explode('/',$relative),true)) { http_response_code(404); return; }
         $publicRoot = realpath($root.'/vereinsverwaltung/public'); $file = realpath($publicRoot.'/'.$relative);

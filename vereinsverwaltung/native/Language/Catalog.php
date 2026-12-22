@@ -9,6 +9,29 @@ final class Catalog
         'en'=>['languages'=>'Languages','settings'=>'Settings','website'=>'Website','dashboard'=>'Dashboard','save'=>'Save','publish'=>'Publish','unpublish'=>'Unpublish','restore'=>'Restore','history'=>'History','source'=>'Source revision','translation'=>'Translation','language'=>'Language','admin_language'=>'My interface language','page'=>'Page','title'=>'Page title','slug'=>'Language path','excerpt'=>'Summary','body'=>'Content','back'=>'Back','next'=>'Next','rights'=>'Language permissions','edit'=>'Edit','version'=>'Revision','saved'=>'Saved','fallback'=>'Fallback language','enabled'=>'Enabled','configuration'=>'Manage languages','empty'=>'No translation yet','cancel'=>'Cancel','custom_fields'=>'Additional text fields','sections'=>'Content sections'],
     ];
     public function __construct(private \PDO $db,private Access $access){}
+    /** One pack for the exact manager access and read transaction. No writable or public request shares it. */
+    private static ?\WeakMap $pages=null;
+    private function page(): ?object
+    {
+        return $this->access instanceof \Kulturhus\Native\Integration\ManagerAccess
+            && $this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection ? $this->db->pageRead() : null;
+    }
+    private function prepared(): ?array
+    {
+        $page=$this->page();
+        if (!$page) return null;
+        $data=self::$pages[$page]??null;
+        return $data!==null && $data['access']->get()===$this->access ? $data : null;
+    }
+    public function preparePage(?string $configuration,?string $locale): array
+    {
+        $page=$this->page()??throw new \LogicException('Eine Manager-Lesetransaktion ist erforderlich.');
+        $settings=['config_json'=>$configuration,'locale'=>$locale];
+        $pack=$this->interfacePack(null,$settings);
+        self::$pages??=new \WeakMap();
+        self::$pages[$page]=['access'=>\WeakReference::create($this->access),'settings'=>$settings,'pack'=>$pack];
+        return $pack;
+    }
     public static function keys():array{return [...array_keys(self::MESSAGES['de']),'review_copy',...array_keys(ManagerLabels::messages('de')),...array_keys(AccountMessages::messages('de')),...array_keys(ManagerMessages::messages('de'))];}
     public function locale():string
     {
@@ -16,15 +39,17 @@ final class Catalog
         return $this->language(null)[0];
     }
     /** One permission check and one configuration per translation operation. */
-    private function language(?string $locale):array
+    private function language(?string $locale,?array $settings=null):array
     {
         $actor=$this->access->user();
-        $config=$this->configuration($actor);
+        $settings??=$this->prepared()['settings']??null;
+        $config=$settings===null ? $this->configuration($actor) : self::decodeConfiguration($settings['config_json']);
         $available=array_column(self::choices($config),'code');
         if($locale===null){
             if(\Kulturhus\Native\Demo\Runtime::active())$locale=\Kulturhus\Native\Demo\Runtime::locale();
             else{
-                try{$locale=Db::run($this->db,'SELECT locale FROM native_language_preferences WHERE club_id=? AND actor_id=?',[$actor['club_id'],$actor['id']])->fetchColumn();}catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$locale=false;}
+                if ($settings!==null) $locale=$settings['locale'];
+                else try{$locale=Db::run($this->db,'SELECT locale FROM native_language_preferences WHERE club_id=? AND actor_id=?',[$actor['club_id'],$actor['id']])->fetchColumn();}catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$locale=false;}
                 if(!$locale||!in_array($locale,$available,true))$locale=$config['source'];
             }
         }
@@ -35,15 +60,22 @@ final class Catalog
     public function select(string $locale):void
     {
         if(\Kulturhus\Native\Demo\Runtime::active()){if(!in_array($locale,['de','en'],true)||session_status()!==PHP_SESSION_ACTIVE)throw new \DomainException('Demosprache auswählen.');$_SESSION['demo_locale']=$locale;return;}
-        Settings::code($locale);Db::atomic($this->db,function()use($locale):void{
-            $actor=$this->access->user();if(!in_array($locale,array_column($this->available(),'code'),true))throw new \DomainException('Diese Oberflächensprache ist nicht verfügbar.');
+        Settings::code($locale);
+        Db::rowLocked($this->db,function()use($locale):void{
+            // The session holds a shared lock on this user. The unique key
+            // (club_id,actor_id) serializes the single preference upsert.
+            $actor=$this->access->user();
+            $config=$this->configuration($actor,true);
+            if(!in_array($locale,array_column(self::choices($config),'code'),true))throw new \DomainException('Diese Oberflächensprache ist nicht verfügbar.');
             Db::run($this->db,'INSERT INTO native_language_preferences (club_id,actor_id,locale) VALUES (?,?,?) ON DUPLICATE KEY UPDATE locale=VALUES(locale)',[$actor['club_id'],$actor['id'],$locale]);
         });
     }
     /** Interface packs are independent of publicly enabling another website language. */
     public function available():array
     {
-        return self::choices($this->configuration());
+        $actor=$this->access->user();
+        $settings=$this->prepared()['settings']??null;
+        return self::choices($settings===null ? $this->configuration($actor) : self::decodeConfiguration($settings['config_json']));
     }
     private static function choices(array $config):array
     {
@@ -51,16 +83,45 @@ final class Catalog
     }
     public function messages(?string $locale=null):array
     {
-        [$locale,$config]=$this->language($locale);$languages=array_column($config['languages'],null,'code');$chain=[];$next=$locale;
+        return $this->interfacePack($locale)['messages'];
+    }
+
+    /** Fixed labels that precede the manager messages in the source language. */
+    public static function germanDefaults():array
+    {
+        return self::MESSAGES['de']
+            + ['review_copy'=>'Kopierte Übersetzung prüfen und vor der Freigabe speichern.']
+            + ManagerLabels::messages('de') + AccountMessages::messages('de');
+    }
+
+    /** Resolve labels and their locale from the same configuration for one render. */
+    public function interfacePack(?string $locale=null,?array $settings=null):array
+    {
+        if ($locale===null && $settings===null && ($prepared=$this->prepared())!==null) {
+            $this->access->user();
+            return $prepared['pack'];
+        }
+        [$locale,$config]=$this->language($locale,$settings);$languages=array_column($config['languages'],null,'code');$chain=[];$next=$locale;
         while($next!==null){if(isset($chain[$next])||count($chain)>20)throw new \DomainException('Ungültiger Sprachpaketrückfall.');$chain[$next]=true;$next=$languages[$next]['fallback']??null;}
-        $messages=self::MESSAGES['de']+['review_copy'=>'Kopierte Übersetzung prüfen und vor der Freigabe speichern.']+ManagerLabels::messages('de')+AccountMessages::messages('de')+ManagerMessages::messages('de');
+        // Cache only the immutable German source. Never retain a club override,
+        // a chosen locale or a user's decision beyond the authorized page.
+        static $german=null;
+        $compiled=__DIR__.'/compiled-interface.php';
+        $german??=getenv('VEREIN_MODE')==='production'&&is_file($compiled)
+            ? require $compiled : self::germanDefaults()+ManagerMessages::messages('de');
+        $messages=$german;
+        if($locale==='de' && count($chain)===1 && ($languages['de']['messages']??[])===[]){
+            // Only this exact, unmodified dictionary can use the built-in browser labels.
+            return ['locale'=>$locale,'messages'=>$messages,'builtinGerman'=>true];
+        }
         foreach(array_reverse(array_keys($chain)) as $code){
             $base=explode('-',$code,2)[0];$pack=self::MESSAGES[$code]??self::MESSAGES[$base]??[];
             // A locale without an installed pack keeps its declared fallback; it must not reset it to German.
             if(in_array($base,['de','en'],true))$pack+=ManagerLabels::messages($code)+AccountMessages::messages($code)+ManagerMessages::messages($code);
             if($base==='en')$pack['review_copy']='Review and save the copied translation before publishing.';
             $messages=array_replace($messages,$pack,$languages[$code]['messages']??[]);
-        }return $messages;
+        }
+        return ['locale'=>$locale,'messages'=>$messages];
     }
     /** Only content controls for bounded editors; resolve the same live locale and overrides. */
     public function contentMessages(?string $locale=null):array
@@ -79,9 +140,13 @@ final class Catalog
     {
         if(!in_array($id,self::keys(),true))throw new \InvalidArgumentException('Unbekannter Oberflächentext.');return $this->messages($locale)[$id];
     }
-    private function configuration(?array $actor=null):array
+    private function configuration(?array $actor=null,bool $lock=false):array
     {
-        $actor??=$this->access->user();try{$json=Db::run($this->db,'SELECT config_json FROM native_language_settings WHERE club_id=?',[$actor['club_id']])->fetchColumn();}catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$json=false;}
+        $actor??=$this->access->user();try{$json=Db::run($this->db,'SELECT config_json FROM native_language_settings WHERE club_id=?'.($lock?' FOR SHARE':''),[$actor['club_id']])->fetchColumn();}catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$json=false;}
+        return self::decodeConfiguration($json);
+    }
+    private static function decodeConfiguration(string|false|null $json):array
+    {
         return $json?json_decode($json,true,32,JSON_THROW_ON_ERROR):['source'=>'de','languages'=>[['code'=>'de','label'=>'Deutsch','enabled'=>true,'fallback'=>null,'messages'=>[]]]];
     }
 }

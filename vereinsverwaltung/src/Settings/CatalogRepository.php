@@ -44,9 +44,22 @@ final class CatalogRepository
     {
         return $this->read(function():array{
             $actor=$this->actor();
-            $rows=Db::run($this->db,'SELECT membership_type,catalog_id FROM membership_contribution_rates WHERE club_id=? ORDER BY membership_type FOR SHARE NOWAIT',[$actor['club_id']])->fetchAll();
-            $rates=[];
-            foreach($rows as$row)if(in_array($row['membership_type'],['single','family'],true))$rates[$row['membership_type']]=$this->state($row['catalog_id'],'contribution');
+            $rows=Db::run($this->db,"SELECT r.membership_type,r.catalog_id,c.id,c.payload,c.active,c.version
+                FROM membership_contribution_rates r
+                LEFT JOIN settings_catalog c ON c.club_id=r.club_id AND c.id=r.catalog_id AND c.kind='contribution'
+                WHERE r.club_id=? ORDER BY r.membership_type FOR SHARE NOWAIT",[$actor['club_id']])->fetchAll();
+            $links=$rates=[];
+            foreach($rows as $row)$links[$row['catalog_id']][]=$row['membership_type'];
+            foreach($rows as $row){
+                if(!in_array($row['membership_type'],['single','family'],true))continue;
+                $id=$row['catalog_id'];
+                CatalogInput::id($id);
+                if(!$row['id'])throw new DomainException('Tarif nicht verfügbar.',404);
+                $data=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+                if((bool)$row['active']!==($data['active']??null))throw new DomainException('Ursprünglichen Tarifstand bitte prüfen lassen.',503);
+                $rates[$row['membership_type']]=['id'=>$id,'kind'=>'contribution','data'=>$data,
+                    'version'=>(int)$row['version'],'linked_membership_types'=>$links[$id]];
+            }
             return$rates;
         });
     }
@@ -58,8 +71,9 @@ final class CatalogRepository
         return$this->read(function()use($kinds,$search,$page):array{
             $actor=$this->actor();$args=[$actor['club_id'],...$kinds];$where=' WHERE club_id=? AND kind IN ('.implode(',',array_fill(0,count($kinds),'?')).')';
             if($search!==''){$where.=" AND LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',JSON_UNQUOTE(JSON_EXTRACT(payload,'$.name')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.description')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tags')))))>0";$args[]=$search;}
-            $total=(int)Db::run($this->db,'SELECT COUNT(*) FROM settings_catalog'.$where.' FOR SHARE NOWAIT',$args)->fetchColumn();$pages=max(1,(int)ceil($total/25));$error=(int)$page>$pages?'Verfügbare Tarifseite auswählen.':'';
-            $rows=$error===''?Db::run($this->db,"SELECT * FROM settings_catalog".$where." ORDER BY kind,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.name')),id LIMIT 25 OFFSET ".(((int)$page-1)*25).' FOR SHARE NOWAIT',$args)->fetchAll():[];
+            ['rows'=>$rows,'total'=>$total,'pages'=>$pages]=\Kulturhus\Verein\Infrastructure\Database\PreparedQueries::lockedPage(
+                $this->db,'*','FROM settings_catalog'.$where,"kind,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.name')),id",$args,(int)$page,25);
+            $error=(int)$page>$pages?'Verfügbare Tarifseite auswählen.':'';
             foreach($rows as&$row){$row['data']=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);unset($row['payload']);}unset($row);
             return['rows'=>$rows,'total'=>$total,'pages'=>$pages,'page'=>$error===''?(int)$page:null,'page_input'=>$page,'query'=>$search,'per_page'=>25,'error'=>$error];
         });

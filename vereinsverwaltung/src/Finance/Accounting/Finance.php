@@ -1,6 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
 
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use DomainException;
 use PDO;
 
@@ -265,7 +266,24 @@ final class Finance
     private function accountRows(array $actor,bool $snapshot):array
     {
         $club=$actor['club_id'];
-        $q=$this->db->prepare('SELECT a.*,a.opening_cents+COALESCE((SELECT SUM(t.cents) FROM finance_transactions t WHERE t.club_id=a.club_id AND t.account_id=a.id),0) AS balance_cents FROM finance_accounts a WHERE a.club_id=? ORDER BY name');
+        $balance='a.opening_cents+COALESCE((SELECT SUM(t.cents) FROM finance_transactions t WHERE t.club_id=a.club_id AND t.account_id=a.id),0) AS balance_cents';
+        if($this->db instanceof MySqlDatabaseConnection && $this->db->pageRead()!==null){
+            try{
+                $q=$this->db->prepare("SELECT a.*,$balance,COALESCE(s.active,1) AS active,COALESCE(s.tax_account,'') AS tax_account,
+                    COALESCE(s.version,0) AS version,COALESCE(s.fints_read,1) AS fints_read,COALESCE(s.fints_write,0) AS fints_write
+                    FROM finance_accounts a LEFT JOIN finance_account_settings s ON s.club_id=a.club_id AND s.account_id=a.id
+                    WHERE a.club_id=? ORDER BY a.name");
+                $q->execute([$club]);
+                $rows=$q->fetchAll();
+                foreach($rows as &$row)$row['balance_cents']=(int)$row['balance_cents'];
+                unset($row);
+                return $rows;
+            }catch(\PDOException $failure){
+                // Optional account columns may not exist during a package upgrade.
+                if(!in_array((int)($failure->errorInfo[1]??0),[1054,1146],true))throw $failure;
+            }
+        }
+        $q=$this->db->prepare("SELECT a.*,$balance FROM finance_accounts a WHERE a.club_id=? ORDER BY name");
         $q->execute([$club]);$rows=$q->fetchAll();
         if(!$rows)return [];
         $settings=[];$defaults=['active'=>1,'tax_account'=>'','version'=>0,'fints_read'=>1,'fints_write'=>0];
@@ -298,15 +316,54 @@ final class Finance
     /** Current source for a financial decision, including a caller with an older read view. */
     public function currentEntry(string $id):array
     {
+        return $this->currentEntries([$id])[0];
+    }
+
+    /** Keep the physical row locks of currentEntry, including on an older snapshot.
+     * Only entries with original funding need the full individual proof. */
+    public function currentEntries(array $ids):array
+    {
+        if(!$ids)return [];
+        if(count($ids)>500)throw new DomainException('Höchstens 500 Belege gleichzeitig prüfen.',422);
         $own=!$this->db->inTransaction();
         try{
-            if($own)$this->db->exec('START TRANSACTION');$a=$this->actor();
-            $q=$this->db->prepare('SELECT e.*,'.self::pastSettledSql(true).' past_settled,r.reversed_on,r.reason FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.club_id=? AND e.id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);$row=$q->fetch();
-            if(!$row)throw new DomainException('Beleg nicht verfügbar.');
-            $q=$this->db->prepare('SELECT l.id,l.cents,l.voided_at,returned.id AS return_id FROM finance_allocations l LEFT JOIN finance_transactions returned ON returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id WHERE l.club_id=? AND l.entry_id=? ORDER BY l.id,returned.id FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);
-            $row['allocated_cents']=0;foreach($q as$allocation)if($allocation['voided_at']===null&&$allocation['return_id']===null)$row['allocated_cents']+=(int)$allocation['cents'];
-            if(PaymentFundingLedger::hasBasis($this->db,$a['club_id'],$id,true))$row['allocated_cents']=PaymentFundingLedger::entry($this->db,$a['club_id'],$id,(int)$row['amount_cents'],true)['paid_cents'];
-            $result=$this->paymentState($row);if($own)$this->db->commit();return $result;
+            if($own)$this->db->exec('START TRANSACTION');
+            $club=$this->actor()['club_id'];
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $args=[$club,...$ids];
+            $q=$this->db->prepare('SELECT e.*,'.self::pastSettledSql(true).' past_settled,r.reversed_on,r.reason
+                FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
+                WHERE e.club_id=? AND e.id IN ('.$marks.') ORDER BY e.id FOR SHARE NOWAIT');
+            $q->execute($args);
+            $entries=array_column($q->fetchAll(),null,'id');
+            if(count($entries)!==count($ids))throw new DomainException('Beleg nicht verfügbar.');
+            $paid=$basis=[];
+            $q=$this->db->prepare('SELECT l.entry_id,l.id,l.cents,l.voided_at,returned.id AS return_id
+                FROM finance_allocations l LEFT JOIN finance_transactions returned
+                    ON returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id
+                WHERE l.club_id=? AND l.entry_id IN ('.$marks.') ORDER BY l.entry_id,l.id,returned.id FOR SHARE NOWAIT');
+            $q->execute($args);
+            foreach($q as $allocation){
+                if($allocation['voided_at']!==null||$allocation['return_id']!==null)continue;
+                $id=$allocation['entry_id'];
+                $paid[$id]=($paid[$id]??0)+(int)$allocation['cents'];
+            }
+            if(PaymentFunding::available($this->db)){
+                $q=$this->db->prepare('SELECT entry_id FROM finance_allocation_funding
+                    WHERE club_id=? AND entry_id IN ('.$marks.') ORDER BY entry_id FOR SHARE NOWAIT');
+                $q->execute($args);
+                $basis=array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN),true);
+            }
+            $result=[];
+            foreach($ids as $key){
+                $row=$entries[$key]??throw new DomainException('Beleg nicht verfügbar.');
+                $row['allocated_cents']=isset($basis[$key])
+                    ?PaymentFundingLedger::entry($this->db,$club,$row['id'],(int)$row['amount_cents'],true)['paid_cents']
+                    :($paid[$key]??0);
+                $result[]=$this->paymentState($row);
+            }
+            if($own)$this->db->commit();
+            return $result;
         }catch(\Throwable$failure){if($own&&$this->db->inTransaction())$this->db->rollBack();if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Beleg oder Zahlung wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw $failure;}
     }
     private function entryWhere(array $filter):array
@@ -330,7 +387,18 @@ final class Finance
         if(($filter['q']??'')!==''){$term=self::field($filter,'q',150);$where[]='(instr(lower(e.description),lower(?))>0 OR instr(lower(e.counterparty),lower(?))>0 OR instr(lower(COALESCE(e.notes,\'\')),lower(?))>0 OR instr(lower(COALESCE(e.display_number,\'\')),lower(?))>0)';array_push($params,$term,$term,$term,$term);}
         return [implode(' AND ',$where),$params];
     }
-    private function entrySelect():string{return 'SELECT e.*,'.self::pastSettledSql().' past_settled,'.$this->allocatedSql().' AS allocated_cents,(SELECT group_concat(DISTINCT a.name) FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL) AS account_name,r.reversed_on,r.reason FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE ';}
+    private function entrySelect(?string $allocated=null,string $pageJoin=''):string
+    {
+        $settled=self::pastSettledSql();
+        $allocated??=$this->allocatedSql();
+        return "SELECT e.*,$settled past_settled,$allocated AS allocated_cents,
+            (SELECT GROUP_CONCAT(DISTINCT a.name) FROM finance_allocations l
+             JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
+             JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
+             WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL) AS account_name,
+            r.reversed_on,r.reason FROM finance_entries e $pageJoin
+            LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE ";
+    }
     public function entries(array $filter=[]):array
     {
         [$where,$params]=$this->entryWhere($filter);$q=$this->db->prepare($this->entrySelect().$where.' ORDER BY e.document_date DESC,e.number DESC LIMIT 1001');$q->execute($params);$rows=$q->fetchAll();
@@ -362,15 +430,73 @@ final class Finance
         return array_column($q->fetchAll(),null,'entry_id');
     }
 
-    /** Compact sort/payment facts for all matches; only selected whole originals. */
+    /** Match paymentState and entryTotals without transferring every receipt to PHP.
+     * Historical confirmations settle only an otherwise unallocated expense. */
+    private function catalogueTotals(string $scope,array $params,string $allocated):array
+    {
+        $settled=self::pastSettledSql();
+        $active="e.status<>'cancelled' AND r.reversed_on IS NULL";
+        $q=$this->db->prepare("SELECT COUNT(*) AS matches,
+            SUM(IF($active AND e.kind<>'expense',e.amount_cents,0)) AS income,
+            SUM(IF($active AND e.kind='expense',e.amount_cents,0)) AS expense,
+            SUM(IF($active,$allocated,0)) AS allocated,
+            SUM(IF($active AND $settled,IF($allocated=0,e.amount_cents,0),0)) AS historical
+            $scope");
+        $q->execute($params);
+        $row=$q->fetch();
+        $income=(int)$row['income'];
+        $expense=(int)$row['expense'];
+        $allocated=(int)$row['allocated'];
+        $remaining=$income+$expense-$allocated-(int)$row['historical'];
+        $net=$income-$expense;
+        return [(int)$row['matches'],compact('income','expense','allocated','remaining','net')];
+    }
+
+    /** Legacy names use PHP numeric-string comparison for pairs like "02" and "2",
+     * and byte comparison otherwise. A MySQL text collation changes that order. */
+    private function counterpartyPage(string $scope,array $params,string $order,int $offset,int $size):array
+    {
+        $q=$this->db->prepare("SELECT e.id,e.number,e.counterparty $scope ORDER BY e.document_date DESC,e.number DESC");
+        $q->execute($params);
+        $keys=$q->fetchAll(PDO::FETCH_NUM);
+        $direction=$order==='desc'?-1:1;
+        usort($keys,static fn($a,$b)=>(($a[2]<=>$b[2])?:($a[1]<=>$b[1]))*$direction);
+        return array_column(array_slice($keys,$offset,$size),0);
+    }
+
     public function entriesPage(array $filter=[],mixed $page=1,mixed $sort='document_date',mixed $order='desc',mixed $size=6):array
     {
         if((!is_int($page)&&!is_string($page))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$page)||(int)$page>1000000||!is_string($sort)||!in_array($sort,['number','document_date','counterparty','amount_cents'],true)||!is_string($order)||!in_array($order,['asc','desc'],true)||!is_int($size)||!in_array($size,[6,20,40,100],true))throw new DomainException('Belegseite oder Sortierung prüfen.');
         [$where,$params]=$this->entryWhere($filter);$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION');}
         try{
-            $q=$this->db->prepare('SELECT e.id,e.number,e.document_date,e.counterparty,e.amount_cents,e.kind,e.status,'.self::pastSettledSql().' past_settled,r.reversed_on,'.$this->allocatedSql().' AS allocated_cents FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE '.$where.' ORDER BY e.document_date DESC,e.number DESC');$q->execute($params);$index=[];while($r=$q->fetch())$index[]=$this->paymentState($r);$q->closeCursor();
-            $total=count($index);$totals=self::entryTotals($index);usort($index,fn($a,$b)=>(($a[$sort]<=>$b[$sort])?:($a['number']<=>$b['number']))*($order==='desc'?-1:1));$pages=max(1,(int)ceil($total/$size));$page=min((int)$page,$pages);$ids=array_column(array_slice($index,($page-1)*$size,$size),'id');$rows=[];
-            if($ids){$q=$this->db->prepare($this->entrySelect().$where.' AND e.id IN ('.implode(',',array_fill(0,count($ids),'?')).')');$q->execute([...$params,...$ids]);$byId=[];while($r=$q->fetch())$byId[$r['id']]=$this->paymentState($r);foreach($ids as$id)$rows[]=$byId[$id];}
+            $scope='FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE '.$where;
+            $allocated=$this->allocatedSql();
+            [$total,$totals]=$this->catalogueTotals($scope,$params,$allocated);
+            $pages=max(1,(int)ceil($total/$size));
+            $page=min((int)$page,$pages);
+            $offset=($page-1)*$size;
+            $rows=[];
+            if($total){
+                if($sort==='counterparty'){
+                    $ids=$this->counterpartyPage($scope,$params,$order,$offset,$size);
+                    $marks=implode(',',array_fill(0,count($ids),'?'));
+                    $q=$this->db->prepare($this->entrySelect($allocated).$where." AND e.id IN ($marks)");
+                    $q->execute([...$params,...$ids]);
+                    $byId=[];
+                    foreach($q as $r)$byId[$r['id']]=$this->paymentState($r);
+                    foreach($ids as $id)$rows[]=$byId[$id];
+                }else{
+                    // Sort keys and direction were checked against fixed lists above.
+                    $sortSql=$sort==='number'?"e.number $order":"e.$sort $order,e.number $order";
+                    // Limit the identifiers first. Otherwise MySQL may evaluate the paid
+                    // amount and account names for every row before applying the sort.
+                    $join="JOIN (SELECT e.club_id,e.id $scope ORDER BY $sortSql LIMIT $size OFFSET $offset) page
+                        ON page.club_id=e.club_id AND page.id=e.id";
+                    $q=$this->db->prepare($this->entrySelect($allocated,$join)."e.club_id=? ORDER BY $sortSql");
+                    $q->execute([...$params,$params[0]]);
+                    foreach($q as $r)$rows[]=$this->paymentState($r);
+                }
+            }
             if($owned)$this->db->commit();if($this->actor()['club_id']!==$params[0])throw new DomainException('Vereinszugang geändert.');return compact('rows','total','totals','page','pages','sort','order','size');
         }catch(\Throwable$e){if($owned&&$this->db->inTransaction())$this->db->rollBack();throw$e;}
     }
@@ -419,7 +545,12 @@ final class Finance
                 ? [['ordinal'=>1,'description'=>$description,'gross_cents'=>self::cents(self::field($data,'amount',30,true)),'tax_rate'=>0,'tax_cents'=>0,'sphere'=>'','account_code'=>'','account_name'=>'','account_category'=>'','catalog_year'=>null,'booking_key'=>'','booking_key_snapshot'=>'']]
                 : $this->normalizePositions($data['positions']??[['description'=>$description,'amount'=>self::field($data,'amount',30,true),'tax_rate'=>'0']],$kind,$date,[],$data['tax_rounding']??null);
             $amount=(int)array_sum(array_column($positions,'gross_cents'));
-            $q=$this->db->prepare('SELECT COALESCE(MAX(number),0)+1 FROM finance_entries WHERE club_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id']]);$number=(int)$q->fetchColumn();$id=bin2hex(random_bytes(16));
+            // MAX with a locking read can visit the adjacent club's last
+            // number. Seek inside the unique (club_id,number) index instead.
+            $q=$this->db->prepare('SELECT number FROM finance_entries WHERE club_id=? ORDER BY number DESC LIMIT 1 FOR SHARE NOWAIT');
+            $q->execute([$a['club_id']]);
+            $number=(int)$q->fetchColumn()+1;
+            $id=bin2hex(random_bytes(16));
             $this->db->prepare("INSERT INTO finance_entries (id,club_id,number,kind,description,counterparty,amount_cents,document_date,due_date,status,category,notes,request_key) VALUES (?,?,?,?,?,?,?,?,?,'open',?,?,?)")->execute([$id,$a['club_id'],$number,$kind,$description,$counterparty,$amount,$date,$due,$category,$notes,$key]);
             $display=Numbering::allocate($this->db,$a['club_id'],$kind==='expense'?'expense':'invoice',$date,$id,$number);
             $this->db->prepare('UPDATE finance_entries SET display_number=? WHERE club_id=? AND id=?')->execute([$display,$a['club_id'],$id]);
@@ -473,15 +604,32 @@ final class Finance
             $contactId=$c['id'];
             if(($f['id']??'')!==$expectedFamily)throw new DomainException('Familienzuordnung geändert. Bitte neu laden.');
             $people=$f?array_column($f['people'],'id'):[$contactId];$covered=[];
-            foreach($people as $person){$q=$this->db->prepare('SELECT 1 FROM memberships WHERE club_id=? AND contact_id=? AND starts_on<=? AND (ends_on IS NULL OR ends_on>=?) FOR SHARE NOWAIT');$q->execute([$a['club_id'],$person,$year.'-12-31',$year.'-01-01']);if($q->fetchColumn())$covered[]=$person;}
+            $eligible=[];
+            foreach(array_chunk($people,500) as $batch){
+                $marks=implode(',',array_fill(0,count($batch),'?'));
+                $q=PreparedQueries::run($this->db,"SELECT contact_id FROM memberships WHERE club_id=? AND contact_id IN ($marks)
+                    AND starts_on<=? AND (ends_on IS NULL OR ends_on>=?) ORDER BY contact_id FOR SHARE NOWAIT",
+                    [$a['club_id'],...$batch,$year.'-12-31',$year.'-01-01']);
+                foreach($q->fetchAll(PDO::FETCH_COLUMN) as $person)$eligible[$person]=true;
+            }
+            // Preserve the family's original order in the immutable invoice snapshot.
+            foreach($people as $person)if(isset($eligible[$person]))$covered[]=$person;
             if(!$covered)throw new DomainException('Keine Mitgliedschaft im gewählten Beitragsjahr.');
             $key=substr(hash('sha256','annual-dues:'.$a['club_id'].':'.($f?'family:'.$f['id']:'person:'.$contactId).':'.$year),0,32);
             $q=$this->db->prepare('SELECT id FROM finance_entries WHERE club_id=? AND request_key=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$key]);$existing=$q->fetchColumn();
-            foreach($covered as $person){$q=$this->db->prepare('SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id=? AND year=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$person,$year]);$previous=$q->fetchColumn();if($previous&&$previous!==$existing)throw new DomainException('Für eine zugeordnete Person besteht bereits eine Beitragsforderung in diesem Jahr. Vor einer Änderung bitte die vorhandene Forderung prüfen.');}
+            foreach(array_chunk($covered,500) as $batch){
+                $marks=implode(',',array_fill(0,count($batch),'?'));
+                $q=PreparedQueries::run($this->db,"SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id IN ($marks)
+                    AND year=? ORDER BY contact_id FOR SHARE NOWAIT",[$a['club_id'],...$batch,$year]);
+                foreach($q->fetchAll(PDO::FETCH_COLUMN) as $previous){
+                    if($previous&&$previous!==$existing)throw new DomainException('Für eine zugeordnete Person besteht bereits eine Beitragsforderung in diesem Jahr. Vor einer Änderung bitte die vorhandene Forderung prüfen.');
+                }
+            }
             if(!$existing&&!$matching&&array_intersect_key($this->declaredPayments($a['club_id'],$year),array_flip($covered)))
                 throw new DomainException('Dieser Beitrag gilt laut Verein als bezahlt. Einen vorhandenen Zahlungseingang direkt in der Bank zuordnen.');
             if(!$existing){$rate=ContributionRates::all($this->db,$a['club_id'],true)[$f?'family':'single'];$payer=$f?DocumentCatalog::query($this->db,'SELECT * FROM contacts WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$a['club_id'],$f['payer_contact_id']])->fetch():$c;$today=$invoiceDate??$this->businessDay();$entry=$this->createEntryLocked(['kind'=>'contribution','description'=>($f?'Familienbeitrag · '.$f['name']:'Einzelbeitrag · '.$c['name']).' · '.$year,'counterparty'=>$payer['name'],'category'=>'membership','amount'=>self::decimal($rate['amount_cents']),'document_date'=>$today,'due_date'=>$dueDate??self::contributionDueDate($today),'notes'=>json_encode(['year'=>$year,'family'=>$f['id']??null,'payer'=>$payer['id'],'covered_contacts'=>$covered,'contribution_rate'=>$rate],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)],$key,$a);}else{$entry=$existing;}
-            foreach($covered as $person)$this->db->prepare('INSERT IGNORE INTO member_dues_people VALUES(?,?,?,?)')->execute([$a['club_id'],$person,$year,$entry]);
+            PreparedQueries::insertRows($this->db,'INSERT IGNORE INTO member_dues_people',
+                array_map(static fn($person)=>[$a['club_id'],$person,$year,$entry],$covered));
             return $entry;
     }
     public static function entryTotals(array $rows):array
@@ -536,13 +684,52 @@ final class Finance
     private function overviewData(string $from,string $to,bool $dashboard):array
     {
         $a=$this->actor();self::date($from);self::date($to);if($from>$to)throw new DomainException('Auswertungszeitraum prüfen.');
-        // Cashflow comes from transactions once, independent of how many documents they cover.
-        $q=$this->db->prepare('SELECT substr(t.booked_on,1,7) AS month,(t.cents-SIGN(t.cents)*'.self::INTERNAL_ALLOCATED.') AS cents,COALESCE(o.cents,t.cents) AS original_cents FROM finance_transactions t LEFT JOIN finance_transactions o ON o.club_id=t.club_id AND o.id=t.reversal_of WHERE t.club_id=? AND t.booked_on>=? AND t.booked_on<=? ORDER BY t.booked_on');$q->execute([$a['club_id'],$from,$to]);$months=[];
-        foreach($q->fetchAll() as $row){$m=$row['month'];$months[$m]??=['month'=>$m,'income'=>0,'expense'=>0,'donations'=>0];if($row['original_cents']>0)$months[$m]['income']+=(int)$row['cents'];else $months[$m]['expense']-=(int)$row['cents'];}
-        $sql="SELECT t.booked_on AS day,l.cents FROM finance_allocations l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id WHERE l.club_id=? AND l.voided_at IS NULL AND e.kind='donation' UNION ALL SELECT r.booked_on,-l.cents FROM finance_allocations l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id JOIN finance_transactions r ON r.club_id=l.club_id AND r.reversal_of=l.transaction_id WHERE l.club_id=? AND l.voided_at IS NULL AND e.kind='donation'";
-        $q=$this->db->prepare("SELECT substr(day,1,7) AS month,SUM(cents) AS donations FROM ($sql) AS donation_movements WHERE day>=? AND day<=? GROUP BY month");$q->execute([$a['club_id'],$a['club_id'],$from,$to]);foreach($q->fetchAll() as $r)$months[$r['month']]['donations']=(int)$r['donations'];
+        // Aggregate before transfer. Separate donation movements from cashflow:
+        // a single payment can cover multiple documents, including reversals.
+        $internal=self::INTERNAL_ALLOCATED;
         $remaining='e.amount_cents-'.$this->allocatedSql();
-        $q=$this->db->prepare("SELECT COALESCE(SUM(CASE WHEN e.kind='expense' THEN 0 ELSE $remaining END),0) AS receivables,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $remaining ELSE 0 END),0) AS payables FROM finance_entries e WHERE e.club_id=? AND e.status='open' AND NOT ".self::pastSettledSql());$q->execute([$a['club_id']]);$open=array_map('intval',$q->fetch());ksort($months);$months=array_values($months);
+        $settled=self::pastSettledSql();
+        $sql=<<<SQL
+            WITH cash AS (
+                SELECT SUBSTR(t.booked_on,1,7) AS month,t.cents-SIGN(t.cents)*$internal AS cents,
+                    COALESCE(o.cents,t.cents)>0 AS is_income
+                FROM finance_transactions t
+                LEFT JOIN finance_transactions o ON o.club_id=t.club_id AND o.id=t.reversal_of
+                WHERE t.club_id=? AND t.booked_on BETWEEN ? AND ?
+            ), donations AS (
+                SELECT SUBSTR(t.booked_on,1,7) AS month,l.cents
+                FROM finance_transactions t
+                JOIN finance_allocations l ON l.club_id=t.club_id AND l.transaction_id=t.id
+                JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
+                WHERE t.club_id=? AND t.booked_on BETWEEN ? AND ? AND l.voided_at IS NULL AND e.kind='donation'
+                UNION ALL
+                SELECT SUBSTR(r.booked_on,1,7),-l.cents
+                FROM finance_transactions r
+                JOIN finance_allocations l ON l.club_id=r.club_id AND l.transaction_id=r.reversal_of
+                JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
+                WHERE r.club_id=? AND r.booked_on BETWEEN ? AND ? AND l.voided_at IS NULL AND e.kind='donation'
+            ), monthly AS (
+                SELECT month,SUM(IF(is_income,cents,0)) AS income,SUM(IF(is_income,0,-cents)) AS expense
+                FROM cash GROUP BY month
+            ), outstanding AS (
+                SELECT SUM(IF(e.kind='expense',0,$remaining)) AS receivables,
+                    SUM(IF(e.kind='expense',$remaining,0)) AS payables
+                FROM finance_entries e WHERE e.club_id=? AND e.status='open' AND NOT $settled
+            )
+            SELECT m.month,m.income,m.expense,d.donations,o.receivables,o.payables
+            FROM outstanding o LEFT JOIN monthly m ON TRUE
+            LEFT JOIN (SELECT month,SUM(cents) AS donations FROM donations GROUP BY month) d ON d.month=m.month
+            ORDER BY m.month
+            SQL;
+        $range=[$a['club_id'],$from,$to];
+        $q=$this->db->prepare($sql);
+        $q->execute([...$range,...$range,...$range,$a['club_id']]);
+        $months=[];
+        foreach($q as $row){
+            $open=['receivables'=>(int)$row['receivables'],'payables'=>(int)$row['payables']];
+            if($row['month']!==null)$months[]=['month'=>$row['month'],'income'=>(int)$row['income'],
+                'expense'=>(int)$row['expense'],'donations'=>(int)$row['donations']];
+        }
         $accounts=$this->accountRows($a,$dashboard);
         $funds=(int)array_sum(array_column(array_filter($accounts,static fn($r)=>$r['active']),'balance_cents'));
         $overview=['funds'=>$funds,'projected'=>$funds+(int)$open['receivables']-(int)$open['payables'],'months'=>$months,'income'=>array_sum(array_column($months,'income')),'expense'=>array_sum(array_column($months,'expense')),'donations'=>array_sum(array_column($months,'donations'))]+$open;
@@ -559,33 +746,180 @@ final class Finance
     {
         $a=$this->actor();$q=$this->db->prepare('SELECT closed_through FROM cash_closures WHERE club_id=? AND account_id=? ORDER BY closed_through DESC LIMIT 1'.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));$q->execute([$a['club_id'],$accountId]);$closed=$q->fetchColumn();if($closed&&$date<=$closed)throw new DomainException('Dieser Kassenzeitraum ist abgeschlossen. Nur spätere Buchungen sind möglich.');
     }
-    private function accountMovements(string $id):array
+    /** Group receipts once for the selected accounts. Keep movement locks on
+     * the physical rows when a caller owns a closing transaction. */
+    private function accountMovements(array $actor,array $accounts):array
     {
-        $a=$this->actor();$this->account($id);
-        $q=$this->db->prepare('SELECT t.id,t.id AS transaction_id,t.booked_on AS day,t.counterparty,t.description,t.cents,t.reversal_of IS NOT NULL AS reversal,r.booked_on AS reversed_on,'.$this->transactionAllocatedSql().' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents,(SELECT group_concat(DISTINCT e.display_number) FROM '.PaymentFunding::rows($this->db).' l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id WHERE l.club_id=t.club_id AND l.transaction_id=COALESCE(t.reversal_of,t.id) AND l.voided_at IS NULL) AS receipt_numbers,0 AS number FROM finance_transactions t LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE t.club_id=? AND t.account_id=?'.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));$q->execute([$a['club_id'],$id]);$rows=$q->fetchAll();
-        foreach($rows as &$r){$r['remaining_cents']=abs((int)$r['cents'])-(int)$r['allocated_cents'];if((int)$r['internal_cents']>0)$r['receipt_numbers']=implode(', ',array_filter([$r['receipt_numbers'],'Eigener Geldtransfer']));if((int)$r['excess_return_cents']>0)$r['receipt_numbers']=implode(', ',array_filter([$r['receipt_numbers'],'Rückzahlung eines Überschusses']));}unset($r);
-        usort($rows,fn($x,$y)=>[$x['day'],$x['cents']<0?1:0,$x['id']]<=>[$y['day'],$y['cents']<0?1:0,$y['id']]);return $rows;
+        $byAccount=[];
+        foreach(array_chunk($accounts,200) as $ids){
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $params=[$actor['club_id'],...$ids];
+            $links=PaymentFunding::movementRows($this->db);
+            $allocated=$this->transactionAllocatedSql();
+            $internal=self::INTERNAL_ALLOCATED;
+            $excess=self::excessReturnAllocatedSql($this->db);
+            $sql="WITH selected_payments AS (
+                    SELECT club_id,id,reversal_of FROM finance_transactions WHERE club_id=? AND account_id IN ($marks)
+                  ), links AS ($links), receipts AS (
+                    SELECT l.club_id,l.movement_id,GROUP_CONCAT(DISTINCT e.display_number) AS receipt_numbers
+                    FROM links l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
+                    GROUP BY l.club_id,l.movement_id
+                  )
+                  SELECT t.account_id,t.id,t.id AS transaction_id,t.booked_on AS day,t.counterparty,t.description,
+                         t.cents,t.reversal_of IS NOT NULL AS reversal,r.booked_on AS reversed_on,
+                         $allocated AS allocated_cents,$internal AS internal_cents,$excess AS excess_return_cents,
+                         n.receipt_numbers,0 AS number
+                  FROM finance_transactions t
+                  LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id
+                  LEFT JOIN receipts n ON n.club_id=t.club_id AND n.movement_id=t.id
+                  WHERE t.club_id=? AND t.account_id IN ($marks)";
+            $q=$this->db->prepare($sql.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));
+            $q->execute([...$params,...$params]);
+            foreach($q as $r){
+                $account=$r['account_id'];
+                unset($r['account_id']);
+                $r['remaining_cents']=abs((int)$r['cents'])-(int)$r['allocated_cents'];
+                if((int)$r['internal_cents']>0)$r['receipt_numbers']=implode(', ',array_filter([$r['receipt_numbers'],'Eigener Geldtransfer']));
+                if((int)$r['excess_return_cents']>0)$r['receipt_numbers']=implode(', ',array_filter([$r['receipt_numbers'],'Rückzahlung eines Überschusses']));
+                $byAccount[$account][]=$r;
+            }
+        }
+        foreach($byAccount as &$rows)usort($rows,fn($x,$y)=>[$x['day'],$x['cents']<0?1:0,$x['id']]<=>[$y['day'],$y['cents']<0?1:0,$y['id']]);
+        unset($rows);
+        return $byAccount;
     }
+
     private function assertCashBalance(array $account,string $date,int $change):void
     {
-        $rows=$this->accountMovements($account['id']);$rows[]=['day'=>$date,'cents'=>$change];$daily=[];foreach($rows as $row)$daily[$row['day']]=($daily[$row['day']]??0)+(int)$row['cents'];ksort($daily);$balance=(int)$account['opening_cents'];foreach($daily as $cents){$balance+=$cents;if($balance<0)throw new DomainException('Der Kassenbestand würde negativ. Buchung nicht gespeichert.');}
+        // insertTransaction already owns the account row. Check every daily
+        // close, including later days affected by a backdated entry.
+        $q=$this->db->prepare('SELECT booked_on,SUM(cents) AS net FROM finance_transactions
+            WHERE club_id=? AND account_id=? GROUP BY booked_on ORDER BY booked_on FOR SHARE NOWAIT');
+        $q->execute([$account['club_id'],$account['id']]);
+        $balance=(int)$account['opening_cents'];
+        $pending=true;
+        foreach($q as $day){
+            if($pending && $date<=$day['booked_on']){
+                $balance+=$change;
+                $pending=false;
+                if($balance<0 && $date<$day['booked_on'])throw new DomainException('Der Kassenbestand würde negativ. Buchung nicht gespeichert.');
+            }
+            $balance+=(int)$day['net'];
+            if($balance<0)throw new DomainException('Der Kassenbestand würde negativ. Buchung nicht gespeichert.');
+        }
+        if($pending && $balance+$change<0)throw new DomainException('Der Kassenbestand würde negativ. Buchung nicht gespeichert.');
     }
     public function cashbook(string $id,string $from,string $to):array
     {
         $account=$this->account($id);if($account['kind']!=='cash')throw new DomainException('Dieses Konto ist keine Barkasse.');self::date($from);self::date($to);if($from>$to||$from<$account['opened_on'])throw new DomainException('Kassenzeitraum prüfen: Beginn frühestens bei Kontoeröffnung.');
         $opening=(int)$account['opening_cents'];$balance=$opening;$rows=[];$income=0;$expense=0;
-        foreach($this->accountMovements($id) as $r){if($r['day']<$from){$opening+=(int)$r['cents'];$balance=$opening;continue;}if($r['day']>$to)break;$balance+=(int)$r['cents'];$r['balance']=$balance;$rows[]=$r;if($r['cents']>=0)$income+=(int)$r['cents'];else $expense-=(int)$r['cents'];}
+        foreach($this->accountMovements($this->actor(),[$account['id']])[$account['id']]??[] as $r){if($r['day']<$from){$opening+=(int)$r['cents'];$balance=$opening;continue;}if($r['day']>$to)break;$balance+=(int)$r['cents'];$r['balance']=$balance;$rows[]=$r;if($r['cents']>=0)$income+=(int)$r['cents'];else $expense-=(int)$r['cents'];}
         $a=$this->actor();$q=$this->db->prepare('SELECT * FROM cash_closures WHERE club_id=? AND account_id=? ORDER BY closed_through DESC');$q->execute([$a['club_id'],$id]);return ['account'=>$account,'from'=>$from,'to'=>$to,'opening'=>$opening,'closing'=>$balance,'income'=>$income,'expense'=>$expense,'rows'=>$rows,'closures'=>$q->fetchAll()];
     }
     public function bankJournal(?string $id=null):array
     {
-        $accounts=$id!==null?[$this->account($id)]:$this->accounts();$rows=[];
-        foreach($accounts as $account)foreach($this->accountMovements($account['id']) as $row)$rows[]=$row+['account_name'=>$account['name']];
+        $actor=$this->actor();
+        if($id!==null)$accounts=[$this->account($id)];
+        else{
+            $q=$this->db->prepare('SELECT id,name FROM finance_accounts WHERE club_id=? ORDER BY name');
+            $q->execute([$actor['club_id']]);
+            $accounts=$q->fetchAll();
+        }
+        $grouped=$this->accountMovements($actor,array_column($accounts,'id'));
+        $rows=[];
+        foreach($accounts as $account)foreach($grouped[$account['id']]??[] as $row)$rows[]=$row+['account_name'=>$account['name']];
         usort($rows,fn($x,$y)=>[$y['day'],$y['number'],$y['reversal']]<=>[$x['day'],$x['number'],$x['reversal']]);return $rows;
     }
+    /** The caller holds the cash account. Read the actual assignment rows under
+     * shared locks, including the original proof of every partial return.
+     * A report aggregate or an earlier preview is not a closing decision. */
+    private function cashAssignments(string $club,array $ids):array
+    {
+        $totals=array_fill_keys($ids,0);
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $params=[$club,...$ids];
+        $q=$this->db->prepare("SELECT transaction_id,cents,voided_at FROM finance_allocations
+            WHERE club_id=? AND transaction_id IN ($marks) FOR SHARE NOWAIT");
+        $q->execute($params);
+        foreach($q as $row){
+            if($row['voided_at']===null)$totals[$row['transaction_id']]+=(int)$row['cents'];
+        }
+        // Separate index lookups on the two legs avoid locking the rest of the club.
+        $pairs=['finance_internal_movements'=>['outgoing_id','incoming_id']];
+        if(self::excessReturnsAvailable($this->db))$pairs['finance_excess_returns']=['source_id','returned_id'];
+        foreach($pairs as $table=>[$debit,$credit]){
+            foreach([$debit,$credit] as $leg){
+                $q=$this->db->prepare("SELECT $debit,$credit,cents FROM $table
+                    WHERE club_id=? AND $leg IN ($marks) AND voided_at IS NULL FOR SHARE NOWAIT");
+                $q->execute($params);
+                foreach($q as $row){
+                    if($leg===$credit && $row[$credit]===$row[$debit])continue;
+                    $totals[$row[$leg]]+=(int)$row['cents'];
+                }
+            }
+        }
+        if(PaymentFunding::available($this->db)){
+            $q=$this->db->prepare("SELECT counter_id,id FROM finance_partial_returns
+                WHERE club_id=? AND counter_id IN ($marks) AND voided_at IS NULL ORDER BY counter_id,id FOR SHARE NOWAIT");
+            $q->execute($params);
+            foreach($q->fetchAll() as $item){
+                $original=PartialReturnOriginals::read($this->db,$club,$item['id'],true);
+                $totals[$item['counter_id']]+=(int)$original['cents'];
+            }
+        }
+        return $totals;
+    }
+
+    private function closingBalance(array $account,string $through):int
+    {
+        $club=$account['club_id'];
+        $balance=(int)$account['opening_cents'];
+        $columns=$this->transactionSourceColumns(true);
+        $cursor='';
+        $params=[$club,$account['id'],$through];
+        $args=$params;
+        do{
+            $q=$this->db->prepare("SELECT t.id,t.account_id,t.cents,t.booked_on,t.reversal_of,r.booked_on AS reversed_on$columns
+                FROM finance_transactions t
+                LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id
+                WHERE t.club_id=? AND t.account_id=? AND t.booked_on<=? $cursor
+                ORDER BY t.booked_on,t.id LIMIT 200 FOR SHARE NOWAIT");
+            $q->execute($args);
+            $rows=$q->fetchAll();
+            if(!$rows)break;
+            $this->bankProofRows($rows,$club,true);
+            $assigned=$this->cashAssignments($club,array_column($rows,'id'));
+            foreach($rows as $row){
+                $balance+=(int)$row['cents'];
+                // Earlier legacy movements contribute only to the opening carry.
+                if($row['booked_on']<$account['opened_on'])continue;
+                if(!$row['reversal_of']&&!$row['reversed_on']&&abs((int)$row['cents'])>$assigned[$row['id']]){
+                    throw new DomainException('Vor dem Kassenabschluss bitte alle Kontotransaktionen dieses Zeitraums vollständig zuordnen.');
+                }
+            }
+            $cursor='AND (t.booked_on>? OR (t.booked_on=? AND t.id>?))';
+            $args=[...$params,$row['booked_on'],$row['booked_on'],$row['id']];
+        }while(count($rows)===200);
+        return $balance;
+    }
+
     public function closeCashbook(string $id,string $through,string $counted):void
     {
-        $this->transaction(function()use($id,$through,$counted){$a=$this->actor();$this->lockMovementAccount($id);$account=$this->account($id);self::date($through);if($through>$this->businessDay())throw new DomainException('Abschlussdatum darf nicht in der Zukunft liegen.');$this->assertUnclosed($id,$through);$book=$this->cashbook($id,$account['opened_on'],$through);foreach($book['rows'] as $row){$row['remaining_cents']=$this->transactionDetail($row['transaction_id'],true)['remaining_cents'];if(!$row['reversal']&&!$row['reversed_on']&&$row['remaining_cents']>0)throw new DomainException('Vor dem Kassenabschluss bitte alle Kontotransaktionen dieses Zeitraums vollständig zuordnen.');}if(self::cents($counted)!==$book['closing'])throw new DomainException('Gezählter Bestand stimmt nicht mit dem Kassenbuch überein.');$cid=bin2hex(random_bytes(16));$this->db->prepare('INSERT INTO cash_closures VALUES (?,?,?,?,?)')->execute([$cid,$a['club_id'],$id,$through,$book['closing']]);$this->audit($a,'cashbook.closed',$cid,1);});
+        $this->transaction(function()use($id,$through,$counted){
+            $a=$this->actor(true);
+            $this->lockMovementAccount($id);
+            $account=$this->account($id);
+            self::date($through);
+            if($through>$this->businessDay())throw new DomainException('Abschlussdatum darf nicht in der Zukunft liegen.');
+            $this->assertUnclosed($id,$through);
+            if($account['kind']!=='cash')throw new DomainException('Dieses Konto ist keine Barkasse.');
+            if($account['opened_on']>$through)throw new DomainException('Kassenzeitraum prüfen: Beginn frühestens bei Kontoeröffnung.');
+            $balance=Database::withTableCache($this->db,fn()=>$this->closingBalance($account,$through));
+            if(self::cents($counted)!==$balance)throw new DomainException('Gezählter Bestand stimmt nicht mit dem Kassenbuch überein.');
+            $cid=bin2hex(random_bytes(16));
+            $this->db->prepare('INSERT INTO cash_closures VALUES (?,?,?,?,?)')->execute([$cid,$a['club_id'],$id,$through,$balance]);
+            $this->audit($a,'cashbook.closed',$cid,1);
+        });
     }
     public function exportCashbook(string $id,string $from,string $to):string
     {

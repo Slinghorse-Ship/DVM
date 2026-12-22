@@ -1,5 +1,6 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use DomainException;
 
 trait Accounting
@@ -133,8 +134,13 @@ trait Accounting
     private function insertPositions(array $actor,string $type,string $id,array $rows,bool $newEntry=false):void
     {
         // A freshly inserted entry has no earlier reimbursement recipient. Later edits always check it.
-        if(!$newEntry)InvoiceRecipientTax::assertExisting($this->db,(string)$actor['id'],$type,$id,$rows);$column=self::positionColumn($type);$fields=['ordinal','description','gross_cents','tax_rate','tax_cents','sphere','account_code','account_name','account_category','catalog_year','booking_key','booking_key_snapshot','input_tax'];$q=$this->db->prepare("INSERT INTO accounting_positions(club_id,$column,".implode(',',$fields).") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
-        foreach($rows as $r){$r+=['input_tax'=>'unknown'];$q->execute([$actor['club_id'],$id,...array_map(static fn($key)=>$r[$key],$fields)]);}
+        if(!$newEntry)InvoiceRecipientTax::assertExisting($this->db,(string)$actor['id'],$type,$id,$rows);$column=self::positionColumn($type);$fields=['ordinal','description','gross_cents','tax_rate','tax_cents','sphere','account_code','account_name','account_category','catalog_year','booking_key','booking_key_snapshot','input_tax'];
+        $batch=[];
+        foreach($rows as $r){
+            $r+=['input_tax'=>'unknown'];
+            $batch[]=[$actor['club_id'],$id,...array_map(static fn($key)=>$r[$key],$fields)];
+        }
+        PreparedQueries::insertRows($this->db,"INSERT INTO accounting_positions(club_id,$column,".implode(',',$fields).")",$batch);
     }
     public function updatePositions(string $type,string $id,int $version,array $input,string $reason):void
     {

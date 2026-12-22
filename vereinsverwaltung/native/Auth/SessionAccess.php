@@ -43,6 +43,10 @@ final class SessionAccess extends Access
             ?$this->manager->requireCapability($module,$capability)
             :parent::require($module,$capability);
     }
+    public function requireChatWriter():array
+    {
+        return $this->manager!==null?$this->manager->requireChatWriter():parent::requireChatWriter();
+    }
     public function directory(string $module):array
     {
         if($this->manager===null)$this->user();

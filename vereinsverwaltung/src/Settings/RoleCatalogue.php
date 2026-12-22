@@ -2,6 +2,7 @@
 namespace Kulturhus\Verein;
 use DomainException;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 
 /** Owned, counted role/account summaries; no auth secrets, invitation payloads or whole directory. */
 final class RoleCatalogue
@@ -32,7 +33,7 @@ final class RoleCatalogue
     {
         return$this->currentRead(function()use($input,$perPage):array{
         if(!in_array($perPage,[6,25],true))throw new DomainException('Verfügbare Rollenseitengröße auswählen.',422);$a=$this->actor();[$term,$page]=self::controls($input,'roles');$args=[$a['club_id']];$where=' WHERE club_id=?';if($term!==''){$where.=' AND LOCATE(LOWER(?),LOWER(CONCAT(name,CHAR(10),description)))>0';$args[]=$term;}
-        $q=$this->db->prepare('SELECT COUNT(*) FROM settings_roles'.$where.$this->currentLock());$q->execute($args);$total=(int)$q->fetchColumn();$pages=max(1,(int)ceil($total/$perPage));$page=min($page,$pages);$q=$this->db->prepare('SELECT * FROM settings_roles'.$where.' ORDER BY name,id LIMIT '.$perPage.' OFFSET '.(($page-1)*$perPage).$this->currentLock());$q->execute($args);return['rows'=>$q->fetchAll(PDO::FETCH_ASSOC),'total'=>$total,'pages'=>$pages,'page'=>$page,'q'=>$term];
+        return PreparedQueries::lockedPage($this->db,'*','FROM settings_roles'.$where,'name,id',$args,$page,$perPage,true)+['q'=>$term];
         });
     }
     public function role(string $id):array
@@ -43,13 +44,14 @@ final class RoleCatalogue
     }
     private function accountsSql():array
     {
-        $native=ProductionRuntime::nativeManager()&&Database::tableExists($this->db,'native_manager_identities');$name=$native?"COALESCE(NULLIF(au.login_name,''),u.name,a.id)":'a.id';$from=' FROM actors a LEFT JOIN settings_role_assignments x ON x.actor_id=a.id AND x.club_id=a.club_id LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=a.club_id';if($native)$from.=' LEFT JOIN native_manager_identities i ON i.manager_actor_id=a.id AND i.manager_club_id=a.club_id LEFT JOIN native_users u ON u.id=i.native_id LEFT JOIN native_auth_accounts au ON au.actor_id=i.native_id';return[$name,$from];
+        $native=ProductionRuntime::nativeManager()&&(Permissions::pageModules($this->db)!==null||Database::tableExists($this->db,'native_manager_identities'));$name=$native?"COALESCE(NULLIF(au.login_name,''),u.name,a.id)":'a.id';$from=' FROM actors a LEFT JOIN settings_role_assignments x ON x.actor_id=a.id AND x.club_id=a.club_id LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=a.club_id';if($native)$from.=' LEFT JOIN native_manager_identities i ON i.manager_actor_id=a.id AND i.manager_club_id=a.club_id LEFT JOIN native_users u ON u.id=i.native_id LEFT JOIN native_auth_accounts au ON au.actor_id=i.native_id';return[$name,$from];
     }
     public function accounts(array $input=[],int $perPage=6):array
     {
         return$this->currentRead(function()use($input,$perPage):array{
         if(!in_array($perPage,[6,25],true))throw new DomainException('Verfügbare Rollenseitengröße auswählen.',422);$a=$this->actor();[$term,$page]=self::controls($input,'role_users');[$name,$from]=$this->accountsSql();$args=[$a['club_id']];$where=' WHERE a.club_id=?';if($term!==''){$where.=" AND LOCATE(LOWER(?),LOWER(CONCAT($name,CHAR(10),a.id,CHAR(10),COALESCE(r.name,''))))>0";$args[]=$term;}
-        $q=$this->db->prepare('SELECT COUNT(*)'.$from.$where.$this->currentLock());$q->execute($args);$total=(int)$q->fetchColumn();$pages=max(1,(int)ceil($total/$perPage));$page=min($page,$pages);$q=$this->db->prepare('SELECT a.id,a.role,a.active,a.contact_id,x.role_id,COALESCE(x.version,0) AS version,r.name AS role_name,'.$name.' AS account_name'.$from.$where.' ORDER BY account_name,a.id LIMIT '.$perPage.' OFFSET '.(($page-1)*$perPage).$this->currentLock());$q->execute($args);return['rows'=>$q->fetchAll(PDO::FETCH_ASSOC),'total'=>$total,'pages'=>$pages,'page'=>$page,'q'=>$term];
+        return PreparedQueries::lockedPage($this->db,'a.id,a.role,a.active,a.contact_id,x.role_id,COALESCE(x.version,0) AS version,r.name AS role_name,'.$name.' AS account_name',
+            $from.$where,'account_name,a.id',$args,$page,$perPage,true)+['q'=>$term];
         });
     }
     public function account(string $id):array

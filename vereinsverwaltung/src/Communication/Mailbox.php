@@ -237,8 +237,20 @@ final class Mailbox
     }
     public function people():array
     {
-        $a=$this->actor();$rows=Db::run($this->db,"SELECT a.id,COALESCE(NULLIF(c.name,''),a.id) AS name FROM actors a LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id WHERE a.club_id=? AND a.active=1 AND a.role<>'editor' AND (a.is_superuser=1 OR EXISTS(SELECT 1 FROM admission_board b WHERE b.club_id=a.club_id AND b.actor_id=a.id AND b.enabled=1)) ORDER BY name,a.id",[$a['manager_club']])->fetchAll();
-        $rows=array_values(array_filter($rows,fn(array $row):bool=>BoardAccess::allowed($this->db,$row['id'])));
+        $a=$this->actor();
+        // BoardAccess eligibility uses the active actor, not an assigned
+        // permissions profile. Lock both sources together for a current read.
+        $native=\Kulturhus\Verein\ProductionRuntime::nativeManager();
+        $lock=$native && $this->db->inTransaction() ? ' FOR SHARE OF a,b' : '';
+        $rows=Db::run($this->db,"SELECT a.id,COALESCE(NULLIF(c.name,''),a.id) AS name
+            FROM actors a
+            LEFT JOIN admission_board b ON b.club_id=a.club_id AND b.actor_id=a.id
+            LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id
+            WHERE a.club_id=? AND a.active=1 AND a.role<>'editor'
+              AND (a.is_superuser=1 OR b.enabled=1)
+            ORDER BY name,a.id".$lock,[$a['manager_club']])->fetchAll();
+        // Legacy identities additionally require an enabled ProcessWire binding.
+        if(!$native)$rows=array_values(array_filter($rows,fn(array $row):bool=>BoardAccess::allowed($this->db,$row['id'])));
         $rows=\Kulturhus\Verein\ActorNames::rows($this->db,$a['manager_club'],$rows);
         return array_map(static fn(array $row):array=>['id'=>ManagerBridge::actorKey($row['id'],$a['manager_club']),'name'=>$row['name']],$rows);
     }

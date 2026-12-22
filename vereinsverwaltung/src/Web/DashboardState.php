@@ -14,6 +14,27 @@ final class DashboardState
 {
     use DashboardSetup;
     public function __construct(private PDO $db,private string $actorId,private ?WebsiteCalendar $website=null){}
+    /** Read the viewer's own profile and the active chair candidates under
+     * the same locks. Empty and ambiguous boards do not confer review rights. */
+    private function viewer(array $actor):array
+    {
+        if(!Permissions::verifiedPage($this->db,$actor['id'])){
+            $profile=$actor['contact_id']===null?null:(\Kulturhus\Native\Shared\Db::run($this->db,
+                "SELECT id,name FROM contacts WHERE club_id=? AND id=? AND kind='person' AND archived_at IS NULL FOR SHARE NOWAIT",
+                [$actor['club_id'],$actor['contact_id']])->fetch()?:null);
+            return [$profile,$this->currentChair($actor)];
+        }
+        $rows=\Kulturhus\Native\Shared\Db::run($this->db,"SELECT c.id,c.name,x.id AS chair_id
+            FROM actors v
+            LEFT JOIN contacts c ON c.club_id=v.club_id AND c.id=v.contact_id AND c.kind='person' AND c.archived_at IS NULL
+            LEFT JOIN admission_board b ON b.club_id=v.club_id AND b.enabled=1 AND b.office='1. Vorstand'
+            LEFT JOIN actors x ON x.club_id=b.club_id AND x.id=b.actor_id AND x.active=1 AND x.role<>'editor'
+            WHERE v.club_id=? AND v.id=? AND v.active=1 FOR SHARE NOWAIT",[$actor['club_id'],$actor['id']])->fetchAll();
+        $chairs=array_values(array_filter(array_column($rows,'chair_id'),static fn($id)=>$id!==null));
+        $profile=isset($rows[0]['id'])?['id'=>$rows[0]['id'],'name'=>$rows[0]['name']]:null;
+        return [$profile,$chairs===[$actor['id']]];
+    }
+
     private function currentChair(array $actor):bool
     {
         $rows=\Kulturhus\Native\Shared\Db::run($this->db,"SELECT actor_id FROM admission_board WHERE club_id=? AND enabled=1 AND office='1. Vorstand' FOR SHARE NOWAIT",[$actor['club_id']])->fetchAll();$valid=[];
@@ -37,7 +58,8 @@ final class DashboardState
             if($owned)Permissions::lockedRead($this->db,$this->actorId,function()use(&$state,$query):void{
                 $this->populate($query,$state,true);
             });
-            else $this->populate($query,$state,false);
+            else $this->populate($query,$state,$this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection
+                && $this->db->pageRead()!==null);
         }catch(\Throwable $failure){
             if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))$failure=new DomainException('Dashboard wird gerade bearbeitet. Bitte erneut öffnen.',503,$failure);$state['access']=null;$state['profile']=null;$state['members']=null;$state['finance']=null;$state['calendar']=null;$state['inventory']=null;$state['setup']=null;$state['checks']=null;$state['reviews']=null;$state['birthdays']=[];$state['anniversaries']=[];$state['quick']=[];$state['personal_links']=[];
             $state['errors']['dashboard']=$failure instanceof DomainException?$failure->getMessage():'Dashboard konnte nicht geladen werden.';$state['http_status']=$failure instanceof DomainException?(in_array($failure->getCode(),[403,422,503],true)?$failure->getCode():403):500;
@@ -49,7 +71,7 @@ final class DashboardState
             $actor=Permissions::actor($this->db,$this->actorId);if($actor['role']==='editor')throw new DomainException('Keine Berechtigung für dieses Dashboard.',403);$state['access']=$actor;
             $registry=new Registry($this->db,$this->actorId,$this->website);$finance=new Finance($this->db,$this->actorId);$settings=new Settings($this->db,$this->actorId);$inventory=new Inventory($this->db,$this->actorId);$documents=new Documents($this->db,$this->actorId);$access=new WorkspaceAccess($this->db,$this->actorId);
             $state['personal']=$actor['members_access']==='none'&&$actor['finance_access']==='none'&&!$actor['settings_access'];
-            if($actor['contact_id']!==null)$state['profile']=\Kulturhus\Native\Shared\Db::run($this->db,"SELECT id,name FROM contacts WHERE club_id=? AND id=? AND kind='person' AND archived_at IS NULL FOR SHARE NOWAIT",[$actor['club_id'],$actor['contact_id']])->fetch()?:null;
+            [$state['profile'],$chair]=$this->viewer($actor);
             $part=static function(string $name,callable $read)use(&$state):mixed{
                 try{return$read();}catch(\Throwable $failure){$state['errors'][$name]=$failure instanceof DomainException?$failure->getMessage():'Dashboard-Bereich konnte nicht geladen werden.';$status=$failure instanceof DomainException&&in_array($failure->getCode(),[403,422,503],true)?$failure->getCode():500;$state['http_status']=max($state['http_status'],$status);return null;}
             };
@@ -60,7 +82,6 @@ final class DashboardState
             if($actor['members_access']!=='none'){
                 $figures=$part('members',fn():array=>$registry->dashboardFigures($today,$now->modify('-7 days')->format('Y-m-d'),$now->modify('+1 year')->format('Y-m-d'),$part,$owned));
                 if($figures!==null)$state=array_replace($state,$figures);
-                $rules=$part('anniversaries',fn():array=>$registry->anniversaryRules());$state['default_anniversaries']=($rules['version']??-1)===0;
             }
             if($registry->canReadCalendar())$state['calendar']=$part('calendar',fn():array=>$registry->dashboardAppointments($today,$now->modify('+3 months')->format('Y-m-d')));
             if($inventory->canRead())$state['inventory']=$part('inventory',fn():array=>$inventory->summary());
@@ -73,7 +94,7 @@ final class DashboardState
                 });
             }
             if(BoardAccess::allowed($this->db,$this->actorId))$state['checks']=$part('checks',fn():array=>(new DocumentChecks($this->db,$this->actorId,$registry))->summary());
-            if($this->currentChair($actor))$state['reviews']=$part('reviews',function()use($actor,$query):array{
+            if($chair)$state['reviews']=$part('reviews',function()use($actor,$query):array{
                 $rows=\Kulturhus\Native\Shared\Db::run($this->db,"SELECT id,report_kind,from_year,to_year FROM activity_report_reviews WHERE club_id=? AND state='review' ORDER BY to_year DESC,from_year DESC,id FOR SHARE NOWAIT",[$actor['club_id']])->fetchAll();return$this->reviewPage($rows,$query);
             });
             if(($state['reviews']['error']??'')!==''){$state['errors']['reviews']=$state['reviews']['error'];$state['http_status']=max($state['http_status'],422);}

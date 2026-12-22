@@ -32,9 +32,23 @@ final class TaxFilings
     public function canWrite():bool{return $this->access()['finance_access']==='write';}
     public function profile(int $year):array
     {
-        $a=$this->access();$r=$this->query('SELECT * FROM tax_filing_profiles WHERE club_id=? AND tax_year=?',[$a['club_id'],$year])->fetch();
-        $defaults=TaxClubData::profile(TaxClubData::stored($this->db,$this->actor)['tax'],$year);
-        return ['version'=>$r?(int)$r['version']:0,'scope'=>TaxFilingScope::build($year,$r?self::decode($r['answers']):$defaults),'settings_defaults'=>$defaults];
+        return $this->yearSettings($year)['profile'];
+    }
+
+    /** The year selector needs the accounting default and saved profile together.
+     * Never infer a saved confirmation from a club default. */
+    public function yearSettings(int $year):array
+    {
+        $a=$this->access();
+        $row=$this->query("SELECT p.version,p.answers,s.payload FROM (SELECT 1) c
+            LEFT JOIN tax_filing_profiles p ON p.club_id=? AND p.tax_year=?
+            LEFT JOIN club_settings s ON s.club_id=? AND s.section='tax'",[$a['club_id'],$year,$a['club_id']])->fetch();
+        $tax=$row['payload']===null?[]:self::decode($row['payload']);
+        $defaults=TaxClubData::profile($tax,$year);
+        $profile=['version'=>(int)$row['version'],
+            'scope'=>TaxFilingScope::build($year,$row['answers']===null?$defaults:self::decode($row['answers'])),
+            'settings_defaults'=>$defaults];
+        return ['profile'=>$profile,'tax'=>$row['payload']===null?SettingsSchema::defaults('tax'):$tax];
     }
     public function saveProfile(int $year,array $answers,int $version):void
     {

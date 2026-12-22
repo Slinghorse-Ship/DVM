@@ -6,6 +6,14 @@ function ownSepaNativeLarge(PDO $db,callable $check,array $f):array
 {
     require_once __DIR__.'/outgoing-invoice-snapshots.php';$notes=json_encode(['payer'=>$f['payer'],'own_full_original_annotation'=>str_repeat('🙂',9900)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$ids=[];
     for($i=0;$i<500;$i++)$ids[]=$f['finance']->createEntry(['kind'=>'contribution','category'=>'membership','description'=>'Own actual legal maximum bank source '.$i,'counterparty'=>'Own SEPA payer','amount'=>'20','document_date'=>$f['notice'],'due_date'=>$f['notice'],'notes'=>$notes],($f['key'])());
+    $selectCount=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch(PDO::FETCH_NUM)[1];
+    $beforePage=$selectCount();
+    $batch=$f['finance']->currentEntries(array_reverse($ids));
+    $reads=$selectCount()-$beforePage;
+    $check($reads<=7 && array_column($batch,'id')===array_reverse($ids)
+        && $batch[0]===$f['finance']->currentEntry($ids[499]) && $batch[499]===$f['finance']->currentEntry($ids[0]),
+        'bounded physical reads preserve the requested order and current state for 500 unallocated contributions');
+    unset($batch);
     $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$oldRows=ownOutgoingInvoiceEarlierRows($db,$tables);$before=ownOriginalDatabaseHash($db,$tables,$oldRows);$raw=($f['inputFor'])($ids[0]);$raw['data']['entries']=$ids;$raw['data']['reason']='Own actual legal five hundred demand review';$review=$f['native']->prepare($raw);$bytes=strlen(SepaRequests::json($review));
     $check($bytes<2000000&&count($review['source']['entries'])===500&&ownOriginalDatabaseHash($db,$tables,$oldRows)===$before,'actual legal five hundred-demand review remains compact and changes no complete original row or long note');
     $first=$f['native']->accept($raw,($f['key'])(),$review['hash'],true);$exact=count($first['result']['order']['items'])===500;

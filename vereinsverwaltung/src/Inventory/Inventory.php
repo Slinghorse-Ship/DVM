@@ -427,9 +427,31 @@ final class Inventory
     }
     public function summary(): array
     {
-        $a=$this->actor();$stock=$this->query('SELECT COUNT(*) items,CAST(COALESCE(SUM(available<minimum),0) AS SIGNED) low,CAST(COALESCE(SUM(blocked),0) AS SIGNED) blocked FROM (SELECT i.id,i.minimum,COALESCE(SUM(s.shelf-s.reserved),0) available,COALESCE(SUM(s.blocked),0) blocked FROM inventory_items i LEFT JOIN inventory_stock s ON s.club_id=i.club_id AND s.item_id=i.id WHERE i.club_id=? AND i.deleted_at IS NULL AND i.active=1 GROUP BY i.club_id,i.id) facts',[$a['club_id']])->fetch();
-        $overdue=$this->loanWindowsReady()?"((l.window_end IS NULL AND l.due_on<?) OR l.window_end<=UTC_TIMESTAMP())":"l.due_on<?";
-        $loans=$this->query("SELECT CAST(COALESCE(SUM(l.state='reserved'),0) AS SIGNED) reserved,CAST(COALESCE(SUM(l.state='issued'),0) AS SIGNED) issued,CAST(COALESCE(SUM(l.state='issued' AND ".$overdue."),0) AS SIGNED) overdue FROM inventory_loans l JOIN contacts c ON c.club_id=l.club_id AND c.id=l.contact_id WHERE l.club_id=?",[self::today(),$a['club_id']])->fetch();if($this->actor()['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.');return array_map(static fn($v)=>(int)$v,$stock+$loans);
+        $a=$this->actor();
+        if($this->loanWindowSchema===null && Permissions::verifiedPage($this->db,$a['id'])){
+            try{
+                return array_map('intval',$this->summaryRow($a,true));
+            }catch(\PDOException $failure){
+                if((int)($failure->errorInfo[1]??0)!==1054)throw $failure;
+            }
+        }
+        $summary=$this->summaryRow($a,$this->loanWindowsReady());
+        if($this->actor()['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.');
+        return array_map('intval',$summary);
+    }
+    private function summaryRow(array $a,bool $windows):array
+    {
+        $overdue=$windows?"((l.window_end IS NULL AND l.due_on<?) OR l.window_end<=UTC_TIMESTAMP())":"l.due_on<?";
+        return $this->query("SELECT stock.*,loans.* FROM (
+            SELECT COUNT(*) AS items,COALESCE(SUM(available<minimum),0) AS low,COALESCE(SUM(blocked),0) AS blocked
+            FROM (SELECT i.id,i.minimum,COALESCE(SUM(s.shelf-s.reserved),0) AS available,COALESCE(SUM(s.blocked),0) AS blocked
+                FROM inventory_items i LEFT JOIN inventory_stock s ON s.club_id=i.club_id AND s.item_id=i.id
+                WHERE i.club_id=? AND i.deleted_at IS NULL AND i.active=1 GROUP BY i.club_id,i.id) facts
+        ) stock CROSS JOIN (
+            SELECT COALESCE(SUM(l.state='reserved'),0) AS reserved,COALESCE(SUM(l.state='issued'),0) AS issued,
+                COALESCE(SUM(l.state='issued' AND $overdue),0) AS overdue
+            FROM inventory_loans l JOIN contacts c ON c.club_id=l.club_id AND c.id=l.contact_id WHERE l.club_id=?
+        ) loans",[$a['club_id'],self::today(),$a['club_id']])->fetch();
     }
     public static function number(int $n): string {return 'AUS-'.str_pad((string)$n,6,'0',STR_PAD_LEFT);}
     public function export(string $kind,array $filters=[]): string

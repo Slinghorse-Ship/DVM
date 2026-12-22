@@ -16,7 +16,11 @@ function ownContributionRunContracts(PDO $db,callable $check):array
     $check((new Settings($db,'own-contribution-general'))->canManage()&&Permissions::actor($db,'own-contribution-general')['finance_access']==='none','actual contribution General-only account has no financial permission');
     foreach(['club'=>['name'=>'Own original contribution association','street'=>'Own original seller street','postcode'=>'12345','city'=>'Own seller town'],'bank'=>['iban'=>'DE89370400440532013000','holder'=>'Own contribution association','account_id'=>$account]]as$section=>$values)$settings->save($section,array_replace(SettingsSchema::defaults($section),$values),0);
     $payer=static function(string$id)use($db,$club):void{Db::run($db,"INSERT INTO contacts(id,club_id,kind,name,email,address)VALUES(?,?,'person',?,?,?)",[$id,$club,'Own contribution payer '.$id,$id.'@example.invalid','Testweg 2, 00000 Musterort']);Db::run($db,"INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)VALUES(?,?,?,?, 'aktiv','2025-01-01')",['membership-'.$id,$club,$id,'OWN-'.$id]);};
-    $payer('own-existing-payer');$existing=$finance->createAnnualContribution('own-existing-payer',2026,'','2026-01-01');$invoice=(new ContributionInvoices($db,$actor))->issue($existing);$payer('own-new-payer');
+    require_once __DIR__.'/contribution-run-scale.php';
+    ownContributionScale($db,$check,$club,$actor,['data'=>['day'=>'2026-01-01']]);
+    $payer('own-existing-payer');$existing=$finance->createAnnualContribution('own-existing-payer',2026,'','2026-01-01');
+    ownContributionStalePdf($db,$actor,$club,'own-existing-payer',$existing,$check);
+    $invoice=(new ContributionInvoices($db,$actor))->issue($existing);$payer('own-new-payer');
     $check($invoice['state']==='issued'&&Permissions::actor($db,$actor)['settings_access']==0,'Finance-only author creates an actual complete issued contribution PDF without General authority');
     require_once __DIR__.'/original-database-hash.php';$tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$requests=new ContributionRunRequests($db,$actor);$input=['data'=>['day'=>'2026-01-01']];$key=static fn():string=>bin2hex(random_bytes(16));
     $deny=static function(callable$operation,int$code,string$label)use($check):void{try{$operation();}catch(DomainException$failure){$check($failure->getCode()===$code,$label);return;}throw new RuntimeException('Expected rejection: '.$label);};

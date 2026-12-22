@@ -46,17 +46,32 @@ final class PageReferences
             TemplatePolicy::assertCapability($this->db,$this->access,$parent,'read');
             $parent = json_decode($json,true,512,JSON_THROW_ON_ERROR)['parent_id'] ?? null;
         }
-        foreach (FieldValues::references($payload,'page') as $value) {
-            if ($value !== $id) {
-                TemplatePolicy::assertCapability($this->db,$this->access,$value,'read');
-                if (!Db::run($this->db, 'SELECT p.id FROM khcms_pages p WHERE p.id=? AND p.club_id=? AND '.PageTrash::activeSql(), [$value,$this->access->club()])->fetchColumn()) throw new Conflict('Verknüpfte Seite zuerst aus dem Papierkorb zurückholen oder den Verweis prüfen.');
+        $links=array_unique(array_diff(FieldValues::references($payload,'page'),[$id]));
+        if($links){
+            foreach($links as $value){
+                if(!preg_match('/\A[a-f0-9]{32}\z/D',$value))throw new \InvalidArgumentException('Gültige Seitenkennung angeben.');
+            }
+            [$policy,$parameters]=TemplatePolicy::readFilter($this->db,$this->access);
+            foreach(array_chunk($links,200) as $group){
+                $marks=implode(',',array_fill(0,count($group),'?'));
+                $states=Db::run($this->db,'SELECT p.id,('.PageTrash::activeSql().") FROM khcms_pages p
+                    WHERE p.club_id=? AND p.id IN ($marks) AND ($policy)",[$this->access->club(),...$group,...$parameters])->fetchAll(PDO::FETCH_KEY_PAIR);
+                foreach($group as $value){
+                    if(!isset($states[$value]))throw new \DomainException('Seite ist für diese Berechtigung nicht verfügbar.');
+                    if(!$states[$value])throw new Conflict('Verknüpfte Seite zuerst aus dem Papierkorb zurückholen oder den Verweis prüfen.');
+                }
             }
         }
         $media = [...($payload['media_ids'] ?? []), ...ContentSections::mediaIds($payload)];
         $media = [...$media, ...FieldValues::references($payload,'media')];
-        foreach (array_unique($media) as $mid) {
-            MediaAvailability::assertSelectable($this->db,$this->access->club(),$mid);
-            if (!Db::run($this->db, 'SELECT id FROM khcms_media WHERE id=? AND club_id=?', [$mid,$this->access->club()])->fetchColumn()) throw new \InvalidArgumentException('Originalbild ist in diesem Verein nicht verfügbar.');
+        if(!$media)return;
+        $club=$this->access->club();
+        $media=array_unique($media);
+        MediaAvailability::assertSelectableMany($this->db,$club,$media);
+        foreach(array_chunk($media,200) as $group){
+            $marks=implode(',',array_fill(0,count($group),'?'));
+            $count=Db::run($this->db,"SELECT COUNT(*) FROM khcms_media WHERE club_id=? AND id IN ($marks)",[$club,...$group])->fetchColumn();
+            if((int)$count!==count($group))throw new \InvalidArgumentException('Originalbild ist in diesem Verein nicht verfügbar.');
         }
     }
 }

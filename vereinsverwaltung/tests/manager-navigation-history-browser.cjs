@@ -1,7 +1,7 @@
 'use strict';
 // Focused browser history regression against the registered real PHP/MySQL demo.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'../..');
 const fixture=JSON.parse(fs.readFileSync(path.join(root,'.local/manager-navigation-fixture/fixture.json'),'utf8'));
 const base=new URL(fixture.base);

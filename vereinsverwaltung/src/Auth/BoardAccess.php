@@ -18,9 +18,8 @@ final class BoardAccess
     }
     private static function eligible(PDO $db,array $a):bool
     {
-        $actor=$a['id'];
         if($a['role']==='editor')return false;
-            return (bool)($a['is_superuser']??false)||(bool)DocumentCatalog::query($db,'SELECT 1 FROM admission_board WHERE club_id=? AND actor_id=? AND enabled=1'.($db->inTransaction()?' FOR SHARE':''),[$a['club_id'],$a['id']])->fetchColumn();
+        return (bool)($a['is_superuser']??false) || Permissions::boardMember($db,$a['club_id'],$a['id']);
     }
     public static function require(PDO $db,string $actor): array
     {

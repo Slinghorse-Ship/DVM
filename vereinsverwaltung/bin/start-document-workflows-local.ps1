@@ -16,7 +16,10 @@ try {
     $previousWorkflowPython = $env:VEREIN_PYTHON
     try {
         $env:KULTURHUS_WORKFLOW_DEMO = '1'
-        $env:VEREIN_PYTHON = 'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
+        if (-not $env:VEREIN_PYTHON) {
+            $localPython = Join-Path $HOME '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
+            $env:VEREIN_PYTHON = if (Test-Path -LiteralPath $localPython -PathType Leaf) { $localPython } else { (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
+        }
         $workflowArguments = @('-n','-d',('extension_dir="'+$workflowExt+'"'),'-d','extension=pdo_mysql','-d','extension=mbstring','-d','display_errors=0','-S','127.0.0.1:8117','-t','vereinsverwaltung/public','vereinsverwaltung/tests/support/document-workflow-router.php')
         $workflowProcess = Start-Process -FilePath $workflowPhp -ArgumentList $workflowArguments -WorkingDirectory $workflowRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $workflowPrivate 'php.stdout.log') -RedirectStandardError (Join-Path $workflowPrivate 'php.stderr.log')
         $workflowProcess.Id | Set-Content -LiteralPath (Join-Path $workflowPrivate 'server.pid') -Encoding utf8

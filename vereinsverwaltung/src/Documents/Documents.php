@@ -23,15 +23,40 @@ final class Documents
     public function __construct(private PDO $db,private string $actorId) {}
     private function actor(): array {return $this->readActor??Permissions::actor($this->db,$this->actorId);}
     /** Reuse one permission/folder snapshot only within a single bulk read. */
-    private function readContext(callable $read):mixed
+    private function readContext(callable $read,?array $folders=null):mixed
     {
         if($this->readActor!==null)return $read();
         $this->readActor=Permissions::actor($this->db,$this->actorId);
         try{
-            $this->readFolders=array_column($this->q('SELECT * FROM document_folders WHERE club_id=?',[$this->readActor['club_id']])->fetchAll(),null,'id');
+            $club=$this->readActor['club_id'];
+            $this->readFolders=$folders===null
+                ?array_column($this->q('SELECT * FROM document_folders WHERE club_id=?',[$club])->fetchAll(),null,'id')
+                :$this->ancestorFolders($club,$folders);
             return $read();
         }finally{$this->readActor=null;$this->readFolders=null;$this->readBoard=null;}
     }
+    /** Load each required folder at most once, even when many receipts
+     * share a path. Missing ancestors and cycles are rejected by path(). */
+    private function ancestorFolders(string $club,array $ids,bool $locked=false):array
+    {
+        $remaining=array_fill_keys($ids,true);
+        $folders=[];
+        for($depth=0;$remaining&&$depth<=30;++$depth){
+            $parents=[];
+            foreach(array_chunk(array_keys($remaining),500) as $batch){
+                $marks=implode(',',array_fill(0,count($batch),'?'));
+                $q=$this->q("SELECT id,parent_id,name,scope,admission_only FROM document_folders
+                    WHERE club_id=? AND id IN ($marks)".($locked?" FOR SHARE NOWAIT":""),[$club,...$batch]);
+                foreach($q as $row){
+                    $folders[$row['id']]=$row;
+                    if($row['parent_id']!==null)$parents[$row['parent_id']]=true;
+                }
+            }
+            $remaining=array_diff_key($parents,$folders);
+        }
+        return $folders;
+    }
+
     public function canScope(string $scope,bool $write=false): bool
     {
         try{$a=$this->actor();if($a['role']==='editor')return false;$allowed=$write?['write']:['read','write'];return match($scope){
@@ -227,6 +252,43 @@ final class Documents
             return $id;
         });
     }
+    /** Receipt metadata for the finance review. Never read a file body or
+     * unrelated links. Apply the same trash, scope and ancestor rules as document(). */
+    public function openReceiptMetadata(string $parserVersion):array
+    {
+        $club=Permissions::finance($this->db,$this->actorId)['club_id'];
+        $q=$this->db->prepare("SELECT d.id,d.title,d.document_date,d.scopes,d.folder_id,d.admission_only,
+                (SELECT h.action FROM document_history h WHERE h.club_id=d.club_id AND h.document_id=d.id
+                    AND h.action IN ('trashed','trash-restored') ORDER BY h.sequence DESC LIMIT 1) AS trash_action,
+                CASE WHEN json_valid(r.result_json) THEN json_extract(r.result_json,'$.fields') END fields_json
+            FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id
+                AND f.revision=(SELECT MAX(v.revision) FROM document_files v WHERE v.club_id=d.club_id AND v.document_id=d.id)
+            LEFT JOIN invoice_recognition r ON r.club_id=d.club_id AND r.document_id=d.id AND r.state='ready'
+                AND r.parser_version=? AND r.revision=f.revision AND r.sha256=f.sha256
+            WHERE d.club_id=? AND d.state='active' AND d.origin='upload' AND d.kind='receipt'
+                AND NOT EXISTS(SELECT 1 FROM document_links l WHERE l.club_id=d.club_id AND l.document_id=d.id AND l.source_type='entry')
+            ORDER BY d.document_date,d.id LIMIT 20001");
+        $q->execute([$parserVersion,$club]);$candidates=$q->fetchAll();
+        if(count($candidates)>20000)throw new DomainException('Mehr als 20.000 offene Eingangsdateien. Die Nacharbeitsliste kann nicht vollständig angezeigt werden.');
+        if(!$candidates)return [];
+        return $this->readContext(function()use($club,$candidates){
+            if($club!==$this->actor()['club_id'])throw new DomainException('Vereinszuordnung inzwischen geändert.');
+            $visible=[];
+            foreach($candidates as $row){
+                if($row['trash_action']==='trashed')continue;
+                $scopes=json_decode($row['scopes'],true,512,JSON_THROW_ON_ERROR);
+                if(!in_array('finance',$scopes,true))continue;
+                $admission=(bool)$row['admission_only'];
+                try{
+                    $this->allow($scopes,false,$admission);
+                    $this->path($row['folder_id'],$admission);
+                }catch(DomainException){continue;}
+                $visible[]=array_intersect_key($row,['id'=>true,'title'=>true,'document_date'=>true,'fields_json'=>true]);
+            }
+            return $visible;
+        },array_column($candidates,'folder_id'));
+    }
+
     public function document(string $id,bool $write=false,bool $includeTrash=false):array
     {
         $r=$this->q("SELECT d.*,f.name,f.mime,f.sha256,f.revision,length(f.bytes) size,CASE WHEN d.origin='generated' AND d.kind='preview' THEN f.snapshot ELSE NULL END protection_snapshot FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id AND f.revision=(SELECT MAX(revision) FROM document_files v WHERE v.club_id=d.club_id AND v.document_id=d.id) WHERE d.club_id=? AND d.id=?".($write&&$this->db->inTransaction()?' FOR UPDATE':''),[$this->actor()['club_id'],$id])->fetch();

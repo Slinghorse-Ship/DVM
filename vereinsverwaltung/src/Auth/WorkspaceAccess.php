@@ -7,20 +7,22 @@ require_once dirname(__DIR__, 1).'/Communication/EditorialModuleWorkspace.php';
 /** Shared visibility policy for navigation and direct workspace routes. Services recheck writes. */
 final class WorkspaceAccess
 {
-    public function __construct(private PDO $db,private string $actorId){}
+    public function __construct(private PDO $db,private string $actorId,private ?string $viewerClub=null){}
     private ?array $menuDecisions=null;
     private array $menuAreas=[];
+    private ?array $facts=null;
 
     /** Only the short-lived sidebar copy may reuse checks for identical routes. */
     public function forMenu():self
     {
         $menu=clone $this;
         $menu->menuDecisions=[];
+        $menu->facts=Permissions::menuFacts($this->db,$this->actorId,$this->viewerClub);
         return $menu;
     }
     public function allows(array $route):bool
     {
-        if($this->menuDecisions===null||$this->db->inTransaction())return $this->checkRoute($route);
+        if($this->menuDecisions===null||!Permissions::menuReadable($this->db))return $this->checkRoute($route);
         return $this->menuDecisions[serialize($route)]??=$this->checkRoute($route);
     }
     private function checkRoute(array $route):bool
@@ -30,6 +32,10 @@ final class WorkspaceAccess
             if($a['role']==='editor'&&(in_array($view,['appearance','help'],true)
                 ||($view==='settings'&&in_array($tab,['account','languages'],true))
                 ||($view==='website'&&$tab==='integrations')))return false;
+            if ($this->facts!==null && Permissions::menuReadable($this->db)) {
+                $visible=NavigationFacts::visible($this->facts,$a,$route);
+                if ($visible!==null) return $visible;
+            }
             if($view==='documents'&&$tab==='inspections'){
                 return \Kulturhus\Verein\DocumentWorkflow\InspectionStore::installed($this->db)&&(new ManagerDocumentWorkflows($this->db,$this->actorId))->inspections->allows();
             }
@@ -86,9 +92,13 @@ final class WorkspaceAccess
     {
         try{
             $a=Permissions::actor($this->db,$this->actorId);
-            $q=$this->db->prepare("SELECT payload FROM club_settings WHERE club_id=? AND section='tax'");
-            $q->execute([$a['club_id']]);
-            $payload=$q->fetchColumn();
+            if ($this->facts!==null && Permissions::menuReadable($this->db)) {
+                $payload=$this->facts['tax'];
+            } else {
+                $q=$this->db->prepare("SELECT payload FROM club_settings WHERE club_id=? AND section='tax'");
+                $q->execute([$a['club_id']]);
+                $payload=$q->fetchColumn();
+            }
             if(!is_string($payload)||$payload==='')return false;
             $data=json_decode($payload,true,512,JSON_THROW_ON_ERROR);
             return is_array($data)&&(($data['accounting_basis']??'')==='balance'||in_array($data['depreciation_enabled']??false,[true,1,'1'],true));
@@ -100,7 +110,7 @@ final class WorkspaceAccess
         $route=EditorialModules::route(['view'=>$module,'tab'=>$tab]);$module=$route['view'];$site=new EditorialModuleWorkspace($this->db,$this->actorId,$module);
         if($tab!==''&&!in_array($tab,EditorialModules::tabs($module),true))return false;
         // areas() checks the current actor and limits the result to this module.
-        $areas=$this->menuDecisions===null||$this->db->inTransaction()?$site->areas():($this->menuAreas[$module]??=$site->areas());
+        $areas=$this->menuDecisions===null||!Permissions::menuReadable($this->db)?$site->areas():($this->menuAreas[$module]??=$site->areas());
         return $areas!==[]&&($tab===''||in_array($tab,EditorialModules::EXTRA,true)||isset($areas[$tab]));
     }
     private function website(string $tab):bool{$site=new WebsiteWorkspace($this->db,$this->actorId);return $site->canRead()&&($tab===''||isset($site->areas()[$tab]));}

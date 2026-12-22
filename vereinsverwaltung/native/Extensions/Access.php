@@ -9,6 +9,10 @@ final class Access
     {
         if($this->sessionGuard)($this->sessionGuard)();
         $actor=\Kulturhus\Verein\Permissions::actor($this->db,$this->actor);
+        if(\Kulturhus\Verein\Permissions::verifiedPage($this->db,$this->actor)){
+            if(empty($actor['is_superuser']))throw new \DomainException('Erweiterungen können nur von der Vereinsadministration verwaltet werden.');
+            return $actor;
+        }
         $lock=$this->db->inTransaction()?' FOR SHARE':'';
         $current=Db::run($this->db,'SELECT id,club_id,is_superuser FROM actors WHERE id=?'.$lock,[$this->actor])->fetch();
         if(!$current||!(bool)$current['is_superuser'])throw new \DomainException('Erweiterungen können nur von der Vereinsadministration verwaltet werden.');

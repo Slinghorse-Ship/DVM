@@ -12,10 +12,9 @@ $showDues=!empty($canFinance)&&isset($finance)&&$finance->canRead()&&$filters['l
 $memberDues=[];
 if($showDues){
  $currentYear=(int)substr(\Kulturhus\Verein\Finance::today(),0,4);
- $duesYear=filter_var($_GET['dues_year']??substr($filters['as_of'],0,4),FILTER_VALIDATE_INT,
-     ['options'=>['min_range'=>2000,'max_range'=>$currentYear+1]])?:$currentYear;
+ $duesYear=$pageData['dues']['year']??\Kulturhus\Verein\Finance::catalogueYear($_GET,$filters);
  $base['dues_year']=$duesYear;
- $memberDues=$finance->memberPaymentStates(array_column($pageData['rows'],'id'),$duesYear);
+ $memberDues=$pageData['dues']['states']??$finance->memberPaymentStates(array_column($pageData['rows'],'id'),$duesYear);
 }
 $statusLabels=array_map($memberText,\Kulturhus\Verein\Registry::memberStatusLabels());
 $peopleNavRoute=array_replace($_GET,$filters,['view'=>'members','tab'=>$tab]);
@@ -24,7 +23,7 @@ require __DIR__.'/people-navigation.php';
 ?>
 <section class="list-page member-list-page"><div class="page-heading"><div class="heading-line"><h1><?= e($listTitle) ?></h1><span class="count"><?= $pageData['total'] ?></span></div><div class="actions"><?php if($canWrite): ?><a class="btn btn-outline theme-secondary button secondary" href="?view=members&amp;import=1"><?= e($memberText('Excel: Import & Export')) ?></a><a class="btn btn-solid theme-primary button" href="<?= e(url(['view'=>'members','new'=>'1','create_as'=>$filters['list']==='contacts'?'contact':'member'])) ?>"><?= icon('plus') ?> <?= e($memberText($filters['list']==='contacts'?'Kontakt hinzufügen':'Mitglied hinzufügen')) ?></a><?php endif ?></div></div>
 <?php if($showDues): ?>
-<?php if($duesYear<$currentYear&&($formerRows=$finance->formerDuesRows($duesYear))): ?>
+<?php if($duesYear<$currentYear&&($formerRows=$pageData['dues']['former']??$finance->formerDuesRows($duesYear))): ?>
 <details class="card"><summary>Ehemalige mit bestätigtem Austrittsjahr <?= $duesYear ?> (<?= count($formerRows) ?>)</summary>
 <p>Eintritt und genauer Austritt fehlen. Diese Kontakte haben keine aktive Mitgliedschaft.</p>
 <?php foreach($formerRows as $old): ?><p><?= e($old['name']) ?> · <?= $old['payment_state']==='paid'?'bezahlt':'prüfen' ?> · <a href="<?= e(url(['view'=>'finance','tab'=>'receipts','entry'=>$old['id']])) ?>"><?= e($old['display_number']) ?></a></p><?php endforeach ?></details>

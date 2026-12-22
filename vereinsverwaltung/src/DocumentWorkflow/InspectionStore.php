@@ -17,7 +17,12 @@ final class InspectionStore
     public function actor(): array
     {
         $actor=$this->access->actor();
-        if (!in_array($actor['access'],['read','write'],true) && !in_array($actor['id'],array_column($this->access->signatureMembers(),'id'),true)) throw new DomainException('Gefährdungsprüfung nicht verfügbar.');
+        if (!in_array($actor['access'],['read','write'],true)) {
+            $eligible = $this->access instanceof PersonalSignatureAccess
+                ? ($this->access->ownSignatureMember()['id'] ?? null) === $actor['id']
+                : in_array($actor['id'],array_column($this->access->signatureMembers(),'id'),true);
+            if (!$eligible) throw new DomainException('Gefährdungsprüfung nicht verfügbar.');
+        }
         return $actor;
     }
     public function allows(): bool

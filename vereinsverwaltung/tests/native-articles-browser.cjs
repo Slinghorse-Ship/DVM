@@ -1,5 +1,5 @@
 /* Read-only acceptance of the integrated synthetic news/site views. Service mutations use model.json. */
-const {chromium} = require(process.env.KH_PLAYWRIGHT_MODULE || 'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium} = require(process.env.KH_PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');

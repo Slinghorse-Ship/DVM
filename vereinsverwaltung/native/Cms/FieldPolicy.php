@@ -69,6 +69,13 @@ final class FieldPolicy
     /** No role cache: every operation uses current active grants, including revocations. */
     private static function capabilities(Access $access,string $operation='read'):array
     {
+        if ($access instanceof \Kulturhus\Native\Integration\ManagerAccess) {
+            $caps = $access->websiteCapabilities();
+            if (!in_array('read',$caps,true) || ($operation==='edit' && !in_array('edit',$caps,true))) {
+                throw new DomainException('Für diese Aktion fehlt die aktuelle Vereinsberechtigung.');
+            }
+            return $caps;
+        }
         $access->require('website','read');if($operation==='edit')$access->require('website','edit');
         $caps=[];foreach(['read','edit','publish','manage'] as $cap)try{$access->require('website',$cap);$caps[]=$cap;}catch(DomainException){}
         return $caps;

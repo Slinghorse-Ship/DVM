@@ -26,6 +26,7 @@ try {
         $now = new DateTimeImmutable($options['now'], new DateTimeZone('Europe/Berlin'));
     }
     $db = Database::connect($database);
+    $db->bindManagerClub(\Kulturhus\Verein\Permissions::actor($db,$actor)['club_id']);
     $result = (new FintsScheduledSync($db, $actor, rtrim($root, '/\\')))->runDue($now);
     echo json_encode($result, JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)."\n";
 } catch (Throwable $error) {

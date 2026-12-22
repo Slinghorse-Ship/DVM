@@ -29,13 +29,23 @@ final class MemberExcelExportSession
     {
         if(!(new Registry($db,$actor))->canWrite())throw new DomainException('Mitglieder-Schreibrecht erforderlich.',403);
         if(!MemberBankVault::fromEnvironment($db,$actor)->canManageMembers())throw new DomainException('Mitglieder- und Bankverwaltungsrecht für den Bankdatenimport erforderlich.',403);$a=Permissions::actor($db,$actor);$records=MemberWorkbook::records($db,$actor,$scope,$search);$source=[];$count=0;
-        $q=$db->prepare('SELECT * FROM member_bank_records WHERE club_id=? AND contact_id=?'.($lock?' FOR SHARE NOWAIT':''));$today=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Berlin')))->format('Y-m-d');
-        foreach($records as$record){
-            $q->execute([$a['club_id'],$record['_contact_id']]);$bank=$q->fetch(PDO::FETCH_ASSOC);
-            $source[$record['_contact_id']]=$bank?hash('sha256',serialize($bank)):null;
-            if($bank&&$bank['status']!=='removed'){
-                if($record['end']!==''&&$record['end']<$today)throw new DomainException('Bankdaten ehemaliger Mitglieder bleiben geschützt. Für Bankexport aktuelle Mitglieder auswählen.',403);
-                $count++;
+        $today=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Berlin')))->format('Y-m-d');
+        // Keep the original record order for the review hash. Retain at most one
+        // batch of encrypted rows and keep the final check under shared locks.
+        foreach(array_chunk($records,500) as $batch){
+            $ids=array_column($batch,'_contact_id');
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $q=$db->prepare("SELECT * FROM member_bank_records WHERE club_id=? AND contact_id IN ($marks) ORDER BY contact_id".($lock?' FOR SHARE NOWAIT':''));
+            $q->execute([$a['club_id'],...$ids]);
+            $byContact=array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'contact_id');
+            foreach($batch as $record){
+                $contact=$record['_contact_id'];
+                $bank=$byContact[$contact]??null;
+                $source[$contact]=$bank?hash('sha256',serialize($bank)):null;
+                if($bank&&$bank['status']!=='removed'){
+                    if($record['end']!==''&&$record['end']<$today)throw new DomainException('Bankdaten ehemaliger Mitglieder bleiben geschützt. Für Bankexport aktuelle Mitglieder auswählen.',403);
+                    $count++;
+                }
             }
         }
         if($count>0)MemberBankVault::fromEnvironment($db,$actor,ProductionRuntime::enabled())->importAvailable();

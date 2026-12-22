@@ -11,6 +11,10 @@ final class MediaAvailability
 {
     public static function installed(PDO $db): bool
     {
+        if($db instanceof \Kulturhus\Verein\MySqlDatabaseConnection){
+            $flags=\Kulturhus\Native\Integration\ManagerPageSettings::editorModules($db);
+            if($flags!==null)return $flags['removal'];
+        }
         return (bool)Db::run($db,"SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='khcms_media_removal_states' AND TABLE_TYPE='BASE TABLE'")->fetchColumn();
     }
 
@@ -23,10 +27,24 @@ final class MediaAvailability
     /** Current locking reads also protect writers using an earlier repeatable-read snapshot. */
     public static function assertSelectable(PDO $db, string $club, string $id): void
     {
-        if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new InvalidArgumentException('Bildkennung prüfen.');
+        self::assertSelectableMany($db,$club,[$id]);
+    }
+
+    public static function assertSelectableMany(PDO $db,string $club,array $ids):void
+    {
+        if(!$ids)return;
+        foreach($ids as $id){
+            if(!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new InvalidArgumentException('Bildkennung prüfen.');
+        }
         if(!self::installed($db))return;
-        $state=Db::run($db,'SELECT state FROM khcms_media_removal_states WHERE club_id=? AND media_id=?'.($db->inTransaction()?' FOR SHARE':''),[$club,$id])->fetchColumn();
-        if($state!==false&&$state!=='restored')throw new DomainException(self::message($state));
+        foreach(array_chunk(array_unique($ids),200) as $group){
+            $marks=implode(',',array_fill(0,count($group),'?'));
+            $states=Db::run($db,"SELECT media_id,state FROM khcms_media_removal_states WHERE club_id=? AND media_id IN ($marks)"
+                .($db->inTransaction()?' FOR SHARE':''),[$club,...$group])->fetchAll(PDO::FETCH_KEY_PAIR);
+            foreach($group as $id){
+                if(isset($states[$id])&&$states[$id]!=='restored')throw new DomainException(self::message($states[$id]));
+            }
+        }
     }
 
     public static function assertContentSelectable(PDO $db,string $club,array $content): void

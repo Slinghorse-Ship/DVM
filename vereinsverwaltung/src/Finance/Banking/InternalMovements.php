@@ -8,7 +8,14 @@ require_once __DIR__.'/CashSettlement.php';
 trait InternalMovements
 {
     use CashSettlement;
-    public const INTERNAL_ALLOCATED="COALESCE((SELECT SUM(m.cents) FROM finance_internal_movements m WHERE m.club_id=t.club_id AND (m.outgoing_id=t.id OR m.incoming_id=t.id) AND m.voided_at IS NULL),0)";
+    // Each leg has its own (club_id, movement) index. Combining the legs
+    // with OR can make MySQL read the club's entire history per transaction.
+    public const INTERNAL_ALLOCATED="(
+        COALESCE((SELECT SUM(m.cents) FROM finance_internal_movements m
+            WHERE m.club_id=t.club_id AND m.outgoing_id=t.id AND m.voided_at IS NULL),0)
+        + COALESCE((SELECT SUM(m.cents) FROM finance_internal_movements m
+            WHERE m.club_id=t.club_id AND m.incoming_id=t.id AND m.outgoing_id<>t.id AND m.voided_at IS NULL),0)
+    )";
 
     private function lockMovements(array $ids):void
     {

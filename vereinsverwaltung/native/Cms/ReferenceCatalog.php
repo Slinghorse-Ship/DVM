@@ -69,7 +69,7 @@ final class ReferenceCatalog
             );
         }
         if($kind==='file'&&\Kulturhus\Native\Files\FileReferences::installed($this->db))return(new \Kulturhus\Native\Files\Picker($this->db,$this->access))->listing($query,$page,$selected);
-        return Db::atomic($this->db, function () use (
+        return Db::read($this->db, function () use (
             $kind,
             $query,
             $page,

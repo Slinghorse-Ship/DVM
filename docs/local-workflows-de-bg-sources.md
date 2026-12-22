@@ -1,6 +1,6 @@
 # Deutschland / DGUV: Quellen und eigene Tätigkeitsvorlagen
 
-Prüfstand: **7. Oktober 2026**. Aktueller Checkout: `C:/Users/wehla/.codex/worktrees/eb9a/Kulturhus`.
+Prüfstand: **7. Oktober 2026**.
 
 Der Nutzer meint **DGUV** und nennt Vereinsbüro, Veranstaltungen, Getränkeausschank, Kassieren, Grillen sowie Bühnenaufbau und Bühnenabbau. Dafür wurden sechs eigenständige Gefährdungsbeurteilungs-Vorlagen und ein eigener Kurzcheck erstellt. Der Dateiname `de-bg-templates.json` bleibt als technische Bezeichnung erhalten; die sichtbaren Titel nennen Deutschland/DGUV. Die DGUV ist nicht mit dem konkreten zuständigen Unfallversicherungsträger gleichzusetzen. Weder eine BGN- noch eine VBG-Zuständigkeit wird behauptet.
 

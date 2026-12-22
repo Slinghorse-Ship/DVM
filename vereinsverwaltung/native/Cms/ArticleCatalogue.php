@@ -21,10 +21,10 @@ final class ArticleCatalogue
             throw new InvalidArgumentException('Suchtext, Beitragsstatus, Jahr und Seite prüfen.');
         return ['q'=>trim($q),'status'=>$status,'year'=>$year,'page'=>$page];
     }
-    public function listing(array $input=[]):array
+    public function listing(array $input=[],bool $manager=false):array
     {
         $filters=self::filters($input);
-        return Db::atomic($this->db,function()use($filters):array{
+        return Db::read($this->db,function()use($filters,$manager):array{
             $club=$this->access->require('website','read')['club_id'];
             $from=' FROM khcms_pages p LEFT JOIN khcms_archives a ON a.club_id=p.club_id AND a.page_id=p.id WHERE p.club_id=? AND '.PageTrash::activeSql()." AND JSON_UNQUOTE(JSON_EXTRACT(p.draft_json,'$.template'))='news'";
             [$policy,$policyArgs]=TemplatePolicy::readFilter($this->db,$this->access);
@@ -53,8 +53,13 @@ final class ArticleCatalogue
                 }finally{$cursor?->closeCursor();$this->db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,$buffered);}
                 $last=max(1,(int)ceil($total/self::PAGE_SIZE));$page=min($requested,$last);if($requested>$last)$ids=$tail;
             }
+            $filters['page']=$page;
+            if($manager && $this->access instanceof \Kulturhus\Native\Integration\ManagerAccess
+                && $this->access->pageDisplay($this->db)!==null){
+                return (new Pages($this->db,$this->access))->newsSummaries($ids)+compact('total','page','last','filters');
+            }
             $store=new Articles($this->db,$this->access);$items=array_map($store->get(...),$ids);
-            $filters['page']=$page;return ['items'=>$items,'total'=>$total,'page'=>$page,'last'=>$last,'filters'=>$filters];
+            return compact('items','total','page','last','filters');
         });
     }
 }

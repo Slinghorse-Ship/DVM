@@ -14,7 +14,21 @@ final class FinancePaymentAuthority
     /** These are the board offices that may operate a reviewed payment. */
     public const OFFICES = ['Kassenwart','1. Vorstand','2. Vorstand','Schriftwart','Schriftführer'];
 
+    private static ?\WeakMap $pageOffices=null;
+
     public static function find(PDO $db,string $actor):?array
+    {
+        // Only a successful locking read can be shared until this page is released.
+        $page=$db instanceof MySqlDatabaseConnection?$db->pageRead():null;
+        if(!$page)return self::lookup($db,$actor);
+        self::$pageOffices??=new \WeakMap();
+        if(isset(self::$pageOffices[$page][$actor]))return self::$pageOffices[$page][$actor];
+        $office=self::lookup($db,$actor);
+        if($office!==null)self::$pageOffices[$page]=[$actor=>$office]+(self::$pageOffices[$page]??[]);
+        return $office;
+    }
+
+    private static function lookup(PDO $db,string $actor):?array
     {
         try {
             $a=Permissions::actor($db,$actor);

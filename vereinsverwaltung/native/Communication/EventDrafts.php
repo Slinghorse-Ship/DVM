@@ -16,6 +16,10 @@ final class EventDrafts
     }
     public function installed(): bool
     {
+        if($this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection){
+            $flags=\Kulturhus\Native\Integration\ManagerPageSettings::editorModules($this->db);
+            if($flags!==null)return $flags[$this->module];
+        }
         return (bool)Db::run($this->db,'SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?',['native_'.$this->module.'_event_origins'])->fetchColumn();
     }
 

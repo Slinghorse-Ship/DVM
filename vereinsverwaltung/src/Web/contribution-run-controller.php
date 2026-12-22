@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 use Kulturhus\Verein\Finance\Contributions\{ContributionRunInput,ContributionRunDraft,ContributionRunRequests};
 
-$contributionrunHandled=false;$contributionrunPostedDraft=null;$contributionrunRequests=null;$contributionrunStarted=false;
+$contributionrunPreview=null;$contributionrunHandled=false;$contributionrunPostedDraft=null;$contributionrunRequests=null;$contributionrunStarted=false;
 $contributionrunMethod=$_SERVER['REQUEST_METHOD']??'GET';$contributionrunRoute=($nativeManagerEnabled??false)&&isset($nativeAccess)&&$view==='finance'&&($_GET['tab']??null)==='contribution-mails'&&!isset($_GET['contributionmail_job']);
 $contributionrunLegacy=($nativeManagerEnabled??false)&&$contributionrunMethod==='POST'&&($_POST['action']??null)==='contribution-run';$contributionrunPost=($nativeManagerEnabled??false)&&$contributionrunMethod==='POST'&&(($_POST['action']??null)==='contribution-run-native'||$contributionrunLegacy);
 if(!$contributionrunRoute&&!$contributionrunPost)return;if($contributionrunMethod==='POST'&&!$contributionrunPost)return;
@@ -29,10 +29,10 @@ try{
         $intent='preview';
     }
     if($intent==='current'){
-        $newReview=$contributionrunRequests->prepare($input);$pending=$contributionrunPostedDraft['pending'];$originalKey=$contributionrunPostedDraft['key'];$contributionrunPostedDraft=ContributionRunDraft::replace($contributionrunPostedDraft,$input,!$pending);if($pending)$contributionrunPostedDraft['key']=$originalKey;$contributionrunPostedDraft['pending']=false;$contributionrunPostedDraft['review']=$newReview;ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);return;
+        $contributionrunPreview=$contributionrunRequests->previewPage($input);$newReview=$contributionrunPreview['review'];$pending=$contributionrunPostedDraft['pending'];$originalKey=$contributionrunPostedDraft['key'];$contributionrunPostedDraft=ContributionRunDraft::replace($contributionrunPostedDraft,$input,!$pending);if($pending)$contributionrunPostedDraft['key']=$originalKey;$contributionrunPostedDraft['pending']=false;$contributionrunPostedDraft['review']=$newReview;ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);return;
     }
     if($intent==='preview'||$contributionrunPostedDraft['input']!==$input)$contributionrunPostedDraft=ContributionRunDraft::replace($contributionrunPostedDraft,$input);ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);
-    if($intent==='preview'){$contributionrunPostedDraft['review']=$contributionrunRequests->prepare($input);ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);return;}
+    if($intent==='preview'){$contributionrunPreview=$contributionrunRequests->previewPage($input);$contributionrunPostedDraft['review']=$contributionrunPreview['review'];ContributionRunDraft::store($_SESSION,$contributionrunPostedDraft);return;}
     if(!is_array($review)||$review['input']!==$input||!is_string($_POST['contributionrun_review']??null)||!hash_equals($review['hash'],$_POST['contributionrun_review']))throw new DomainException('Geänderten ganzen Beitragsstichtag zuerst erneut prüfen.',422);
     if(($_POST['contributionrun_approved']??null)!=='1')throw new DomainException('Genau diesen geprüften Beitragslauf ausdrücklich vorbereiten.',422);
     if(!is_string($_POST['contributionrun_key']??null)||!hash_equals($contributionrunPostedDraft['key'],$_POST['contributionrun_key']))throw new DomainException('Der Beitragsentwurf wurde in einem anderen Tab geändert. Ganze Angaben erneut öffnen.',409);

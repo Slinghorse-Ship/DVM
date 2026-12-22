@@ -23,7 +23,7 @@ final class PageChildrenPanel
         ) {
             throw new InvalidArgumentException("Unterseitenzahl prüfen.");
         }
-        return Db::atomic($this->db, function () use (
+        return Db::read($this->db, function () use (
             $parent,
             $requested,
         ): string {

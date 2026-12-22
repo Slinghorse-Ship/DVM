@@ -1,6 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use DomainException;
 
 final class CalendarInvitations
@@ -117,16 +118,25 @@ final class CalendarInvitations
             $meeting=in_array($p['event']['activity_kind']??'',['assembly','board'],true);
             if($meeting&&(($p['event']['activity_state']??'')!=='planned'||strtotime($p['event']['starts_at'])<=time()))throw new DomainException('Nur bevorstehende, geplante Versammlungen können eingeladen werden.');
             $id=bin2hex(random_bytes(16));DocumentCatalog::query($this->db,'INSERT INTO calendar_invitations VALUES(?,?,?,?,?,?,?,?,?,?)',[$a['club_id'],$id,$requestKey,$a['id'],$eventId,$p['content_hash'],$previewHash,$subject,$p['body'],gmdate('c')]);
-            if($meeting)foreach($p['people'] as $person)DocumentCatalog::query($this->db,'INSERT INTO calendar_invitation_targets(club_id,invitation_id,contact_id,email,name,event_fingerprint) VALUES(?,?,?,?,?,?)',[$a['club_id'],$id,$person['id'],strtolower(trim($person['email'])),$person['name'],self::eventFingerprint($p['event'])]);
+            if($meeting){
+                $fingerprint=self::eventFingerprint($p['event']);
+                PreparedQueries::insertRows($this->db,
+                    'INSERT INTO calendar_invitation_targets(club_id,invitation_id,contact_id,email,name,event_fingerprint)',
+                    array_map(static fn($person)=>[$a['club_id'],$id,$person['id'],strtolower(trim($person['email'])),$person['name'],$fingerprint],$p['people']));
+            }
             if(in_array('mail',$channels,true)){
                 // Only an explicitly reviewed new formal invitation can replace a
                 // skipped snapshot. Accepted or uncertain deliveries never retry.
-                $sql=$meeting?"INSERT INTO calendar_invitation_deliveries(club_id,invitation_id,event_id,content_hash,email,body) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE invitation_id=IF(status='skipped',VALUES(invitation_id),invitation_id),body=IF(status='skipped',VALUES(body),body),attempted_at=IF(status='skipped',NULL,attempted_at),sent_at=IF(status='skipped',NULL,sent_at),status=IF(status='skipped','pending',status)":'INSERT IGNORE INTO calendar_invitation_deliveries(club_id,invitation_id,event_id,content_hash,email,body) VALUES(?,?,?,?,?,?)';
-                foreach($p['recipients'] as $recipient)DocumentCatalog::query($this->db,$sql,[$a['club_id'],$id,$eventId,$recipient['content_hash'],$recipient['email'],$recipient['body']]);
+                $insert=$meeting?'INSERT':'INSERT IGNORE';
+                $suffix=$meeting?" ON DUPLICATE KEY UPDATE invitation_id=IF(status='skipped',VALUES(invitation_id),invitation_id),body=IF(status='skipped',VALUES(body),body),attempted_at=IF(status='skipped',NULL,attempted_at),sent_at=IF(status='skipped',NULL,sent_at),status=IF(status='skipped','pending',status)":'';
+                PreparedQueries::insertRows($this->db,
+                    $insert.' INTO calendar_invitation_deliveries(club_id,invitation_id,event_id,content_hash,email,body)',
+                    array_map(static fn($r)=>[$a['club_id'],$id,$eventId,$r['content_hash'],$r['email'],$r['body']],$p['recipients']),$suffix);
             }
             $eventVersion=(int)$p['event']['version'];
             if($meeting&&$p['additional_attendees']){
-                foreach($p['additional_attendees'] as $contact)DocumentCatalog::query($this->db,'INSERT IGNORE INTO appointment_attendees(club_id,appointment_id,contact_id) VALUES(?,?,?)',[$a['club_id'],$eventId,$contact]);
+                PreparedQueries::insertRows($this->db,'INSERT IGNORE INTO appointment_attendees(club_id,appointment_id,contact_id)',
+                    array_map(static fn($contact)=>[$a['club_id'],$eventId,$contact],$p['additional_attendees']));
                 DocumentCatalog::query($this->db,'UPDATE appointments SET version=version+1 WHERE club_id=? AND id=? AND version=?',[$a['club_id'],$eventId,$eventVersion]);++$eventVersion;
                 DocumentCatalog::query($this->db,'INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,?,?)',[$a['club_id'],$a['id'],'appointment.invitees.added',$eventId,$eventVersion,gmdate('c')]);
             }

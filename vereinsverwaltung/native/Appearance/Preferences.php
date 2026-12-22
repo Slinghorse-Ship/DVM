@@ -10,23 +10,29 @@ final class Preferences
     public function __construct(private \PDO $db,private Access $access){require_once dirname(__DIR__,2).'/src/autoload.php';}
     public function state():array
     {
-        if(!$this->db->inTransaction())return Db::atomic($this->db,fn():array=>$this->state());
+        if(!$this->db->inTransaction())return Db::read($this->db,fn():array=>$this->state());
         [$user,$binding]=$this->identity();
-        if($binding){$saved=(new \Kulturhus\Verein\Settings($this->db,$binding['manager_actor_id']))->section('account');return ['data'=>Values::fromAccount($saved['data']),'version'=>$saved['version'],'scope'=>$this->scope($user,$binding),'storage'=>'account','updated_at'=>$saved['updated_at']];}
+        if($binding){$saved=(new \Kulturhus\Verein\Settings($this->db,$binding['manager_actor_id']))->section('account');return self::accountState($user,$binding,$saved);}
         try{$saved=Db::run($this->db,'SELECT version,payload_json,changed_at FROM native_appearance_preferences WHERE club_id=? AND actor_id=?',[$user['club_id'],$user['id']])->fetch();}
         catch(\PDOException $error){if($error->getCode()!=='42S02')throw$error;$saved=false;}
-        return ['data'=>$saved?Values::normalize(json_decode($saved['payload_json'],true,8,JSON_THROW_ON_ERROR)):Values::defaults(),'version'=>$saved?(int)$saved['version']:0,'scope'=>$this->scope($user,null),'storage'=>'native','updated_at'=>$saved['changed_at']??''];
+        return ['data'=>$saved?Values::normalize(json_decode($saved['payload_json'],true,8,JSON_THROW_ON_ERROR)):Values::defaults(),'version'=>$saved?(int)$saved['version']:0,'scope'=>self::scope($user,null),'storage'=>'native','updated_at'=>$saved['changed_at']??''];
+    }
+    /** Same version and owner as the independent account read used by the save form. */
+    public static function accountState(array $user,array $binding,array $saved):array
+    {
+        return ['data'=>Values::fromAccount($saved['data']),'version'=>$saved['version'],
+            'scope'=>self::scope($user,$binding),'storage'=>'account','updated_at'=>$saved['updated_at']];
     }
     public function save(array $data,int $version,string $scope):array
     {
         $data=Values::normalize($data);if($version<0||$version>1000000000)throw new \DomainException('Gespeicherte Anzeigeversion prüfen.');
         $owner=$this->access->user();
-        return Db::atomic($this->db,function()use($data,$version,$scope,$owner):array{
+        return Db::rowLocked($this->db,function()use($data,$version,$scope,$owner):array{
             // Lock before Access's shared locking read: two first saves must not both upgrade a shared lock.
             if(!Db::run($this->db,'SELECT 1 FROM native_users WHERE id=? AND club_id=? AND active=1 FOR UPDATE',[$owner['id'],$owner['club_id']])->fetchColumn())throw new \DomainException('Eigener Zugang nicht mehr verfügbar.');
             [$user,$binding]=$this->identity();
             if($user['id']!==$owner['id']||$user['club_id']!==$owner['club_id'])throw new Conflict('Die Kontozuordnung hat sich geändert. Aktuellen Stand öffnen.');
-            if(!hash_equals($this->scope($user,$binding),$scope))throw new Conflict('Die Kontozuordnung hat sich geändert. Aktuellen Stand öffnen.');
+            if(!hash_equals(self::scope($user,$binding),$scope))throw new Conflict('Die Kontozuordnung hat sich geändert. Aktuellen Stand öffnen.');
             if($binding){(new \Kulturhus\Verein\Settings($this->db,$binding['manager_actor_id']))->saveAppearance($data,$version);return$this->state();}
             try{$saved=Db::run($this->db,'SELECT version FROM native_appearance_preferences WHERE club_id=? AND actor_id=? FOR UPDATE',[$user['club_id'],$user['id']])->fetchColumn();}
             catch(\PDOException $error){if($error->getCode()!=='42S02')throw$error;throw new \DomainException('Anzeigeeinstellungen sind noch nicht eingerichtet. Bitte die Schemawartung ausführen.');}
@@ -48,5 +54,5 @@ final class Preferences
         if($this->access instanceof ManagerAccess&&(!$binding||$this->access->managerActor()!==$binding['manager_actor_id']))throw new \DomainException('Persönliche Vereinszuordnung geändert.');
         return[$user,$binding?:null];
     }
-    private function scope(array $user,?array $binding):string{return hash('sha256',json_encode([$user['id'],$user['club_id'],$binding],JSON_THROW_ON_ERROR));}
+    private static function scope(array $user,?array $binding):string{return hash('sha256',json_encode([$user['id'],$user['club_id'],$binding],JSON_THROW_ON_ERROR));}
 }

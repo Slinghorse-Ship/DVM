@@ -18,11 +18,35 @@ final class DocumentCatalog
     }
     public static function folder(PDO $db,string $club,array $parts,string $scope): string
     {
-        $parent=null;$prefix=$scope;
-        foreach($parts as $name){$prefix.='/'.$name;$key='auto:'.hash('sha256',$prefix);$row=self::query($db,'SELECT id FROM document_folders WHERE club_id=? AND system_key=?',[$club,$key])->fetch();
-            if($row){$parent=$row['id'];continue;}$name=self::segment((string)$name);
-            $same=self::query($db,'SELECT id FROM document_folders WHERE club_id=? AND parent_id <=> ? AND name=? AND scope=?',[$club,$parent,$name,$scope])->fetchColumn();
-            if($same){$parent=$same;continue;}$id=bin2hex(random_bytes(16));self::query($db,'INSERT INTO document_folders(club_id,id,parent_id,name,scope,system_key,admission_only) VALUES(?,?,?,?,?,?,?)',[$club,$id,$parent,$name,$scope,$key,(int)($parent!==null&&DocumentProtection::folderRestricted($db,$club,$parent))]);$parent=$id;
+        $parent=null;$prefix=$scope;$path=[];
+        foreach($parts as $name){
+            $prefix.='/'.$name;
+            $path['auto:'.hash('sha256',$prefix)]=self::segment((string)$name);
+        }
+        if(!$path)throw new DomainException('Ordnerpfad fehlt.');
+        $marks=implode(',',array_fill(0,count($path),'?'));
+        $known=self::query($db,"SELECT system_key,id FROM document_folders WHERE club_id=? AND system_key IN ($marks)",
+            [$club,...array_keys($path)])->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach($path as $key=>$name){
+            if(isset($known[$key])){$parent=$known[$key];continue;}
+            $same=self::query($db,'SELECT id FROM document_folders WHERE club_id=? AND parent_id <=> ? AND name=? AND scope=?',
+                [$club,$parent,$name,$scope])->fetchColumn();
+            if($same){$parent=$same;continue;}
+            $id=bin2hex(random_bytes(16));
+            $restricted=(int)($parent!==null&&DocumentProtection::folderRestricted($db,$club,$parent,true));
+            try{
+                self::query($db,'INSERT INTO document_folders(club_id,id,parent_id,name,scope,system_key,admission_only) VALUES(?,?,?,?,?,?,?)',
+                    [$club,$id,$parent,$name,$scope,$key,$restricted]);
+            }catch(\PDOException $error){
+                if((int)($error->errorInfo[1]??0)!==1062)throw $error;
+                // Two independent saves can create a common ancestor. A current
+                // read must prove that the *same* protected path won the race.
+                $id=self::query($db,'SELECT id FROM document_folders WHERE club_id=? AND system_key=?
+                    AND parent_id <=> ? AND name=? AND scope=? AND admission_only>=? FOR SHARE',
+                    [$club,$key,$parent,$name,$scope,$restricted])->fetchColumn();
+                if(!$id)throw $error;
+            }
+            $parent=$id;
         }return $parent??throw new DomainException('Ordnerpfad fehlt.');
     }
     public static function defaults(PDO $db,string $club): void

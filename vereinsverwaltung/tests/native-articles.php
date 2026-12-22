@@ -65,6 +65,12 @@ articleReject(fn () => $articles->publish($standard['id'], 1), DomainException::
 $generation = $pages->generation();
 $item = $articles->publish($item['id'], 1);
 articleCheck($item['version'] === 2 && $pages->generation() === $generation + 1, 'publish version and invalidation');
+$publishedSummary=$pages->newsSummaries([$item['id']]);
+$flags=$publishedSummary['display'][$item['id']];
+articleCheck($flags['website']===(bool)$articles->publicArticle($item['slug'])
+    && $flags['rss']===(bool)$articles->publicArticle($item['slug'],'rss')
+    && $flags['edit'] && $flags['publish'],'manager summary respects both publication channels and admin capabilities');
+articleReject(fn()=>(new Pages($db,$outsider))->newsSummaries([$item['id']]),DomainException::class,'no foreign manager summaries');
 articleCheck($articles->publicCount() === 1 && count($articles->publicList()) === 1, 'published list and count');
 articleCheck($outsideArticles->publicCount() === 0 && $outsideArticles->publicArticle($item['slug']) === null, 'cross club public data excluded');
 articleCheck($media->publicVariant($asset['id'], 'medium') !== null, 'published image accessible');
@@ -147,4 +153,17 @@ articleCheck($liveQuery->query('//*[@data-page-live]//iframe[@sandbox="allow-sam
 articleCheck($liveQuery->query('//form[.//input[@name="operation" and @value="article-save"]]//input[@name="title"]')->length===1,'live preview retains exactly one original article title and save form');
 articleCheck(str_contains($liveQuery->query('//*[@data-page-live-html]')->item(0)->textContent,'Nur Klartext'),'live preview renders exact current unsaved publication draft in website layout');
 articleCheck($articles->get($createdId)===$beforeLive,'reading live preview does not create a revision or publication');
+$batchIds=[];
+for($i=0;$i<6;$i++){
+    $draft=$articles->save(['title'=>'Synthetic page '.$i,'slug'=>'aktuelles/synthetic-'.$i,
+        'news_date'=>'2025-01-01','excerpt'=>'Synthetic summary','body'=>'Local only']);
+    $batchIds[]=$draft['id'];
+}
+$expectedItems=array_map($readArticles->get(...),$batchIds);
+$beforeReads=(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$batch=(new Pages($db,$reader))->newsSummaries($batchIds);
+$reads=(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1)-$beforeReads;
+articleCheck($batch['items']===$expectedItems && $reads<20,'six drafts in original order with one batched page projection');
+foreach($batch['display'] as $flags)articleCheck(!$flags['edit']&&!$flags['publish']&&!$flags['website']&&!$flags['rss']&&$flags['plan']===null,
+    'unpublished draft has no public channels and no editing actions for the reader');
 echo json_encode(['suite' => 'native-articles', 'passed' => $checks], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . PHP_EOL;

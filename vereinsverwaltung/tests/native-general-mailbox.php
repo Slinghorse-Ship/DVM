@@ -45,6 +45,27 @@ $key=random_bytes(32);$batch=[];$validity=41;$reads=0;$calls=0;
 $reader=static function(array $config,int $current,int $last)use(&$batch,&$validity,&$reads):array{++$reads;$after=$current===$validity?$last:0;return ['uidvalidity'=>$validity,'messages'=>array_slice(array_values(array_filter($batch,static fn(array $row):bool=>$row['uid']>$after)),0,25)];};
 $sender=static function(array $account,array $message)use(&$calls):string{++$calls;return $message['message_id'];};
 $account=static fn()=>ownMailboxAccount();$mailbox=new Mailbox($db,'own-mail-admin',$key,$reader,$sender,$account);$other=new Mailbox($db,'own-mail-other',$key,$reader,$sender,$account);$board=new Mailbox($db,'own-mail-board',$key,$reader,$sender,$account);
+// On a native page, list candidates in one query regardless of board size.
+$flags=['KH_NATIVE_MANAGER'=>getenv('KH_NATIVE_MANAGER'),'VEREIN_AUTH'=>getenv('VEREIN_AUTH')];
+putenv('KH_NATIVE_MANAGER=1');putenv('VEREIN_AUTH=native');
+$db->beginTransaction();
+try {
+    $db->exec("INSERT INTO actors(id,club_id,role,is_superuser,active) VALUES
+        ('inactive','own-mail-club','members',1,0),('editor','own-mail-club','editor',1,1)");
+    $db->exec("INSERT INTO actors(id,club_id,role,is_superuser)
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100)
+        SELECT CONCAT('assigned-',i),'own-mail-club','members',1 FROM n");
+    $selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch(PDO::FETCH_NUM)[1];
+    $start=$selects();
+    $people=array_column($mailbox->people(),'id');
+    $check(count($people)===102 && in_array($boardId,$people,true) && $selects()-$start<=3,
+        'only active native board and superusers in this club with bounded query count');
+    $db->exec("UPDATE admission_board SET enabled=0 WHERE actor_id='own-mail-board'");
+    $check(!in_array($boardId,array_column($mailbox->people(),'id'),true),'withdrawn office disappears on next selection');
+} finally {
+    $db->rollBack();
+    foreach($flags as $name=>$value)putenv($value===false?$name:$name.'='.$value);
+}
 $settings=['enabled'=>'1','email'=>'mailbox@example.invalid','imap_host'=>'imap.example.invalid','imap_user'=>'own-user','folder'=>'INBOX','since'=>'2026-01-01','imap_password'=>'Own original synthetic IMAP password'];
 $longClub=str_repeat('c',128);$longActor=str_repeat('a',128);Db::run($db,'INSERT INTO clubs VALUES(?,?)',[$longClub,'Own long identity']);Db::run($db,"INSERT INTO actors(id,club_id,role,is_superuser) VALUES(?,?,'members',1)",[$longActor,$longClub]);
 $longRaw="From: own@example.invalid\r\nSubject: Own long identity\r\n\r\nOwn original";

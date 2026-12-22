@@ -29,6 +29,7 @@ RUN --mount=type=secret,id=proxy_ca \
     docker-php-ext-configure imap --with-kerberos --with-imap-ssl; \
     docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp; \
     docker-php-ext-install -j2 pdo_mysql gd intl zip imap; \
+    if ! php -r 'exit(extension_loaded("Zend OPcache") ? 0 : 1);'; then docker-php-ext-install opcache; fi; \
     a2enmod rewrite headers setenvif; \
     mkdir -p /usr/share/doc/php-imap /usr/share/doc/nodejs; \
     mv /tmp/imap.tgz /usr/share/doc/php-imap/imap-1.0.3.tgz; \

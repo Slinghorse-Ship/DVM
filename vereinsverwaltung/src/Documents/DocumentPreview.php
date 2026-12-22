@@ -56,11 +56,11 @@ final class DocumentPreview
         return self::render($document, null);
     }
 
-    private static function render(array $document,?string $original):string
+    public static function python(bool $generalInvoice=false):string
     {
         $root=dirname(dirname(__DIR__, 1),2).'/.local/vereinsverwaltung';$config=$root.'/pdf-runtime.json';
         $python='';
-        if(!empty($document['general_invoice'])){
+        if($generalInvoice){
             $python=getenv('VEREIN_INVOICE_PYTHON')?:'';
             $invoiceConfig=$root.'/invoice-pdf-runtime.json';
             if($python===''&&is_file($invoiceConfig)){
@@ -70,7 +70,14 @@ final class DocumentPreview
         }
         $python=$python?:getenv('VEREIN_PYTHON');$python=$python?:'';if($python===''&&is_file($config))$python=json_decode((string)file_get_contents($config),true)['python']??'';
         if($python===''||!is_file($python))throw new DomainException('PDF-Laufzeit fehlt. VEREIN_PYTHON auf Python mit ReportLab setzen.');
-        $dir=$root.'/pdf-tmp';if(!is_dir($dir)&&!mkdir($dir,0700,true))throw new DomainException('PDF-Arbeitsordner fehlt.');$base=$dir.'/'.bin2hex(random_bytes(16));
+        return $python;
+    }
+
+    private static function render(array $document,?string $original):string
+    {
+        $python=self::python(!empty($document['general_invoice']));
+        $root=dirname(__DIR__,3).'/.local/vereinsverwaltung';
+        $dir=$root.'/pdf-tmp';if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))throw new DomainException('PDF-Arbeitsordner fehlt.');$base=$dir.'/'.bin2hex(random_bytes(16));
         $input=$original??json_encode($document,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);if(strlen($input)>($original===null?6500000:15000000))throw new DomainException('Dokument zu groß.');
         $process=null;$pipes=[];
         try{

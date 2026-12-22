@@ -9,10 +9,13 @@ final class WorkflowSignatures
     public const STATEMENT='Ich bestätige, dass ich die Gefährdungen, denen ich ausgesetzt sein kann, sowie ihre möglichen Auswirkungen, Wahrscheinlichkeit und Schwere gelesen und verstanden habe. Ich werde die mitgeteilten Schutzmaßnahmen soweit praktikabel befolgen. Sind die Maßnahmen nicht ausreichend, stelle ich die Arbeit ein und informiere die verantwortliche Leitung.';
     public function __construct(private \PDO $db,private WorkflowSignatureAccess $access) {}
     private function actor():array{return (new WorkflowStore($this->db,$this->access))->actor();}
-    public function members():array
+    public function members(bool $personal=false):array
     {
         $this->actor();$result=[];
-        foreach($this->access->signatureMembers() as $person){
+        $people = $personal && $this->access instanceof PersonalSignatureAccess
+            ? array_filter([$this->access->ownSignatureMember()])
+            : $this->access->signatureMembers();
+        foreach($people as $person){
             if(!is_string($person['id']??null)||!preg_match('/\A[A-Za-z0-9_.:@-]{1,128}\z/D',$person['id'])||!is_string($person['name']??null)||mb_strlen($person['name'])>200||trim($person['name'])==='')throw new WorkflowException('Mitgliederliste prüfen.');
             if(isset($result[$person['id']]))throw new WorkflowException('Doppelte Mitgliedskennung.');
             $result[$person['id']]=['id'=>$person['id'],'name'=>$person['name']];

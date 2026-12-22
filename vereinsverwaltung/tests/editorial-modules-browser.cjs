@@ -1,5 +1,5 @@
 'use strict';
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs');
 (async()=>{const base=process.env.EDITORIAL_TEST_URL||'http://127.0.0.1:8091/vereinsverwaltung/';assert.equal(new URL(base).hostname,'127.0.0.1');const browser=await chromium.launch({headless:true});const checks=[],errors=[];const check=(ok,label)=>{assert.ok(ok,label);checks.push(label)};
 try{const page=await browser.newPage({viewport:{width:1440,height:1050}});page.on('pageerror',e=>errors.push(e.message));

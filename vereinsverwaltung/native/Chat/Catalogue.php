@@ -39,12 +39,17 @@ final class Catalogue
         $actor=$access->require('chat','read');$state=self::state($query);
         $from=self::THREADS;$scope=self::SCOPE;$unread=self::UNREAD;
         $args=[$actor['club_id'],$actor['id']];
-        $unreadTotal=self::unreadCount($db,$actor);
         $where=$scope;
         if($state['chat_query']!==''){$where.=" AND t.title COLLATE utf8mb4_unicode_ci LIKE ? ESCAPE '!'";$args[]='%'.str_replace(['!','%','_'],['!!','!%','!_'],$state['chat_query']).'%';}
         if($state['chat_filter']==='unread')$where.=' AND EXISTS(SELECT 1 FROM native_chat_messages m WHERE '.$unread.')';
-        $total=(int)Db::run($db,'SELECT COUNT(*)'.$from.' WHERE '.$where,$args)->fetchColumn();$pages=max(1,(int)ceil($total/6));$page=min($state['chat_page'],$pages);
-        $rows=Db::run($db,'SELECT t.id,t.title,t.owner_id,t.version,t.updated_at,p.last_read,(SELECT COUNT(*) FROM native_chat_messages m WHERE '.$unread.') unread'.$from.' WHERE '.$where.' ORDER BY t.updated_at DESC,t.id LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll(PDO::FETCH_ASSOC);
+        // The badge always covers all rooms even when the page is filtered.
+        $counts=Db::run($db,'SELECT COUNT(*) AS total,(SELECT COUNT(*)'.$from.' JOIN native_chat_messages m ON '
+            .$unread.' WHERE '.$scope.') AS badge'.$from.' WHERE '.$where,[$actor['club_id'],$actor['id'],...$args])->fetch();
+        $unreadTotal=(int)$counts['badge'];
+        $total=(int)$counts['total'];
+        $pages=max(1,(int)ceil($total/6));
+        $page=min($state['chat_page'],$pages);
+        $rows=$total?Db::run($db,'SELECT t.id,t.title,t.owner_id,t.version,t.updated_at,p.last_read,(SELECT COUNT(*) FROM native_chat_messages m WHERE '.$unread.') unread'.$from.' WHERE '.$where.' ORDER BY t.updated_at DESC,t.id LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll(PDO::FETCH_ASSOC):[];
         return array_replace($state,['chat_page'=>$page,'total'=>$total,'pages'=>$pages,'rows'=>$rows,'unread_total'=>$unreadTotal]);
     }
 }

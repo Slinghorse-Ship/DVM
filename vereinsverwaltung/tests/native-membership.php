@@ -18,7 +18,7 @@ $config['enabled']=true; $config['fields']['phone']='required'; $staff->saveSett
 $html=$view->render([],$csrf,false);
 $check(str_contains($html,'name="phone" type="text" required'),'manager fields rendered directly');
 $check(str_contains($html,'48,00 €')&&str_contains($html,'72,00 €'),'manager fees rendered');
-$check(!str_contains($html,'Kulturhus')&&!str_contains($html,'Jaderberg')&&!str_contains($html,'Wattenmeer'),'generic intake has no foreign cultural club or location copy');
+$check(!str_contains($html,'Kulturhus')&&!str_contains($html,'Fremdverein')&&!str_contains($html,'Wattenmeer'),'generic intake has no foreign cultural club or location copy');
 $own=(new Membership($public,['name'=>'Sport & Gemeinschaft <Verein>']))->render([],$csrf,false);
 $check(str_contains($own,'Sport &amp; Gemeinschaft &lt;Verein&gt;')&&!str_contains($own,'<Verein>'),'current club name is escaped in the actual membership introduction');
 $check(str_contains($own,'48,00 €')&&str_contains($own,'72,00 €')&&str_contains($own,'name="membership_type"'),'own branding retains actual annual fees and original application fields');

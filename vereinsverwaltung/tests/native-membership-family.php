@@ -73,7 +73,7 @@ try {
     for ($i=0;$i<100;$i++) { $ready=@stream_socket_client('tcp://127.0.0.1:'.$port,$errno,$error,.1); if ($ready) { fclose($ready); break; } usleep(50000); }
     [$status,$html] = $http();
     $check($status===200,'actual published public membership route opens');
-    $check(str_contains($html,'Sport &amp; Gemeinschaft &lt;Verein&gt;')&&!str_contains($html,'Kulturhus')&&!str_contains($html,'Jaderberg')&&!str_contains($html,'Wattenmeer'),'actual current club identity reaches public introduction and generic application copy');
+    $check(str_contains($html,'Sport &amp; Gemeinschaft &lt;Verein&gt;')&&!str_contains($html,'Kulturhus')&&!str_contains($html,'Fremdverein')&&!str_contains($html,'Wattenmeer'),'actual current club identity reaches public introduction and generic application copy');
     $check(!str_contains($html,'Private synthetic address'),'membership introduction exposes no private identity address');
     $dom = new DOMDocument(); @$dom->loadHTML($html); $xpath = new DOMXPath($dom);
     $csrf = $xpath->evaluate('string(//input[@name="csrf"]/@value)');
@@ -99,7 +99,10 @@ try {
         [$status,$success] = $http('POST',$input);
         $check($status===200&&str_contains(html_entity_decode($success, ENT_QUOTES | ENT_HTML5, 'UTF-8'),'Bitte bestätige deinen Mitgliedsantrag'),'actual '.$type.' request awaits personal email confirmation');
         $row = Db::run($db,'SELECT * FROM application_confirmations WHERE club_id=? AND request_key=?',[$club,$keys[$type]])->fetch();
-        $stored = json_decode($row['payload'],true,32,JSON_THROW_ON_ERROR);
+        $envelope = json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+        $check(($envelope['format']??null)==='confirmation-review-v1'&&is_array($envelope['input']??null)
+            &&isset($envelope['review']['answers']['annual_fee_cents']),'review and original request stored together');
+        $stored = $envelope['input'];
         $check($stored['membership_type']===$type&&$stored['family_members']===$input['family_members']&&$stored['family_reference']===$input['family_reference'],'actual '.$type.' request retains exact original family answers');
         $check($row['application_id']===null&&(int)$row['newsletter']===0&&(int)$row['configuration_version']===1,'actual '.$type.' request creates no board membership or newsletter consent');
         $http('POST',$input);
@@ -121,7 +124,10 @@ try {
     $check(count($requests)===count($allowed)&&!array_diff(array_column($requests,'request_key'),$allowed),'only exact fresh selected synthetic confirmation requests were created');
     if (getenv('DVM_MEMBERSHIP_BROWSER')==='1') foreach ($browserCases as $case) {
         $row = Db::run($db,'SELECT * FROM application_confirmations WHERE club_id=? AND request_key=?',[$club,$case['key']])->fetch();
-        $payload = json_decode($row['payload'],true,32,JSON_THROW_ON_ERROR);
+        $envelope = json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+        $check(($envelope['format']??null)==='confirmation-review-v1'&&is_array($envelope['input']??null)
+            &&isset($envelope['review']['answers']['annual_fee_cents']),'review and original request stored together');
+        $payload = $envelope['input'];
         $check($payload['first_name']==='Eigene Vorschau Ä'&&$payload['last_name']==='Familienprüfung '.$case['type']&&$payload['email']===$case['key'].'@example.invalid'&&$payload['membership_type']===$case['type'],'actual corrected browser request retains exact selected personal originals');
         // Native form submission serializes textarea line endings as CRLF.
         $check($payload['family_members']===($case['type']==='family'?"Weitere Ä Person\r\nZweite eigene Person":'')&&$payload['family_reference']===($case['type']==='family_member'?'Eigener Beitragszahler Ä':''),'actual browser intake retains exact Unicode family wire bytes and original payer reference');

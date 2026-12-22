@@ -120,6 +120,7 @@ final class ManagerNavigation
  public static function sections(array $definitions,WorkspaceAccess $access):array
  {
   return Permissions::navigationRead(static function()use($definitions,$access):array{
+    $access=$access->forMenu();
     $out=[];foreach($definitions as $g){$g['routes']=array_values(array_filter($g['routes'],static fn($row)=>self::destination($access,$row[1])));if($g['routes'])$out[]=$g;}return $out;
   });
  }

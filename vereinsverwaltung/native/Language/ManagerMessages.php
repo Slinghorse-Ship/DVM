@@ -62,8 +62,8 @@ final class ManagerMessages
         'Synthetische Demorolle'=>'Synthetic demo role','Administration'=>'Administration',
         'Leserechte'=>'Read access','Wechseln'=>'Switch',
         'Software und Urheberrecht'=>'Software and copyright','Über die Software'=>'About the software',
-        'Vereinsmanager · © Jan Wehlage'=>'Club manager · © Jan Wehlage',
-        'Entwickelt von Jan Wehlage. Der Verein ist Nutzer der Software.'=>'Developed by Jan Wehlage. The club is a user of the software.',
+        'Vereinsmanager · © Slinghorse-Ship'=>'Club manager · © Slinghorse-Ship',
+        'Entwickelt von Slinghorse-Ship. Der Verein ist Nutzer der Software.'=>'Developed by Slinghorse-Ship. The club is a user of the software.',
         'Für eingebundene Drittanbieter-Komponenten gelten deren eigene Lizenz- und Urheberhinweise.'=>'Included third-party components retain their own licence and copyright notices.',
     ];
     public static function key(string $source):string{return 'manager_'.substr(hash('sha256',$source),0,24);}
@@ -78,9 +78,133 @@ final class ManagerMessages
         // Only immutable built-in labels. Club overrides and access checks stay request-specific.
         static $packs=[];
         if(isset($packs[$locale]))return $packs[$locale];
-        $messages=self::baseMessages($locale);
-        $result=$messages+ActivityReportMessages::messages($locale)+TaxCatalogueMessages::messages($locale)+MailboxMessages::messages($locale)+OccasionMessages::messages($locale)+MailingMessages::messages($locale)+SystemMessages::messages($locale)+ApiTokenMessages::messages($locale)+ExtensionMessages::messages($locale)+CacheMessages::messages($locale)+StatusMessages::messages($locale)+MemberBankMessages::messages($locale)+MemberCardMessages::messages($locale)+EditorialHubMessages::messages($locale)+SocialPlanningMessages::messages($locale)+EventPreparationMessages::messages($locale)+BalanceFilingMessages::messages($locale)+TaxFilingMessages::messages($locale)+TaxAutoDraftMessages::messages($locale)+AnnualTaxMessages::messages($locale)+TaxAutoPackageMessages::messages($locale)+ReimbursementMessages::messages($locale)+InventoryLinkMessages::messages($locale)+InventoryRecognitionMessages::messages($locale)+InventoryAccountingMessages::messages($locale)+InventoryInvoiceMessages::messages($locale)+InventoryLifecycleMessages::messages($locale)+InventoryHistoryMessages::messages($locale)+InventoryFileMessages::messages($locale)+InventoryLoanActionMessages::messages($locale)+InventoryLoanMessages::messages($locale)+InventoryIndividualMessages::messages($locale)+InventoryMoveMessages::messages($locale)+InventoryItemMessages::messages($locale)+InventoryCatalogueMessages::messages($locale)+InventoryLocationMessages::messages($locale)+MemberProfileMessages::messages($locale)+MemberCatalogueMessages::messages($locale)+MemberBankSettingsMessages::messages($locale)+ApplicationCatalogueMessages::messages($locale)+ApplicationReviewMessages::messages($locale)+ManualApplicationMessages::messages($locale)+ApplicationSetupMessages::messages($locale)+GemaMessages::messages($locale)+DocumentMessages::messages($locale)+PhotoMessages::messages($locale)+MediaMessages::messages($locale)+ContentMessages::messages($locale)+ConversationMessages::messages($locale)+ImageStudioMessages::messages($locale)+VideoStudioMessages::messages($locale)+VideoMetadataMessages::messages($locale)+VideoPolicyMessages::messages($locale)+VideoCatalogueMessages::messages($locale)+VideoFileMessages::messages($locale)+VideoInventoryMessages::messages($locale)+VideoRecoveryMessages::messages($locale)+VideoReuseMessages::messages($locale)+HseMessages::messages($locale)+EventVoucherMessages::messages($locale)+DashboardMessages::messages($locale)+RoleMessages::messages($locale)+GeneralSettingsMessages::messages($locale)+NumberingMessages::messages($locale)+TariffMessages::messages($locale)+AssignmentMessages::messages($locale)+PersonalPriceMessages::messages($locale)+BillingMessages::messages($locale)+AutomationMessages::messages($locale)+FinancePreferenceMessages::messages($locale)+FinanceBankMessages::messages($locale)+BankLedgerMessages::messages($locale)+BankDialogMessages::messages($locale)+FinanceMatchingMessages::messages($locale)+ManualFinanceMessages::messages($locale)+FinanceHelpMessages::messages($locale)+InvoiceReviewMessages::messages($locale)+FinanceExportMessages::messages($locale)+MemberExcelMessages::messages($locale)+InvoiceMailSourceMessages::messages($locale)+InvoiceInboxSourceMessages::messages($locale)+InvoiceOverviewMessages::messages($locale)+TaskHelpMessages::messages($locale)+InvoiceAssignmentMessages::messages($locale)+InvoicePaymentMessages::messages($locale)+InvoiceDraftMessages::messages($locale)+InvoiceEntryMessages::messages($locale)+AssetBookSourceMessages::messages($locale)+FinanceReceiptMessages::messages($locale)+PositionMessages::messages($locale)+InvoiceOriginalMessages::messages($locale)+ElectronicInvoiceMessages::messages($locale)+OutgoingElectronicMessages::messages($locale)+DonationCollectionMessages::messages($locale)+DonationContactMessages::messages($locale)+GoodsDonationMessages::messages($locale)+FinanceReportMessages::messages($locale)+PaymentTagMessages::messages($locale)+DonationFormMessages::messages($locale)+XInvoiceMessages::messages($locale)+FinanceTaxMessages::messages($locale)+MailSettingsMessages::messages($locale)+PaperSettingsMessages::messages($locale)+TextSettingsMessages::messages($locale)+OutgoingMailMessages::messages($locale)+OutgoingInvoiceMessages::messages($locale)+ContributionMessages::messages($locale)+ContributionDeliveryMessages::messages($locale)+SepaMessages::messages($locale)+TransferMessages::messages($locale)+DonationCoverMessages::messages($locale)+InvoiceReminderMessages::messages($locale)+DebitNoticeMessages::messages($locale)+MinutesMessages::messages($locale)+MemberChangeMessages::messages($locale)+WorkspaceMessages::messages($locale);
-        if(in_array($locale,['de','en'],true))$packs[$locale]=$result;
+        if(!in_array($locale,['de','en'],true))return self::build($locale);
+        $file=__DIR__.'/compiled-'.$locale.'.php';
+        return $packs[$locale]=getenv('VEREIN_MODE')==='production'&&is_file($file)
+            ? require $file : self::build($locale);
+    }
+
+    /** Source of truth for development, package builds and older installations. */
+    public static function build(string $locale):array
+    {
+        // Append in place. A chained union copies the growing catalogue on
+        // every step. Earlier translations must still win duplicate keys.
+        $result=self::baseMessages($locale);
+        $result+=ActivityReportMessages::messages($locale);
+        $result+=TaxCatalogueMessages::messages($locale);
+        $result+=MailboxMessages::messages($locale);
+        $result+=OccasionMessages::messages($locale);
+        $result+=MailingMessages::messages($locale);
+        $result+=SystemMessages::messages($locale);
+        $result+=ApiTokenMessages::messages($locale);
+        $result+=ExtensionMessages::messages($locale);
+        $result+=CacheMessages::messages($locale);
+        $result+=StatusMessages::messages($locale);
+        $result+=MemberBankMessages::messages($locale);
+        $result+=MemberCardMessages::messages($locale);
+        $result+=EditorialHubMessages::messages($locale);
+        $result+=SocialPlanningMessages::messages($locale);
+        $result+=EventPreparationMessages::messages($locale);
+        $result+=BalanceFilingMessages::messages($locale);
+        $result+=TaxFilingMessages::messages($locale);
+        $result+=TaxAutoDraftMessages::messages($locale);
+        $result+=AnnualTaxMessages::messages($locale);
+        $result+=TaxAutoPackageMessages::messages($locale);
+        $result+=ReimbursementMessages::messages($locale);
+        $result+=InventoryLinkMessages::messages($locale);
+        $result+=InventoryRecognitionMessages::messages($locale);
+        $result+=InventoryAccountingMessages::messages($locale);
+        $result+=InventoryInvoiceMessages::messages($locale);
+        $result+=InventoryLifecycleMessages::messages($locale);
+        $result+=InventoryHistoryMessages::messages($locale);
+        $result+=InventoryFileMessages::messages($locale);
+        $result+=InventoryLoanActionMessages::messages($locale);
+        $result+=InventoryLoanMessages::messages($locale);
+        $result+=InventoryIndividualMessages::messages($locale);
+        $result+=InventoryMoveMessages::messages($locale);
+        $result+=InventoryItemMessages::messages($locale);
+        $result+=InventoryCatalogueMessages::messages($locale);
+        $result+=InventoryLocationMessages::messages($locale);
+        $result+=MemberProfileMessages::messages($locale);
+        $result+=MemberCatalogueMessages::messages($locale);
+        $result+=MemberBankSettingsMessages::messages($locale);
+        $result+=ApplicationCatalogueMessages::messages($locale);
+        $result+=ApplicationReviewMessages::messages($locale);
+        $result+=ManualApplicationMessages::messages($locale);
+        $result+=ApplicationSetupMessages::messages($locale);
+        $result+=GemaMessages::messages($locale);
+        $result+=DocumentMessages::messages($locale);
+        $result+=PhotoMessages::messages($locale);
+        $result+=MediaMessages::messages($locale);
+        $result+=ContentMessages::messages($locale);
+        $result+=ConversationMessages::messages($locale);
+        $result+=ImageStudioMessages::messages($locale);
+        $result+=VideoStudioMessages::messages($locale);
+        $result+=VideoMetadataMessages::messages($locale);
+        $result+=VideoPolicyMessages::messages($locale);
+        $result+=VideoCatalogueMessages::messages($locale);
+        $result+=VideoFileMessages::messages($locale);
+        $result+=VideoInventoryMessages::messages($locale);
+        $result+=VideoRecoveryMessages::messages($locale);
+        $result+=VideoReuseMessages::messages($locale);
+        $result+=HseMessages::messages($locale);
+        $result+=EventVoucherMessages::messages($locale);
+        $result+=DashboardMessages::messages($locale);
+        $result+=RoleMessages::messages($locale);
+        $result+=GeneralSettingsMessages::messages($locale);
+        $result+=NumberingMessages::messages($locale);
+        $result+=TariffMessages::messages($locale);
+        $result+=AssignmentMessages::messages($locale);
+        $result+=PersonalPriceMessages::messages($locale);
+        $result+=BillingMessages::messages($locale);
+        $result+=AutomationMessages::messages($locale);
+        $result+=FinancePreferenceMessages::messages($locale);
+        $result+=FinanceBankMessages::messages($locale);
+        $result+=BankLedgerMessages::messages($locale);
+        $result+=BankDialogMessages::messages($locale);
+        $result+=FinanceMatchingMessages::messages($locale);
+        $result+=ManualFinanceMessages::messages($locale);
+        $result+=FinanceHelpMessages::messages($locale);
+        $result+=InvoiceReviewMessages::messages($locale);
+        $result+=FinanceExportMessages::messages($locale);
+        $result+=MemberExcelMessages::messages($locale);
+        $result+=InvoiceMailSourceMessages::messages($locale);
+        $result+=InvoiceInboxSourceMessages::messages($locale);
+        $result+=InvoiceOverviewMessages::messages($locale);
+        $result+=TaskHelpMessages::messages($locale);
+        $result+=InvoiceAssignmentMessages::messages($locale);
+        $result+=InvoicePaymentMessages::messages($locale);
+        $result+=InvoiceDraftMessages::messages($locale);
+        $result+=InvoiceEntryMessages::messages($locale);
+        $result+=AssetBookSourceMessages::messages($locale);
+        $result+=FinanceReceiptMessages::messages($locale);
+        $result+=PositionMessages::messages($locale);
+        $result+=InvoiceOriginalMessages::messages($locale);
+        $result+=ElectronicInvoiceMessages::messages($locale);
+        $result+=OutgoingElectronicMessages::messages($locale);
+        $result+=DonationCollectionMessages::messages($locale);
+        $result+=DonationContactMessages::messages($locale);
+        $result+=GoodsDonationMessages::messages($locale);
+        $result+=FinanceReportMessages::messages($locale);
+        $result+=PaymentTagMessages::messages($locale);
+        $result+=DonationFormMessages::messages($locale);
+        $result+=XInvoiceMessages::messages($locale);
+        $result+=FinanceTaxMessages::messages($locale);
+        $result+=MailSettingsMessages::messages($locale);
+        $result+=PaperSettingsMessages::messages($locale);
+        $result+=TextSettingsMessages::messages($locale);
+        $result+=OutgoingMailMessages::messages($locale);
+        $result+=OutgoingInvoiceMessages::messages($locale);
+        $result+=ContributionMessages::messages($locale);
+        $result+=ContributionDeliveryMessages::messages($locale);
+        $result+=SepaMessages::messages($locale);
+        $result+=TransferMessages::messages($locale);
+        $result+=DonationCoverMessages::messages($locale);
+        $result+=InvoiceReminderMessages::messages($locale);
+        $result+=DebitNoticeMessages::messages($locale);
+        $result+=MinutesMessages::messages($locale);
+        $result+=MemberChangeMessages::messages($locale);
+        $result+=WorkspaceMessages::messages($locale);
         return $result;
     }
     public static function text(string $source,array $messages):string{return $messages[self::key($source)]??$source;}

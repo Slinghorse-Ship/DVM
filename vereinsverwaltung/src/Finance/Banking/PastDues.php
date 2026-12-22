@@ -25,16 +25,20 @@ trait PastDues
     {
         $club=$this->actor()['club_id'];
         if(!(new Registry($this->db,$this->actorId))->canReadProfiles())return [];
-        $q=$this->db->prepare("SELECT c.name,e.id,e.display_number,e.status,e.amount_cents,r.reversed_on,".$this->allocatedSql()." allocated_cents
+        $q=$this->db->prepare($this->formerDuesSql().' ORDER BY c.name');
+        $q->execute([$club,$year,(string)$year]);
+        return array_map($this->paymentState(...),$q->fetchAll());
+    }
+
+    private function formerDuesSql():string
+    {
+        return "SELECT c.name,e.id,e.display_number,e.status,e.amount_cents,r.reversed_on,".$this->allocatedSql()." allocated_cents
             FROM member_dues_people d JOIN contacts c ON c.club_id=d.club_id AND c.id=d.contact_id
             JOIN finance_entries e ON e.club_id=d.club_id AND e.id=d.entry_id
             LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
             WHERE d.club_id=? AND d.year=? AND c.archived_at IS NULL AND e.kind='contribution'
             AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(e.notes),e.notes,'{}'),'$.payer'))=c.id
-            AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(e.notes),e.notes,'{}'),'$.former_exit_year'))=?
-            ORDER BY c.name");
-        $q->execute([$club,$year,(string)$year]);
-        return array_map($this->paymentState(...),$q->fetchAll());
+            AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(e.notes),e.notes,'{}'),'$.former_exit_year'))=?";
     }
 
     private function formerPayer(array $a,string $name,int $year,string $start,string $end,string $evidence):string
@@ -90,7 +94,7 @@ trait PastDues
             if((int)$t['version']!==$version||$t['account_kind']!=='offline'||$t['cents']<=0||$t['allocated_cents']
                 ||self::cents(self::field($form,'past_amount',25,true))!==(int)$t['remaining_cents'])
                 throw new DomainException('Bitte nur einen vollständigen, noch offenen Bankeingang in bestätigter Höhe auswählen.');
-            if(isset($this->cashBankChoices()['deposit'][$transaction]))throw new DomainException('Bargeldeinzahlung bitte über die Kasse prüfen.');
+            if(isset($this->cashChoicesForAccounts(null,$transaction)['deposit'][$transaction]))throw new DomainException('Bargeldeinzahlung bitte über die Kasse prüfen.');
             $new=$payer==='new';$yearOnly=false;
             if($new){
                 $start=self::field($form,'former_start',10);$end=self::field($form,'former_end',10);
@@ -99,37 +103,46 @@ trait PastDues
                 $payer=$this->formerPayer($a,self::field($form,'former_name',150,true),(int)$year,$start,$end,$evidence);
             }
             $covered=$other!==''?[$payer,$other]:[$payer];
-            $names=[];
+            // Lock in a stable order even if a family selects the other payer first.
+            $marks=implode(',',array_fill(0,count($covered),'?'));
+            $contacts=$this->db->prepare("SELECT id,name FROM contacts WHERE club_id=? AND id IN ($marks)
+                AND archived_at IS NULL AND kind='person' ORDER BY id FOR UPDATE NOWAIT");
+            $contacts->execute([$club,...$covered]);
+            $names=$contacts->fetchAll(\PDO::FETCH_KEY_PAIR);
+            $members=[];
+            if(!$yearOnly||$other!==''){
+                $q=$this->db->prepare("SELECT contact_id FROM memberships WHERE club_id=? AND contact_id IN ($marks)
+                    AND starts_on<=? AND (ends_on IS NULL OR ends_on>=?) ORDER BY contact_id FOR SHARE NOWAIT");
+                $q->execute([$club,...$covered,$year.'-12-31',$year.'-01-01']);
+                $members=array_fill_keys($q->fetchAll(\PDO::FETCH_COLUMN),true);
+            }
+            $q=$this->db->prepare("SELECT contact_id FROM member_dues_people WHERE club_id=? AND contact_id IN ($marks) AND year=? ORDER BY contact_id FOR SHARE NOWAIT");
+            $q->execute([$club,...$covered,(int)$year]);
+            $receipts=array_fill_keys($q->fetchAll(\PDO::FETCH_COLUMN),true);
+            $q=$this->db->prepare("SELECT recipient_contact_id FROM contribution_invoices WHERE club_id=? AND recipient_contact_id IN ($marks) AND year=? ORDER BY recipient_contact_id FOR SHARE NOWAIT");
+            $q->execute([$club,...$covered,(int)$year]);
+            $invoices=array_fill_keys($q->fetchAll(\PDO::FETCH_COLUMN),true);
             foreach($covered as $person){
-                $q=$this->db->prepare("SELECT name FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL AND kind='person' FOR UPDATE NOWAIT");
-                $q->execute([$club,$person]);$personName=$q->fetchColumn();
-                if(!$personName)throw new DomainException('Profil fehlt oder ist archiviert.');
-                $names[]=$personName;
-                if(!$yearOnly||$person!==$payer){
-                    $q=$this->db->prepare('SELECT 1 FROM memberships WHERE club_id=? AND contact_id=? AND starts_on<=? AND (ends_on IS NULL OR ends_on>=?) FOR SHARE NOWAIT');
-                    $q->execute([$club,$person,$year.'-12-31',$year.'-01-01']);
-                    if(!$q->fetchColumn())throw new DomainException('Mitgliedschaft für dieses Jahr im Profil prüfen.');
-                }
-                $q=$this->db->prepare('SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id=? AND year=? FOR SHARE NOWAIT');
-                $q->execute([$club,$person,(int)$year]);
-                if($q->fetchColumn())throw new DomainException('Ein Jahresbeleg ist bereits vorhanden. Bitte den vorhandenen Beleg zuordnen.');
-                $q=$this->db->prepare("SELECT entry_id FROM contribution_invoices WHERE club_id=? AND recipient_contact_id=? AND year=? FOR SHARE NOWAIT");
-                $q->execute([$club,$person,(int)$year]);
-                if($q->fetchColumn())throw new DomainException('Vorhandene Beitragsrechnung prüfen.');
+                if(empty($names[$person]))throw new DomainException('Profil fehlt oder ist archiviert.');
+                if((!$yearOnly||$person!==$payer)&&!isset($members[$person]))throw new DomainException('Mitgliedschaft für dieses Jahr im Profil prüfen.');
+                if(isset($receipts[$person]))throw new DomainException('Ein Jahresbeleg ist bereits vorhanden. Bitte den vorhandenen Beleg zuordnen.');
+                if(isset($invoices[$person]))throw new DomainException('Vorhandene Beitragsrechnung prüfen.');
             }
             if(array_intersect_key($this->declaredPayments($club,(int)$year),array_flip($covered)))throw new DomainException('Dieses Jahr gilt bereits als bezahlt. Den ursprünglichen Nachweis prüfen.');
             $key=substr(hash('sha256','annual-dues:'.$club.':person:'.$payer.':'.$year),0,32);
             $family=$type==='family'?'historical-'.$key:null;
-            $description=($family?'Familienbeitrag':'Einzelbeitrag').' · '.$names[0].' · '.$year;
+            $description=($family?'Familienbeitrag':'Einzelbeitrag').' · '.$names[$payer].' · '.$year;
             $notes=['year'=>(int)$year,'payer'=>$payer,'covered_contacts'=>$covered,'family'=>$family,
                 'historical_payment'=>true,'evidence'=>$evidence,'former_exit_year'=>$yearOnly?(int)$year:null,
                 'contribution_rate'=>['amount_cents'=>(int)$t['cents'],'basis'=>'confirmed_history']];
             $amount=self::decimal((int)$t['cents']);$day=$t['booked_on'];$created=false;
             $entry=$this->createEntryLocked(['kind'=>'contribution','category'=>'membership','description'=>$description,
-                'counterparty'=>$names[0],'document_date'=>$day,'due_date'=>$day,'notes'=>json_encode($notes,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
+                'counterparty'=>$names[$payer],'document_date'=>$day,'due_date'=>$day,'notes'=>json_encode($notes,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
                 'positions'=>[['description'=>$description,'amount'=>$amount,'sphere'=>'1','account'=>'40000','tax_rate'=>'0']]],$key,null,$created);
             if(!$created)throw new DomainException('Vorhandenen Jahresbeleg prüfen.');
-            foreach($covered as $person)$this->db->prepare('INSERT INTO member_dues_people(club_id,contact_id,year,entry_id) VALUES(?,?,?,?)')->execute([$club,$person,(int)$year,$entry]);
+            \Kulturhus\Verein\Infrastructure\Database\PreparedQueries::insertRows($this->db,
+                'INSERT INTO member_dues_people(club_id,contact_id,year,entry_id)',
+                array_map(static fn($person)=>[$club,$person,(int)$year,$entry],$covered));
             $this->insertAllocation($transaction,$version,$entry,1,$amount,$request);
             $this->audit($a,'dues.history.matched',$entry,1);
             return $entry;

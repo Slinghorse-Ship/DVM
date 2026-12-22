@@ -6,7 +6,14 @@ use DomainException;
 /** Match an actual returned excess to a paid document. Neither movement nor demand is rewritten. */
 trait ExcessPaymentReturns
 {
-    public const EXCESS_RETURN_ALLOCATED="COALESCE((SELECT SUM(x.cents) FROM finance_excess_returns x WHERE x.club_id=t.club_id AND (x.source_id=t.id OR x.returned_id=t.id) AND x.voided_at IS NULL),0)";
+    // Each leg has its own (club_id, movement) index. Combining the legs
+    // with OR can make MySQL read the club's entire history per transaction.
+    public const EXCESS_RETURN_ALLOCATED="(
+        COALESCE((SELECT SUM(m.cents) FROM finance_excess_returns m
+            WHERE m.club_id=t.club_id AND m.source_id=t.id AND m.voided_at IS NULL),0)
+        + COALESCE((SELECT SUM(m.cents) FROM finance_excess_returns m
+            WHERE m.club_id=t.club_id AND m.returned_id=t.id AND m.source_id<>t.id AND m.voided_at IS NULL),0)
+    )";
 
     public static function excessReturnsAvailable(\PDO $db):bool{return Database::tableExists($db,'finance_excess_returns');}
     public static function excessReturnAllocatedSql(\PDO $db):string{return self::excessReturnsAvailable($db)?self::EXCESS_RETURN_ALLOCATED:'0';}

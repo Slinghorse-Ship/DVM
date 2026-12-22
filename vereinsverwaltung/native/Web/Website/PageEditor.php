@@ -24,6 +24,16 @@ final class PageEditor extends BaseWorkspace
     }
     public function manager(string $id, string $section = "website"): string
     {
+        if ($this->access instanceof \Kulturhus\Native\Integration\ManagerAccess
+            && in_array($section, ['website','pages'], true)
+            && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
+            return $this->access->readView(fn(): string => $this->renderPage($id,$section));
+        }
+        return $this->renderPage($id,$section);
+    }
+
+    private function renderPage(string $id, string $section): string
+    {
         $id = $id === "new" ? "" : $id;
         $pages = new Pages($this->db, $this->access);
         $e = Html::e(...);
@@ -107,25 +117,14 @@ final class PageEditor extends BaseWorkspace
                 Html::hidden("id", $p["id"]) .
                 Html::hidden("version", $p["version"]) . ($id?'':Html::hidden('auto_address','1'));
             $model = new ContentModel($this->db, $this->access, $this->csrf);
-            $choices = $model->templateChoices();
             $renderer = (new \Kulturhus\Native\Cms\DataModel(
                 $this->db,
                 $this->access,
             ))->template($p["template"])["renderer"];
-            if ($this->workspace) {
-                $definitions = new \Kulturhus\Native\Cms\DataModel(
-                    $this->db,
-                    $this->access,
-                );
-                foreach ($choices as $key => $label) {
-                    if (
-                        $definitions->template($key)["renderer"] !==
-                        ($section === "events" ? "event" : $renderer)
-                    ) {
-                        unset($choices[$key]);
-                    }
-                }
-            }
+            // The catalogue already includes each renderer, including custom templates.
+            $choices = $model->templateChoices(
+                $this->workspace ? ($section === "events" ? "event" : $renderer) : null,
+            );
             $h .=
                 '<div class="fields">' .
                 Html::input(

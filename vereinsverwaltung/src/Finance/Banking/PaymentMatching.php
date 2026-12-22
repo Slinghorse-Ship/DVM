@@ -26,10 +26,10 @@ trait PaymentMatching
         return ',t.source AS recorded_source';
     }
 
-    private function bankProofRows(array $rows,string $club):array
+    private function bankProofRows(array $rows,string $club,bool $current=false):array
     {
         if(!$rows||!array_key_exists('recorded_source',$rows[0]))return $rows;$out=[];
-        foreach(array_chunk($rows,200)as$page){$proofs=BankEvidence::proofs($this->db,$club,array_column($page,'id'));foreach($page as$row)$out[]=array_replace($row,BankEvidence::describe($row,$proofs[$row['id']]??[]));}return $out;
+        foreach(array_chunk($rows,200)as$page){$proofs=BankEvidence::proofs($this->db,$club,array_column($page,'id'),$current);foreach($page as$row)$out[]=array_replace($row,BankEvidence::describe($row,$proofs[$row['id']]??[]));}return $out;
     }
 
     public static function decimal(int $cents):string
@@ -160,7 +160,12 @@ trait PaymentMatching
     {
         $q=$this->db->prepare("SELECT payload FROM club_settings WHERE club_id=? AND section='dues_history'");
         $q->execute([$club]);
-        $history=json_decode((string)$q->fetchColumn(),true);
+        return self::historyForYear((string)$q->fetchColumn(),$year);
+    }
+
+    private static function historyForYear(string $payload,int $year):array
+    {
+        $history=json_decode($payload,true);
         if(($history['basis']??'')!=='club_statement'||$year>($history['through']??0))return [];
         return array_fill_keys($history['years'][$year]??[],true);
     }
@@ -180,8 +185,14 @@ trait PaymentMatching
               AND m.contact_id IN ($marks)";
         $q=$this->db->prepare($sql);
         $declared=$this->declaredPayments($club,$year);
-        $q->execute([$year,$club,$year.'-12-31',$year.'-01-01',...$ids]);$out=[];
-        foreach($q as $r){
+        $q->execute([$year,$club,$year.'-12-31',$year.'-01-01',...$ids]);
+        return $this->paymentBadges($q,$declared);
+    }
+
+    private function paymentBadges(iterable $rows,array $declared):array
+    {
+        $out=[];
+        foreach($rows as $r){
             $details=json_decode((string)$r['notes'],true);
             $state=$r['amount_cents']>0?$this->paymentState($r)['payment_state']:'unknown';
             $history=$state==='unknown'&&!$r['entry_id']&&isset($declared[$r['contact_id']]);
@@ -190,6 +201,62 @@ trait PaymentMatching
                 'historical'=>$history,'voucher'=>$r['display_number'],'entry_id'=>$r['entry_id']];
         }
         return $out;
+    }
+
+    public static function catalogueYear(array $query,array $filters):int
+    {
+        $current=(int)substr(self::today(),0,4);
+        return filter_var($query['dues_year']??substr($filters['as_of'],0,4),FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>2000,'max_range'=>$current+1]])?:$current;
+    }
+
+    /** Join only visible contacts. The annual assignment is unique per club, person and year.
+     * Return the two list-wide values once, even when the requested page is empty. */
+    public function catalogueDuesSql(int $year,int $currentYear): array
+    {
+        $club=$this->actor()['club_id'];
+        $former='NULL';
+        $parameters=[$club];
+        if ($year<$currentYear && (new Registry($this->db,$this->actorId))->canReadProfiles()) {
+            $former="(SELECT JSON_ARRAYAGG(JSON_OBJECT('name',f.name,'id',f.id,'display_number',f.display_number,
+                           'status',f.status,'amount_cents',f.amount_cents,'reversed_on',f.reversed_on,
+                           'allocated_cents',f.allocated_cents,'pos',f.pos))
+                       FROM (SELECT old.*,ROW_NUMBER() OVER (ORDER BY old.name) pos FROM (".$this->formerDuesSql().") old) f)";
+            array_push($parameters,$club,$year,(string)$year);
+        }
+        $columns=",
+            IF(v.first_row=1 OR v.id IS NULL,(SELECT payload FROM club_settings WHERE club_id=? AND section='dues_history'),NULL) _history,
+            IF(v.first_row=1 OR v.id IS NULL,$former,NULL) _former,
+            EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id
+                   AND m.starts_on<=? AND (m.ends_on IS NULL OR m.ends_on>=?)) _covered,
+            e.display_number _number,e.id _entry,e.amount_cents _amount,e.status _status,e.notes _notes,
+            rev.reversed_on _reversal,".$this->allocatedSql()." _allocated";
+        $joins=" LEFT JOIN member_dues_people d ON d.club_id=c.club_id AND d.contact_id=c.id AND d.year=?
+                 LEFT JOIN finance_entries e ON e.club_id=d.club_id AND e.id=d.entry_id AND e.kind='contribution'
+                 LEFT JOIN finance_reversals rev ON rev.club_id=e.club_id AND rev.entry_id=e.id";
+        return [$columns,$joins,[...$parameters,$year.'-12-31',$year.'-01-01',$year]];
+    }
+
+    /** Consume financial columns before handing the original contact shape to the view. */
+    public function extractCatalogueDues(array &$rows,int $year):array
+    {
+        $history=self::historyForYear((string)($rows[0]['_history']??''),$year);
+        $former=json_decode($rows[0]['_former']??'[]',true,16,JSON_THROW_ON_ERROR);
+        usort($former,static fn($a,$b)=>$a['pos']<=>$b['pos']);
+        $payments=[];
+        foreach ($rows as &$row) {
+            if ($row['_covered']) {
+                $payments[]=['contact_id'=>$row['id'],'display_number'=>$row['_number'],'entry_id'=>$row['_entry'],
+                    'amount_cents'=>$row['_amount'],'status'=>$row['_status'],'notes'=>$row['_notes'],
+                    'reversed_on'=>$row['_reversal'],'allocated_cents'=>$row['_allocated']];
+            }
+            unset($row['_history'],$row['_former'],$row['_covered'],$row['_number'],$row['_entry'],
+                $row['_amount'],$row['_status'],$row['_notes'],$row['_reversal'],$row['_allocated']);
+        }
+        unset($row);
+        if (($rows[0]['id']??null)===null) $rows=[];
+        return ['year'=>$year,'states'=>$this->paymentBadges($payments,$history),
+            'former'=>array_map($this->paymentState(...),$former)];
     }
 
     /** One option per debtor, including families with several covered members. */

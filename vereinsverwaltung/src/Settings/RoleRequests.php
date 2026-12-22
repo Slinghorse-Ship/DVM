@@ -5,6 +5,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use Kulturhus\Native\Integration\{AccountIdentity,ManagerAccess,ManagerBridge};
 use Kulturhus\Native\Shared\Db;
 use Kulturhus\Verein\{AdmissionVotes,BoardAccess,Permissions,RoleCatalogue,Settings};
@@ -211,9 +212,10 @@ final class RoleRequests
             if(!$actor||!$allowed)throw new DomainException('Keine Berechtigung für die Rollenverwaltung.',403);
             $where=' WHERE club_id=? AND actor_id=? AND operation IN ('.implode(',',array_fill(0,count($allowed),'?')).')';$args=[$actor['club_id'],$actor['id'],...$allowed];
             if($search!==''){$where.=" AND LOCATE(LOWER(?),LOWER(CONCAT(request_key,CHAR(10),operation,CHAR(10),object_id,CHAR(10),object_label,CHAR(10),created_at)))>0";$args[]=$search;}
-            $total=(int)Db::run($this->db,'SELECT COUNT(*) FROM native_role_requests'.$where.' FOR SHARE NOWAIT',$args)->fetchColumn();$pages=max(1,(int)ceil($total/25));
+            ['rows'=>$rows,'total'=>$total,'pages'=>$pages]=PreparedQueries::lockedPage($this->db,
+                'request_key,operation,object_id,object_label,created_at','FROM native_role_requests'.$where,
+                'created_at DESC,request_key DESC',$args,(int)$page,25);
             $error=(int)$page>$pages?'Verfügbare Änderungsseite auswählen.':'';
-            $rows=$error===''?Db::run($this->db,'SELECT request_key,operation,object_id,object_label,created_at FROM native_role_requests'.$where.' ORDER BY created_at DESC,request_key DESC LIMIT 25 OFFSET '.(((int)$page-1)*25).' FOR SHARE NOWAIT',$args)->fetchAll():[];
             return['rows'=>$rows,'total'=>$total,'pages'=>$pages,'page'=>$error===''?(int)$page:null,'page_input'=>$page,'query'=>$search,'per_page'=>25,'error'=>$error];
         });
     }

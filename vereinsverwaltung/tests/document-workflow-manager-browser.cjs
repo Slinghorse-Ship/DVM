@@ -1,7 +1,7 @@
 'use strict';
 // Entire actual manager, isolated workflow-manager fixture and no external requests.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const origin='http://127.0.0.1:8118',base=origin+'/vereinsverwaltung/',runtime=path.resolve('.local/native-cms-integration/workflow-manager-runtime');
 const credentials=JSON.parse(fs.readFileSync(path.join(runtime,'browser-credentials.json'),'utf8'));
 const fixture=JSON.parse(fs.readFileSync(path.join(runtime,'workflow-demo.json'),'utf8'));

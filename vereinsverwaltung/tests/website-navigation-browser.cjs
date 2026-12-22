@@ -1,5 +1,5 @@
 'use strict';
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict');
 (async()=>{
  const base='http://127.0.0.1:8092';const url=base+'/vereinsverwaltung/?view=website&tab=navigation';

@@ -55,16 +55,33 @@ final class InvoiceSupplierContacts
  {
   if(!(new Finance($this->db,$this->actor))->canWrite())throw new DomainException('Finanz-Bearbeitungsrecht erforderlich.');
   $page=(new Registry($this->db,$this->actor))->contactChoicePage(array_replace($input,['contact_kind'=>'organisation']));
-  $club=Permissions::actor($this->db,$this->actor)['club_id'];$query=$this->db->prepare('SELECT iban,bic FROM supplier_bank_details WHERE club_id=? AND contact_id=?');
-  $project=static function(array $row)use($query,$club):array{$query->execute([$club,$row['id']]);$bank=$query->fetch(PDO::FETCH_ASSOC)?:['iban'=>'','bic'=>''];return ['id'=>$row['id'],'name'=>$row['name'],'version'=>(int)$row['version'],'iban'=>(string)$bank['iban'],'bic'=>(string)$bank['bic']];};
-  $page['rows']=array_map($project,$page['rows']);if($page['selected']!==null)$page['selected']=$project($page['selected']);
+  $club=Permissions::actor($this->db,$this->actor)['club_id'];
+  $rows=$page['rows'];
+  if($page['selected']!==null)$rows[]=$page['selected'];
+  $rows=$this->withBank($club,$rows);
+  if($page['selected']!==null)$page['selected']=array_pop($rows);
+  $page['rows']=$rows;
   return $page;
  }
  public function options():array
  {
   if(!(new Finance($this->db,$this->actor))->canWrite())throw new DomainException('Finanz-Bearbeitungsrecht erforderlich.');
-  $out=[];$query=$this->db->prepare('SELECT iban,bic FROM supplier_bank_details WHERE club_id=? AND contact_id=?');
-  foreach(array_filter((new Registry($this->db,$this->actor))->contacts(),static fn(array $c):bool=>$c['kind']==='organisation') as $company){$query->execute([$company['club_id'],$company['id']]);$bank=$query->fetch(PDO::FETCH_ASSOC)?:['iban'=>'','bic'=>''];$out[]=['id'=>$company['id'],'name'=>$company['name'],'version'=>(int)$company['version'],'iban'=>(string)($bank['iban']??''),'bic'=>(string)($bank['bic']??'')];}
+  $club=Permissions::actor($this->db,$this->actor)['club_id'];
+  $companies=array_filter((new Registry($this->db,$this->actor))->contacts(),static fn(array $c):bool=>$c['kind']==='organisation');
+  return $this->withBank($club,$companies);
+ }
+ private function withBank(string $club,array $companies):array
+ {
+  $banks=$out=[];
+  foreach(array_chunk(array_unique(array_column($companies,'id')),500) as $ids){
+   $marks=implode(',',array_fill(0,count($ids),'?'));
+   $q=DocumentCatalog::query($this->db,"SELECT contact_id,iban,bic FROM supplier_bank_details WHERE club_id=? AND contact_id IN ($marks)",[$club,...$ids]);
+   foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$banks[$row['contact_id']]=$row;
+  }
+  foreach($companies as $company){
+   $bank=$banks[$company['id']]??[];
+   $out[]=['id'=>$company['id'],'name'=>$company['name'],'version'=>(int)$company['version'],'iban'=>(string)($bank['iban']??''),'bic'=>(string)($bank['bic']??'')];
+  }
   return $out;
  }
  public function checked(string $id,int $version):array

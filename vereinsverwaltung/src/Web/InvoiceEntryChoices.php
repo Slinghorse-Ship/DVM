@@ -80,11 +80,21 @@ final class InvoiceEntryChoices
     {
         $out=[];foreach($page['rows']??[]as$row){$ref=$row['id'].'|'.$row['version'];$out[$ref]=['id'=>$ref,'label'=>$row['code'].' · '.$row['name'],'candidate'=>true];}
         if($page===null)return$out;
-        $club=Permissions::actor($db,$actor)['club_id'];$query=$db->prepare("SELECT i.id,i.name,i.code,i.version FROM inventory_items i JOIN document_sources s ON s.club_id=i.club_id AND s.source_type='item' AND s.source_id=i.id AND s.available=1 WHERE i.club_id=? AND i.id=? AND i.deleted_at IS NULL");$read=[];
+        $club=Permissions::actor($db,$actor)['club_id'];$read=[];
         $refLists=[$post['item_refs']??[]];foreach($post['invoice_positions']??[]as$row)$refLists[]=is_array($row)?($row['items']??[]):[];
         foreach($refLists as$refs)foreach($refs as$ref){
             if(!is_string($ref)||isset($out[$ref])||isset($read[$ref])||count($read)>=150||preg_match('/\A([a-f0-9]{32})\|([1-9][0-9]{0,9})\z/D',$ref,$parts)!==1)continue;
-            $read[$ref]=true;$query->execute([$club,$parts[1]]);$item=$query->fetch(PDO::FETCH_ASSOC);if($item)$out[$ref]=['id'=>$ref,'label'=>$item['code'].' · '.$item['name'],'candidate'=>false,'source_version'=>$parts[2],'current_version'=>(string)$item['version']];
+            $read[$ref]=[$parts[1],$parts[2]];
+        }
+        if(!$read)return $out;
+        $ids=array_values(array_unique(array_column($read,0)));
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $query=$db->prepare("SELECT i.id,i.name,i.code,i.version FROM inventory_items i JOIN document_sources s ON s.club_id=i.club_id AND s.source_type='item' AND s.source_id=i.id AND s.available=1 WHERE i.club_id=? AND i.id IN ($marks) AND i.deleted_at IS NULL");
+        $query->execute([$club,...$ids]);
+        $items=array_column($query->fetchAll(PDO::FETCH_ASSOC),null,'id');
+        foreach($read as $ref=>[$id,$version]){
+            $item=$items[$id]??null;
+            if($item)$out[$ref]=['id'=>$ref,'label'=>$item['code'].' · '.$item['name'],'candidate'=>false,'source_version'=>$version,'current_version'=>(string)$item['version']];
         }
         return$out;
     }

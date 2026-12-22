@@ -1,16 +1,26 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
+use Kulturhus\Verein\Infrastructure\Database\{Transactions,PreparedQueries};
 use PDO;use DomainException;
 
 final class FreeTables
 {
     public const TYPES=['text'=>'Text','number'=>'Zahl','date'=>'Datum','boolean'=>'Ja/Nein','unit'=>'Einheit','formula'=>'Formel','link'=>'Zellverknüpfung'];
     public const DEFAULT_COLUMNS=[['name'=>'Aufgabe','type'=>'text'],['name'=>'Wer','type'=>'text'],['name'=>'Bis wann','type'=>'date'],['name'=>'Erledigt','type'=>'boolean'],['name'=>'Menge','type'=>'number'],['name'=>'Einheit','type'=>'unit']];
-    private bool $writing=false;
+    private ?array $writer=null;
     public function __construct(private PDO $db,private string $actorId){}
-    private function actor():array{return Permissions::actor($this->db,$this->actorId);}
+    private function actor():array{return $this->writer??Permissions::actor($this->db,$this->actorId);}
     private function query(string $sql,array $args=[]):\PDOStatement{$q=$this->db->prepare($sql);$q->execute($args);return $q;}
-    private function transaction(callable $fn):mixed{$this->db->beginTransaction();$this->writing=true;try{$this->query('SELECT id FROM actors WHERE id=? FOR UPDATE',[$this->actorId]);$v=$fn();$this->db->commit();return $v;}catch(\Throwable $e){$this->db->rollBack();throw $e;}finally{$this->writing=false;}}
+    private function transaction(callable $fn):mixed
+    {
+        // Permissions::actor holds a shared lock on the current role. table() locks
+        // the parent before any access, capacity, version or idempotency checks.
+        return Transactions::rowLocked($this->db,function()use($fn){
+            $previous=$this->writer;
+            $this->writer=Permissions::actor($this->db,$this->actorId);
+            try{return $fn();}finally{$this->writer=$previous;}
+        });
+    }
     private function audit(array $a,string $action,string $id,int $version):void{$this->query('INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,?,?)',[$a['club_id'],$a['id'],$action,$id,$version,gmdate('c')]);}
     public function listing(bool $archived=false):array
     {
@@ -18,7 +28,7 @@ final class FreeTables
     }
     public function table(string $id,bool $write=false):array
     {
-        $a=$this->actor();$t=$this->query('SELECT t.*,x.access FROM free_tables t LEFT JOIN free_table_access x ON x.table_id=t.id AND x.actor_id=? WHERE t.id=? AND t.club_id=?'.($this->writing?' FOR UPDATE':''),[$a['id'],$id,$a['club_id']])->fetch();
+        $a=$this->actor();$t=$this->query('SELECT t.*,x.access FROM free_tables t LEFT JOIN free_table_access x ON x.table_id=t.id AND x.actor_id=? WHERE t.id=? AND t.club_id=?'.($this->writer!==null?' FOR UPDATE':''),[$a['id'],$id,$a['club_id']])->fetch();
         if(!$t||($t['owner_id']!==$a['id']&&!in_array($t['access'],$write?['write']:['read','write'],true)))throw new DomainException('Keine Berechtigung für diese freie Liste.');
         if($write&&$t['archived'])throw new DomainException('Archivierte Liste zuerst wiederherstellen.');
         $t['access']=$t['owner_id']===$a['id']?'owner':$t['access'];$t['columns']=json_decode($t['columns_json'],true,32,JSON_THROW_ON_ERROR);return $t;
@@ -95,9 +105,13 @@ final class FreeTables
             if($row===''){
                 if($key!==''&&!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Ungültige Vorgangskennung.');
                 $newId=$key!==''?substr(hash('sha256',$a['id'].':'.$id.':'.$key),0,32):bin2hex(random_bytes(16));
-                $previous=$this->query('SELECT * FROM free_table_rows WHERE id=? AND table_id=?',[$newId,$id])->fetch();
-                if($previous){if($version===0&&(int)$previous['version']===1&&!$previous['archived']&&json_decode($previous['cells_json'],true)===$cells)return $newId;throw new DomainException('Die neue Zeile wurde bereits gespeichert. Bitte neu laden und dort weiterbearbeiten.');}
-                if($version!==0||(int)$this->query('SELECT COUNT(*) FROM free_table_rows WHERE table_id=? AND archived=0',[$id])->fetchColumn()>=2000)throw new DomainException('Maximal 2.000 aktive Zeilen je Liste.');
+                // The parent is locked. Inspect capacity and a possible replay in
+                // one snapshot, accepting an identical retry even on a full list.
+                $previous=$this->query('SELECT n.used_rows,r.id,r.version,r.archived,r.cells_json
+                    FROM (SELECT COUNT(*) AS used_rows FROM free_table_rows WHERE table_id=? AND archived=0) n
+                    LEFT JOIN free_table_rows r ON r.table_id=? AND r.id=?',[$id,$id,$newId])->fetch();
+                if($previous['id']!==null){if($version===0&&(int)$previous['version']===1&&!$previous['archived']&&json_decode($previous['cells_json'],true)===$cells)return $newId;throw new DomainException('Die neue Zeile wurde bereits gespeichert. Bitte neu laden und dort weiterbearbeiten.');}
+                if($version!==0||(int)$previous['used_rows']>=2000)throw new DomainException('Maximal 2.000 aktive Zeilen je Liste.');
                 $row=$newId;$this->query('INSERT INTO free_table_rows(id,table_id,cells_json) VALUES(?,?,?)',[$row,$id,json_encode($cells,JSON_THROW_ON_ERROR)]);
             }else{if($this->query('UPDATE free_table_rows SET cells_json=?,version=version+1 WHERE id=? AND table_id=? AND version=? AND archived=0',[json_encode($cells,JSON_THROW_ON_ERROR),$row,$id,$version])->rowCount()!==1)throw new DomainException('Zeile inzwischen geändert. Bitte neu laden.');}
             $this->audit($a,'free.row.saved',$row,$version+1);return $row;
@@ -118,9 +132,40 @@ final class FreeTables
     {
         return $this->transaction(function()use($id,$selected,$mode,$key){$a=$this->actor();$this->table($id,true);
             if(!$selected||count($selected)>100||!in_array($mode,['copy','archive','restore'],true)||!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Bis zu 100 Zeilen und eine gültige Aktion auswählen.');
-            $rows=[];foreach(array_unique($selected) as $selection){if(!is_string($selection)||!preg_match('/^([a-f0-9]{32}):([1-9][0-9]*)$/D',$selection,$m))throw new DomainException('Zeilenauswahl prüfen.');$r=$this->query('SELECT * FROM free_table_rows WHERE table_id=? AND id=?',[$id,$m[1]])->fetch();if(!$r||(int)$r['version']!==(int)$m[2]||(int)$r['archived']!==($mode==='restore'?1:0))throw new DomainException('Eine ausgewählte Zeile wurde inzwischen geändert. Bitte neu laden.');$rows[]=$r;}
+            $versions=[];
+            foreach(array_unique($selected) as $selection){
+                if(!is_string($selection)||!preg_match('/^([a-f0-9]{32}):([1-9][0-9]*)$/D',$selection,$m))throw new DomainException('Zeilenauswahl prüfen.');
+                if(isset($versions[$m[1]]))throw new DomainException('Eine ausgewählte Zeile wurde inzwischen geändert. Bitte neu laden.');
+                $versions[$m[1]]=(int)$m[2];
+            }
+            $ids=array_keys($versions);
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $found=$this->query("SELECT * FROM free_table_rows WHERE table_id=? AND id IN ($marks)",[$id,...$ids])->fetchAll();
+            $byId=array_column($found,null,'id');
+            $rows=[];
+            foreach($versions as $rowId=>$version){
+                $r=$byId[$rowId]??null;
+                if(!$r||(int)$r['version']!==$version||(int)$r['archived']!==($mode==='restore'?1:0))throw new DomainException('Eine ausgewählte Zeile wurde inzwischen geändert. Bitte neu laden.');
+                $rows[]=$r;
+            }
             $active=(int)$this->query('SELECT COUNT(*) FROM free_table_rows WHERE table_id=? AND archived=0',[$id])->fetchColumn();if($mode!=='archive'&&$active+count($rows)>2000)throw new DomainException('Maximal 2.000 aktive Zeilen.');$n=0;
-            foreach($rows as $r){if($mode==='copy'){$copy=substr(hash('sha256',$id.':'.$key.':'.$r['id']),0,32);$n+=$this->query('INSERT IGNORE INTO free_table_rows(id,table_id,cells_json) VALUES(?,?,?)',[$copy,$id,$r['cells_json']])->rowCount();$object=$copy;$v=1;}else{$this->query('UPDATE free_table_rows SET archived=?,version=version+1 WHERE id=?',[$mode==='archive'?1:0,$r['id']]);$object=$r['id'];$v=$r['version']+1;$n++;}$this->audit($a,'free.row.'.$mode,$object,$v);}return $n;
+            $copies=$audit=[];
+            if($mode!=='copy'){
+                $n=$this->query("UPDATE free_table_rows SET archived=?,version=version+1 WHERE table_id=? AND id IN ($marks)",
+                    [(int)($mode==='archive'),$id,...$ids])->rowCount();
+                if($n!==count($ids))throw new DomainException('Eine ausgewählte Zeile wurde inzwischen geändert. Bitte neu laden.');
+            }
+            foreach($rows as $r){
+                $object=$r['id'];$v=$r['version']+1;
+                if($mode==='copy'){
+                    $object=substr(hash('sha256',$id.':'.$key.':'.$r['id']),0,32);
+                    $copies[]=[$object,$id,$r['cells_json']];$v=1;
+                }
+                $audit[]=[$a['club_id'],$a['id'],'free.row.'.$mode,$object,$v,gmdate('c')];
+            }
+            if($copies)$n=PreparedQueries::insertRows($this->db,'INSERT IGNORE INTO free_table_rows(id,table_id,cells_json)',$copies);
+            $this->auditRows($audit);
+            return $n;
         });
     }
     public function duplicate(string $id,string $title,string $key):string
@@ -128,7 +173,9 @@ final class FreeTables
         return $this->transaction(function()use($id,$title,$key){$a=$this->actor();$t=$this->table($id);if($a['members_access']!=='write'||!preg_match('/^[a-f0-9]{32}$/D',$key)||trim($title)===''||mb_strlen($title)>120)throw new DomainException('Organisationsbearbeitung und gültiger Listentitel erforderlich.');
             $copy=substr(hash('sha256',$a['id'].':'.$id.':'.$key),0,32);$old=$this->query('SELECT id FROM free_tables WHERE id=?',[$copy])->fetchColumn();if($old)return $copy;
             $this->query('INSERT INTO free_tables(id,club_id,owner_id,title,columns_json) VALUES(?,?,?,?,?)',[$copy,$a['club_id'],$a['id'],trim($title),$t['columns_json']]);
-            foreach($this->rawRows($id) as $r)$this->query('INSERT INTO free_table_rows(id,table_id,cells_json) VALUES(?,?,?)',[bin2hex(random_bytes(16)),$copy,$r['cells_json']]);$this->audit($a,'free.copied',$copy,1);return $copy;
+            $rows=array_map(static fn($r)=>[bin2hex(random_bytes(16)),$copy,$r['cells_json']],$this->rawRows($id));
+            PreparedQueries::insertRows($this->db,'INSERT INTO free_table_rows(id,table_id,cells_json)',$rows);
+            $this->audit($a,'free.copied',$copy,1);return $copy;
         });
     }
     public function export(string $id):string
@@ -150,14 +197,30 @@ final class FreeTables
     {
         return $this->transaction(function()use($id,$csv,$expectedHash){$a=$this->actor();$preview=$this->importPreview($id,$csv);
             if(!hash_equals($preview['hash'],$expectedHash))throw new DomainException('Import oder Liste geändert. Vorschau erneut prüfen.');
-            $inserted=0;$count=(int)$this->query('SELECT COUNT(*) FROM free_table_rows WHERE table_id=? AND archived=0',[$id])->fetchColumn();
+            $count=(int)$this->query('SELECT COUNT(*) FROM free_table_rows WHERE table_id=? AND archived=0',[$id])->fetchColumn();
             // Stable row IDs make repeating this same file harmless, including after a lost response.
             $contentKey=hash('sha256',json_encode([$id,$preview['rows']],JSON_THROW_ON_ERROR));
-            foreach($preview['rows'] as $i=>$cells){$row=substr(hash('sha256',$contentKey.':'.$i),0,32);
-                if($this->query('SELECT 1 FROM free_table_rows WHERE id=?',[$row])->fetchColumn())continue;
-                if($count+$inserted>=2000)throw new DomainException('Maximal 2.000 aktive Zeilen je Liste.');
-                $this->query('INSERT INTO free_table_rows(id,table_id,cells_json) VALUES(?,?,?)',[$row,$id,json_encode($cells,JSON_THROW_ON_ERROR)]);$this->audit($a,'free.row.imported',$row,1);$inserted++;
-            }return $inserted;
+            $pending=[];
+            foreach($preview['rows'] as $i=>$cells){
+                $row=substr(hash('sha256',$contentKey.':'.$i),0,32);
+                $pending[$row]=[$row,$id,json_encode($cells,JSON_THROW_ON_ERROR)];
+            }
+            foreach(array_chunk(array_keys($pending),500) as $batch){
+                $marks=implode(',',array_fill(0,count($batch),'?'));
+                $known=$this->query("SELECT id FROM free_table_rows WHERE table_id=? AND id IN ($marks)",[$id,...$batch]);
+                foreach($known->fetchAll(PDO::FETCH_COLUMN) as $row)unset($pending[$row]);
+            }
+            if($count+count($pending)>2000)throw new DomainException('Maximal 2.000 aktive Zeilen je Liste.');
+            PreparedQueries::insertRows($this->db,'INSERT INTO free_table_rows(id,table_id,cells_json)',$pending);
+            $audit=[];
+            foreach($pending as [$row])$audit[]=[$a['club_id'],$a['id'],'free.row.imported',$row,1,gmdate('c')];
+            $this->auditRows($audit);
+            return count($pending);
         });
+    }
+    private function auditRows(array $rows):void
+    {
+        PreparedQueries::insertRows($this->db,
+            'INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at)', $rows);
     }
 }

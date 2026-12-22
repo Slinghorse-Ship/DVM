@@ -20,10 +20,18 @@ final class PortalDocuments
  private function currentReadLock():string{return $this->db->inTransaction()?' FOR SHARE NOWAIT':'';}
  public function actor():array{return $this->readContext(fn():array=>$this->identity());}
 
+ private static ?\WeakMap $verifiedProfiles=null;
  private function identity():array{
   $a=Permissions::actor($this->db,$this->actor);
   if($a['role']==='editor'||!$a['contact_id'])throw new DomainException('Diesem Zugang ist kein eigenes Mitgliederprofil zugeordnet.');
-  if(!DocumentCatalog::query($this->db,'SELECT 1 FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL'.$this->currentReadLock(),[$a['club_id'],$a['contact_id']])->fetchColumn())throw new DomainException('Mitgliederprofil nicht verfügbar.');return $a;
+  $page=$this->db instanceof MySqlDatabaseConnection?$this->db->pageRead():null;
+  if($page&&isset(self::$verifiedProfiles[$page][$a['id']]))return $a;
+  if(!DocumentCatalog::query($this->db,'SELECT 1 FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL'.$this->currentReadLock(),[$a['club_id'],$a['contact_id']])->fetchColumn())throw new DomainException('Mitgliederprofil nicht verfügbar.');
+  if($page){
+   self::$verifiedProfiles??=new \WeakMap();
+   self::$verifiedProfiles[$page]=[$a['id']=>true]+(self::$verifiedProfiles[$page]??[]);
+  }
+  return $a;
  }
  /** Personal document view: even board members/helpers see only their own vouchers here. */
  public function vouchers(?WebsiteCalendar $website=null):array{return $this->readContext(fn():array=>$this->voucherRows($website));}

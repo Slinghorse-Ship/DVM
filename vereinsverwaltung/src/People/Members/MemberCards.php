@@ -18,12 +18,16 @@ final class MemberCards
     private function access(string $contact,bool $write=false):array
     {
         if($this->identityGuard)try{($this->identityGuard)();}catch(DomainException){throw new DomainException('Zugang zum Mitgliederausweis nicht verfügbar.',403);}
-        $raw=$this->q('SELECT club_id FROM actors WHERE id=? FOR SHARE NOWAIT',[$this->actor])->fetchColumn();
-        if(!is_string($raw))throw new DomainException('Zugang zum Mitgliederausweis nicht verfügbar.',403);
-        $role=$this->q('SELECT role_id FROM settings_role_assignments WHERE club_id=? AND actor_id=? FOR SHARE NOWAIT',[$raw,$this->actor])->fetchColumn();
-        if(is_string($role))$this->q('SELECT id FROM settings_roles WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$raw,$role])->fetchColumn();
-        $this->q("SELECT capability FROM actor_capabilities WHERE actor_id=? AND capability='local_finance' FOR SHARE NOWAIT",[$this->actor])->fetchAll();
-        if(!ProductionRuntime::nativeManager())$this->q('SELECT enabled FROM processwire_identities WHERE actor_id=? FOR SHARE NOWAIT',[$this->actor])->fetchAll();
+        // A bound manager page already holds shared locks on actor, role and assignment.
+        // Standalone calls, assets and every write keep the explicit NOWAIT preflight.
+        if ($write || Permissions::boundPageActor($this->db,$this->actor)===null) {
+            $raw=$this->q('SELECT club_id FROM actors WHERE id=? FOR SHARE NOWAIT',[$this->actor])->fetchColumn();
+            if(!is_string($raw))throw new DomainException('Zugang zum Mitgliederausweis nicht verfügbar.',403);
+            $role=$this->q('SELECT role_id FROM settings_role_assignments WHERE club_id=? AND actor_id=? FOR SHARE NOWAIT',[$raw,$this->actor])->fetchColumn();
+            if(is_string($role))$this->q('SELECT id FROM settings_roles WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$raw,$role])->fetchColumn();
+            $this->q("SELECT capability FROM actor_capabilities WHERE actor_id=? AND capability='local_finance' FOR SHARE NOWAIT",[$this->actor])->fetchAll();
+            if(!ProductionRuntime::nativeManager())$this->q('SELECT enabled FROM processwire_identities WHERE actor_id=? FOR SHARE NOWAIT',[$this->actor])->fetchAll();
+        }
         try{$a=Permissions::actor($this->db,$this->actor);}catch(DomainException){throw new DomainException('Zugang zum Mitgliederausweis nicht verfügbar.',403);}$self=$a['contact_id']===$contact;
         if($a['role']==='editor'||(!$self&&!in_array($a['members_access'],$write?['write']:['read','write'],true)))throw new DomainException('Nur eigener Mitgliederausweis oder ausdrücklich berechtigte Mitgliederverwaltung.',403);
         $person=$this->q('SELECT kind,archived_at FROM contacts WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$a['club_id'],$contact])->fetch(PDO::FETCH_ASSOC);

@@ -53,6 +53,39 @@ $recent=$dom($workspace->overview())->query('//ul[@class="website-recent"]//a[.=
 $check($recent->length===1&&$recent->item(0)->getAttribute('href')==='/?view=media','gallery root opens list without album ID');
 foreach([''=>'overview','overview'=>'overview','pages'=>'website','navigation'=>'navigation','events'=>'events','news'=>'news','gallery'=>'media','technical'=>'model'] as $tab=>$view)$check(Routes::view(['view'=>'website','tab'=>$tab])===$view,'Eigenständiges Routing '.$tab);
 $query=[];parse_str(parse_url(Routes::translate('/?view=events&period=archive&year=2001&q=Kultur&sort=date_desc&page=2'),PHP_URL_QUERY),$query);$check($query===['view'=>'website','tab'=>'events','q'=>'Kultur','period'=>'archive','year'=>'2001','sort'=>'date_desc','page'=>'2'],'Filter bleiben beim Integrationslink erhalten');
+$testManager = new Manager($db, $access, sys_get_temp_dir(), 'test-csrf', false, true);
+$standalone = $dom($testManager->main('overview'));
+$contentOnly = $dom($testManager->main('overview', embedded: true));
+$check($standalone->query('//nav[@class="sidebar"]')->length === 1
+    && $contentOnly->query('//nav[@class="sidebar"]')->length === 0, 'Nur die eigenständige Redaktion baut die Seitenleiste auf');
+$check($standalone->query('//*[@id="content"]//a')->length === $contentOnly->query('//*[@id="content"]//a')->length
+    && $contentOnly->query('//*[@id="content"]//a')->length > 0, 'Eingebettete Übersicht erhält sämtliche Inhaltslinks');
+
+$choiceModel = new \Kulturhus\Native\Web\ContentModel($db, $access, 'test-csrf');
+$queries = static fn(): int => (int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetch(PDO::FETCH_NUM)[1];
+$before = $queries();
+$standards = $choiceModel->templateChoices('standard');
+$filteredReads = $queries() - $before;
+$before = $queries();
+$allChoices = $choiceModel->templateChoices();
+$check($filteredReads === $queries() - $before && isset($standards['own_standard'], $standards['standard'])
+    && !isset($standards['own_event']) && isset($allChoices['own_event']), 'Vorlagenauswahl filtert eigene und eingebaute Vorlagen ohne Einzelabfragen');
+
+$menuAccess = new class($db, 'admin-'.$suffix) extends Access {
+    public int $calls = 0;
+    public function require(string $module, string $capability): array
+    {
+        ++$this->calls;
+        return parent::require($module, $capability);
+    }
+};
+$groups = [['id'=>'settings','items'=>[]], ['id'=>'website','items'=>[['id'=>'website:contents'],['id'=>'website:technical']]]];
+foreach ([$menuAccess, $reader] as $menuActor) {
+    $menu = \Kulturhus\Native\Integration\Navigation::menu($groups, [], $menuActor);
+    if ($menuActor === $menuAccess) $check($menuAccess->calls === 2, 'Menü und Suche verwenden dieselben zwei aktuellen Entscheidungen');
+    $check($menu === [\Kulturhus\Native\Integration\Navigation::groups($groups, $menuActor),
+        \Kulturhus\Native\Integration\Navigation::search([], $menuActor)], 'Menü und Suche entsprechen den einzelnen Rollenansichten');
+}
 $_GET=['q'=>'Seite 03'];$embedded=new EmbeddedManager(new Manager($db,$access,sys_get_temp_dir(),'test-csrf',false,true),$access);$view=$dom($embedded->main('website'));
 $check($view->query('//form[@method="get"]//input[@name="action"]')->length===0,'GET-Filter bekommen keine native POST-Aktion');
 $check($view->query('//form[@method="get" and @action="/vereinsverwaltung/"]//input[@name="view" and @value="website"]')->length===1&&$view->query('//form[@method="get"]//input[@name="tab" and @value="pages"]')->length===1,'GET-Filter behalten ursprünglichen Managerraum');

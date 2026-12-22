@@ -1,5 +1,5 @@
 /* Only the dedicated synthetic auth fixture; never uses an existing user's account. */
-const {chromium}=require('C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
 const origin='http://127.0.0.1:8112',directory=path.resolve(__dirname,'../../.local/native-cms-integration');
 execFileSync(path.resolve(__dirname,'../../.local/php-8.5.10/php.exe'),['-d','extension=pdo_mysql',path.resolve(__dirname,'../bin/native-auth-browser-seed.php')],{env:{...process.env,KH_NATIVE_TEST_CONFIG:path.join(directory,'auth-browser.json')},stdio:['ignore','ignore','pipe']});

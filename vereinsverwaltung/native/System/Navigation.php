@@ -7,7 +7,8 @@ final class Navigation
     public static function resolver(\PDO $db):\Closure{return static fn(string $session):bool=>self::available($db,$session);}
     public static function manager(\PDO $db,string $serverActor):bool
     {
-        try{$bridge=new \Kulturhus\Native\Integration\ManagerBridge($db,$serverActor,'native',static fn()=>null);$access=new \Kulturhus\Native\Integration\ManagerAccess($db,$bridge);(new Authority($db,$access))->require();return true;}catch(\Throwable){return false;}
+        // Navigation only tests capabilities and never displays a login name.
+        try{$bridge=new \Kulturhus\Native\Integration\ManagerBridge($db,$serverActor,'native',static fn()=>'');$access=new \Kulturhus\Native\Integration\ManagerAccess($db,$bridge);(new Authority($db,$access))->require();return true;}catch(\Throwable){return false;}
     }
     public static function available(\PDO $db,#[\SensitiveParameter]string $session):bool
     {

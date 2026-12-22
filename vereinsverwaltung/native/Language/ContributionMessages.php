@@ -5,6 +5,12 @@ namespace Kulturhus\Native\Language;
 final class ContributionMessages
 {
     public const ENGLISH=[
+        'Neue Jahresforderungen'=>'New annual charges',
+        'Schon angelegte Jahresforderungen'=>'Existing annual charges',
+        'Offener Betrag der fälligen Erinnerungen'=>'Outstanding balance for reminders due',
+        'Bitte vor der Freigabe prüfen. So viele E-Mail-Adressen fehlen oder sind ungültig'=>'Check before approval. Number of missing or invalid email addresses',
+        'Was möchtest du prüfen?'=>'What would you like to review?',
+        'Für neue Jahresrechnungen wähle die Jahresprüfung. Für Erinnerungen wähle den Stichtag und prüfe die offenen Beträge. Die Vorschau löst keinen Versand aus.'=>'For new annual invoices, choose the annual review. For reminders, select a date and review the outstanding balances. The preview does not send anything.',
         'Neue Rechnungen erhalten das heutige Datum. Bestehende Rechnungen behalten ihr Datum.'=>'New invoices use today’s date. Existing invoices retain their date.',
         'Teilzahlung vorhanden. Bitte den Restbetrag prüfen.'=>'Partial payment received. Check the remaining balance.',
         'FinTS ist aktuell. Jahresrechnungen und fällige Erinnerungen werden automatisch versendet.'=>'FinTS is up to date. Annual invoices and due reminders are sent automatically.',

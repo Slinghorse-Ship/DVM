@@ -59,14 +59,34 @@ foreach(['manager','limited'] as $actor){
             throw new RuntimeException('Unexpected help article '.$topic);
     }
 }
+$board = static fn() => \Kulturhus\Verein\BoardAccess::allowed($db,'limited');
+$before=$count();
+$decisions=Permissions::navigationRead(static function()use($board):array{
+    return array_map(static fn()=>$board(),range(1,25));
+});
+$check(!array_filter($decisions) && $count()-$before<8,'repeated negative board checks share a single menu result');
+$db->exec("INSERT INTO admission_board(club_id,actor_id,office,enabled,version) VALUES('a','limited','1. Vorstand',1,1)");
+$check(Permissions::navigationRead(static fn()=>[$board()])===[true],'fresh menu picks up newly granted office');
+$db->exec("DELETE FROM admission_board WHERE actor_id='limited'");
+$check(!$board(),'board revocation immediately visible after menu');
 $db->exec("INSERT INTO contacts(id,club_id,kind,name) VALUES('fav','a','person','Sample');
     INSERT INTO processwire_identities(pw_user_id,actor_id,enabled) VALUES(11,'limited',0)");
 $directory=new \Kulturhus\Verein\ClubChat($db,'manager');
 $before=$count();$available=array_column($directory->directory(),'id');$directoryCost=$count()-$before;
 $check(in_array('manager',$available,true)&&!in_array('other',$available,true)&&!in_array('limited',$available,true),'chat excludes foreign and disabled accounts');
+$workflows = new \Kulturhus\Verein\ManagerDocumentWorkflows($db,'manager');
+$before=$count();
+$check($workflows->allows(true),'own signature menu checks a valid account');
+$menuCost=$count()-$before;
 for($i=0;$i<30;$i++)$db->exec("INSERT INTO actors(id,club_id,role) VALUES('reader$i','a','member')");
 $before=$count();$expanded=$directory->directory();
 $check(count($expanded)===count($available)+30&&$count()-$before<=$directoryCost+1,'chat directory query count remains bounded');
+$before=$count();
+$check($workflows->allows(true) && $count()-$before===$menuCost,'signature menu query count is independent of club size');
+$db->exec("INSERT INTO actors(id,club_id,role) VALUES('editor-only','a','editor')");
+$check(!(new \Kulturhus\Verein\ManagerDocumentWorkflows($db,'editor-only'))->allows(true),'editor cannot open personal signatures');
+$signers=array_column($workflows->signatures->members(),'id');
+$check(in_array('reader29',$signers,true) && !array_intersect(['limited','editor-only','other'],$signers),'full signature directory keeps club, role and binding filters');
 $registry=new \Kulturhus\Verein\Registry($db,'manager');
 $other->beginTransaction();
 try{

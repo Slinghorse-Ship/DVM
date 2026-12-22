@@ -14,10 +14,42 @@ final class Identity
         return self::forClub($this->db, $this->access->club());
     }
 
+    /** The manager already has the authenticated source club. Avoid a
+     * reverse lookup over every club's identities just to render a label. */
+    public static function displayName(PDO $db, Access $access): string
+    {
+        if ($access instanceof \Kulturhus\Native\Integration\ManagerAccess) {
+            $club = $access->managerClub();
+            $native = \Kulturhus\Native\Integration\ManagerBridge::clubKey($club);
+            try {
+                $row = Db::run($db,
+                    "SELECT COALESCE(s.payload,n.payload) AS payload
+                     FROM (SELECT 1) own
+                     LEFT JOIN club_settings s ON s.club_id=? AND s.section='club'
+                     LEFT JOIN native_club_settings n ON n.club_id=?",
+                    [$club, $native]
+                )->fetch();
+                return (string)(json_decode($row['payload'] ?? '{}',true,32,JSON_THROW_ON_ERROR)['name'] ?? '');
+            } catch (\PDOException $error) {
+                if ($error->getCode() !== '42S02') throw $error;
+            }
+        }
+        return self::forClub($db, $access->club())['name'];
+    }
+
     public static function forClub(PDO $db, string $club): array
     {
+        if ($db instanceof \Kulturhus\Verein\MySqlDatabaseConnection) {
+            $display=\Kulturhus\Native\Integration\ManagerPageSettings::identity($db,$club);
+            if ($display!==null) return $display;
+        }
         $identity = self::stored($db, $club);
         $profile = ManagerClub::profile($db, $club);
+        return self::combined($identity,$profile);
+    }
+
+    public static function combined(array $identity,?array $profile): array
+    {
         if ($profile && $profile["configured"]) {
             $identity["name"] = $profile["name"];
             $identity["address"] = $profile["address"];
@@ -140,6 +172,11 @@ final class Identity
                 ($lock ? " FOR UPDATE" : ""),
             [$club],
         )->fetch() : false;
+        return self::storedData($row);
+    }
+
+    public static function storedData(array|false $row): array
+    {
         return $row
             ? json_decode($row["payload"], true, 32, JSON_THROW_ON_ERROR) + [
                     "version" => (int) $row["version"],

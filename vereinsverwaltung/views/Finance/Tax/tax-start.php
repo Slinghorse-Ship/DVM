@@ -1,14 +1,14 @@
 <?php declare(strict_types=1);
 $annualTaxMessages=isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[];
 $taxText=static fn(string $source,array $values=[]):string=>\Kulturhus\Native\Language\AnnualTaxMessages::text($source,$annualTaxMessages,$values);
-use Kulturhus\Verein\{Settings,TaxFilings,TaxPreparation,WorkspaceAccess};
+use Kulturhus\Verein\{TaxFilings,TaxPreparation,WorkspaceAccess};
 $startYearRaw=$_GET['tax_year']??(string)((int)date('Y')-1);
 $startYearValid=is_string($startYearRaw)&&preg_match('/\A[0-9]{4}\z/D',$startYearRaw)&&(int)$startYearRaw>=2000&&(int)$startYearRaw<=(int)date('Y');
 $startYear=$startYearValid?(int)$startYearRaw:null;$startError='';
 $previewMode=input($_GET,'tax_preview');$isAnnualPreview=in_array($previewMode,['annual','return'],true);
 if($startYearValid){try{
- $startFilings=new TaxFilings($db,(string)$_SESSION['actor']);$startProfile=$startFilings->profile($startYear);
- $startTax=$isAnnualPreview?[]:(new Settings($db,(string)$_SESSION['actor']))->section('tax')['data'];$startBasis=$startProfile['scope']['answers']['accounting'];
+ $startFilings=new TaxFilings($db,(string)$_SESSION['actor']);['profile'=>$startProfile,'tax'=>$startTax]=$startFilings->yearSettings($startYear);
+ $startBasis=$startProfile['scope']['answers']['accounting'];
  $startRoute=['view'=>'finance','tab'=>'tax','tax_year'=>(string)$startYear];
  $startNext=$startRoute+($startBasis==='balance'?['balance'=>'1','balance_year'=>(string)$startYear]:($startYear===2025?['tax_auto'=>'1']:['tax_workpapers'=>'1']));
  $startRecent=$isAnnualPreview?[]:$startFilings->recent($startYear);

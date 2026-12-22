@@ -7,7 +7,7 @@ use DomainException;
 use PDO;
 use Kulturhus\Native\Shared\Db;
 use Kulturhus\Verein\{Permissions,Finance,ContributionInvoices,ContributionReminders};
-use Kulturhus\Verein\Infrastructure\Database\Transactions;
+use Kulturhus\Verein\Infrastructure\Database\{PreparedQueries,Transactions};
 
 /** Conscious local outbox decisions. No transport, invoice or payment is created. */
 final class ContributionDeliveryRequests
@@ -140,8 +140,11 @@ final class ContributionDeliveryRequests
         return $this->read(function()use($job,$filter):array{
             $actor=$this->actor();$this->available();$where=" WHERE club_id=? AND actor_id=? AND section=? AND JSON_UNQUOTE(JSON_EXTRACT(input_json,'$.job'))=?";$args=[$actor['club_id'],$actor['id'],self::SECTION,$job];
             if($filter['search']!==''){$where.=' AND LOCATE(LOWER(?),LOWER(CONCAT_WS(CHAR(10),request_key,created_at,input_json)))>0';$args[]=$filter['search'];}
-            $total=(int)Db::run($this->db,'SELECT COUNT(*) FROM native_settings_requests'.$where.' FOR SHARE NOWAIT',$args)->fetchColumn();$pages=max(1,(int)ceil($total/25));$error=(int)$filter['page']>$pages?'Verfügbare ursprüngliche Beitragsmailentscheidungsseite auswählen.':'';
-            $rows=$error===''?Db::run($this->db,'SELECT request_key,created_at FROM native_settings_requests'.$where.' ORDER BY created_at DESC,request_key DESC LIMIT 25 OFFSET '.(((int)$filter['page']-1)*25).' FOR SHARE NOWAIT',$args)->fetchAll():[];
+
+            ['rows'=>$rows,'total'=>$total,'pages'=>$pages]=PreparedQueries::lockedPage($this->db,
+                'request_key,created_at','FROM native_settings_requests'.$where,'created_at DESC,request_key DESC',
+                $args,(int)$filter['page'],25);
+            $error=(int)$filter['page']>$pages?'Verfügbare ursprüngliche Beitragsmailentscheidungsseite auswählen.':'';
             return ['rows'=>$rows,'total'=>$total,'pages'=>$pages,'page_input'=>$filter['page'],'page'=>$error===''?(int)$filter['page']:null,'error'=>$error,'per_page'=>25];
         });
     }

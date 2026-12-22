@@ -1,5 +1,5 @@
 /* Browser DOM tests with intercepted fixtures only: no server, DB, or PushManager calls. */
-const { chromium } = require(process.env.KH_PLAYWRIGHT_MODULE || 'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const { chromium } = require(process.env.KH_PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const source = fs.readFileSync(path.resolve(__dirname, '../native/Web/assets/chat.js'), 'utf8');
 let checks = 0;

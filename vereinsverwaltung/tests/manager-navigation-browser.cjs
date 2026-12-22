@@ -2,7 +2,7 @@
 // Real PHP/MySQL browser regression; fixture owner and the loopback endpoint are verified.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'../..');
 const fixtureFile=process.env.KULTURHUS_NAVIGATION_FIXTURE||path.join(root,'.local/manager-navigation-fixture/fixture.json');
 const fixture=JSON.parse(fs.readFileSync(fixtureFile,'utf8'));

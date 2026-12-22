@@ -4,11 +4,18 @@ require_once __DIR__.'/ManagerDocumentWorkflows.php';
 if (($_GET['view']??'')==='documents'&&in_array($_GET['tab']??'',['workflows','inspections','checks'],true)) header('Referrer-Policy: same-origin');
 require_once dirname(__DIR__, 1).'/Communication/WorkflowReminderMail.php';
 $workflowManager=null;$workflowMailPreview=null;$workflowInspectionsReady=false;
-if(\Kulturhus\Verein\ManagerDocumentWorkflows::installed($db)){
+// Files and actions always use the full controller. Only the reviewed page reads can skip it.
+$workflowModules=null;
+if (($finishPageRead??null)!==null) {
+    if (($_GET['view']??'')!=='documents'
+        && !(($_GET['view']??'')==='portal' && in_array($_GET['tab']??'',['documents','signatures'],true))) return;
+    $workflowModules=\Kulturhus\Verein\Permissions::pageModules($db);
+}
+if($workflowModules['workflows']??\Kulturhus\Verein\ManagerDocumentWorkflows::installed($db)){
     $workflowGuard=($nativeManagerEnabled??false)?static function()use($nativeBridge):void{$nativeBridge->managerActor();}:null;
     $workflowManager=new \Kulturhus\Verein\ManagerDocumentWorkflows($db,(string)$_SESSION['actor'],$workflowGuard);
     $workflowStore=$workflowManager->store;$workflowSignatures=$workflowManager->signatures;
-    $workflowInspectionsReady=\Kulturhus\Verein\DocumentWorkflow\InspectionStore::installed($db);
+    $workflowInspectionsReady=$workflowModules['inspections']??\Kulturhus\Verein\DocumentWorkflow\InspectionStore::installed($db);
     $workflowReminder=new \Kulturhus\Verein\WorkflowReminderMail($db,(string)$_SESSION['actor'],(string)getenv('VEREIN_PUBLIC_URL'),$workflowGuard);
     $workflowBase=['view'=>'documents','tab'=>'workflows'];$workflowCsrf=$_SESSION['csrf'];
     if(($_GET['view']??'')==='documents'&&($_GET['tab']??'')==='workflows')$workflowBase=array_replace($workflowBase,\Kulturhus\Verein\Documents\WorkflowBrowseState::context($_GET));

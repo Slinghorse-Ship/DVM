@@ -212,7 +212,7 @@ def render(data):
     writer.add_metadata({
         "/Title": "Entwurf - Zuwendungsbestätigung" if kind == "money" else "Entwurf - Sachzuwendungsbestätigung",
         "/Subject": "Zur eigenhändigen Unterschrift" if issued else DRAFT_NOTICE,
-        "/Creator": "Kulturhus Vereinsverwaltung",
+        "/Creator": "DeinVereinsManager",
     })
     output = io.BytesIO()
     writer.write(output)

@@ -10,6 +10,27 @@ $key=static fn()=>bin2hex(random_bytes(16));
 $db->exec("INSERT INTO clubs VALUES('cashbook-own','Own actual cashbook'),('cashbook-foreign','Other cashbook');INSERT INTO actors(id,club_id,role,is_superuser)VALUES('cashbook-admin','cashbook-own','member',1),('cashbook-reader','cashbook-own','member',0),('cashbook-foreign','cashbook-foreign','member',1);INSERT INTO settings_roles(club_id,id,name,description,members_access,finance_access,settings_access,version)VALUES('cashbook-own','cashbook-read','Cashbook reader','','none','read',0,1);INSERT INTO settings_role_assignments VALUES('cashbook-reader','cashbook-own','cashbook-read',1)");
 $f=new Finance($db,'cashbook-admin');$cash=$f->createAccount('Cashbook <&> ä🙂','cash','1000','2020-01-01');$bank=$f->createAccount('Original own bank','offline','1000','2020-01-01');
 $actual=static fn(string $account,string $day,string $direction,string $amount,string $reference)=>$f->createTransaction(['account'=>$account,'booked_on'=>$day,'direction'=>$direction,'amount'=>$amount,'counterparty'=>'0','description'=>$reference],$key());
+// A late entry cannot hide an earlier shortfall behind later receipts.
+$backdated=$f->createAccount('Retrospective cash check','cash','10.00','2020-01-01');
+$actual($backdated,'2021-03-03','expense','9.00','Late debit');
+$actual($backdated,'2021-03-04','income','100.00','Later receipt');
+foreach(['2021-03-01','2021-03-03'] as $date){
+    try{
+        $actual($backdated,$date,'expense','2.00','Would overdraw');
+        throw new RuntimeException('Negative daily close accepted');
+    }catch(DomainException $e){
+        $check(str_contains($e->getMessage(),'Kassenbestand')&&!$db->inTransaction(),'backdating checks the intervening daily close '.$date);
+    }
+}
+$actual($backdated,'2021-03-04','expense','101.00','Same day receipt covers expense');
+$check($f->cashbook($backdated,'2021-03-01','2021-03-04')['closing']===0,'same-day net is valid and rejected postings leave no trace');
+$actual($backdated,'2021-03-05','income','10.00','Later credit');
+try{
+    $actual($backdated,'2021-03-06','expense','10.01','Negative on new last day');
+    throw new RuntimeException('Negative final day accepted');
+}catch(DomainException $e){
+    $check(str_contains($e->getMessage(),'Kassenbestand'),'new final day cannot become negative');
+}
 $actual($cash,'2021-05-31','income','0.10','Whole prior positive');$actual($cash,'2021-05-31','expense','0.05','Whole prior negative');
 for($i=0;$i<83;$i++)$actual($cash,$i<41?'2021-06-01':'2021-06-02',$i%4===0?'expense':'income',$i%4===0?'0.25':'1.00','Whole period original '.$i.' <&> ä🙂');
 $source=$actual($cash,'2021-06-01','income','2.50','0 whole mixed cash original');$out=$actual($bank,'2021-06-01','expense','1.50','Own real bank counter');
@@ -47,6 +68,12 @@ $render=static function(array $get)use($db,$f,$nativeAccess):DOMXPath{
  $dom=new DOMDocument();$dom->loadHTML('<meta charset="utf-8">'.$html,LIBXML_NOERROR|LIBXML_NOWARNING);return new DOMXPath($dom);
 };
 $view=$render(['account'=>$cash,'from'=>'2021-06-01','to'=>'2021-06-02','cash_page'=>'2','bank_q'=>'0 <&>']);$middle=$f->cashbookPage($cash,'2021-06-01','2021-06-02',2);
+$comparison=$view->query('//form[@data-cash-count]/output')->item(0);
+$check($comparison && $comparison->getAttribute('data-date')==='2021-06-02'
+    && $comparison->getAttribute('data-balance')===(string)$middle['closing']
+    && str_contains($comparison->getAttribute('data-short'),'{amount}')
+    && $view->query('//form[@data-cash-count]//input[@name="counted" and @value=""]')->length===1,
+    'cash count compares the full period on a middle page and requires an independent count');
 $check($view->query('//*[@data-cashbook-transaction]')->length===40&&$view->query('//*[@data-cashbook-interface]//table')->length===0,'actual cashbook view renders only forty complete responsive originals without a wide table');
 $check($view->evaluate('string(//*[@data-cashbook-page-opening])')===euro($middle['page_opening'])&&$view->evaluate('string(//*[@data-cashbook-page-closing])')===euro($middle['page_closing']),'actual cash page displays its own correct beginning and final carry');
 $selected=[];foreach($view->query('//form[input[@name="action" and @value="auto-match"]]/input[@name="transactions[]"]')as$node)$selected[]=$node->getAttribute('value');
@@ -62,4 +89,29 @@ $check($view->evaluate('string(//form[@data-cashbook-filter]//input[@name="cash_
 $check($view->query('//*[@data-cashbook-period-totals]')->length===0&&$view->query('//form[input[@name="action" and @value="auto-match"]]')->length===0,'rejected cash page does not invent totals or offer an unrelated automatic match');
 $check(ownOriginalDatabaseHash($db,$tables)===$before,'all bounded cash reads retain every whole original table definition row financial decision and key');
 if(getenv('DVM_CASHBOOK_BROWSER')==='1')require __DIR__.'/support/cashbook-browser-fixture.php';
+// The first unassigned movement sits just beyond the 200-row batch boundary.
+$batch=$f->createAccount('Batch closing','cash','0','2020-01-01');
+$db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,description,cents,source,request_key,fingerprint)
+    WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<201)
+    SELECT LPAD(n,32,'0'),'cashbook-own',?,'2021-08-01','Batch receipt',100,'manual',LPAD(n,32,'0'),SHA2(n,256) FROM seq")->execute([$batch]);
+$db->prepare("INSERT INTO finance_entries(id,club_id,number,kind,description,amount_cents,document_date,due_date,paid_on,account_id,status,category,request_key,display_number)
+    SELECT id,club_id,1000+CAST(id AS UNSIGNED),'income',description,cents,booked_on,booked_on,booked_on,account_id,'paid','general',id,CONCAT('B',CAST(id AS UNSIGNED))
+    FROM finance_transactions WHERE club_id='cashbook-own' AND account_id=?")->execute([$batch]);
+$allocate=$db->prepare("INSERT INTO finance_allocations(id,club_id,transaction_id,entry_id,cents,request_key)
+    SELECT id,club_id,id,id,cents,id FROM finance_transactions WHERE club_id='cashbook-own' AND account_id=? AND id BETWEEN ? AND ?");
+$allocate->execute([$batch,sprintf('%032d',1),sprintf('%032d',200)]);
+foreach([['201.00','vollständig zuordnen'],['200.00','Gezählter Bestand']] as [$counted,$message]){
+    try{
+        $f->closeCashbook($batch,'2021-08-01',$counted);
+        throw new RuntimeException('Invalid count accepted');
+    }catch(DomainException $ex){
+        $check(str_contains($ex->getMessage(),$message)&&!$db->inTransaction(),'batch close rejected and rolled back for '.$message);
+    }
+    if($counted==='201.00')$allocate->execute([$batch,sprintf('%032d',201),sprintf('%032d',201)]);
+}
+$selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$start=$selects();
+$f->closeCashbook($batch,'2021-08-01','201.00');
+$check($selects()-$start<60,'closing 201 same-day transactions uses fewer than 60 SELECT statements');
+$check((int)$db->query("SELECT balance_cents FROM cash_closures WHERE club_id='cashbook-own'")->fetchColumn()===20100,'batch close includes the last same-day transaction exactly once');
 echo json_encode(['suite'=>'native-cashbook-interface','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

@@ -84,6 +84,11 @@ $translations->unpublish($id,'en',7);languageCheck($resolver->resolve('en/our-cl
 $translations->publish($id,'en',8);$pages->unpublish($id,$source['version']);languageCheck($resolver->resolve('en/our-club')===null&&$resolver->resolve('en/ueber-uns')===null,'withdrawing original removes every translated public route and fallback');
 $source=$pages->get($id);$source=$pages->publish($id,$source['version']);$translations->save($id,'en',['slug'=>'our-club','fields'=>['title'=>'Current club']],$source['published_revision'],9);$translations->publish($id,'en',10);
 $catalog=new Catalog($db,$access);$catalog->select('en');languageCheck($catalog->locale()==='en'&&$catalog->text('save')==='Save','current actor selects native explicit English administration pack');
+$pack = $catalog->interfacePack();
+languageCheck($pack['locale'] === 'en' && $pack['messages'] === $catalog->messages('en'), 'one render uses a consistent locale and full message pack');
+$catalog->select('de');
+languageCheck($catalog->interfacePack()['locale'] === 'de', 'next render sees personal preference change');
+$catalog->select('en');
 languageCheck((new Catalog($db,new Access($db,'editor')))->locale()==='de','admin language preference does not spill to another actor');
 $changed=$settings->state()['config'];$changed['languages'][1]['messages']=['save'=>'Save safely <test>'];$settings->save($changed,1);languageCheck($catalog->text('save')==='Save safely <test>','versioned administrator-reviewed message pack override');
 languageDeny(fn()=>$catalog->text('unregistered_code'),'unregistered global translator injection rejected');

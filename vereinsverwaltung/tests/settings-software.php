@@ -3,7 +3,7 @@ $n=0;
 function check(bool $ok,string $label):void{global $n;if(!$ok)throw new RuntimeException($label);++$n;echo "PASS $label\n";}
 $render=static function(string $club):string{ob_start();require __DIR__.'/../views/Settings/settings-software.php';return ob_get_clean();};
 $html=$render('Synthetic club A');
-check(str_contains($html,'Vereinsmanager · © Jan Wehlage'),'author and copyright clearly identified');
+check(str_contains($html,'Vereinsmanager · © Slinghorse-Ship'),'author and copyright clearly identified');
 check(str_contains($html,'Der Verein ist Nutzer der Software.'),'club identified as user, not software author');
 check(str_contains($html,'Drittanbieter-Komponenten')&&str_contains($html,'Lizenz- und Urheberhinweise'),'third-party notices explicitly preserved');
 check($render('Another association')===$html,'copyright does not follow tenant branding');

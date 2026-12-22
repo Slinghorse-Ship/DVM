@@ -2,6 +2,33 @@ window.KulturhusPage.register('bank-journal', pageContext => {
 (() => {
   'use strict';
 
+  // Compare only the displayed period. The server independently checks
+  // assignments and the actual closing balance before accepting a count.
+  document.querySelectorAll('[data-cash-count]').forEach(form => {
+    const counted = form.elements.namedItem('counted');
+    const through = form.elements.namedItem('through');
+    const output = form.querySelector('output[data-balance]');
+    if (!counted || !through || !output) return;
+    const text = output.dataset;
+    const money = new Intl.NumberFormat(document.documentElement.lang || 'de', {style:'currency',currency:'EUR'});
+    const compare = () => {
+      const value = counted.value.trim();
+      if (through.value !== text.date) return text.other;
+      if (!value) return '';
+      const parts = /^(\d{1,10})(?:[,.](\d{1,2}))?$/.exec(value);
+      if (!parts) return text.invalid;
+      const cents = Number(parts[1])*100 + Number((parts[2] || '').padEnd(2,'0'));
+      if (cents > 100000000000) return text.invalid;
+      const difference = cents - Number(text.balance);
+      if (difference === 0) return text.equal;
+      return (difference > 0 ? text.over : text.short).replace('{amount}',money.format(Math.abs(difference)/100));
+    };
+    const update = () => {output.textContent = compare();};
+    pageContext.on(counted,'input',update);
+    pageContext.on(through,'input',update);
+    update();
+  });
+
   document.querySelectorAll('[data-bank-journal]').forEach(root => {
     // A paginated catalogue searches the complete ledger on the server.
     if (root.hasAttribute('data-bank-journal-paged')) return;

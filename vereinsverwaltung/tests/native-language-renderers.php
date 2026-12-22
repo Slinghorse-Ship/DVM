@@ -106,13 +106,17 @@ Db::atomic($db,function()use($db,$access,$pages,$event,$eventDraft):void{
 });
 $notice=$site->page($event['slug']);
 check($notice!==null&&str_contains($notice,'Diese Veranstaltung wurde abgesagt.'),'existing public cancellation notice survives withdrawal of its source CMS publication');
-$noticeList=$site->page('en/programme');
+// A cancelled fixture is no longer the next event. The default year
+// must still link to its programme and the original notice must survive there.
+$defaultProgramme=$site->page('en/programme');
+contains($defaultProgramme,'href="/site/en/programme?jahr=2050"','default programme links to future cancellation year');
+$noticeList=$site->page('en/programme',1,['jahr'=>'2050']);
 check(str_contains($noticeList,'Original concert title')&&str_contains($noticeList,'is-cancelled')&&str_contains($noticeList,'href="/site/'.$event['slug'].'"'),'translated programme keeps an actual cancellation notice with its retained original address');
-$noticeSearch=$site->page('en/programme',1,['q'=>'Original concert']);
+$noticeSearch=$site->page('en/programme',1,['jahr'=>'2050','q'=>'Original concert']);
 contains($noticeSearch,'Original concert title','notice search uses its actually retained original public text');
-$staleNoticeSearch=$site->page('en/programme',1,['q'=>'English concert']);
+$staleNoticeSearch=$site->page('en/programme',1,['jahr'=>'2050','q'=>'English concert']);
 check(!str_contains($staleNoticeSearch,'<article class="event-row'),'notice search cannot use translations detached from a withdrawn original publication');
-$maximumSearch=$site->page('en/programme',1,['q'=>str_repeat('x',150)]);
+$maximumSearch=$site->page('en/programme',1,['jahr'=>'2050','q'=>str_repeat('x',150)]);
 check(!str_contains($maximumSearch,'<article class="event-row'),'localized programme retains the existing 150-character search limit');
 $config['languages'][1]['enabled']=false;$settings->save($config,1);
 check($site->page('en/home')===null&&$site->page('en/photos/english-album')===null,'disabling a language closes cached home and detail routes');

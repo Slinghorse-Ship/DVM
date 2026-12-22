@@ -16,9 +16,13 @@ $id=$f->createEntry(['kind'=>'expense','description'=>'Test','category'=>'cultur
 $deny(fn()=>$f->recordPayment($id,1,$account,'2024-04-04','20'));
 $f->confirmPastExpense($id,1,'Confirmed by fixture');
 $expect($f->entry($id)['past_settled']&&$f->currentEntry($id)['remaining_cents']===0&&!$f->transactions(),'No fictional payment');
+$historical=$f->entriesPage(['kind'=>'expense']);
+$expect($historical['totals']===['income'=>0,'expense'=>2000,'allocated'=>0,'remaining'=>0,'net'=>-2000]
+    && $historical['rows'][0]['past_settled'],'Historical confirmation clears remaining without inventing allocation');
 $deny(fn()=>$f->confirmPastExpense($id,1,'Confirmed by fixture'));
 $f->confirmPastExpense($id,2,'Reopen for test',true);
 $expect($f->entry($id)['remaining_cents']===2000,'Reopen');
+$expect($f->entriesPage(['kind'=>'expense'])['totals']['remaining']===2000,'Reopening restores the historical expense in the complete remaining total');
 $make=fn()=>$f->createTransaction(['account'=>$account,'booked_on'=>'2025-02-01','direction'=>'income','amount'=>'39','counterparty'=>'Synthetic Past','description'=>'Beitrag 2025'],$key());
 $t=$make();
 $copy=$f->createEntry(['kind'=>'income','description'=>'Beitrag 2025','category'=>'culture','counterparty'=>'Synthetic Past','document_date'=>'2025-02-01','due_date'=>'2025-02-01','positions'=>[['description'=>'Test','amount'=>'39','tax_rate'=>'0']]],$key());
@@ -29,6 +33,10 @@ $deny(fn()=>$f->matchPastDues($t,1,$form,$key()));
 $form['exit_year_confirmed']='1';
 $entry=$f->matchPastDues($t,1,$form,$key());
 $expect($f->entry($entry)['payment_state']==='paid'&&count($f->formerDuesRows(2025))===1&&!$f->duesPayers(),'Year only');
+$catalogue=new \Kulturhus\Verein\Registry($db,'test-admin');
+$empty=$catalogue->contactPage(['q'=>'No matching profile'],1,25,2025);
+$expect(!$empty['rows'] && count($empty['dues']['former'])===1 && $empty['dues']['former'][0]['payment_state']==='paid',
+    'Empty page preserves the confirmed former payer and payment without inventing a contact');
 $deny(fn()=>$f->matchPastDues($t,1,$form,$key()));
 $t=$make();
 $deny(fn()=>$f->matchPastDues($t,1,$form,$key()));
@@ -84,6 +92,13 @@ $r=$f->possibleDues($account,'','',true);
 $expect($r['total']===1002&&array_slice(array_column($r['rows'],'id'),0,2)===[$multi,$other],'Mixed first page');
 $r=$f->possibleDues($account,'','',true,500);
 $expect($r['page']===51&&count($r['rows'])===2,'Mixed last page');
+$family=$db->query("SELECT contact_id FROM memberships WHERE club_id='history-test' AND status='aktiv' AND member_number IN ('T1','T2') ORDER BY contact_id DESC")->fetchAll(PDO::FETCH_COLUMN);
+$familyForm=array_replace($form,['past_type'=>'family','past_payer'=>$family[0],'past_relative'=>$family[1],'past_amount'=>'78']);
+$matched=$f->matchPastDues($multi,1,$familyForm,$key());
+$linked=$db->prepare("SELECT contact_id FROM member_dues_people WHERE club_id='history-test' AND year=2025 AND entry_id=? ORDER BY contact_id DESC");
+$linked->execute([$matched]);
+$expect(count($family)===2&&$linked->fetchAll(PDO::FETCH_COLUMN)===$family,'Both covered contacts use one historical receipt');
+$deny(fn()=>$f->matchPastDues($other,1,array_replace($familyForm,['past_amount'=>'11','past_payer'=>$family[1],'past_relative'=>$family[0]]),$key()));
 $archiveKey=bin2hex(random_bytes(32));putenv('APP_SECRET='.$archiveKey);
 $archive=new \Kulturhus\Verein\ContactArchive($db,'test-admin',\Kulturhus\Verein\ContactArchive::serverKey());
 $archived=$key();$c->execute([$archived,'Other Archive']);

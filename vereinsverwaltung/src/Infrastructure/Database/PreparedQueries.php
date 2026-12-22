@@ -26,4 +26,65 @@ final class PreparedQueries
             }
         }
     }
+
+    /** Parameterized multi-row inserts. Only fixed, application-owned SQL is
+     * used for the prefix and conflict clause. Bound large notification bodies
+     * separately from the row count. The caller owns the atomic write. */
+    public static function insertRows(PDO $db,string $prefix,iterable $rows,string $suffix=''):int
+    {
+        if(!$db->inTransaction())throw new \LogicException('A batch needs a transaction.');
+        $affected=0;$size=0;$values=[];$marks=[];$width=null;
+        foreach($rows as $row){
+            $width??=count($row);
+            if(!$width||!array_is_list($row)||count($row)!==$width)throw new \LogicException('Invalid batch row.');
+            $bytes=0;
+            foreach($row as $value)$bytes+=strlen((string)$value)+12;
+            if($marks&&(count($marks)>=500||$size+$bytes>524288)){
+                $affected+=self::run($db,$prefix.' VALUES '.implode(',',$marks).$suffix,$values)->rowCount();
+                $values=[];$marks=[];$size=0;
+            }
+            $marks[]='('.implode(',',array_fill(0,$width,'?')).')';
+            array_push($values,...$row);
+            $size+=$bytes;
+        }
+        if($marks)$affected+=self::run($db,$prefix.' VALUES '.implode(',',$marks).$suffix,$values)->rowCount();
+        return $affected;
+    }
+
+    /** Fixed SQL fragments only. Count and fetch the same locked rows. An empty
+     * offset beyond page one carries no window value, so recover its total. */
+    public static function lockedPage(PDO $db,string $columns,string $source,string $order,array $args,
+        int $page,int $size,bool $clamp=false): array
+    {
+        return self::page($db,$columns,$source,$order,$args,$page,$size,$clamp,' FOR SHARE NOWAIT');
+    }
+
+    /** Snapshot for browsing only. The caller must lock and recheck the selected
+     * sources separately before using them in a financial decision. */
+    public static function snapshotPage(\Kulturhus\Verein\MySqlDatabaseConnection $db,string $columns,
+        string $source,string $order,array $args,int $page,int $size): array
+    {
+        if (!$db->pageRead()) throw new \LogicException('A read-only manager page is required.');
+        return self::page($db,$columns,$source,$order,$args,$page,$size,false,'');
+    }
+
+    private static function page(PDO $db,string $columns,string $source,string $order,array $args,
+        int $page,int $size,bool $clamp,string $lock): array
+    {
+        if (!$db->inTransaction() || $page<1 || $size<1) throw new \LogicException('Invalid locked page.');
+        $select="SELECT $columns,COUNT(*) OVER () AS _page_total $source ORDER BY $order LIMIT $size OFFSET ";
+        $rows=self::run($db,$select.(($page-1)*$size).$lock,$args)->fetchAll(PDO::FETCH_ASSOC);
+        $total=(int)($rows[0]['_page_total']??0);
+        if (!$rows && $page>1) {
+            $total=(int)self::run($db,"SELECT COUNT(*) $source".$lock,$args)->fetchColumn();
+        }
+        $pages=max(1,(int)ceil($total/$size));
+        if ($clamp && $page>$pages) {
+            $page=$pages;
+            if ($total) $rows=self::run($db,$select.(($page-1)*$size).$lock,$args)->fetchAll(PDO::FETCH_ASSOC);
+        }
+        foreach ($rows as &$row) unset($row['_page_total']);
+        unset($row);
+        return compact('rows','total','pages','page');
+    }
 }

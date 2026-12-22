@@ -197,6 +197,46 @@ final class Service
         $row=$this->sessionAccount($token,false,true);
         return array_intersect_key($row,array_flip(['actor_id','club_id','manager_actor_id','manager_club_id','login_name']));
     }
+    /** One authenticated read for the native manager page. Never expose account secrets. */
+    public function managerPageSession(PDO $db,#[\SensitiveParameter] string $token,bool $identityOnly=false): array
+    {
+        if ($db!==$this->db || !$db instanceof \Kulturhus\Verein\MySqlDatabaseConnection || !$db->pageRead()) {
+            throw new \LogicException('Eigene Sitzungsverbindung erforderlich.');
+        }
+        [$sql,$args]=\Kulturhus\Verein\Permissions::managerPageQuery(identityOnly:$identityOnly);
+        $hash=self::token($token);
+        $now=$this->now();
+        try{
+            $values=Db::run($db,$sql,[...$args,$hash,$now])->fetch(PDO::FETCH_ASSOC);
+        }catch(\PDOException $failure){
+            // Identity-only reads already omit the optional display tables.
+            if ($identityOnly) throw $failure;
+            // Preserve the existing module-specific fallbacks on incomplete installations.
+            if(!in_array((int)($failure->errorInfo[1]??0),[1054,1146],true))throw $failure;
+            [$sql,$args]=\Kulturhus\Verein\Permissions::managerPageQuery(false);
+            $values=Db::run($db,$sql,[...$args,$hash,$now])->fetch(PDO::FETCH_ASSOC);
+        }
+        if (!$values) throw new DomainException('Sitzung abgelaufen oder nicht verfügbar.');
+        $account=$display=[];
+        foreach ($values as $key=>$value) {
+            if(str_starts_with($key,'_display_')){
+                $display[substr($key,9)]=$value;
+                unset($values[$key]);
+                continue;
+            }
+            if (!str_starts_with($key,'_auth_')) continue;
+            $account[substr($key,6)]=$value;
+            unset($values[$key]);
+        }
+        if (!$this->accountReady($account)) throw new DomainException('Sitzung abgelaufen oder nicht verfügbar.');
+        $duration=array_intersect_key($account,array_flip(['session_mode','session_created_at','session_expires_at']));
+        Sessions::touch($db,$hash,$duration,$now);
+        // Renew sliding sessions only after releasing the shared session lock.
+        $renew=static fn()=>Sessions::touch($db,$hash,$duration,$now);
+        $session=array_intersect_key($account,array_flip(['actor_id','club_id','manager_actor_id','manager_club_id','login_name','schema_version','name','grants_json']));
+        return [$session,$values,$renew,$display];
+    }
+
     public function sessionDuration(#[\SensitiveParameter]string $sessionToken):array
     {
         $row=$this->sessionAccount($sessionToken);

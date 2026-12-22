@@ -7,7 +7,7 @@ use DomainException;
 use PDO;
 use Kulturhus\Native\Shared\Db;
 use Kulturhus\Verein\{Permissions,Finance,ContributionReminders,ContributionInvoices};
-use Kulturhus\Verein\Infrastructure\Database\Transactions;
+use Kulturhus\Verein\Infrastructure\Database\{PreparedQueries,Transactions};
 
 /** A deliberate scheduling decision; no transport, payment or inferred delivery. */
 final class ContributionRunRequests
@@ -34,39 +34,89 @@ final class ContributionRunRequests
     {
         if(!Db::run($this->db,"SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='native_settings_requests'")->fetchColumn())throw new DomainException('Beitragsbestätigungen benötigen das aktuelle installierte Paket.',503);
     }
-    private function invoiceSource(string $club,string $entryId):array
+    /** Preserve each original PDF check. Read files in bounded groups. */
+    private function invoiceSources(string $club,array $ids):array
     {
-        $entry=(new Finance($this->db,$this->actorId))->currentEntry($entryId);
-        $invoice=Db::run($this->db,'SELECT * FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT',[$club,$entryId])->fetch()?:null;$file=null;
-        if($invoice){$read=(new ContributionInvoices($this->db,$this->actorId))->currentOriginal($entryId);$invoice=$read['invoice'];$file=['document_id'=>$invoice['document_id']]+$read['original']['file']+['snapshot_sha256'=>hash('sha256',$read['file']['snapshot']),'draft'=>$read['snapshot']['draft']];}
-        return compact('entry','invoice','file');
+        $sources=[];
+        foreach(array_chunk(array_unique($ids),250) as $group){
+            $entries=(new Finance($this->db,$this->actorId))->currentEntries($group);
+            $proofs=(new ContributionInvoices($this->db,$this->actorId))->reviewProofs($club,$group);
+            foreach($entries as $entry){
+                $id=$entry['id'];
+                $sources[$id]=['entry'=>$entry]+($proofs[$id]??['invoice'=>null,'file'=>null]);
+            }
+        }
+        ksort($sources);
+        return $sources;
+    }
+
+    /** Keep candidate, family and membership order stable for already reviewed requests. */
+    private function annualSource(string $club,array $candidates):array
+    {
+        $result=[];
+        foreach(array_chunk($candidates,250) as $group){
+            $ids=array_column($group,'contact_id');
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $contacts=array_column(Db::run($this->db,"SELECT id,name,email,address,archived_at FROM contacts WHERE club_id=? AND id IN ($marks) FOR SHARE NOWAIT",[$club,...$ids])->fetchAll(),null,'id');
+            $families=$members=$byPerson=[];
+            $familyIds=array_values(array_unique(array_filter(array_column($group,'family_id'),static fn($id)=>$id!=='')));
+            if($familyIds){
+                $marks=implode(',',array_fill(0,count($familyIds),'?'));
+                $args=[$club,...$familyIds];
+                $families=array_column(Db::run($this->db,"SELECT * FROM member_families WHERE club_id=? AND id IN ($marks) FOR SHARE NOWAIT",$args)->fetchAll(),null,'id');
+                foreach(Db::run($this->db,"SELECT family_id,contact_id FROM member_family_people WHERE club_id=? AND family_id IN ($marks) ORDER BY family_id,contact_id FOR SHARE NOWAIT",$args) as $row){
+                    $members[$row['family_id']][]=$row['contact_id'];
+                    $ids[]=$row['contact_id'];
+                }
+            }
+            foreach(array_chunk(array_unique($ids),500) as $persons){
+                $marks=implode(',',array_fill(0,count($persons),'?'));
+                foreach(Db::run($this->db,"SELECT * FROM memberships WHERE club_id=? AND contact_id IN ($marks) ORDER BY contact_id,starts_on,id FOR SHARE NOWAIT",[$club,...$persons]) as $membership)
+                    $byPerson[$membership['contact_id']][]=$membership;
+            }
+            foreach($group as $row){
+                $contact=$contacts[$row['contact_id']]??false;
+                $family=$row['family_id']===''?null:($families[$row['family_id']]??false);
+                $people=$family?($members[$row['family_id']]??[]):[$row['contact_id']];
+                $memberships=[];
+                foreach($people as $person)$memberships[$person]=$byPerson[$person]??[];
+                $result[]=compact('contact','family','people','memberships');
+            }
+        }
+        return $result;
     }
     private function source(array $actor,array $plan):array
     {
-        $club=$actor['club_id'];$source=['invoices'=>[],'annual'=>[]];$seen=[];
-        foreach($plan['reminders']as$row){$source['invoices'][$row['entry_id']]=$this->invoiceSource($club,$row['entry_id']);$seen[$row['entry_id']]=true;}
+        $club=$actor['club_id'];$source=['invoices'=>[],'annual'=>[]];
+        $ids=array_column($plan['reminders'],'entry_id');
         if($plan['annual_due']){
             $source['invoice_day']=ContributionRunInput::today();
             $source['settings']=Db::run($this->db,"SELECT section,version,payload FROM club_settings WHERE club_id=? AND section IN ('club','bank','paper','texts_contributions','tax','numbers') ORDER BY section FOR SHARE NOWAIT",[$club])->fetchAll();
             $source['rates']=Db::run($this->db,'SELECT r.membership_type,c.id,c.version,c.active,c.payload FROM membership_contribution_rates r JOIN settings_catalog c ON c.club_id=r.club_id AND c.id=r.catalog_id WHERE r.club_id=? ORDER BY r.membership_type FOR SHARE NOWAIT',[$club])->fetchAll();
-            foreach($plan['annual_candidates']as$row){
-                $contact=Db::run($this->db,'SELECT id,name,email,address,archived_at FROM contacts WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$club,$row['contact_id']])->fetch();
-                $family=$row['family_id']===''?null:Db::run($this->db,'SELECT * FROM member_families WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$club,$row['family_id']])->fetch();
-                $people=$family?Db::run($this->db,'SELECT contact_id FROM member_family_people WHERE club_id=? AND family_id=? ORDER BY contact_id FOR SHARE NOWAIT',[$club,$row['family_id']])->fetchAll(PDO::FETCH_COLUMN):[$row['contact_id']];$memberships=[];
-                foreach($people as$person)$memberships[$person]=Db::run($this->db,'SELECT * FROM memberships WHERE club_id=? AND contact_id=? ORDER BY starts_on,id FOR SHARE NOWAIT',[$club,$person])->fetchAll();
-                $source['annual'][]=compact('contact','family','people','memberships');
-                if($row['entry_id']!==''&&!isset($seen[$row['entry_id']])){$source['invoices'][$row['entry_id']]=$this->invoiceSource($club,$row['entry_id']);$seen[$row['entry_id']]=true;}
-            }
+            $source['annual']=$this->annualSource($club,$plan['annual_candidates']);
+            foreach($plan['annual_candidates'] as $row)if($row['entry_id']!=='')$ids[]=$row['entry_id'];
         }
-        ksort($source['invoices']);return $source;
+        $source['invoices']=$this->invoiceSources($club,$ids);
+        return $source;
     }
     private static function reviewHash(array $review):string{return hash('sha256',self::json(array_intersect_key($review,array_flip(['input','normalized','plan','source']))));}
     public function prepare(array $raw):array
     {
+        return $this->previewPage($raw)['review'];
+    }
+
+    /** The editor can display the same locked plan and the latest delivery list once. */
+    public function previewPage(array $raw):array
+    {
         $input=ContributionRunInput::capture($raw);$normalized=ContributionRunInput::normalize($input);
         return $this->read(function()use($input,$normalized):array{
-            $actor=$this->actor(true);$this->available();Db::run($this->db,'SELECT id FROM clubs WHERE id=? FOR SHARE NOWAIT',[$actor['club_id']])->fetchColumn();$plan=(new ContributionReminders($this->db,$this->actorId))->preview($normalized['day']);unset($plan['deliveries']);
-            $review=['input'=>$input,'normalized'=>$normalized,'plan'=>$plan,'source'=>$this->source($actor,$plan)];return $review+['hash'=>self::reviewHash($review)];
+            $actor=$this->actor(true);$this->available();
+            Db::run($this->db,'SELECT id FROM clubs WHERE id=? FOR SHARE NOWAIT',[$actor['club_id']])->fetchColumn();
+            $current=(new ContributionReminders($this->db,$this->actorId))->preview($normalized['day']);
+            $plan=$current;unset($plan['deliveries']);
+            $review=['input'=>$input,'normalized'=>$normalized,'plan'=>$plan,'source'=>$this->source($actor,$plan)];
+            $review['hash']=self::reviewHash($review);
+            return compact('review','current');
         });
     }
     public function accept(array $raw,string $key,string $reviewHash,bool $approved):array
@@ -82,9 +132,16 @@ final class ContributionRunRequests
             if($old){if($old['section']!==self::SECTION||$old['actor_id']!==$actor['id']||$old['input_json']!==$json||!hash_equals($old['input_sha256'],$inputHash))throw new DomainException('Diese Beitragslaufkennung gehört zu anderen ursprünglichen Angaben.',409);$first=$this->decode($old);if(!hash_equals($first['review']['hash'],$reviewHash))throw new DomainException('Diese Beitragslaufkennung gehört zu einer anderen ursprünglichen Prüfung.',409);return $first;}
             $this->actor(true);$review=$this->prepare($input);if(!hash_equals($review['hash'],$reviewHash))throw new DomainException('Beiträge, Zahlung oder Versandgrundlage geändert. Ganzen Beitragslauf erneut prüfen.',409);
             $day=$review['normalized']['day'];$year=(int)substr($day,0,4);$previous=Db::run($this->db,'SELECT id FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll(PDO::FETCH_COLUMN);
-            $run=(new ContributionReminders($this->db,$this->actorId))->run($day,true,null,ContributionRunInput::today());$after=Db::run($this->db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll();$deliveries=array_values(array_filter($after,static fn(array$row):bool=>!in_array($row['id'],$previous,true)));
-            $contributions=[];foreach($review['plan']['annual_candidates']as$person){$entry=Db::run($this->db,'SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id=? AND year=? FOR SHARE NOWAIT',[$club,$person['contact_id'],$year])->fetchColumn();if($entry)$contributions[$entry]=$this->invoiceSource($club,$entry);}
-            ksort($contributions);$result=['day'=>$day,'executed'=>$run['executed'],'created'=>$run['created'],'queued'=>$run['queued'],'errors'=>$run['errors'],'deliveries'=>$deliveries,'contributions'=>$contributions];
+            $run=(new ContributionReminders($this->db,$this->actorId))->run($day,true,null,ContributionRunInput::today());$after=Db::run($this->db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll();$previous=array_fill_keys($previous,true);
+            $deliveries=array_values(array_filter($after,static fn(array$row):bool=>!isset($previous[$row['id']])));
+            $entries=[];
+            foreach(array_chunk(array_column($review['plan']['annual_candidates'],'contact_id'),250) as $ids){
+                $marks=implode(',',array_fill(0,count($ids),'?'));
+                $rows=Db::run($this->db,"SELECT entry_id FROM member_dues_people WHERE club_id=? AND year=? AND contact_id IN ($marks) FOR SHARE NOWAIT",[$club,$year,...$ids]);
+                array_push($entries,...$rows->fetchAll(PDO::FETCH_COLUMN));
+            }
+            $contributions=$this->invoiceSources($club,$entries);
+            $result=['day'=>$day,'executed'=>$run['executed'],'created'=>$run['created'],'queued'=>$run['queued'],'errors'=>$run['errors'],'deliveries'=>$deliveries,'contributions'=>$contributions];
             if($result['executed']!==true||count($deliveries)!==$result['queued'])throw new DomainException('Tatsächlichen ursprünglichen Beitragsausgang bitte prüfen lassen.',503);
             foreach($deliveries as $delivery){
                 if($delivery['actor_id']!==$actor['id'])throw new DomainException('Versandfreigabe erneut prüfen.',409);
@@ -110,6 +167,11 @@ final class ContributionRunRequests
     {
         $search=$query['query']??'';$page=$query['page']??'1';
         if(!is_string($search)||preg_match('//u',$search)!==1||mb_strlen($search,'UTF-8')>150||preg_match('/[\x00-\x1f\x7f]/',$search)||(!is_string($page)&&!is_int($page))||!preg_match('/\A[1-9][0-9]{0,8}\z/D',(string)$page))throw new DomainException('Ganze Beitragsbestätigungssuche und Seite prüfen.',422);
-        $page=(string)$page;return $this->read(function()use($search,$page):array{$actor=$this->actor();$this->available();$where=' WHERE club_id=? AND actor_id=? AND section=?';$args=[$actor['club_id'],$actor['id'],self::SECTION];if($search!==''){$where.=' AND LOCATE(LOWER(?),LOWER(CONCAT_WS(CHAR(10),request_key,created_at,input_json)))>0';$args[]=$search;}$total=(int)Db::run($this->db,'SELECT COUNT(*) FROM native_settings_requests'.$where.' FOR SHARE NOWAIT',$args)->fetchColumn();$pages=max(1,(int)ceil($total/25));$error=(int)$page>$pages?'Verfügbare ursprüngliche Beitragsbestätigungsseite auswählen.':'';$rows=$error===''?Db::run($this->db,'SELECT request_key,created_at FROM native_settings_requests'.$where.' ORDER BY created_at DESC,request_key DESC LIMIT 25 OFFSET '.(((int)$page-1)*25).' FOR SHARE NOWAIT',$args)->fetchAll():[];return ['rows'=>$rows,'total'=>$total,'pages'=>$pages,'page_input'=>$page,'page'=>$error===''?(int)$page:null,'query'=>$search,'error'=>$error,'per_page'=>25];});
+        $page=(string)$page;return $this->read(function()use($search,$page):array{$actor=$this->actor();$this->available();$where=' WHERE club_id=? AND actor_id=? AND section=?';$args=[$actor['club_id'],$actor['id'],self::SECTION];if($search!==''){$where.=' AND LOCATE(LOWER(?),LOWER(CONCAT_WS(CHAR(10),request_key,created_at,input_json)))>0';$args[]=$search;}
+            ['rows'=>$rows,'total'=>$total,'pages'=>$pages]=PreparedQueries::lockedPage($this->db,
+                'request_key,created_at','FROM native_settings_requests'.$where,'created_at DESC,request_key DESC',
+                $args,(int)$page,25);
+            $error=(int)$page>$pages?'Verfügbare ursprüngliche Beitragsbestätigungsseite auswählen.':'';
+            return ['rows'=>$rows,'total'=>$total,'pages'=>$pages,'page_input'=>$page,'page'=>$error===''?(int)$page:null,'query'=>$search,'error'=>$error,'per_page'=>25];});
     }
 }

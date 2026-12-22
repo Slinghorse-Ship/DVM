@@ -10,7 +10,19 @@ $_SESSION['member_card_locale']=$memberCardLocale;
 try{
  if(!$workspaceAllowed||(!$memberCardRoute&&!$memberWalletRoute))throw new DomainException('Zugang zum Mitgliederausweis nicht verfügbar.',403);
  if(!\Kulturhus\Verein\Database::tableExists($db,'member_card_heads'))throw new DomainException('Mitgliederausweis derzeit nicht verfügbar.',503);
- $memberCardGuard=null;if($nativeManagerEnabled??false){$memberCardAuth=\Kulturhus\Native\Auth\Runtime::service($db);$memberCardToken=is_string($_SESSION['auth_token']??null)?$_SESSION['auth_token']:'';$memberCardGuard=static fn()=>\Kulturhus\Native\Integration\MemberBankAuthentication::identity($db,(string)$_SESSION['actor'],$memberCardAuth,$memberCardToken);}
+ $memberCardGuard=null;
+ if($nativeManagerEnabled??false){
+  if(!$memberCardPost && ($finishPageRead??null)!==null && isset($nativeBridge)){
+   // The manager already holds a shared lock on this verified session and its binding.
+   $memberCardGuard=static function()use($nativeBridge):void{
+    if($nativeBridge->managerActor()!==($_SESSION['actor']??null))throw new DomainException('Zugang zum Mitgliederausweis nicht verfügbar.',403);
+   };
+  }else{
+   $memberCardAuth=\Kulturhus\Native\Auth\Runtime::service($db);
+   $memberCardToken=is_string($_SESSION['auth_token']??null)?$_SESSION['auth_token']:'';
+   $memberCardGuard=static fn()=>\Kulturhus\Native\Integration\MemberBankAuthentication::identity($db,(string)$_SESSION['actor'],$memberCardAuth,$memberCardToken);
+  }
+ }
  $memberCardBox=null;try{$memberCardBox=\Kulturhus\Native\Shared\SecretBox::fromFile(getenv('KH_NATIVE_PRIVATE_KEY_FILE')?:dirname(__DIR__,4).'/.local/native-cms-integration/private.key');}catch(DomainException){/* No implicit key creation. */}
  $memberCards=new \Kulturhus\Verein\MemberCards($db,(string)$_SESSION['actor'],$memberCardBox,null,$memberCardGuard);$memberCardWallet=new \Kulturhus\Verein\MemberCardWallet($db,(string)$_SESSION['actor'],$memberCardBox,null,null,$memberCardGuard);
  if($memberCardPost&&(empty($_SESSION['csrf'])||!is_string($_POST['csrf']??null)||!hash_equals((string)$_SESSION['csrf'],$_POST['csrf'])))throw new DomainException('Formular abgelaufen. Bitte neu laden.',403);
@@ -41,4 +53,14 @@ try{
  if($memberWalletRoute&&isset($memberCardWallet)&&in_array(http_response_code(),[409,422,503],true))try{$memberCardWalletState=$memberCardWallet->state();}catch(Throwable){$memberCardWalletState=null;}
  if(!$memberCardRoute&&!$memberWalletRoute)$error=$memberCardText($memberCardError);
 }finally{unset($_POST['apple_password'],$memberCardDraft['apple_password']);}
+// A failed card read can leave the same contact locked when the header rechecks
+// the account. Render the CSRF-checked recovery form without a second lock wait.
+if ($memberCardRoute && http_response_code()===503 && isset($failure)) {
+    for ($cause=$failure;$cause instanceof Throwable;$cause=$cause->getPrevious()) {
+        if ($cause instanceof PDOException && in_array((int)($cause->errorInfo[1]??0),[1205,1213,3572],true)) {
+            \Kulturhus\Verein\Web\MemberCardUnavailablePage::serve($_GET,$_POST,$_SESSION);
+            exit;
+        }
+    }
+}
 if($memberCardRedirect!==null)redirectTo($memberCardRedirect);

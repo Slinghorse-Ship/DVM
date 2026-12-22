@@ -7,21 +7,105 @@ use RuntimeException;
 final class MySqlDatabaseConnection extends PDO
 {
     private ?string $writerLock=null;
+    private ?object $pageRead = null;
+
+    /** Identity of the current, SQL-enforced read-only page. Never valid in a subsequent transaction. */
+    public function pageRead(): ?object
+    {
+        return $this->pageRead !== null && $this->inTransaction() ? $this->pageRead : null;
+    }
+    public function beginPageRead(): object
+    {
+        if ($this->inTransaction()) throw new \LogicException('Eine eigene Lesetransaktion ist erforderlich.');
+        $this->exec('START TRANSACTION READ ONLY');
+        return $this->pageRead = new \stdClass();
+    }
+    private ?string $managerClub=null;
+
+    /** A manager connection belongs to a single authenticated request.
+     * Never derive this from a route, a submitted id or a document owner. */
+    public function bindManagerClub(string $club):void
+    {
+        if($club===''||($this->managerClub!==null&&$this->managerClub!==$club)){
+            throw new \DomainException('Vereinszuordnung geändert. Bitte erneut anmelden.');
+        }
+        $this->managerClub=$club;
+    }
+
+    public function checkManagerClub(string $club):void
+    {
+        if($this->managerClub!==null&&$this->managerClub!==$club){
+            throw new \DomainException('Vereinszuordnung geändert. Bitte erneut anmelden.');
+        }
+    }
+
+    public function availableForManager(): bool
+    {
+        return $this->managerClub===null && $this->writerLock===null
+            && $this->pageRead===null && !$this->inTransaction();
+    }
+
     public function beginTransaction():bool
     {
         if(parent::inTransaction())return parent::beginTransaction();
-        $key='verein-write-'.substr(hash('sha256',(string)$this->query('SELECT DATABASE()')->fetchColumn()),0,48);
+        // A server-side deadlock can end a transaction before PHP can roll it back.
+        // Do not acquire another reference to its connection-level lock.
+        if($this->writerLock!==null)$this->releaseWriter();
+        if($this->managerClub===null){
+            $scope=(string)$this->query('SELECT DATABASE()')->fetchColumn();
+        }else{
+            // Use the canonical key even under a case-insensitive MySQL collation.
+            $q=$this->prepare('SELECT DATABASE(),id FROM clubs WHERE id=?');
+            $q->execute([$this->managerClub]);
+            $row=$q->fetch(PDO::FETCH_NUM);
+            if(!$row||$row[1]!==$this->managerClub)throw new \DomainException('Vereinszuordnung nicht verfügbar.');
+            $scope=$row[0]."\0".$row[1];
+        }
+        $key='verein-write-'.substr(hash('sha256',$scope),0,48);
         $q=$this->prepare('SELECT GET_LOCK(?,10)');$q->execute([$key]);
         if((int)$q->fetchColumn()!==1)throw new \DomainException('Ein Speichervorgang läuft bereits. Bitte erneut versuchen.');
         $this->writerLock=$key;
-        try{return parent::beginTransaction();}catch(\Throwable $e){$this->releaseWriter();throw $e;}
+        try{
+            // Serialize multi-row manager actions per club. Next-key locks on
+            // empty index ranges must not reserve another club's first row.
+            if($this->managerClub!==null)$this->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            parent::beginTransaction();
+            $this->coordinateUnscopedWriters();
+            return true;
+        }catch(\Throwable $e){
+            try{if(parent::inTransaction())parent::rollBack();}finally{$this->releaseWriter();}
+            throw $e;
+        }
     }
+
+    /** The installed schema version is a stable InnoDB row. Manager writers
+     * share it without changing it. An unscoped writer (e.g. maintenance)
+     * needs exclusive access so it cannot bypass an active club transaction.
+     * This lock ends automatically on commit, rollback or connection loss. */
+    private function coordinateUnscopedWriters():void
+    {
+        $mode=$this->managerClub===null?' FOR UPDATE':' FOR SHARE';
+        try{
+            $version=$this->query('SELECT version FROM schema_migrations WHERE version='.Database::SCHEMA_VERSION.$mode)->fetchColumn();
+        }catch(\PDOException $error){
+            // Before initial installation the table may not exist (1146).
+            // A server-enforced READ ONLY transaction cannot write or lock
+            // this row exclusively (1792). Neither case can race a club write.
+            if($this->managerClub===null&&in_array((int)($error->errorInfo[1]??0),[1146,1792],true))return;
+            throw $error;
+        }
+        if($this->managerClub!==null&&$version===false)throw new \DomainException('Datenbankstand für diesen Verein prüfen.');
+    }
+
     public function commit():bool
     {
-        $result=parent::commit();$this->releaseWriter();return $result;
+        $this->pageRead=null;
+        try{return parent::commit();}
+        finally{if(!parent::inTransaction())$this->releaseWriter();}
     }
     public function rollBack():bool
     {
+        $this->pageRead=null;
         try{return parent::rollBack();}finally{$this->releaseWriter();}
     }
     private function releaseWriter():void
@@ -34,6 +118,26 @@ final class MySqlDatabaseConnection extends PDO
 final class Database
 {
     public const SCHEMA_VERSION=135;
+
+    /** Only factory connections using the site's environment can be handed
+     * to its manager. Never pool connections between HTTP requests. */
+    private static ?\WeakMap $siteConnections=null;
+
+    public static function forManager(string $dsn,?PDO $site): PDO
+    {
+        if ($site instanceof MySqlDatabaseConnection && $site->availableForManager()
+            && isset(self::$siteConnections[$site]) && self::$siteConnections[$site]===self::siteIdentity($dsn)) {
+            unset(self::$siteConnections[$site]);
+            return $site;
+        }
+        return self::connect($dsn);
+    }
+
+    private static function siteIdentity(string $dsn): string
+    {
+        return hash('sha256',serialize([$dsn,getenv('VEREIN_DATABASE_USER'),getenv('VEREIN_DATABASE_PASSWORD')]));
+    }
+
     public static function connect(string $dsn, ?string $user=null, ?string $password=null): PDO
     {
         if (!str_starts_with(strtolower($dsn),'mysql:')) {
@@ -46,10 +150,16 @@ final class Database
             PDO::ATTR_EMULATE_PREPARES=>false,
             $foundRows=>true,
         ]);
-        $db->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
-        $db->exec("SET SESSION sql_mode=CONCAT_WS(',',NULLIF(REPLACE(@@sql_mode,'ONLY_FULL_GROUP_BY',''),''),'STRICT_TRANS_TABLES')");
-        $db->exec("SET SESSION group_concat_max_len=1048576");
-        $db->exec("SET time_zone='+00:00'");
+        // The three character sets are the SET NAMES equivalent. Initialize
+        // them with the rest of the session in one server round trip.
+        $db->exec("SET SESSION character_set_client=utf8mb4, SESSION character_set_results=utf8mb4,
+            SESSION character_set_connection=utf8mb4, SESSION collation_connection=utf8mb4_unicode_ci,
+            SESSION sql_mode=CONCAT_WS(',',NULLIF(REPLACE(@@sql_mode,'ONLY_FULL_GROUP_BY',''),''),'STRICT_TRANS_TABLES'),
+            SESSION group_concat_max_len=1048576, SESSION time_zone='+00:00'");
+        if ($user===null && $password===null && $dsn===getenv('VEREIN_DATABASE')) {
+            self::$siteConnections??=new \WeakMap();
+            self::$siteConnections[$db]=self::siteIdentity($dsn);
+        }
         return $db;
     }
     public static function isMysql(PDO $db): bool { return $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'; }
@@ -444,6 +554,8 @@ final class Database
                 MemberCardSchema::install($db);
                 $db->prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(135,?)')->execute([gmdate('c')]);
             }
+            require_once __DIR__.'/ContributionIndexes.php';
+            Infrastructure\Database\ContributionIndexes::install($db);
         }finally{$q=$db->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lock]);}
     }
     private static function expandTextCapacity(PDO $db): void

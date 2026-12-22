@@ -70,10 +70,15 @@ final class Sessions
                 "Sitzung abgelaufen. Bitte erneut anmelden.",
             );
         }
+        // Same-second parallel requests need no second renewal. Page reads
+        // defer a required renewal until after releasing their shared lock.
+        if ($expires === (int)$row["session_expires_at"] || \Kulturhus\Verein\Infrastructure\Database\Transactions::reading($db)) {
+            return (int) $row["session_expires_at"];
+        }
         Db::run(
             $db,
-            "UPDATE native_auth_sessions SET expires_at=?,last_seen=? WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?",
-            [$expires, $now, $hash, $now],
+            "UPDATE native_auth_sessions SET expires_at=?,last_seen=? WHERE token_hash=? AND revoked_at IS NULL AND expires_at>? AND expires_at<?",
+            [$expires, $now, $hash, $now, $expires],
         );
         return $expires;
     }

@@ -49,7 +49,7 @@ final class CoverContext
                         if (trim((string)($storedPaper[$field] ?? '')) !== '') $customAddress = true;
                     }
                     $name = trim((string)($storedPaper['sender_name'] ?? ''));
-                    $customName = $name !== '' && !in_array($name, [SettingsSchema::defaults('paper')['sender_name'], 'Kulturhus Jaderberg e. V.'], true);
+                    $customName = $name !== '' && $name !== SettingsSchema::defaults('paper')['sender_name'];
                     $paper['sender_source'] = $customAddress || $customName ? 'custom' : 'club';
                 }
             }

@@ -4,6 +4,7 @@ namespace Kulturhus\Native\Chat;
 use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use PDO;
 use Kulturhus\Native\Shared\Access;
 use Kulturhus\Native\Shared\Db;
@@ -36,7 +37,7 @@ final class Polls
             if (!$date || $date->format('Y-m-d\TH:i:s\Z') !== $closesAt) throw new DomainException('Umfrageende als gültigen UTC-Zeitpunkt angeben.');
             $deadline = $date->format('Y-m-d H:i:s.000000');
         }
-        return Db::atomic($this->db, function () use ($threadId, $question, $labels, $deadline, $requestKey): array {
+        return Db::rowLocked($this->db, function () use ($threadId, $question, $labels, $deadline, $requestKey): array {
             $thread = $this->chat->locked($threadId, 'edit');
             $hash = Workspace::fingerprint(['poll',$question,$labels,$deadline]);
             $old = $this->chat->request($thread, $requestKey);
@@ -51,9 +52,10 @@ final class Polls
             $message = $this->chat->append($thread, $actor['id'], $question, $requestKey, $hash);
             $id = bin2hex(random_bytes(16));
             Db::run($this->db, 'INSERT INTO native_chat_polls(id,club_id,thread_id,message_seq,author_id,question,closes_at) VALUES(?,?,?,?,?,?,?)', [$id,$thread['club_id'],$threadId,$message['seq'],$actor['id'],$question,$deadline]);
-            foreach ($labels as $number => $label) {
-                Db::run($this->db, 'INSERT INTO native_chat_poll_options(club_id,thread_id,poll_id,option_number,label) VALUES(?,?,?,?,?)', [$thread['club_id'],$threadId,$id,$number+1,$label]);
-            }
+            $options=[];
+            foreach ($labels as $number => $label) $options[]=[$thread['club_id'],$threadId,$id,$number+1,$label];
+            PreparedQueries::insertRows($this->db,
+                'INSERT INTO native_chat_poll_options(club_id,thread_id,poll_id,option_number,label)', $options);
             return $this->get($threadId, $id);
         });
     }
@@ -73,10 +75,46 @@ final class Polls
         return $row;
     }
 
+    /** Aggregate only the polls in this history page. No other voter's identity leaves SQL. */
+    public function forMessages(string $threadId,array $messages):array
+    {
+        $ids=array_values(array_unique(array_filter(array_column($messages,'poll_id'))));
+        if(!$ids)return [];
+        if(count($ids)>200)throw new DomainException('Nachrichtenabschnitt prüfen.');
+        $polls=array_fill_keys($ids,null);
+        $actor=$this->access->require('chat','read');
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $rows=Db::run($this->db,"SELECT p.*,o.option_number,o.label,UTC_TIMESTAMP(6) AS current_utc,
+                COUNT(v.actor_id) AS votes,MAX(CASE WHEN v.actor_id=? THEN v.version END) AS own_version
+            FROM native_chat_polls p
+            JOIN native_chat_people m ON m.club_id=p.club_id AND m.thread_id=p.thread_id AND m.actor_id=?
+            JOIN native_chat_poll_options o ON o.club_id=p.club_id AND o.thread_id=p.thread_id AND o.poll_id=p.id
+            LEFT JOIN native_chat_poll_votes v ON v.club_id=o.club_id AND v.thread_id=o.thread_id AND v.poll_id=o.poll_id AND v.option_number=o.option_number
+            WHERE p.club_id=? AND p.thread_id=? AND p.id IN ($marks)
+            GROUP BY p.id,o.option_number,o.label ORDER BY p.id,o.option_number",
+            [$actor['id'],$actor['id'],$actor['club_id'],$threadId,...$ids]);
+        foreach($rows as $row){
+            $id=$row['id'];
+            $option=['option_number'=>$row['option_number'],'label'=>$row['label'],'votes'=>$row['votes']];
+            $own=$row['own_version'];
+            $now=$row['current_utc'];
+            unset($row['option_number'],$row['label'],$row['votes'],$row['own_version'],$row['current_utc']);
+            $polls[$id]??=$row+['options'=>[],'own_option'=>null,'vote_version'=>0,'total_votes'=>0,'open'=>$this->isOpen($row,$now)];
+            $polls[$id]['options'][]=$option;
+            $polls[$id]['total_votes']+=(int)$option['votes'];
+            if($own!==null){
+                $polls[$id]['own_option']=(int)$option['option_number'];
+                $polls[$id]['vote_version']=(int)$own;
+            }
+        }
+        if(in_array(null,$polls,true))throw new DomainException('Umfrage nicht verfügbar.');
+        return $polls;
+    }
+
     public function vote(string $threadId, string $pollId, int $option, int $expectedVersion, string $requestKey): array
     {
         Workspace::requestKey($requestKey);
-        return Db::atomic($this->db, function () use ($threadId, $pollId, $option, $expectedVersion, $requestKey): array {
+        return Db::rowLocked($this->db, function () use ($threadId, $pollId, $option, $expectedVersion, $requestKey): array {
             $thread = $this->chat->locked($threadId, 'edit');
             $poll = $this->row($thread, $pollId);
             $actorId = $this->access->user()['id'];
@@ -103,7 +141,7 @@ final class Polls
 
     public function close(string $threadId, string $pollId, int $expectedVersion): array
     {
-        return Db::atomic($this->db, function () use ($threadId, $pollId, $expectedVersion): array {
+        return Db::rowLocked($this->db, function () use ($threadId, $pollId, $expectedVersion): array {
             $thread = $this->chat->locked($threadId, 'edit');
             $poll = $this->row($thread, $pollId);
             if ($poll['author_id'] !== $this->access->user()['id']) $this->access->require('chat', 'manage');
@@ -120,5 +158,5 @@ final class Polls
         return $row;
     }
     private function now(): string { return (string)Db::run($this->db, 'SELECT UTC_TIMESTAMP(6)')->fetchColumn(); }
-    private function isOpen(array $poll): bool { return $poll['closed_at'] === null && ($poll['closes_at'] === null || $poll['closes_at'] > $this->now()); }
+    private function isOpen(array $poll,?string $now=null): bool { return $poll['closed_at'] === null && ($poll['closes_at'] === null || $poll['closes_at'] > ($now??$this->now())); }
 }

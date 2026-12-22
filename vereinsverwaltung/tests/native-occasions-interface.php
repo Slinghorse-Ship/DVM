@@ -50,6 +50,22 @@ $year=$r->saveContact(null,0,'person','Own year-only joining original','','');$r
 $check(!in_array($year,array_column($r->anniversaries('2025-01-01','2025-12-31'),'id'),true),'year-only membership does not invent a day-specific anniversary');
 $first=$r->memberships($id)[0];$r->endMembership($first['id'],(int)$first['version'],'2018-12-31');$r->addMembership($id,'00003','aktiv','2020-01-01',false);
 $anniversary=$r->anniversaries('2026-01-01','2026-01-31');$check(count($anniversary)===1&&$anniversary[0]['id']===$id&&$anniversary[0]['starts_on']==='2016-01-31','actual rejoined member retains earliest original entry for anniversary calculation');
+$pageDb=\Kulturhus\Verein\Database::connect('mysql:host=127.0.0.1;port=13371;dbname='.$cfg['database'].';charset=utf8mb4',$cfg['username'],$cfg['password']);
+$reader=new Registry($pageDb,$actor);
+$fault->beginTransaction();
+try{
+    $fault->prepare("UPDATE contacts SET name='Uncommitted' WHERE id=?")->execute([$id]);
+    $fault->prepare("UPDATE memberships SET status='ehemalig', ends_on='2026-01-30' WHERE contact_id=? AND ends_on IS NULL")->execute([$id]);
+    $pageDb->beginPageRead();
+    $check($reader->anniversaries('2026-01-01','2026-01-31')===$anniversary
+        &&$reader->birthdayAgenda('2027-02-28',0)[0]['name']===$anniversary[0]['name'],
+        'read-only pages show the committed profile during concurrent contact and membership edits');
+    $pageDb->commit();
+    $deny(static fn()=>$reader->anniversaries('2026-01-01','2026-01-31'),'a later transaction still uses current locked originals',503);
+}finally{
+    if($pageDb->inTransaction())$pageDb->rollBack();
+    $fault->rollBack();
+}
 $current=$r->memberships($id)[1];$r->endMembership($current['id'],(int)$current['version'],'2026-01-30');$check($r->anniversaries('2026-01-31','2026-01-31')===[],'actual ended membership is excluded after its recorded last day');
 $before=ownOriginalDatabaseHash($db,$tables);$fault->beginTransaction();try{$fault->query('SELECT * FROM anniversary_settings FOR UPDATE')->fetchAll();$deny(static fn()=>$r->saveAnniversaryRules([],2),'actual concurrent original rule lock is refused recoverably',503);}finally{if($fault->inTransaction())$fault->rollBack();}$check(ownOriginalDatabaseHash($db,$tables)===$before,'actual concurrent refusal preserves all complete original business and schema rows');
 if(ob_get_level()>0)ob_end_flush();

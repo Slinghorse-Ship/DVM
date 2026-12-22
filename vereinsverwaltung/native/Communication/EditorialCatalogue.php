@@ -11,7 +11,7 @@ final class EditorialCatalogue
     {
         $query=Content::text($input['hub_query']??'',200);$type=$input['hub_type']??'all';$page=SubscriberSelection::number($input['hub_page']??'1',1000000);
         if(!is_string($type)||!in_array($type,['all','social','newsletter','news'],true))throw new DomainException('Inhaltsart prüfen.',422);
-        return Db::atomic($db,function()use($db,$access,$query,$type,$page,$workspace):array{
+        return Db::read($db,function()use($db,$access,$query,$type,$page,$workspace):array{
             $modules=[];$club=null;
             foreach(['social','newsletter']as$module){if($workspace!==null&&$workspace!==$module)continue;try{$scope=$access->require($module,'read');}catch(DomainException){continue;}if($club!==null&&$scope['club_id']!==$club)throw new DomainException('Vereinszuordnung während Planung geändert.',409);$club=$scope['club_id'];$modules[]=$module;}
             if(!$modules)throw new DomainException('Keine Berechtigung für diese Inhalte.',403);

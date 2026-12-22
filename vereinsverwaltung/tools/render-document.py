@@ -233,7 +233,32 @@ def render(data):
     doc.build(story)
     return out.getvalue()
 
-if __name__ == '__main__':
+def contributions(source, destination):
+    """Bounded, sequential frames. Exit on any error so replies cannot shift."""
+    for _ in range(64):
+        header = source.read(4)
+        if not header:
+            return
+        size = int.from_bytes(header, 'big')
+        if len(header) != 4 or not 0 < size <= 6500000:
+            raise ValueError('Invalid invoice size')
+        raw = source.read(size)
+        if len(raw) != size:
+            raise ValueError('Incomplete invoice')
+        data = json.loads(raw)
+        if data.get('kind') != 'invoice' or 'preview_group' in data or data.get('general_invoice'):
+            raise ValueError('Expected contribution invoice')
+        output = render(data)
+        if len(output) > 15000000:
+            raise ValueError('Invoice limit exceeded')
+        destination.write(len(output).to_bytes(4, 'big'))
+        destination.write(output)
+        destination.flush()
+
+
+if __name__ == '__main__' and sys.argv[1:] == ['--contributions']:
+    contributions(sys.stdin.buffer, sys.stdout.buffer)
+elif __name__ == '__main__':
     raw = sys.stdin.buffer.read(6500001)
     if len(raw) > 6500000: raise ValueError('Input limit exceeded')
     data = json.loads(raw)

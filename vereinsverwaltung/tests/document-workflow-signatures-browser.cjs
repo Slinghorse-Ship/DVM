@@ -1,7 +1,7 @@
 'use strict';
 // Only the gated loopback preview with synthetic requests from the HTTP suite.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const base='http://127.0.0.1:8117/workflows',fixture=JSON.parse(fs.readFileSync('.local/document-workflows-20261007/signature-browser.json','utf8'));
 const checks=[],errors=[],blocked=[];
 const check=(ok,label)=>{assert(ok,label);checks.push(label);};

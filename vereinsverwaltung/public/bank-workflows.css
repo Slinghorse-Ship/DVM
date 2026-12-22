@@ -39,6 +39,7 @@
 .account-create-content :is(fieldset,.form-grid>*,.account-kind-option span),#account-settings :is(fieldset,.form-grid>*),.transaction-new .form-grid>*{min-width:0}
 .account-create-content .account-kind-option{min-height:44px}
 .account-create-content .account-kind-option input{flex-shrink:0}
+.cash-close [data-cash-count] output:not(:empty){flex:1 1 17rem;min-width:0;white-space:normal;line-height:1.45}
 #account-settings summary,[data-bank-ledger-main] .cash-close>summary{display:flex;align-items:center;cursor:pointer}
 @media(max-width:760px){.account-create-content .form-grid,#account-settings .form-grid,.transaction-new .form-grid{grid-template-columns:minmax(0,1fr)}}
 

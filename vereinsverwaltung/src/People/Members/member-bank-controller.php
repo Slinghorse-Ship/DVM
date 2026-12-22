@@ -21,7 +21,18 @@ try{
  if($bankPost&&$bankAction==='member-bank-begin'){$bankShowOperation=is_string($_POST['operation']??null)?$_POST['operation']:'';$bankPostedVersion=$_POST['version']??null;if($bankShowOperation==='save'&&is_array($_POST['data']??null))foreach(['holder','iban','bic']as$field){$value=$_POST['data'][$field]??'';if(is_string($value)&&strlen($value)<=10000)$bankDraft[$field]=$value;}elseif(in_array($bankShowOperation,['revoke','delete'],true)&&is_string($_POST['data']['reason']??null))$bankDraft=['reason'=>$_POST['data']['reason']];}
  $bankHumanDraft=$bankDraft;
  $bankIdentityGuard=null;
- if($bankNativeAuth){$bankAuth=\Kulturhus\Native\Auth\Runtime::service($db);$bankAuthToken=is_string($_SESSION['auth_token']??null)?$_SESSION['auth_token']:'';$bankFactorMethod=$bankAuth->reauthenticationState($bankAuthToken)['factor'];$bankIdentityGuard=static fn()=>\Kulturhus\Native\Integration\MemberBankAuthentication::identity($db,(string)$_SESSION['actor'],$bankAuth,$bankAuthToken);}
+ if($bankNativeAuth){
+  $bankAuth=\Kulturhus\Native\Auth\Runtime::service($db);
+  $bankAuthToken=is_string($_SESSION['auth_token']??null)?$_SESSION['auth_token']:'';
+  $bankFactorMethod=$bankAuth->reauthenticationState($bankAuthToken)['factor'];
+  $bankIdentityGuard=static function()use($db,$bankAuth,$bankAuthToken,$bankPost):void{
+   $actor=(string)$_SESSION['actor'];
+   // Only the same token, actor and SQL-enforced read snapshot can reuse
+   // the locked session proof. Step-up, writes and all vault ACLs stay live.
+   if(!$bankPost && \Kulturhus\Verein\Permissions::verifiedPage($db,$actor,$bankAuthToken))return;
+   \Kulturhus\Native\Integration\MemberBankAuthentication::identity($db,$actor,$bankAuth,$bankAuthToken);
+  };
+ }
  $bankVault=\Kulturhus\Verein\MemberBankVault::fromEnvironment($db,(string)$_SESSION['actor'],!empty($production),$bankIdentityGuard);
  $bankMayManage=$bankVault->canManageMembers();
  if(!$bankPost&&$bankMayManage){$bankChoices=$bankVault->memberChoices(input($_GET,'member_q'),\Kulturhus\Verein\Web\MemberBankForm::version($_GET['member_page']??'1'));$bankMembers=$bankChoices['rows'];}

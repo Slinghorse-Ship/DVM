@@ -12,7 +12,7 @@ final class MemberCardUnavailablePage
         http_response_code(503);header('Cache-Control: no-store, private, max-age=0');header('Referrer-Policy: no-referrer');header('Content-Type: text/html; charset=utf-8');
         $card=($query['view']??null)==='portal'&&($query['tab']??null)==='card';$content='';
         if($card&&in_array($post['action']??null,MemberCardForm::ACTIONS,true)&&is_string($session['csrf']??null)&&is_string($post['csrf']??null)&&hash_equals($session['csrf'],$post['csrf']))try{
-            $contact=MemberCardForm::text($post['contact_id']??null,128);MemberCardForm::frame($query,$contact,$post);$content=(new MemberCardPage($session['csrf'],$messages,$locale))->recovery($contact,$post,'Mitgliederausweis wird gerade bearbeitet. Deine Angaben bleiben erhalten.');
+            $contact=MemberCardForm::text($post['contact_id']??null,128);MemberCardForm::frame($query,$contact,$post);$content=(new MemberCardPage($session['csrf'],$messages,$locale))->recovery($contact,$post,'Mitgliederausweis wird gerade bearbeitet. Deine Angaben bleiben erhalten.',includeStylesheet:false);
         }catch(\DomainException){}
         if($content===''){
             $content='<section class="member-card-page"><h1>'.$text($card?'Mitgliederausweis':'Mitgliederausweise & Wallet').'</h1><p role="alert">'.$text('Mitgliederausweis wird gerade bearbeitet. Deine Angaben bleiben erhalten.').'</p>';

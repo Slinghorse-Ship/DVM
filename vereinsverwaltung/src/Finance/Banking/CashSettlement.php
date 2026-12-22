@@ -46,7 +46,7 @@ trait CashSettlement
     }
 
     /** The dues preview already knows its active banks. Posting still reads and locks them afresh. */
-    private function cashChoicesForAccounts(?array $active):array
+    private function cashChoicesForAccounts(?array $active,?string $transaction=null):array
     {
         $club=$this->actor(true)['club_id'];
         $out=['withdrawal'=>[],'deposit'=>[]];
@@ -62,8 +62,18 @@ trait CashSettlement
             AND NOT EXISTS(SELECT 1 FROM finance_transactions x WHERE x.club_id=t.club_id AND x.reversal_of=t.id)
             AND NOT EXISTS(SELECT 1 FROM finance_allocations l WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL)
             AND NOT EXISTS(SELECT 1 FROM finance_internal_movements i WHERE i.club_id=t.club_id AND i.voided_at IS NULL AND (i.outgoing_id=t.id OR i.incoming_id=t.id))
-            ORDER BY t.booked_on DESC,t.id");
-        $q->execute([$club,$this->businessDay()]);
+            ".($transaction===null?'':' AND t.id=?')." ORDER BY t.booked_on DESC,t.id");
+        $params=[$club,$this->businessDay()];
+        if($transaction!==null)$params[]=$transaction;
+        $q->execute($params);
+        if($transaction!==null){
+            // The caller already locked this movement. Only its account settings matter.
+            $row=$q->fetch();
+            if($row&&$this->accountSettings($row['account_id'])['active']){
+                $out[$row['cents']<0?'withdrawal':'deposit'][$row['id']]=$row;
+            }
+            return $out;
+        }
         $active??=array_column($this->paymentAccounts(),'id');
         foreach($q as $r)if(in_array($r['account_id'],$active,true))$out[$r['cents']<0?'withdrawal':'deposit'][$r['id']]=$r;
         return $out;
@@ -74,7 +84,7 @@ trait CashSettlement
         $id=self::field($input,$kind,64,true);
         $this->lockMovements([$id]);
         $t=$this->transactionDetail($id,true);
-        if(!isset($this->cashBankChoices()[$kind][$id])||(int)$t['version']!==(int)($input[$kind.'Version']??0)||
+        if(!isset($this->cashChoicesForAccounts(null,$id)[$kind][$id])||(int)$t['version']!==(int)($input[$kind.'Version']??0)||
             $t['booked_on']!==$date||(int)$t['cents']!==($kind==='withdrawal'?-$amount:$amount)||
             $t['remaining_cents']!==$amount||$amount<=0||$t['reversal_of']||$t['reversed_on'])
             throw new DomainException('Bitte den noch offenen Bankumsatz, das Datum und den Betrag prüfen.');

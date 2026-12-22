@@ -7,14 +7,18 @@ use Kulturhus\Native\Shared\{Access,Db};
 /** Durable local intent and deduplicated queue. This class contains no network transport. */
 final class Notifications
 {
+    private const PENDING=' FROM native_chat_outbox o JOIN native_chat_people p ON p.club_id=o.club_id AND p.thread_id=o.thread_id AND p.actor_id=o.actor_id JOIN native_chat_alert_preferences f ON f.club_id=o.club_id AND f.actor_id=o.actor_id AND f.enabled=1 LEFT JOIN native_chat_mutes m ON m.club_id=o.club_id AND m.thread_id=o.thread_id AND m.actor_id=o.actor_id WHERE o.club_id=? AND o.actor_id=? AND o.status="pending" AND o.message_seq>p.last_read AND COALESCE(m.muted,0)=0';
     public function __construct(private PDO $db, private Access $access) {}
     public function state(): array
     {
         $a=$this->access->require('chat','read');
-        $row=Db::run($this->db,'SELECT enabled,version FROM native_chat_alert_preferences WHERE club_id=? AND actor_id=?',[$a['club_id'],$a['id']])->fetch();
+        $row=Db::run($this->db,'SELECT f.enabled,f.version,q.pending
+            FROM (SELECT COUNT(*) AS pending FROM (SELECT 1'.self::PENDING.' LIMIT 200) recent) q
+            LEFT JOIN native_chat_alert_preferences f ON f.club_id=? AND f.actor_id=?',
+            [$a['club_id'],$a['id'],$a['club_id'],$a['id']])->fetch();
         $devices=Db::run($this->db,'SELECT device_key,enabled,updated_at,subscription_json IS NOT NULL has_subscription FROM native_chat_devices WHERE club_id=? AND actor_id=? ORDER BY updated_at DESC',[$a['club_id'],$a['id']])->fetchAll();
         $push=Push::devices($this->db,$this->access);$configured=\Kulturhus\Verein\WebPushDelivery::publicKey()!=='';
-        return ['enabled'=>(bool)($row['enabled']??false),'version'=>(int)($row['version']??0),'devices'=>$devices,'pending'=>count($this->queue()),'transport'=>$configured?'configured':'disabled','closed_browser_available'=>$configured&&$push['enabled']&&$push['count']>0,'account_devices'=>$push];
+        return ['enabled'=>(bool)($row['enabled']??false),'version'=>(int)($row['version']??0),'devices'=>$devices,'pending'=>(int)$row['pending'],'transport'=>$configured?'configured':'disabled','closed_browser_available'=>$configured&&$push['enabled']&&$push['count']>0,'account_devices'=>$push];
     }
     public function set(bool $enabled,int $expectedVersion): array
     {
@@ -70,7 +74,7 @@ final class Notifications
     public function queue():array
     {
         $a=$this->access->require('chat','read');
-        return Db::run($this->db,'SELECT o.thread_id,o.message_seq,o.status,o.created_at FROM native_chat_outbox o JOIN native_chat_people p ON p.club_id=o.club_id AND p.thread_id=o.thread_id AND p.actor_id=o.actor_id JOIN native_chat_alert_preferences f ON f.club_id=o.club_id AND f.actor_id=o.actor_id AND f.enabled=1 LEFT JOIN native_chat_mutes m ON m.club_id=o.club_id AND m.thread_id=o.thread_id AND m.actor_id=o.actor_id WHERE o.club_id=? AND o.actor_id=? AND o.status="pending" AND o.message_seq>p.last_read AND COALESCE(m.muted,0)=0 ORDER BY o.message_seq LIMIT 200',[$a['club_id'],$a['id']])->fetchAll();
+        return Db::run($this->db,'SELECT o.thread_id,o.message_seq,o.status,o.created_at'.self::PENDING.' ORDER BY o.message_seq LIMIT 200',[$a['club_id'],$a['id']])->fetchAll();
     }
     /** Called inside the append transaction, so failed messages cannot leave notifications. */
     public static function enqueue(PDO $db,array $thread,int $seq,string $author):void

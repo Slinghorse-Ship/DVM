@@ -42,6 +42,11 @@ final class ManagerClub
                 ($db->inTransaction() ? " FOR SHARE" : ""),
             [$club],
         )->fetch();
+        return self::profileData($club,$row);
+    }
+
+    public static function profileData(string $club,array|false $row): array
+    {
         if (!$row) {
             return ["club_id" => $club, "configured" => false, "version" => 0];
         }

@@ -32,11 +32,22 @@ final class Settings
         $this->db->prepare('INSERT INTO settings_revisions VALUES(?,?,?,?,?,?)')->execute([$a['club_id'],$section,$version,$json,$a['id'],$time]);
         $this->db->prepare('INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,?,?)')->execute([$a['club_id'],$a['id'],'settings.updated',$section,$version,$time]);
     }
+    private static ?\WeakMap $pageSections=null;
+
     public function section(string $section,bool $lock=false):array
     {
         $general=\Kulturhus\Verein\Settings\GeneralValues::supports($section)||\Kulturhus\Verein\Settings\TextInput::supports($section)||in_array($section,['numbers','bank','tax','paper',FinancePreferences::SECTION],true);
-        if($general&&!$this->db->inTransaction())return$this->transaction(fn():array=>$this->section($section,$lock));
-        $a=$this->authorize($section);$defaults=SettingsSchema::defaults($section);$q=$this->db->prepare('SELECT * FROM club_settings WHERE club_id=? AND section=?'.($this->db->inTransaction()?($lock?((\Kulturhus\Verein\Settings\TextInput::supports($section)||in_array($section,['bank','tax','paper',FinancePreferences::SECTION],true))?' FOR UPDATE NOWAIT':' FOR UPDATE'):($general?' FOR SHARE NOWAIT':'')):''));$q->execute([$a['club_id'],$this->key($section)]);$r=$q->fetch();
+        if ($general && !$this->db->inTransaction()) {
+            $load = fn(): array => $this->section($section, $lock);
+            return $lock ? $this->transaction($load) : Transactions::read($this->db, $load);
+        }
+        $a=$this->authorize($section);
+        $page=!$lock && $this->db instanceof MySqlDatabaseConnection?$this->db->pageRead():null;
+        $key=$this->key($section);
+        if($page && isset(self::$pageSections[$page][$a['club_id']][$a['id']][$key])){
+            return self::$pageSections[$page][$a['club_id']][$a['id']][$key];
+        }
+        $defaults=SettingsSchema::defaults($section);$q=$this->db->prepare('SELECT * FROM club_settings WHERE club_id=? AND section=?'.($this->db->inTransaction()?($lock?((\Kulturhus\Verein\Settings\TextInput::supports($section)||in_array($section,['bank','tax','paper',FinancePreferences::SECTION],true))?' FOR UPDATE NOWAIT':' FOR UPDATE'):($general?' FOR SHARE NOWAIT':'')):''));$q->execute([$a['club_id'],$this->key($section)]);$r=$q->fetch();
         $data=$r?json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR):$defaults;
         if (!$r && in_array($section,['paper','mail'],true)) {
             $clubName=$this->section('club')['data']['name'];
@@ -48,13 +59,19 @@ final class Settings
         if($section==='club')unset($data['cash_enabled']);
         if($section==='paper'&&!array_key_exists('sender_source',$data))$data['sender_source']=self::paperSenderSource($data);
         if($section==='numbers'){$q=$this->db->prepare('SELECT * FROM number_counters WHERE club_id=?'.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));$q->execute([$a['club_id']]);foreach($q as $counter)$data[$counter['kind']]['next']=max($data[$counter['kind']]['next'],(int)$counter['next_number']);}
-        return ['data'=>$data,'version'=>(int)($r['version']??0),'updated_at'=>$r['updated_at']??''];
+        $result=['data'=>$data,'version'=>(int)($r['version']??0),'updated_at'=>$r['updated_at']??''];
+        if($page){
+            self::$pageSections??=new \WeakMap();
+            self::$pageSections[$page]??=[];
+            self::$pageSections[$page][$a['club_id']][$a['id']][$key]=$result;
+        }
+        return $result;
     }
     /** Preserve separately saved legacy addresses; an empty old sender follows club data. */
     private static function paperSenderSource(array $paper):string
     {
         foreach(['sender_street','sender_address2','sender_city'] as $field)if(trim((string)($paper[$field]??''))!=='')return 'custom';
-        $name=trim((string)($paper['sender_name']??''));return $name!==''&&!in_array($name,[SettingsSchema::defaults('paper')['sender_name'],'Kulturhus Jaderberg e. V.'],true)?'custom':'club';
+        $name=trim((string)($paper['sender_name']??''));return $name!==''&&$name!==SettingsSchema::defaults('paper')['sender_name']?'custom':'club';
     }
     /** Resolve only a new document's sender; never rewrite saved settings or document snapshots. */
     public function paperForDocument(?array $draft=null):array
@@ -74,10 +91,18 @@ final class Settings
     }
     public function save(string $section,array $data,int $version,array $uploads=[]):void
     {
-        try{$this->transaction(function()use($section,$data,$version,$uploads){
+        $save = $section === 'account' ? Transactions::rowLocked(...) : Transactions::run(...);
+        try{$save($this->db,function()use($section,$data,$version,$uploads){
             $general=\Kulturhus\Verein\Settings\GeneralValues::supports($section)||\Kulturhus\Verein\Settings\TextInput::supports($section)||in_array($section,['numbers','bank','tax','paper',FinancePreferences::SECTION],true);$club=null;
             if($general){$q=$this->db->prepare('SELECT club_id FROM actors WHERE id=?');$q->execute([$this->actorId]);$club=$q->fetchColumn();$q=$this->db->prepare('SELECT id FROM clubs WHERE id=? FOR UPDATE NOWAIT');$q->execute([$club]);if(!$q->fetchColumn())throw new DomainException('Eigenen aktiven Verein auswählen.',403);}
-            if($section==='account')$this->lockAccount();$a=$this->authorize($section,true);if($general&&$a['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.',403);$old=$this->section($section,$section==='account'||$general);if($version!==$old['version'])throw new DomainException('Diese Einstellungen wurden inzwischen geändert. Bitte neu laden.',409);
+            if($section==='account'){
+                [$a,$old]=$this->lockedAccount();
+            }else{
+                $a=$this->authorize($section,true);
+                if($general&&$a['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.',403);
+                $old=$this->section($section,$general);
+            }
+            if($version!==$old['version'])throw new DomainException('Diese Einstellungen wurden inzwischen geändert. Bitte neu laden.',409);
             // Old profile forms preserve the separately selected appearance, without a backfill on read.
             if($section==='account')foreach(['admin_view','admin_color','admin_density']as$key)if(!array_key_exists($key,$data)&&array_key_exists($key,$old['data']))$data[$key]=$old['data'][$key];
             if($section==='paper'&&!array_key_exists('sender_source',$data))$data['sender_source']=$old['version']>0?$old['data']['sender_source']:self::paperSenderSource($data);
@@ -101,8 +126,8 @@ final class Settings
         require_once dirname(__DIR__,2).'/native/Appearance/Values.php';
         require_once dirname(__DIR__,2).'/native/Appearance/Conflict.php';
         $data=\Kulturhus\Native\Appearance\Values::normalize($data);
-        $this->transaction(function()use($data,$version):void{
-            $this->lockAccount();$a=$this->authorize('account',true);$old=$this->section('account',true);
+        Transactions::rowLocked($this->db,function()use($data,$version):void{
+            [$a,$old]=$this->lockedAccount();
             if($version<0||$version!==$old['version'])throw new \Kulturhus\Native\Appearance\Conflict('Deine Anzeigeeinstellungen wurden inzwischen geändert. Aktuellen Stand öffnen.');
             // Never normalize another field or silently reset an unavailable former start view.
             $next=array_replace($old['data'],$data);$key=$this->key('account');$json=json_encode($next,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
@@ -110,11 +135,20 @@ final class Settings
             $this->revision($a,$key,$version+1,$next);
         });
     }
-    /** Serialize first saves as well as changes made through old profile forms. */
-    private function lockAccount():void
+    /** Both profile forms lock the owner even before the first settings row
+     * exists. Authorize the current binding once before decoding private data. */
+    private function lockedAccount():array
     {
-        $q=$this->db->prepare('SELECT id FROM actors WHERE id=? AND active=1 FOR UPDATE');$q->execute([$this->actorId]);
-        if(!$q->fetchColumn())throw new DomainException('Eigener Zugang nicht mehr verfügbar.');
+        $q=$this->db->prepare('SELECT a.id,a.club_id,s.payload,s.version FROM actors a
+            LEFT JOIN club_settings s ON s.club_id=a.club_id AND s.section=?
+            WHERE a.id=? AND a.active=1 FOR UPDATE');
+        $q->execute([$this->key('account'),$this->actorId]);
+        $row=$q->fetch();
+        if(!$row)throw new DomainException('Eigener Zugang nicht mehr verfügbar.');
+        $actor=$this->authorize('account',true);
+        if($actor['club_id']!==$row['club_id']||$actor['id']!==$row['id'])throw new DomainException('Vereinszuordnung inzwischen geändert.',409);
+        $data=$row['payload']===null?SettingsSchema::defaults('account'):json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);
+        return [$actor,['data'=>$data,'version'=>(int)$row['version']]];
     }
     private function storeAsset(array $a,string $bytes):string
     {
@@ -245,9 +279,54 @@ final class Settings
         $a=$this->authorize('paper');$club=$this->section('club')['data'];$bank=[];if($a['finance_access']!=='none')$bank=$this->section('bank')['data'];
         return ['VEREINSNAME'=>$club['name'],'VORNAME'=>'Alex','NACHNAME'=>'Muster','BRIEFANREDE'=>'Guten Tag Alex Muster,','ANREDE'=>'','TITEL'=>'','ZAHLUNG_FUER'=>'Alex Muster','ZAHLBETRAG'=>'120,00 €','VEREINS_IBAN'=>$bank['iban']??'','VEREINS_BIC'=>$bank['bic']??'','KONTOINHABER'=>$bank['holder']??'','GLAEUBIGER_ID'=>$bank['creditor']??'','PAYPAL_LINK'=>$bank['paypal']??'','BEARBEITER'=>$this->section('account')['data']['display_name'],'MITGLIEDSNUMMER'=>'M-000001','VERWENDUNGSZWECK'=>'VORSCHAU','RECHNUNGSNUMMER'=>'VORSCHAU','RECHNUNGSDATUM'=>date('d.m.Y'),'DATUM'=>date('d.m.Y'),'LIEFERDATUM'=>date('d.m.Y'),'FAELLIGKEIT'=>date('d.m.Y',strtotime('+14 days')),'ABRECHNUNGSZEITRAUM'=>date('Y'),'BEZEICHNUNG'=>'Vereinsbeitrag · Muster','NOTIZ'=>'','ZAHLUNGSART'=>'Überweisung','MANDATSREFERENZ'=>'MUSTER-MANDAT','LASTSCHRIFT_DATUM'=>date('d.m.Y',strtotime('+14 days')),'MITGLIED_SEIT'=>'01.01.'.date('Y'),'MITGLIED_BIS'=>''];
     }
-    public function setupStatus():array
+    public function setupStatus(bool $dashboard=false):array
     {
         $a=$this->actor();$out=['rates'=>false,'assigned'=>false,'services'=>false,'texts'=>false,'signature'=>false,'numbers'=>false];
+        // Dashboard indicators need existence and version only. Never fetch the complete
+        // catalogue, assignment list, contact names, signatures or number counters here.
+        if ($this->db instanceof MySqlDatabaseConnection && $this->db->pageRead()!==null) {
+            $fields=[];
+            if ($a['finance_access']!=='none') {
+                $this->authorize('catalog');
+                $fields['services']="EXISTS(SELECT 1 FROM settings_catalog WHERE club_id=? AND active=1 AND kind='service')";
+                $fields['rates']="EXISTS(SELECT 1 FROM settings_catalog WHERE club_id=? AND active=1 AND kind<>'service')";
+                $fields['numbers']="EXISTS(SELECT 1 FROM club_settings WHERE club_id=? AND section='numbers' AND version>0)";
+                if ($a['members_access']!=='none') {
+                    $fields['assigned']="EXISTS(SELECT 1 FROM catalog_assignments x JOIN contacts c
+                        ON c.club_id=x.club_id AND c.id=x.contact_id WHERE x.club_id=?)";
+                }
+            }
+            if ($a['settings_access']) {
+                $fields['texts']="EXISTS(SELECT 1 FROM club_settings WHERE club_id=? AND version>0
+                    AND section IN ('texts_contributions','texts_invoices','texts_donations'))";
+                $fields['signature']="EXISTS(SELECT 1 FROM club_settings WHERE club_id=? AND section='paper'
+                    AND LENGTH(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.signature')))>0)";
+            }
+            if ($dashboard) {
+                if ($a['finance_access']==='write') {
+                    $fields['expense']="EXISTS(SELECT 1 FROM finance_entries WHERE club_id=? AND kind='expense' AND status!='cancelled')";
+                }
+                if ($a['members_access']==='write') {
+                    $fields['acknowledgement']="(SELECT JSON_OBJECT('club_id',club_id,'step',step,'actor_id',actor_id,'completed_at',completed_at)
+                        FROM setup_acknowledgements WHERE club_id=? AND step='intro' FOR SHARE NOWAIT)";
+                }
+                if (BoardAccess::allowed($this->db,$a['id'])) {
+                    $fields['application']="(SELECT JSON_EXTRACT(configuration,'$.enabled') FROM application_settings WHERE club_id=?)";
+                }
+            }
+            if ($fields) {
+                $q=$this->db->prepare('SELECT '.implode(', ',array_values($fields)));
+                $q->execute(array_fill(0,count($fields),$a['club_id']));
+                foreach (array_combine(array_keys($fields),$q->fetch(PDO::FETCH_NUM)) as $key=>$value) {
+                    $out[$key]=match($key){
+                        'acknowledgement'=>json_decode($value??'null',true,8,JSON_THROW_ON_ERROR),
+                        'application'=>(bool)json_decode($value??'false',true,8,JSON_THROW_ON_ERROR),
+                        default=>(bool)$value,
+                    };
+                }
+            }
+            return $out;
+        }
         if($a['finance_access']!=='none'){$rows=$this->catalog();foreach($rows as $r)if($r['active'])$out[$r['kind']==='service'?'services':'rates']=true;$out['numbers']=$this->section('numbers')['version']>0;if($a['members_access']!=='none')$out['assigned']=count($this->assignments())>0;}
         if($a['settings_access']){$out['texts']=$this->section('texts_contributions')['version']>0||$this->section('texts_invoices')['version']>0||$this->section('texts_donations')['version']>0;$out['signature']=$this->section('paper')['data']['signature']!=='';}return $out;
     }

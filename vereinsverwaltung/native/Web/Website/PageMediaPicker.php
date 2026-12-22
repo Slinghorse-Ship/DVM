@@ -30,7 +30,7 @@ final class PageMediaPicker
         if(!is_array($ids)||count($ids)>100)return $page;
         foreach($ids as$id)if(!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id))return $page;
         $ids=array_values(array_unique($ids));
-        return Db::atomic($this->db,function()use($page,$ids):array {
+        return Db::read($this->db,function()use($page,$ids):array {
             $club=$this->access->require('website','edit')['club_id'];
             if($ids&&(int)Db::run($this->db,'SELECT COUNT(*) FROM khcms_media WHERE club_id=? AND id IN ('.implode(',',array_fill(0,count($ids),'?')).')',[$club,...$ids])->fetchColumn()!==count($ids))return $page;
             $page['media_ids']=$ids;return $page;
@@ -43,7 +43,7 @@ final class PageMediaPicker
         if(count($excluded)>100)throw new \InvalidArgumentException('Maximal 100 vorhandene Bilder.');
         foreach($excluded as$id)if(!is_string($id)||!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new \InvalidArgumentException('Vorhandene Bildauswahl prüfen.');
         $this->access->require('website','read');
-        $options=Db::atomic($this->db,function():array {
+        $options=Db::read($this->db,function():array {
             $club=$this->access->require('website','read')['club_id'];
             $rows=Db::run($this->db,'SELECT m.id,m.alt,m.original_name FROM khcms_media m WHERE m.club_id=? AND '.\Kulturhus\Native\Cms\MediaAvailability::activeSql($this->db).' ORDER BY LOWER(m.alt) COLLATE utf8mb4_bin,LOWER(m.original_name) COLLATE utf8mb4_bin,m.id',[$club]);
             $labels=[];

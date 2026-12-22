@@ -20,7 +20,7 @@ final class AlbumCatalogue
             ||($requested=filter_var($requested,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000000000]]))===false)
             throw new InvalidArgumentException('Suchtext, Albumstatus und Seitenzahl prüfen.');
         $query=trim($query);$pattern='/'.preg_quote($query,'/').'/iu';
-        return Db::atomic($this->db,function()use($query,$pattern,$status,$requested):array{
+        return Db::read($this->db,function()use($query,$pattern,$status,$requested):array{
             $club=$this->access->require('website','read')['club_id'];$state=(new AlbumOrder($this->db,$this->access))->state();
             [$from,$parameters]=$this->from();
             $ids=$this->orderedIds($club,$state);$ranks=array_flip($ids);$matches=[];
@@ -59,7 +59,7 @@ final class AlbumCatalogue
     /** Inspect at most one identity beyond the existing 500 album movement boundary. */
     public function order(): array
     {
-        return Db::atomic($this->db,function():array{
+        return Db::read($this->db,function():array{
             $club=$this->access->require('website','read')['club_id'];$state=(new AlbumOrder($this->db,$this->access))->state();
             return $this->orderedIds($club,$state,501);
         });

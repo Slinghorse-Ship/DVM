@@ -2,7 +2,7 @@
 
 Technische Verfahrensbeschreibung · Stand 7. September 2026
 
-Diese Beschreibung erläutert den implementierten Ablauf im Kulturhus Vereinsmanager. Sie gehört zum Belegpaket. Vereinsinterne Zuständigkeiten, tatsächliche Kontrollen, Aufbewahrungsregeln, Sicherungsbetrieb und eine fachliche Abnahme sind zusätzlich zu dokumentieren. Die Beschreibung ist keine Zertifizierung des Gesamtsystems.
+Diese Beschreibung erläutert den implementierten Ablauf in DeinVereinsManager. Sie gehört zum Belegpaket. Vereinsinterne Zuständigkeiten, tatsächliche Kontrollen, Aufbewahrungsregeln, Sicherungsbetrieb und eine fachliche Abnahme sind zusätzlich zu dokumentieren. Die Beschreibung ist keine Zertifizierung des Gesamtsystems.
 
 ## 1. Erfassung und Herkunft
 

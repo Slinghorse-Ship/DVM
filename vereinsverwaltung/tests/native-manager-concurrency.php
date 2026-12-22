@@ -1,0 +1,245 @@
+<?php declare(strict_types=1);
+require dirname(__DIR__).'/native/bootstrap.php';
+require dirname(__DIR__).'/src/bootstrap.php';
+require_once dirname(__DIR__).'/src/Finance/Tax/TaxReviewQueue.php';
+use Kulturhus\Native\{TestSupport,Installer\SchemaRegistry};
+use Kulturhus\Verein\{Database,Registry,TaxReviewQueue,TaxAnnualReport};
+$c=TestSupport::config();
+if($c['label']!=='native-manager-concurrency'||$c['owner']!=='isolated-native-ci')throw new RuntimeException('Isolated fixture required');
+$connect=static fn()=>Database::connect("mysql:host=127.0.0.1;port=13371;dbname=".$c['database'].";charset=utf8mb4",$c['username'],$c['password']);
+$db=$connect();
+const WORKERS=8;
+if(($argv[1]??'')==='--responses'){
+    $offset=(int)$argv[3];
+    for($i=1+$offset;$i<=1000;$i+=WORKERS){
+        (new Registry($db,'actor-p'.$i))->respond($argv[2],$i%2?'ja':'nein',2);
+    }
+    exit;
+}
+SchemaRegistry::install($db);
+// Maintenance may be repeated after an interrupted deployment. Requests never run DDL.
+$indexShape=static fn()=>$db->query("SELECT TABLE_NAME,INDEX_NAME,COLUMN_NAME,SUB_PART FROM information_schema.statistics
+    WHERE table_schema=DATABASE() AND INDEX_NAME IN ('entries_club_day_number','transactions_club_day','audit_club_object_sequence','dues_club_year_entry','deliveries_club_year_day')
+    ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX")->fetchAll();
+$firstShape=$indexShape();
+Database::migrate($db);
+if(count($firstShape)!==16||$firstShape!==$indexShape())throw new RuntimeException('Unexpected reporting access paths');
+
+$db->exec("INSERT INTO clubs VALUES('a','Sample'),('b','Other');
+    INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin-a','a','members',1),('admin-b','b','members',1),('finance-a','a','treasurer',0);
+    INSERT INTO contacts(id,club_id,kind,name) VALUES ('foreign','b','person','Other');
+    INSERT INTO contacts(id,club_id,kind,name) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000)
+        SELECT CONCAT('p',i),'a','person',CONCAT('Sample ',i) FROM n;
+    INSERT INTO actors(id,club_id,role,contact_id) SELECT CONCAT('actor-',id),club_id,'member',id FROM contacts;
+    INSERT INTO document_folders(club_id,id,name,scope) VALUES('a','root','Receipts','finance');
+    INSERT INTO documents(club_id,id,folder_id,title,kind,document_date,scopes,origin,created_at)
+        SELECT 'a',id,'root',name,'receipt','2025-01-03',JSON_ARRAY('finance'),'upload','2025-01-03' FROM contacts WHERE club_id='a' ORDER BY id LIMIT 100;
+    INSERT INTO document_files(club_id,document_id,revision,name,mime,bytes,sha256,created_at,snapshot)
+        SELECT club_id,id,1,'test.pdf','application/pdf','test',SHA2('test',256),'2025-01-03','{}' FROM documents");
+$count=static function()use($db):array{
+    return $db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_select','Com_insert','Com_delete','Com_update')")->fetchAll(PDO::FETCH_KEY_PAIR);
+};
+$measure=static function(string $name,callable $fn)use($count){
+    $before=$count();$start=hrtime(true);
+    $value=$fn();
+    $ms=(hrtime(true)-$start)/1e6;
+    $cost=$count();
+    foreach($cost as $k=>$n)$cost[$k]=(int)$n-(int)$before[$k];
+    echo json_encode([$name,$cost,round($ms,2)]),PHP_EOL;
+    return [$value,$cost];
+};
+$registry=new Registry($db,'admin-a');
+$ids=$db->query("SELECT id FROM contacts WHERE club_id='a' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$data=['title'=>'Calendar','start'=>'2031-06-01T18:00','end'=>'2031-06-01T20:00'];
+[$id,$create]=$measure('new-1000',fn()=>$registry->saveAppointment(null,0,$data,$ids));
+[, $edit]=$measure('edit-1000',fn()=>$registry->saveAppointment($id,1,$data,$ids));
+$person=new Registry($db,'actor-p1');
+[, $reply]=$measure('reply',fn()=>$person->respond($id,'ja',2));
+[$year,$annual]=$measure('annual',fn()=>(new TaxAnnualReport($db,'finance-a'))->build(2025));
+[$result,$review]=$measure('tax-100',fn()=>(new TaxReviewQueue($db,'finance-a'))->build(2025));
+echo count($result['undated_rows'])," undated",PHP_EOL;
+$checks=0;
+$check=static function(bool $ok,string $label)use(&$checks):void{
+    if(!$ok)throw new RuntimeException($label);
+    ++$checks;echo "PASS $label\n";
+};
+$deny=static function(callable $fn,string $label)use($check):void{
+    try{$fn();}catch(DomainException){$check(true,$label);return;}
+    throw new RuntimeException($label);
+};
+$check(count($ids)===1000 && $create['Com_select']<40 && $create['Com_insert']<20,'bounded creation for one thousand people');
+$check($edit['Com_select']<40 && $edit['Com_insert']<6 && $edit['Com_delete']===0,'unchanged invitees need no replacement');
+$check($reply['Com_select']<=4 && $reply['Com_update']===1,'response loads only the current actor and event');
+$check($year['reconciliation']['balanced'] && $annual['Com_select']<20,'annual reconciliation keeps the independent daily total');
+$check($result['undated_count']===100 && !$result['rows'] && $review['Com_select']<30,'one hundred receipts keep their undated status without per-file reads');
+$db->exec("UPDATE documents SET scopes=JSON_ARRAY('finance','inventory') WHERE id='p1';
+    UPDATE documents SET admission_only=1 WHERE id='p10';
+    INSERT INTO document_folders(club_id,id,name,scope) VALUES('a','hidden','Restricted','members');
+    INSERT INTO document_folders(club_id,id,parent_id,name,scope) VALUES('a','nested','hidden','Nested','finance');
+    UPDATE documents SET folder_id='nested' WHERE id='p100'");
+$review=(new TaxReviewQueue($db,'finance-a'))->build(2025);
+$check($review['undated_count']===97 && !array_intersect(['inbox:p1','inbox:p10','inbox:p100'],array_column($review['undated_rows'],'id')),
+    'mixed scopes, admission and a restricted ancestor remain private');
+$deny(fn()=>$registry->saveAppointment($id,2,$data,[...$ids,'foreign']),'foreign contact rejects the whole edit');
+$deny(fn()=>$person->respond($id,'nein',1),'stale appointment version rejected');
+$deny(fn()=>(new Registry($db,'actor-foreign'))->respond($id,'ja',2),'another club cannot answer');
+// Each worker has its own PHP process and MySQL connection.
+$workers=[];
+$start=hrtime(true);
+try{
+    for($i=0;$i<WORKERS;$i++){
+        $worker=proc_open([PHP_BINARY,__FILE__,'--responses',$id,(string)$i],[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes);
+        if(!is_resource($worker))throw new RuntimeException('Cannot start response worker');
+        $workers[]=$worker;
+    }
+}finally{
+    $codes=array_map('proc_close',$workers);
+}
+echo '1000 responses, ',WORKERS,' workers, ',round((hrtime(true)-$start)/1e6)," ms\n";
+$check(array_unique($codes)===[0],'all parallel response workers completed');
+$matches=$db->prepare("SELECT COUNT(*) FROM appointment_attendees WHERE club_id='a' AND appointment_id=?
+    AND response=IF(MOD(CAST(SUBSTR(contact_id,2) AS UNSIGNED),2)=1,'ja','nein')");
+$matches->execute([$id]);
+$check((int)$matches->fetchColumn()===1000,'all one thousand participant responses persisted correctly');
+$other=$connect();
+// Hold a snapshot from before another writer creates a common path.
+// The unique key sees the concurrent commit even though ordinary reads cannot.
+$db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+$db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+try{
+    $winner=\Kulturhus\Verein\DocumentCatalog::folder($other,'a',['Parallel','First use'],'orga');
+    $seen=\Kulturhus\Verein\DocumentCatalog::folder($db,'a',['Parallel','First use'],'orga');
+    $check($winner===$seen,'concurrent first use resolves the identical committed folder path');
+    $foreign=\Kulturhus\Verein\DocumentCatalog::folder($other,'b',['Parallel','First use'],'orga');
+    $check($foreign!==$seen,'identical folder paths in different clubs remain independent');
+}finally{$db->rollBack();}
+$db->exec('SET SESSION innodb_lock_wait_timeout=1');
+$other->beginTransaction();
+try{
+    $other->prepare("UPDATE appointment_attendees SET response='nein' WHERE club_id='a' AND appointment_id=? AND contact_id='p2'")->execute([$id]);
+    $person->respond($id,'vielleicht',2);
+    $check($other->inTransaction()&&!$db->inTransaction(),'the global writer and a different response can remain locked');
+}finally{$other->rollBack();}
+[, $shrink]=$measure('remove-999',fn()=>$registry->saveAppointment($id,2,$data,['p1','p1']));
+$event=$registry->appointment($id);
+$check($shrink['Com_delete']===2 && count($event['attendees'])===1 && $event['attendees'][0]['response']==='vielleicht',
+    'batch removal keeps the original response and deduplicates invitees');
+$deny(fn()=>(new Registry($db,'actor-p2'))->respond($id,'ja',3),'removed participant cannot respond');
+$db->beginTransaction();
+try{
+    $person->respond($id,'nein',3);
+    $check($db->inTransaction(),'an outer transaction still owns its changes');
+}finally{$db->rollBack();}
+$check($registry->appointment($id)['attendees'][0]['response']==='vielleicht','outer rollback restores the earlier response');
+// Model independent authenticated manager requests. The callback runs
+// after insertion and before commit, while numbering and all locks are live.
+$clubA=$connect();$clubB=$connect();$editor=$connect();
+$clubA->bindManagerClub('a');
+$clubB->bindManagerClub('b');
+$editor->bindManagerClub('a');
+foreach([$clubA,$clubB,$editor] as $connection)$connection->exec('SET SESSION innodb_lock_wait_timeout=2');
+$deny(fn()=>$editor->bindManagerClub('b'),'a request cannot switch to another club');
+$deny(fn()=>(new Registry($editor,'admin-b'))->contact('foreign'),'a foreign actor cannot use the bound request');
+$invoice=['kind'=>'expense','amount'=>'12.00','document_date'=>'2025-03-01','due_date'=>'2025-03-01',
+    'description'=>'Synthetic invoice','counterparty'=>'Fixture','category'=>'general'];
+$financeA=new \Kulturhus\Verein\Finance($clubA,'finance-a');
+$financeB=new \Kulturhus\Verein\Finance($clubB,'admin-b');
+$profiles=new Registry($editor,'admin-a');
+$keyA=bin2hex(random_bytes(16));
+$keyB=bin2hex(random_bytes(16));
+$details=['custom_fields'=>[],'custom_fields_version'=>0,'phone'=>'123'];
+$entryB=null;
+$entryA=$financeA->createEntry($invoice,$keyA,function(string $pending)use($clubA,$clubB,$editor,$financeB,$profiles,$invoice,$keyB,$details,$check,&$entryB){
+    $profiles->saveContact('p1',1,'person','Changed during invoice','','',$details);
+    $check($clubA->inTransaction()&&!$editor->inTransaction(),'member editor commits during an open invoice in the same club');
+    $entryB=$financeB->createEntry($invoice,$keyB);
+    $check($clubA->inTransaction()&&!$clubB->inTransaction(),'another club independently creates its own first invoice');
+});
+$check($entryA!==$entryB && $financeA->entry($entryA)['number']==1 && $financeB->entry($entryB)['number']==1,
+    'each club owns its numbering and invoice');
+$deny(fn()=>$financeA->entry($entryB),'another club invoice is unavailable');
+$deny(fn()=>$profiles->saveContact('p1',1,'person','Stale','',''),'a stale profile cannot overwrite another editor');
+$check($profiles->contact('p1')['name']==='Changed during invoice','the earlier profile survives a conflict');
+$clubA->beginTransaction();
+try{
+    // A non-contribution in progress cannot block the debit candidate list.
+    $lock=$clubA->prepare('SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE');
+    $lock->execute(['a',$entryA]);
+    $editor->beginPageRead();
+    try {
+        $debits=new \Kulturhus\Verein\Finance\Banking\NativeSepa\SepaRequests($editor,'admin-a');
+        $check($debits->candidates()['total']===0 && $clubA->inTransaction(),
+            'unrelated expense remains locked while the debit picker opens');
+    } finally { $editor->rollBack(); }
+    $tables=new \Kulturhus\Verein\FreeTables($editor,'admin-a');
+    $first=$tables->create('First',['Name'],['text']);
+    $second=$tables->create('Second',['Name'],['text']);
+    $lock=$clubA->prepare('SELECT id FROM free_tables WHERE club_id=? AND id=? FOR UPDATE');
+    $lock->execute(['a',$first]);
+    try{
+        $tables->saveRow($first,'',0,['Contended']);
+        throw new RuntimeException('Contended list unexpectedly accepted a row');
+    }catch(PDOException $error){
+        $check((int)($error->errorInfo[1]??0)===1205&&!$editor->inTransaction(),
+            'the same sheet waits for the writer and rolls back cleanly on timeout');
+    }
+    $rowKey=bin2hex(random_bytes(16));
+    $selectCount=static fn()=>(int)$editor->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $beforeRow=$selectCount();
+    $row=$tables->saveRow($second,'',0,['Independent'],$rowKey);
+    $check($selectCount()-$beforeRow<=4,'one role check, optional identity, locked sheet and combined capacity and replay read');
+    $check($tables->saveRow($second,'',0,['Independent'],$rowKey)===$row,'same row and key return the original result');
+    $deny(fn()=>$tables->saveRow($second,'',0,['Different'],$rowKey),'the same request key cannot change a previous row');
+    $check($clubA->inTransaction()&&!$editor->inTransaction(),'a different sheet commits beside an open invoice and locked sheet');
+    $deny(fn()=>(new \Kulturhus\Verein\FreeTables($clubB,'admin-b'))->table($second),'foreign sheet denied');
+    $deny(fn()=>$tables->saveRow($second,$row,2,['Stale']),'invalid row version denied');
+    $key=bin2hex(random_bytes(16));
+    $check($tables->bulk($second,[$row.':1'],'copy',$key)===1 && $tables->bulk($second,[$row.':1'],'copy',$key)===0,
+        'duplicate bulk copy returns the actual number inserted');
+    $csv="Name\n".implode("\n",array_map(static fn($i)=>"Test $i",range(1,500)));
+    $hash=$tables->importPreview($second,$csv)['hash'];
+    $check($tables->import($second,$csv,$hash)===500 && $tables->import($second,$csv,$hash)===0,'maximum-size import remains idempotent');
+    $copy=$tables->duplicate($second,'Copy',bin2hex(random_bytes(16)));
+    $check(count($tables->rows($copy))===502,'multiple insert batches preserve the entire list');
+    $event=$profiles->saveAppointment(null,0,['title'=>'Independent','start'=>'2031-02-01T10:00','end'=>'2031-02-01T11:00'],['p1']);
+    $check($event!==''&&$clubA->inTransaction()&&!$editor->inTransaction(),'independent new event commits beside an open invoice');
+    $deny(fn()=>$profiles->saveAppointment(null,0,['title'=>'Denied','start'=>'2031-02-01T10:00','end'=>'2031-02-01T11:00'],['foreign']),
+        'foreign attendee denied on independent creation');
+    $other->exec('SET SESSION innodb_lock_wait_timeout=1');
+    try{$other->beginTransaction();throw new RuntimeException('An unscoped write overlapped a club write');}
+    catch(PDOException $e){$check((int)$e->errorInfo[1]===1205&&!$other->inTransaction(),'unscoped maintenance cannot overlap the scoped writer');}
+}finally{$clubA->rollBack();}
+$editor->beginTransaction();
+try{
+    $editor->prepare("INSERT INTO free_table_rows(id,table_id,cells_json)
+        SELECT REPLACE(UUID(),'-',''),?,JSON_ARRAY('Capacity') FROM contacts c
+        CROSS JOIN (SELECT 1 UNION ALL SELECT 2) twice WHERE c.club_id='a' LIMIT 1498")->execute([$second]);
+    $check($tables->saveRow($second,'',0,['Independent'],$rowKey)===$row,'an exact replay succeeds when all 2000 rows are occupied');
+    $deny(fn()=>$tables->saveRow($second,'',0,['Overflow']),'a full list refuses a new row');
+    $editor->exec("UPDATE actors SET active=0 WHERE id='admin-a'");
+    $deny(fn()=>$tables->table($second),'a previous write cannot authorize another request after deactivation');
+}finally{$editor->rollBack();}
+$other->beginTransaction();$other->rollBack();
+$check(!$other->inTransaction(),'the maintenance connection can be reused after a timeout');
+// An authenticated, read-only manager page must be able to render the
+// protected bank summary without requesting a MySQL write lock.
+$db->exec("INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)
+    VALUES('bank-membership','a','p1','Bank-1','aktiv','2020-01-01')");
+$private=dirname(getenv('KH_NATIVE_TEST_CONFIG')).'/bank-'.bin2hex(random_bytes(12));
+if(!mkdir($private,0700))throw new RuntimeException('Cannot create private fixture');
+try{
+    file_put_contents($private.'/key',random_bytes(32));
+    chmod($private.'/key',0600);
+    $vault=new \Kulturhus\Verein\MemberBankVault($editor,'admin-a',$private.'/key');
+    $page=$editor->beginPageRead();
+    try{
+        $choices=$vault->memberChoices();
+        $check($choices['total']===1&&$choices['rows'][0]['id']==='p1'
+            &&$choices['rows'][0]['summary']['version']===0&&$editor->pageRead()===$page,
+            'masked bank choices are available inside a manager read-only page');
+    }finally{$editor->rollBack();}
+}finally{
+    if(is_file($private.'/key'))unlink($private.'/key');
+    rmdir($private);
+}
+echo json_encode(['suite'=>'native-manager-concurrency','checks'=>$checks,'external_actions'=>0]),PHP_EOL;

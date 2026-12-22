@@ -19,7 +19,7 @@ final class EmbeddedManager
     public function main(string $view,string $id='',int $before=PHP_INT_MAX,?array $composeState=null): string
     {
         $dom=new \DOMDocument('1.0','UTF-8');$previous=libxml_use_internal_errors(true);
-        try{$dom->loadHTML('<?xml encoding="UTF-8">'.$this->manager->main($view,$id,$before,$composeState),LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);}
+        try{$dom->loadHTML('<?xml encoding="UTF-8">'.$this->manager->main($view,$id,$before,$composeState,embedded:true),LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);}
         finally{libxml_clear_errors();libxml_use_internal_errors($previous);}
         $content=$dom->getElementById('content');if(!$content)throw new \RuntimeException('Native Ansicht unvollständig.');
         $xpath=new \DOMXPath($dom);

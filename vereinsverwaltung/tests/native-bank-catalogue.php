@@ -31,6 +31,15 @@ $check($f->transactionsPage(['account'=>$bank,'q'=>'Katalogbank','from'=>'2021-0
 $check($f->transactionsPage(['account'=>$bank,'from'=>'2022-01-01'])['total']===0,'empty period returns an explicit empty catalogue');
 $check($f->transactionsPage(['account'=>$bank],1000000)['page']===26,'page beyond last clamps without losing older rows');
 $check($f->transactionsPage(['account'=>$bank,'preferred'=>'bank-0000'])['rows'][0]['id']==='bank-0000','explicit compatible invoice candidate is reachable on first page');
+$preferred=$f->transactionsPage(['account'=>$bank,'assignment'=>'pending','preferred'=>'bank-0001'],1,6);
+$check($preferred['rows'][0]['id']==='bank-0001'&&$preferred['total']===1004&&$preferred['counts']['reversal']===2,
+    'filtered priority keeps the original facets and puts a partial payment first');
+$stale=$f->transactionsPage(['account'=>$bank,'assignment'=>'pending','preferred'=>'bank-0001'],1000000,6);
+$check($stale===$f->transactionsPage($stale['filter'],$stale['pages'],6)&&count($stale['rows'])===2,
+    'out-of-range link clamps to the same last filtered page including the priority order');
+$none=$f->transactionsPage(['account'=>$bank,'available'=>true,'assignment'=>'reversal'],2);
+$check($none['total']===0&&$none['rows']===[]&&$none['counts']===['open'=>1003,'partial'=>1,'assigned'=>0,'reversal'=>0],
+    'incompatible status keeps available facets and returns no transactions');
 $receiptPage=$f->paymentCandidatesPage('bank-0000',51);$check($receiptPage['total']===1004&&count($receiptPage['rows'])===4&&in_array('receipt-0',array_column($receiptPage['rows'],'id'),true),'more than 1000 open receipts remain reachable including the oldest');
 $check($f->paymentCandidatesPage('bank-0000',1,'CAT-00000')['rows'][0]['id']==='receipt-0','receipt lookup includes the exact original number');
 $own=$f->ownMovementCandidatesPage('bank-0002',51,'',$second);$check($own['total']===0,'own movement candidates require the opposite direction');

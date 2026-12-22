@@ -1,20 +1,18 @@
 <?php declare(strict_types=1);
 require_once __DIR__.'/../../../src/Finance/Tax/TaxReviewQueue.php';
 if(input($_GET,'tax_entries')==='1'){
-    $result=(new \Kulturhus\Verein\TaxReviewQueue($db,(string)$_SESSION['actor']))->pendingEntries();
     $route=['view'=>'finance','tab'=>'tax','tax_entries'=>'1'];
     $labels=['missing'=>'Steuerkonto oder Vereinsbereich fehlt','provisional'=>'Sammelposten aufteilen','check'=>'Kontenplan oder Vorsteuer prüfen','history'=>'Historisch zugeordnet'];
-    $years=array_unique(array_column($result['rows'],'year'));
     $yearFilter=input($_GET,'year');
     $search=mb_substr(trim(input($_GET,'q')),0,100);
     $selected=input($_GET,'issue');
     if(($yearFilter!==''&&!preg_match('/^\d{4}$/D',$yearFilter))||($selected!==''&&!isset($labels[$selected]))){
         ?><p role="alert" class="error">Ungültiger Filter. <a href="<?= e(url($route)) ?>">Alle offenen Belege anzeigen</a></p><?php return;
     }
+    $result=(new \Kulturhus\Verein\TaxReviewQueue($db,(string)$_SESSION['actor']))->pendingEntrySelection($yearFilter,$search);
+    $years=$result['years'];
     $groups=array_fill_keys(array_keys($labels),[]);
     foreach($result['rows'] as $item){
-        if($yearFilter!==''&&(int)$yearFilter!==$item['year'])continue;
-        if($search!==''&&mb_stripos($item['number'].' '.$item['who'],$search)===false)continue;
         $groups[$item['group']][]=$item;
     }
     $filtered=$route+['year'=>$yearFilter,'q'=>$search];

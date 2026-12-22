@@ -244,7 +244,12 @@ final class MemberBankVault
  }
  public function summary(string $contact):array
  {
-  $a=$this->access($contact);$this->key();$row=$this->q('SELECT * FROM member_bank_records WHERE club_id=? AND contact_id=? FOR UPDATE NOWAIT',[$a['club_id'],$contact])->fetch();if(!$row)return ['version'=>0,'status'=>'empty','iban_masked'=>'','holder_masked'=>'','mandate_ref'=>''];$data=$this->decrypt($row);
+  $a=$this->access($contact);$this->key();
+  // Masked page summaries need a current shared read, compatible with READ ONLY.
+  // Keep the exclusive lock when the summary is part of a write.
+  $lock=$this->db instanceof MySqlDatabaseConnection&&$this->db->pageRead()!==null?' FOR SHARE NOWAIT':' FOR UPDATE NOWAIT';
+  $row=$this->q('SELECT * FROM member_bank_records WHERE club_id=? AND contact_id=?'.$lock,[$a['club_id'],$contact])->fetch();
+  if(!$row)return ['version'=>0,'status'=>'empty','iban_masked'=>'','holder_masked'=>'','mandate_ref'=>''];$data=$this->decrypt($row);
   return ['version'=>(int)$row['version'],'status'=>$data['status'],'iban_masked'=>empty($data['bank'])?'':substr($data['bank']['iban'],0,2).' •••• '.substr($data['bank']['iban'],-4),'holder_masked'=>empty($data['bank'])?'':mb_substr($data['bank']['holder'],0,1).'…','mandate_ref'=>$data['mandate_ref']];
  }
  public function sealPending(string $contact,string $action,int $version,array $data,string $sessionHash,string $challenge,int $expires):array

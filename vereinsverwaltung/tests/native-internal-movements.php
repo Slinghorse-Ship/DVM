@@ -18,6 +18,10 @@ $check($f->transactionDetail($out)['remaining_cents']===300&&$f->transactionDeta
 $check($f->linkInternalMovement($out,1,$in,1,'100','Actual withdrawal',$request)===$id,'lost response retries same original without duplicate');
 $check($before===$db->query('SELECT id,cents,account_id,booked_on FROM finance_transactions ORDER BY id')->fetchAll(),'classification preserves original movements and dates');
 $check(count($f->transactions(['available'=>true]))===1,'fully assigned own movement leaves open queue');
+$facets=$f->transactionsPage(['assignment'=>'pending']);
+$check($facets['counts']===['open'=>0,'partial'=>1,'assigned'=>1,'reversal'=>0]
+    &&array_column($facets['rows'],'id')===[$out]&&$facets['rows'][0]['remaining_cents']===300,
+    'an internal withdrawal counts each leg once and leaves the fee on the source');
 $deny(fn()=>$link($out,$in,'1'),'already assigned cash cannot be reused');
 $deny(fn()=>$link($out,$in,'100','Changed reason',$request),'request key binds exact reason');
 $fee=$f->createEntry(['kind'=>'expense','category'=>'office','description'=>'Actual fee','counterparty'=>'Bank','amount'=>'3','document_date'=>'2020-06-05','due_date'=>'2020-06-05'],$key());

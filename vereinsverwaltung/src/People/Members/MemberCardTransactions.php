@@ -12,7 +12,7 @@ final class MemberCardTransactions
         try{$db->exec($own?'START TRANSACTION':'SAVEPOINT '.$save);$result=$work();if($own)$db->commit();else$db->exec('RELEASE SAVEPOINT '.$save);return$result;}
         catch(\Throwable $error){
             if($db->inTransaction()){if($own)$db->rollBack();else{$db->exec('ROLLBACK TO SAVEPOINT '.$save);$db->exec('RELEASE SAVEPOINT '.$save);}}
-            if($error instanceof \PDOException&&in_array((int)($error->errorInfo[1]??0),[1205,1213,3572],true))throw new DomainException($busy,503);throw$error;
+            if($error instanceof \PDOException&&in_array((int)($error->errorInfo[1]??0),[1205,1213,3572],true))throw new DomainException($busy,503,$error);throw$error;
         }
     }
 }

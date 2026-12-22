@@ -6,6 +6,12 @@ final class ActivityReport
     public function __construct(private PDO $db,private string $actor,private ?WebsiteCalendar $website=null){}
     public function build(int $from,int $to,string $kind='tax',bool $includeMinutes=true):array
     {
+        return $this->versions($from,$to,$kind,$includeMinutes)['internal'];
+    }
+
+    /** The public activity facts never include restricted minute titles. */
+    public function versions(int $from,int $to,string $kind='tax',bool $includeMinutes=true):array
+    {
         $a=Permissions::actor($this->db,$this->actor);if(!(new ActivityReportReview($this->db,$this->actor,$this->website,$kind))->canRead())throw new DomainException('Keine Berechtigung für diesen Tätigkeitsbericht.');
         if($from<2000||$to>$from+2||$to<$from||$to>(int)date('Y'))throw new DomainException('Berichtszeitraum prüfen.');
         $tz=new \DateTimeZone('Europe/Berlin');$start=(new \DateTimeImmutable($from.'-01-01',$tz))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');$end=(new \DateTimeImmutable(($to+1).'-01-01',$tz))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
@@ -26,8 +32,9 @@ final class ActivityReport
             if($website->notice()!=='')$text.="\nACHTUNG: Website-Veranstaltungen nicht abrufbar; Bericht unvollständig.\n";
         }
         if($listed){$text.="\nDurchgeführte Veranstaltungen\n";foreach($listed as $r)$text.="\n".$r['date'].' – '.$r['title']."\nQuelle: ".$r['url']."\n";}
+        $facts=['text'=>$text,'activities'=>$activities,'website_completed'=>$listed,'minutes'=>[]];
         $minutes=new Minutes($this->db,$this->actor);$protocols=[];
         if($includeMinutes&&$minutes->canRead()){for($year=$from;$year<=$to;$year++)foreach($minutes->listing(['year'=>(string)$year,'state'=>'published']) as $m){if($m['meeting_on']>date('Y-m-d'))continue;$protocols[]=['id'=>$m['id'],'title'=>$m['title'],'date'=>$m['meeting_on']];}if($protocols){$text.="\nNachweise: Sitzungsprotokolle\n";foreach($protocols as $m)$text.="\n".$m['date'].' – '.$m['title']."\n";}}
-        return ['text'=>$text,'activities'=>$activities,'website_completed'=>$listed,'minutes'=>$protocols];
+        return ['facts'=>$facts,'internal'=>['text'=>$text,'activities'=>$activities,'website_completed'=>$listed,'minutes'=>$protocols]];
     }
 }

@@ -38,9 +38,18 @@ final class TemplatePolicy
         Db::run($db,'INSERT INTO khcms_template_policy_state(club_id,version,access_rules,family_rules) VALUES(?,1,1,0) ON DUPLICATE KEY UPDATE version=IF(access_rules=0,version+1,version),access_rules=1',[$actor['club_id']]);
     }
 
+    private static ?\WeakMap $pageStates=null;
     private static function state(PDO $db,string $club):array
     {
-        return Db::run($db,'SELECT access_rules,family_rules FROM khcms_template_policy_state WHERE club_id=?',[$club])->fetch()?:['access_rules'=>0,'family_rules'=>0];
+        $page=$db instanceof \Kulturhus\Verein\MySqlDatabaseConnection ? $db->pageRead() : null;
+        if ($page && isset(self::$pageStates[$page][$club])) return self::$pageStates[$page][$club];
+        $state=Db::run($db,'SELECT access_rules,family_rules FROM khcms_template_policy_state WHERE club_id=?',[$club])->fetch()?:['access_rules'=>0,'family_rules'=>0];
+        if ($page) {
+            self::$pageStates??=new \WeakMap();
+            self::$pageStates[$page]??=[];
+            self::$pageStates[$page][$club]=$state;
+        }
+        return $state;
     }
 
     private static function index(PDO $db,string $club,bool $changed):void

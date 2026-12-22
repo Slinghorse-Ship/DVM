@@ -5,8 +5,8 @@ $softwareLabel=static fn(string $source):string=>htmlspecialchars($softwareText(
 <footer class="content" aria-label="<?= $softwareLabel('Software und Urheberrecht') ?>">
 <section class="card">
 <h2><?= $softwareLabel('Über die Software') ?></h2>
-<p><strong><?= $softwareLabel('Vereinsmanager · © Jan Wehlage') ?></strong></p>
-<p><?= $softwareLabel('Entwickelt von Jan Wehlage. Der Verein ist Nutzer der Software.') ?></p>
+<p><strong><?= $softwareLabel('Vereinsmanager · © Slinghorse-Ship') ?></strong></p>
+<p><?= $softwareLabel('Entwickelt von Slinghorse-Ship. Der Verein ist Nutzer der Software.') ?></p>
 <p class="muted"><?= $softwareLabel('Für eingebundene Drittanbieter-Komponenten gelten deren eigene Lizenz- und Urheberhinweise.') ?></p>
 </section>
 </footer>

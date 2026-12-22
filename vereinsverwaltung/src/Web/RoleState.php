@@ -27,10 +27,9 @@ final class RoleState
         if(!preg_match('/\A[1-9][0-9]{0,5}\z/D',$page))$error='Verfügbare Rollen- oder Kontenseite auswählen.';
         $result=['rows'=>[],'total'=>null,'pages'=>null,'page'=>null,'page_input'=>$page,'query'=>is_string($search)?$search:'','q'=>is_string($search)?$search:'','per_page'=>25,'error'=>$error];
         if($error!=='')return$result;
-        $first=$catalogue->$kind([$prefix.'_q'=>$search,$prefix.'_page'=>'1'],25);
-        $result['total']=$first['total'];$result['pages']=$first['pages'];
-        if((int)$page>$first['pages']){$result['error']='Verfügbare Rollen- oder Kontenseite auswählen.';return$result;}
-        $found=(int)$page===1?$first:$catalogue->$kind([$prefix.'_q'=>$search,$prefix.'_page'=>$page],25);
+        $found=$catalogue->$kind([$prefix.'_q'=>$search,$prefix.'_page'=>$page],25);
+        $result['total']=$found['total'];$result['pages']=$found['pages'];
+        if((int)$page>$found['pages']){$result['error']='Verfügbare Rollen- oder Kontenseite auswählen.';return$result;}
         $result['rows']=$found['rows'];$result['page']=(int)$page;
         return$result;
     }

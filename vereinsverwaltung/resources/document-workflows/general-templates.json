@@ -1,7 +1,7 @@
 [
   {
     "key": "general-letter", "title": "Brief – eigene Vereinsvorlage", "description": "Freier Brief mit Empfänger, Betreff und Text. Als Entwurf bearbeiten, intern prüfen und die gewünschte Fassung exportieren.",
-    "provenance": {"title": "Eigene Kulturhus-Vereinsvorlage", "licence": "Eigene Formulartexte; keine fremden Vorlagen oder Markenassets übernommen.", "adaptation": "Allgemeine Dokumentvorlage für lokale synthetische Beispiele.", "verified_at": "2026-10-07"},
+    "provenance": {"title": "Eigene DVM-Vereinsvorlage", "licence": "Eigene Formulartexte; keine fremden Vorlagen oder Markenassets übernommen.", "adaptation": "Allgemeine Dokumentvorlage für lokale synthetische Beispiele.", "verified_at": "2026-10-07"},
     "fields": [
       {"key":"date","label":"Datum","type":"date","required":true},
       {"key":"recipient","label":"Empfänger und Anschrift","type":"textarea","required":true},
@@ -14,7 +14,7 @@
   },
   {
     "key": "general-minutes", "title": "Protokoll – Besprechung oder Vereinssitzung", "description": "Ergebnisse, Beschlüsse und Aufgaben einer Besprechung festhalten. Diese frei gestaltete Vorlage ist unabhängig vom bestehenden Protokollmodul nutzbar.",
-    "provenance": {"title": "Eigene Kulturhus-Vereinsvorlage", "licence": "Eigene Formulartexte; keine fremden Vorlagen oder Markenassets übernommen.", "adaptation": "Allgemeine Dokumentvorlage für lokale synthetische Beispiele.", "verified_at": "2026-10-07"},
+    "provenance": {"title": "Eigene DVM-Vereinsvorlage", "licence": "Eigene Formulartexte; keine fremden Vorlagen oder Markenassets übernommen.", "adaptation": "Allgemeine Dokumentvorlage für lokale synthetische Beispiele.", "verified_at": "2026-10-07"},
     "fields": [
       {"key":"occasion","label":"Anlass / Sitzung","type":"text","required":true},
       {"key":"date","label":"Datum","type":"date","required":true},
@@ -28,7 +28,7 @@
   },
   {
     "key": "general-request", "title": "Antrag – interne Vereinsentscheidung", "description": "Ein Anliegen beschreiben, begründen und zur internen Prüfung vorlegen. Die Vorlage führt keine Zahlung, Bestellung oder externe Übermittlung aus.",
-    "provenance": {"title": "Eigene Kulturhus-Vereinsvorlage", "licence": "Eigene Formulartexte; keine fremden Vorlagen oder Markenassets übernommen.", "adaptation": "Allgemeine Dokumentvorlage für lokale synthetische Beispiele.", "verified_at": "2026-10-07"},
+    "provenance": {"title": "Eigene DVM-Vereinsvorlage", "licence": "Eigene Formulartexte; keine fremden Vorlagen oder Markenassets übernommen.", "adaptation": "Allgemeine Dokumentvorlage für lokale synthetische Beispiele.", "verified_at": "2026-10-07"},
     "fields": [
       {"key":"applicant","label":"Antragstellende Person / Gruppe","type":"text","required":true},
       {"key":"date","label":"Antragsdatum","type":"date","required":true},
@@ -41,7 +41,7 @@
   },
   {
     "key": "general-checklist", "title": "Checkliste – Organisation und Übergabe", "description": "Eine einfache, frei bearbeitbare Liste für wiederkehrende Vereinsaufgaben. Zusätzliche Einzelpunkte lassen sich im Vorlageneditor ergänzen.",
-    "provenance": {"title": "Eigene Kulturhus-Vereinsvorlage", "licence": "Eigene Formulartexte; keine fremden Vorlagen oder Markenassets übernommen.", "adaptation": "Allgemeine Dokumentvorlage für lokale synthetische Beispiele.", "verified_at": "2026-10-07"},
+    "provenance": {"title": "Eigene DVM-Vereinsvorlage", "licence": "Eigene Formulartexte; keine fremden Vorlagen oder Markenassets übernommen.", "adaptation": "Allgemeine Dokumentvorlage für lokale synthetische Beispiele.", "verified_at": "2026-10-07"},
     "fields": [
       {"key":"occasion","label":"Aufgabe / Übergabe","type":"text","required":true},
       {"key":"date","label":"Datum","type":"date","required":true},

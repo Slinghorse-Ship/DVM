@@ -27,7 +27,7 @@ final class ManagerNotifications
         try{$result=$run();if($own)$db->commit();return $result;}
         catch(\Throwable $error){if($own)$db->rollBack();throw $error;}
     }
-    private static function allowed(PDO $db,array $a,string $topic):bool
+    private static function allowed(PDO $db,array $a,string $topic,?array &$facts=null):bool
     {
         if($a['role']==='editor')return false;
         if($topic==='chat')return true; // Same authority as ClubChat; room access is checked by its sender.
@@ -35,14 +35,22 @@ final class ManagerNotifications
         if($topic==='minutes')return (new Minutes($db,$a['id']))->canRead();
         if(in_array($topic,['invoices','payments'],true))return in_array($a['finance_access'],['read','write'],true);
         $contact=$a['contact_id']??'';
-        $person=$contact!==''&&self::q($db,'SELECT 1 FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL',[$a['club_id'],$contact])->fetchColumn();
-        if(in_array($topic,['documents','contributions'],true))return (bool)$person;
-        if(in_array($topic,['events','meetings'],true))return BoardAccess::allowed($db,$a['id'])||($person&&(bool)self::q($db,"SELECT 1 FROM memberships WHERE club_id=? AND contact_id=? AND status IN ('aktiv','passiv') AND starts_on<=? AND (ends_on IS NULL OR ends_on>=?)",[$a['club_id'],$contact,date('Y-m-d'),date('Y-m-d')])->fetchColumn());
+        $facts??=$contact===''?[]:(self::q($db,"SELECT c.id,EXISTS(SELECT 1 FROM memberships m
+            WHERE m.club_id=c.club_id AND m.contact_id=c.id AND m.status IN ('aktiv','passiv')
+              AND m.starts_on<=? AND (m.ends_on IS NULL OR m.ends_on>=?)) AS member_now
+            FROM contacts c WHERE c.club_id=? AND c.id=? AND c.archived_at IS NULL",
+            [date('Y-m-d'),date('Y-m-d'),$a['club_id'],$contact])->fetch()?:[]);
+        if(in_array($topic,['documents','contributions'],true))return (bool)$facts;
+        if(in_array($topic,['events','meetings'],true))return BoardAccess::allowed($db,$a['id'])||!empty($facts['member_now']);
         return false;
     }
     private static function selected(PDO $db,array $a):array
     {
         $raw=self::q($db,'SELECT topics FROM notification_preferences WHERE club_id=? AND actor_id=?',[$a['club_id'],$a['id']])->fetchColumn();
+        return self::topics($raw);
+    }
+    private static function topics(mixed $raw):array
+    {
         $stored=$raw?json_decode($raw,true):[];$stored=is_array($stored)?$stored:[];
         $topics=array_values(array_filter($stored,static fn($v)=>is_string($v)&&$v!=='chat'&&isset(self::TOPICS[$v])));
         if(!in_array(self::CHAT_DISABLED,$stored,true))array_unshift($topics,'chat');
@@ -57,8 +65,11 @@ final class ManagerNotifications
     public function state():array
     {
         $a=Permissions::actor($this->db,$this->actor);$available=[];
-        foreach(self::TOPICS as $topic=>$label)if(self::allowed($this->db,$a,$topic))$available[$topic]=$label;
-        return ['version'=>(int)self::q($this->db,'SELECT version FROM notification_preferences WHERE club_id=? AND actor_id=?',[$a['club_id'],$a['id']])->fetchColumn(),'available'=>$available,'selected'=>array_values(array_intersect(self::selected($this->db,$a),array_keys($available)))];
+        $facts=null;
+        foreach(self::TOPICS as $topic=>$label)if(self::allowed($this->db,$a,$topic,$facts))$available[$topic]=$label;
+        $row=self::q($this->db,'SELECT version,topics FROM notification_preferences WHERE club_id=? AND actor_id=?',[$a['club_id'],$a['id']])->fetch();
+        return ['version'=>(int)($row['version']??0),'available'=>$available,
+            'selected'=>array_values(array_intersect(self::topics($row['topics']??null),array_keys($available)))];
     }
     public function save(array $topics,int $version):void
     {

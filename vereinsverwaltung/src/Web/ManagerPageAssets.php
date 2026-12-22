@@ -249,16 +249,26 @@ final class ManagerPageAssets
  public static function manifest():array
  {
   $assets=[];
-  foreach(self::FILES as $file){
-   $path=dirname(__DIR__, 1).'/../public/'.$file;
+  $root=dirname(__DIR__,2);
+  $index=__DIR__.'/asset-versions.json';
+  $versions=getenv('VEREIN_MODE')==='production' && is_file($index)
+    ? json_decode((string)file_get_contents($index),true,4,JSON_THROW_ON_ERROR) : [];
+  $version=static function(string $path)use($versions,$root):string{
+   $relative=str_replace(DIRECTORY_SEPARATOR,'/',substr($path,strlen($root)+1));
+   // Production bundles are indexed at build time. The asset endpoint
+   // still validates the actual file when requested.
+   if(isset($versions[$relative]))return $versions[$relative];
    if(!is_file($path))throw new \RuntimeException('Registered manager asset missing.');
-   $assets[$file]=['url'=>$file.'?v='.substr(hash_file('sha256',$path),0,16),'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>in_array($file,['statement-history.js','application-pdf.js','preview-pan.js','system-status.js'],true)];
+   return substr(hash_file('sha256',$path),0,16);
+  };
+  foreach(self::FILES as $file){
+   $path=$root.'/public/'.$file;
+   $assets[$file]=['url'=>$file.'?v='.$version($path),'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>in_array($file,['statement-history.js','application-pdf.js','preview-pan.js','system-status.js'],true)];
   }
   if(getenv('KH_NATIVE_MANAGER')==='1'){
    require_once dirname(__DIR__, 1).'/../native/bootstrap.php';
    foreach(\Kulturhus\Native\Integration\Assets::sources() as $file=>$path){
-    if(!is_file($path))throw new \RuntimeException('Native manager asset missing.');
-    $assets[$file]=['url'=>$file.'?v='.substr(hash_file('sha256',$path),0,16),'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>\Kulturhus\Native\Web\BootstrapAssets::isModule($file)];
+    $assets[$file]=['url'=>$file.'?v='.$version($path),'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>\Kulturhus\Native\Web\BootstrapAssets::isModule($file)];
    }
   }
   return $assets;

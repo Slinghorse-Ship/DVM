@@ -180,10 +180,13 @@ final class ContentModel
         throw new DomainException("Unbekannte Modellaktion.");
     }
 
-    public function templateChoices(): array
+    public function templateChoices(?string $renderer = null): array
     {
         $choices = [];
         foreach ($this->model->templates() as $template) {
+            if ($renderer !== null && $template["renderer"] !== $renderer) {
+                continue;
+            }
             $choices[$template["key"]] = $template["label"];
         }
         return $choices;

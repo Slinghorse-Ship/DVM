@@ -1,5 +1,5 @@
 <?php declare(strict_types=1);
-$taskHelpState=\Kulturhus\Verein\Permissions::navigationRead(static fn()=>\Kulturhus\Verein\Web\TaskHelp::prepare(
+$taskHelpState=$renderedTaskHelp??\Kulturhus\Verein\Permissions::navigationRead(static fn()=>\Kulturhus\Verein\Web\TaskHelp::prepare(
     $workspaceAccess->forMenu(),$registry->canWrite(),$finance->canWrite(),$_GET,true
 ));
 http_response_code($taskHelpState['status']);

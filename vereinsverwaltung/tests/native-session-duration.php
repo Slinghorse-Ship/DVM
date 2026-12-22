@@ -89,6 +89,10 @@ $check(
         $selected["account"]["actor_id"] === "reader",
     "selected day remains on original account",
 );
+$updates = static fn():int => (int)$db->query("SHOW SESSION STATUS LIKE 'Com_update'")->fetchColumn(1);
+$before = $updates();
+$auth->resolve($day);
+$check($updates()===$before, "same-second authentication verifies the token without another session write");
 $now += 86399;
 $auth->resolve($day);
 $expires = Db::run(
@@ -100,6 +104,12 @@ $check(
     (int) $expires === $now + 86400,
     "active day preference extends from actual use",
 );
+Sessions::touch($db,hash("sha256",$day),[
+    "session_mode"=>"day","session_created_at"=>$now-86399,"session_expires_at"=>$now+1,
+], $now-2);
+$stored=Db::run($db,"SELECT expires_at,last_seen FROM native_auth_sessions WHERE token_hash=?",[hash("sha256",$day)])->fetch();
+$check((int)$stored['expires_at']===$now+86400&&(int)$stored['last_seen']===$now,
+    "older parallel page completion cannot shorten the newer session");
 $now += 86400;
 $deny(
     fn() => $auth->resolve($day),

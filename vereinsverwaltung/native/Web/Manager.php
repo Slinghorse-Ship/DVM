@@ -12,7 +12,11 @@ final class Manager extends Workspace
     private ?string $interfaceLocale=null;
     private function interfacePack():array
     {
-        if($this->interfaceMessages===null){$catalog=new \Kulturhus\Native\Language\Catalog($this->db,$this->access);$this->interfaceLocale=$catalog->locale();$this->interfaceMessages=$catalog->messages($this->interfaceLocale);}
+        if ($this->interfaceMessages === null) {
+            $pack = (new \Kulturhus\Native\Language\Catalog($this->db, $this->access))->interfacePack();
+            $this->interfaceLocale = $pack['locale'];
+            $this->interfaceMessages = $pack['messages'];
+        }
         return $this->interfaceMessages;
     }
     /** Fixed frame labels shared with the embedding adapter. */
@@ -576,36 +580,10 @@ final class Manager extends Workspace
             Gallery::lightbox($this->contentInterfaceText(...)) .
             "</body></html>";
     }
-    public function main(
-        string $view,
-        string $id = "",
-        int $before = PHP_INT_MAX,
-        ?array $composeState = null,
-    ): string {
-        if (!isset(self::MODULES[$view])) {
-            throw new \DomainException("Unbekannter Bereich.");
-        }
-        $this->access->require(
-            in_array(
-                $view,
-                [
-                    "media",
-                    "model",
-                    "news",
-                    "overview",
-                    "navigation",
-                    "events",
-                    "settings",
-                ],
-                true,
-            )
-                ? "website"
-                : $view,
-            in_array($view, ["model", "settings"], true) ? "manage" : "read",
-        );
+    private function standaloneHeader(string $view): string
+    {
         $e = Html::e(...);
-        $t=fn(string $source):string=>$this->interfaceText($source);
-        $this->interfacePack();
+        $t = $this->interfaceText(...);
         $html =
             '<main id="workspace" class="workspace" data-view="' .
             $e($view) .
@@ -644,7 +622,43 @@ final class Manager extends Workspace
                     "</a>";
             }
         }
-        $html.='</nav><section class="content" id="content" data-view="'.Html::e($view).'">'.(in_array($view,['social','newsletter'],true)?'':'<p class="eyebrow">'.$e($t('Verein gemeinsam gestalten')).'</p>').'<h1 tabindex="-1">'.$e($t(self::MODULES[$view])).'</h1>';
+        return $html . '</nav>';
+    }
+
+    public function main(
+        string $view,
+        string $id = "",
+        int $before = PHP_INT_MAX,
+        ?array $composeState = null,
+        bool $embedded = false,
+    ): string {
+        if (!isset(self::MODULES[$view])) {
+            throw new \DomainException("Unbekannter Bereich.");
+        }
+        $this->access->require(
+            in_array(
+                $view,
+                [
+                    "media",
+                    "model",
+                    "news",
+                    "overview",
+                    "navigation",
+                    "events",
+                    "settings",
+                ],
+                true,
+            )
+                ? "website"
+                : $view,
+            in_array($view, ["model", "settings"], true) ? "manage" : "read",
+        );
+        $e = Html::e(...);
+        $t=fn(string $source):string=>$this->interfaceText($source);
+        $this->interfacePack();
+        // The embedding manager supplies its own navigation and appearance.
+        $html = $embedded ? '<main>' : $this->standaloneHeader($view);
+        $html.='<section class="content" id="content" data-view="'.Html::e($view).'">'.(in_array($view,['social','newsletter'],true)?'':'<p class="eyebrow">'.$e($t('Verein gemeinsam gestalten')).'</p>').'<h1 tabindex="-1">'.$e($t(self::MODULES[$view])).'</h1>';
         if ($view === 'website' && $id === '' && ($_GET['section'] ?? '') === '') {
             $html .= '<p><a class="button secondary" href="/?view=website&amp;section=lister">'.$e($t('Inhalte suchen und filtern')).'</a></p>';
         }

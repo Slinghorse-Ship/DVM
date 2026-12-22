@@ -21,6 +21,10 @@ final class DocumentAttachments
     }
     public static function installed(PDO $db):bool
     {
+        if($db instanceof \Kulturhus\Verein\MySqlDatabaseConnection){
+            $flags=\Kulturhus\Native\Integration\ManagerPageSettings::editorModules($db);
+            if($flags!==null)return $flags['documents'];
+        }
         if((int)Db::run($db,"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('native_schema_versions','native_communication_documents','khcms_documents','khcms_media_policy')")->fetchColumn()!==4)return false;
         return (int)Db::run($db,"SELECT version FROM native_schema_versions WHERE module='communication'")->fetchColumn()>=17;
     }

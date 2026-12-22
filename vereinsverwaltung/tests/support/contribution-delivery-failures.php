@@ -16,10 +16,19 @@ function ownContributionDeliveryFailures(PDO $db,callable $check,array $f,array 
     $dsn='mysql:host=127.0.0.1;port='.$config['port'].';dbname='.$name.';charset=utf8mb4';$username=$config['username'];$password=$config['password'];
     $options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false];$reader=new PDO($dsn,$username,$password,$options);$requests=new ContributionDeliveryRequests($db,$f['actor']);
     $job=$outbox['otherJob'];$raw=ContributionDeliveryInput::initial($job['id']);$raw['operation']='release';$raw['data']['reason']='Own actual current payment review';
+    $current=$requests->prepare($raw);
+    $check($job['type']==='invoice'&&$current['source']['current']['remaining_cents']===4800,
+        'the unmodified annual invoice is eligible before the payment');
     $reader->beginTransaction();$reader->query('SELECT COUNT(*) FROM finance_entries')->fetchColumn();
     try{
         $entry=$f['finance']->entry($job['entry_id']);$f['finance']->recordPayment($job['entry_id'],(int)$entry['version'],$f['account'],ContributionRunInput::today(),'20.00');$before=ownOriginalDatabaseHash($db,$f['tables']);
-        $current=(new ContributionDeliveryRequests($reader,$f['actor']))->prepare($raw);$check($current['source']['current']['remaining_cents']===2800&&str_contains($current['source']['message']['text'],'28,00 €')&&ownOriginalDatabaseHash($db,$f['tables'])===$before,'outbox release behind an older caller snapshot reads the real independent partial payment and current message without writing');
+        $partial=false;
+        try{(new ContributionDeliveryRequests($reader,$f['actor']))->prepare($raw);}
+        catch(DomainException $failure){$partial=str_contains($failure->getMessage(),'Teilzahlung');}
+        $message=\Kulturhus\Verein\ContributionMail::build($reader,$f['club'],$job['entry_id'],'reminder');
+        $check($partial&&$message['remaining_cents']===2800&&str_contains($message['text'],'28,00 €')
+            &&ownOriginalDatabaseHash($db,$f['tables'])===$before,
+            'an older snapshot blocks release of the original full invoice and shows the remaining balance on a reminder');
     }finally{if($reader->inTransaction())$reader->rollBack();}
     $entry=$f['finance']->entry($job['entry_id']);$f['finance']->recordPayment($job['entry_id'],(int)$entry['version'],$f['account'],ContributionRunInput::today(),'28.00');$before=ownOriginalDatabaseHash($db,$f['tables']);$key=($f['key'])();$paid=false;
     try{$requests->accept($raw,$key,$current['hash'],true);}catch(DomainException $failure){$paid=str_contains($failure->getMessage(),'bezahlt');}

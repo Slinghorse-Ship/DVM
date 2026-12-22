@@ -26,17 +26,24 @@ final class Workspace
     {
         $title = self::text($title, 150);
         return Db::atomic($this->db, function () use ($title, $actorIds): array {
-            $actor = $this->access->require('chat', 'read');
-            $this->access->require('chat', 'edit');
+            $actor = $this->access->requireChatWriter();
             $people = $this->validatePeople([...$actorIds, $actor['id']]);
             if (count($people) < 2) throw new DomainException('Mindestens zwei Personen auswählen.');
             $id = bin2hex(random_bytes(16));
             Db::run($this->db, 'INSERT INTO native_chat_threads(id,club_id,title,owner_id,created_at,updated_at) VALUES(?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))', [$id,$actor['club_id'],$title,$actor['id']]);
-            foreach ($people as $person) {
-                Db::run($this->db, 'INSERT INTO native_chat_people(club_id,thread_id,actor_id,joined_at) VALUES(?,?,?,UTC_TIMESTAMP(6))', [$actor['club_id'],$id,$person]);
-            }
+            $this->insertPeople($actor['club_id'],$id,$people);
             return $this->get($id);
         });
+    }
+
+    /** At most 50 members, validated against the current directory inside this transaction. */
+    private function insertPeople(string $club,string $thread,array $people):void
+    {
+        if(!$people)return;
+        $values=implode(',',array_fill(0,count($people),'(?,?,?,UTC_TIMESTAMP(6))'));
+        $parameters=[];
+        foreach($people as $person)array_push($parameters,$club,$thread,$person);
+        Db::run($this->db,'INSERT INTO native_chat_people(club_id,thread_id,actor_id,joined_at) VALUES '.$values,$parameters);
     }
 
     public function get(string $id): array { return $this->thread($id, false); }
@@ -45,6 +52,7 @@ final class Workspace
     public function locked(string $id, string $capability = 'read'): array
     {
         if (!$this->db->inTransaction()) throw new LogicException('Chat-Sperre benötigt eine Transaktion.');
+        if($capability==='edit')return $this->lockWriter($id)[0];
         $thread = $this->thread($id, true);
         if ($capability !== 'read') $this->access->require('chat', $capability);
         return $thread;
@@ -52,7 +60,18 @@ final class Workspace
 
     private function thread(string $id, bool $lock): array
     {
-        $actor = $this->access->require('chat', 'read');
+        return $this->threadFor($id,$lock,$this->access->require('chat','read'));
+    }
+
+    private function lockWriter(string $id):array
+    {
+        if(!$this->db->inTransaction())throw new LogicException('Chat-Sperre benötigt eine Transaktion.');
+        $actor=$this->access->requireChatWriter();
+        return [$this->threadFor($id,true,$actor),$actor];
+    }
+
+    private function threadFor(string $id,bool $lock,array $actor):array
+    {
         $row = Db::run($this->db, 'SELECT t.*,p.last_read FROM native_chat_threads t
             JOIN native_chat_people p ON p.club_id=t.club_id AND p.thread_id=t.id
             WHERE t.club_id=? AND t.id=? AND p.actor_id=?' . ($lock ? ' FOR UPDATE' : ''), [$actor['club_id'],$id,$actor['id']])->fetch();
@@ -74,6 +93,12 @@ final class Workspace
         if ($after < 0) throw new DomainException('Ungültiger Nachrichtenstand.');
         $thread = $this->get($id);
         if($before<1||$limit<1||$limit>200)throw new DomainException('Nachrichtenabschnitt prüfen.');
+        return $this->messageRows($thread,$after,$before,$limit,false);
+    }
+
+    private function messageRows(array $thread,int $after,int $before,int $limit,bool $latest):array
+    {
+        $id=$thread['id'];
         $rows=Db::run($this->db, 'SELECT m.seq,m.thread_id,m.actor_id,m.body,m.version,m.created_at,m.edited_at,u.name,
             (SELECT p.id FROM native_chat_polls p WHERE p.club_id=m.club_id AND p.thread_id=m.thread_id AND p.message_seq=m.seq) poll_id
             ,r.reply_to,origin.body reply_body,f.name file_name,f.mime file_mime,f.bytes file_bytes
@@ -81,7 +106,8 @@ final class Workspace
             LEFT JOIN native_chat_replies r ON r.club_id=m.club_id AND r.thread_id=m.thread_id AND r.message_seq=m.seq
             LEFT JOIN native_chat_messages origin ON origin.club_id=r.club_id AND origin.thread_id=r.thread_id AND origin.seq=r.reply_to
             LEFT JOIN native_chat_files f ON f.club_id=m.club_id AND f.thread_id=m.thread_id AND f.message_seq=m.seq
-            WHERE m.club_id=? AND m.thread_id=? AND m.seq>? AND m.seq<? ORDER BY m.seq LIMIT '.$limit, [$thread['club_id'],$id,$after,$before])->fetchAll();
+            WHERE m.club_id=? AND m.thread_id=? AND m.seq>? AND m.seq<? ORDER BY m.seq '.($latest?'DESC':'ASC').' LIMIT '.$limit, [$thread['club_id'],$id,$after,$before])->fetchAll();
+        if($latest)$rows=array_reverse($rows);
         $withFiles=array_filter($rows,static fn($row)=>$row['file_name']!==null);
         if($withFiles&&Db::run($this->db,"SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='native_chat_file_extras'")->fetchColumn()){
             $sequences=array_column($withFiles,'seq');$args=[$thread['club_id'],$id,...$sequences];$where=' WHERE club_id=? AND thread_id=? AND message_seq IN ('.implode(',',array_fill(0,count($sequences),'?')).')';
@@ -96,17 +122,16 @@ final class Workspace
     {
         $body = self::text($body, 5000);
         self::requestKey($requestKey);
-        return Db::atomic($this->db, function () use ($id, $body, $requestKey, $replyTo): array {
-            $thread = $this->locked($id, 'edit');
-            $actor = $this->access->user();
+        return Db::rowLocked($this->db, function () use ($id, $body, $requestKey, $replyTo): array {
+            [$thread,$actor]=$this->lockWriter($id);
             if ($replyTo !== null) $this->message($thread, $replyTo);
             $hash = self::fingerprint($replyTo === null ? ['message',$body] : ['reply',$body,$replyTo]);
-            $existing = $this->request($thread, $requestKey);
+            $existing = $this->findRequest($thread,$actor,$requestKey);
             if ($existing) {
                 if (!hash_equals($existing['request_hash'], $hash)) throw new Conflict('Anfragekennung bereits mit anderem Inhalt verwendet.');
                 return $this->message($thread, (int)$existing['seq']);
             }
-            return $this->append($thread, $actor['id'], $body, $requestKey, $hash, $replyTo);
+            return $this->appendLocked($thread, $actor['id'], $body, $requestKey, $hash, $replyTo);
         });
     }
 
@@ -114,12 +139,16 @@ final class Workspace
     public function append(array $thread, string $actorId, string $body, string $requestKey, string $requestHash, ?int $replyTo = null): array
     {
         // Recheck even for calls from other modules; public methods are never trusted bypasses.
-        $this->locked($thread['id'], 'edit');
-        $actor = $this->access->user();
+        [, $actor]=$this->lockWriter($thread['id']);
         if ($actorId !== $actor['id'] || $thread['club_id'] !== $actor['club_id']) throw new DomainException('Ungültiger Nachrichtenautor.');
         $body = self::text($body, 5000);
         self::requestKey($requestKey);
         if ($replyTo !== null) $this->message($thread, $replyTo);
+        return $this->appendLocked($thread,$actorId,$body,$requestKey,$requestHash,$replyTo);
+    }
+
+    private function appendLocked(array $thread,string $actorId,string $body,string $requestKey,string $requestHash,?int $replyTo):array
+    {
         Db::run($this->db, 'INSERT INTO native_chat_messages(club_id,thread_id,actor_id,body,request_key,request_hash,created_at) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(6))', [$thread['club_id'],$thread['id'],$actorId,$body,$requestKey,$requestHash]);
         $seq = (int)$this->db->lastInsertId();
         if ($replyTo !== null) Db::run($this->db, 'INSERT INTO native_chat_replies(club_id,thread_id,message_seq,reply_to) VALUES(?,?,?,?)', [$thread['club_id'],$thread['id'],$seq,$replyTo]);
@@ -129,14 +158,35 @@ final class Workspace
         return $this->message($thread, $seq);
     }
 
+    /** One verified room for the visible messages, participants and personal mute state. */
+    public function conversation(string $id,int $before):array
+    {
+        if($before<1)throw new DomainException('Nachrichtenabschnitt prüfen.');
+        $actor=$this->access->require('chat','read');
+        $rows=Db::run($this->db,'SELECT t.*,me.last_read,m.muted,p.actor_id,u.name,u.active,p.joined_at
+            FROM native_chat_threads t
+            JOIN native_chat_people me ON me.club_id=t.club_id AND me.thread_id=t.id AND me.actor_id=?
+            LEFT JOIN native_chat_mutes m ON m.club_id=t.club_id AND m.thread_id=t.id AND m.actor_id=me.actor_id
+            JOIN native_chat_people p ON p.club_id=t.club_id AND p.thread_id=t.id
+            JOIN native_users u ON u.id=p.actor_id AND u.club_id=p.club_id
+            WHERE t.club_id=? AND t.id=? ORDER BY u.name,u.id',[$actor['id'],$actor['club_id'],$id])->fetchAll();
+        if(!$rows)throw new DomainException('Unterhaltung nicht verfügbar.');
+        $thread=$rows[0];
+        $muted=(bool)$thread['muted'];
+        unset($thread['muted'],$thread['actor_id'],$thread['name'],$thread['active'],$thread['joined_at']);
+        $people=array_map(static fn($row)=>['id'=>$row['actor_id'],'name'=>$row['name'],'active'=>$row['active'],'joined_at'=>$row['joined_at']],$rows);
+        $messages=$this->messageRows($thread,0,$before,21,true);
+        $older=count($messages)>20;
+        if($older)array_shift($messages);
+        return compact('thread','people','messages','older','muted');
+    }
+
     /** Latest page, or history strictly before a visible sequence. */
     public function history(string $id, int $before = PHP_INT_MAX,int $size=100): array
     {
         $thread = $this->get($id);
         if($before<1||!in_array($size,[20,100],true))throw new DomainException('Nachrichtenabschnitt prüfen.');
-        $rows = Db::run($this->db, 'SELECT seq FROM native_chat_messages WHERE club_id=? AND thread_id=? AND seq<? ORDER BY seq DESC LIMIT '.$size, [$thread['club_id'],$id,$before])->fetchAll(PDO::FETCH_COLUMN);
-        if (!$rows) return [];
-        return $this->messages($id,(int)min($rows)-1,$before,$size);
+        return $this->messageRows($thread,0,$before,$size,true);
     }
 
     public function hasHistory(string $id,int $before):bool
@@ -152,15 +202,19 @@ final class Workspace
         $this->get($thread['id']);
         $actor = $this->access->user();
         if ($thread['club_id'] !== $actor['club_id']) throw new DomainException('Unterhaltung nicht verfügbar.');
+        return $this->findRequest($thread,$actor,$requestKey);
+    }
+
+    private function findRequest(array $thread,array $actor,string $requestKey):array|false
+    {
         return Db::run($this->db, 'SELECT seq,request_hash FROM native_chat_messages WHERE club_id=? AND thread_id=? AND actor_id=? AND request_key=?' . ($this->db->inTransaction() ? ' FOR UPDATE' : ''), [$actor['club_id'],$thread['id'],$actor['id'],$requestKey])->fetch();
     }
 
     public function edit(string $threadId, int $seq, string $body, int $expectedVersion): array
     {
         $body = self::text($body, 5000);
-        return Db::atomic($this->db, function () use ($threadId, $seq, $body, $expectedVersion): array {
-            $thread = $this->locked($threadId, 'edit');
-            $actor = $this->access->user();
+        return Db::rowLocked($this->db, function () use ($threadId, $seq, $body, $expectedVersion): array {
+            [$thread,$actor]=$this->lockWriter($threadId);
             $message = $this->message($thread, $seq);
             if ($message['actor_id'] !== $actor['id']) throw new DomainException('Nur eigene Nachrichten können geändert werden.');
             if (Db::run($this->db, 'SELECT 1 FROM native_chat_polls WHERE club_id=? AND thread_id=? AND message_seq=?', [$thread['club_id'],$threadId,$seq])->fetchColumn()) throw new DomainException('Veröffentlichte Umfragen sind unveränderlich.');
@@ -207,7 +261,7 @@ final class Workspace
             $known = Db::run($this->db, 'SELECT actor_id FROM native_chat_people WHERE club_id=? AND thread_id=? FOR UPDATE', [$thread['club_id'],$id])->fetchAll(PDO::FETCH_COLUMN);
             $new = array_values(array_diff($people, $known));
             if (count($known) + count($new) > 50) throw new DomainException('Höchstens 50 Personen je Unterhaltung.');
-            foreach ($new as $person) Db::run($this->db, 'INSERT INTO native_chat_people(club_id,thread_id,actor_id,joined_at) VALUES(?,?,?,UTC_TIMESTAMP(6))', [$thread['club_id'],$id,$person]);
+            $this->insertPeople($thread['club_id'],$id,$new);
         });
     }
 

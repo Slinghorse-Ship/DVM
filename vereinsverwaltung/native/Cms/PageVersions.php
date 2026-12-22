@@ -15,7 +15,7 @@ final class PageVersions
         if ($requestedPage < 1 || $requestedPage > 1000000) {
             throw new InvalidArgumentException("Versionsseite prüfen.");
         }
-        return Db::atomic($this->db, function () use (
+        return Db::read($this->db, function () use (
             $id,
             $requestedPage,
         ): array {
@@ -65,7 +65,7 @@ final class PageVersions
         foreach ($revisions as $revision) {
             self::version($revision);
         }
-        return Db::atomic($this->db, function () use ($id, $revisions): array {
+        return Db::read($this->db, function () use ($id, $revisions): array {
             $owner = $this->owned($id)["club_id"];
             $result = [];
             foreach (array_unique($revisions) as $revision) {
@@ -90,7 +90,7 @@ final class PageVersions
     {
         self::version($from);
         self::version($to);
-        return Db::atomic($this->db, function () use ($id, $from, $to): array {
+        return Db::read($this->db, function () use ($id, $from, $to): array {
             $owner = $this->owned($id)["club_id"];
             $snapshots = [];
             foreach (array_unique([$from, $to]) as $revision) {

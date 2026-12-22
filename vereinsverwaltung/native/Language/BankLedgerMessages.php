@@ -5,6 +5,11 @@ namespace Kulturhus\Native\Language;
 final class BankLedgerMessages
 {
     public const ENGLISH=[
+        'Der gezählte Betrag stimmt mit dem Kassenbuch überein.'=>'Your count matches the cashbook.',
+        'Es fehlen {amount}. Bitte noch einmal zählen und die Buchungen prüfen.'=>'Cash is short by {amount}. Count again and check the entries.',
+        'Es sind {amount} zu viel in der Kasse. Bitte noch einmal zählen und die Buchungen prüfen.'=>'There is {amount} extra in the till. Count again and check the entries.',
+        'Für den Vergleich oben den Zeitraum bis zum Abschlussdatum anzeigen.'=>'To compare the count, set the period above to end on the closing date.',
+        'Betrag mit höchstens zwei Nachkommastellen eingeben, zum Beispiel 25,50.'=>'Enter an amount with up to two decimal places, for example 25.50.',
         'Bankumsätze abrufen'=>'Retrieve bank transactions',
         'Ansicht aktualisieren'=>'Refresh view',
         'Aktuellen Stand laden'=>'Load current settings',

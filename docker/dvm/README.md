@@ -44,6 +44,21 @@ Diese Passworterzeugung nur vor der ersten Einrichtung durchführen. Die Ausgabe
 
 Apache ist standardmäßig ausschließlich unter `127.0.0.1:8080` erreichbar; MySQL hat keinen veröffentlichten Port. `DVM_HTTP_PORT` kann den lokalen HTTP-Port ändern. Der HTTP-Aufruf eignet sich zur Diagnose, die Einrichtung verlangt weiterhin HTTPS.
 
+### Gleichzeitige Zugriffe
+
+Apache nimmt Anfragen über eine gemeinsame Warteschlange an. Jeder freie
+PHP-Prozess kann den nächsten Auftrag übernehmen. Der PHP-Codecache bleibt
+aktiv und prüft Änderungen bei jeder Anfrage. Daten aus Sitzungen oder
+Mitgliederlisten werden dadurch nicht zwischen Anfragen geteilt.
+
+Mit `DVM_WEB_WORKERS=12` starten beispielsweise zwölf Apache-Prozesse, die
+zusammen höchstens zwölf Anfragen gleichzeitig bearbeiten. Ohne Vorgabe bleiben
+die Prozessgrenzen des Basisimages erhalten. Den Wert anhand des gemessenen
+Speicherbedarfs pro Prozess, der CPU-Auslastung und der verfügbaren
+Datenbankverbindungen wählen. Auch bei Spitzenlast müssen freie Verbindungen
+für Wartung und Hintergrundjobs bleiben. Eine längere Warteschlange erhöht
+die Zahl der gleichzeitig bearbeiteten Anfragen nicht.
+
 Für den Betrieb eine eigene HTTPS-Domain über einen Reverse-Proxy auf diesen lokalen Port führen. Der Proxy muss den ursprünglichen `Host` erhalten und `X-Forwarded-Proto` selbst auf `https` setzen. DVM vertraut diesem Header erst, wenn `DVM_TRUSTED_PROXIES` ausdrücklich die tatsächlich am Apache ankommende Proxy-IP beziehungsweise ein enges CIDR enthält. Bei einem Proxy auf dem Docker-Host ist dies häufig die Gateway-IP des Compose-Netzwerks; mit `docker network inspect` prüfen. Beispiel für genau einen zuvor geprüften Proxy: `export DVM_TRUSTED_PROXIES=172.20.0.1/32`. Danach den App-Dienst mit `docker compose ... up -d` neu erstellen. Keine pauschalen Netze und keine öffentlich erreichbaren HTTP-Ports freigeben. Ohne diese Einstellung werden auch mitgesendete HTTPS-Header ignoriert.
 
 `https://DEINE-DOMAIN/setup/` öffnen. Einrichtungsschlüssel, Vereinsdaten und eigenes Administratorkonto eintragen. Datenbankserver ist beim mitgelieferten Compose-Paket `db`, Port `3306`, Datenbank und Nutzer jeweils `dvm`; das Datenbankpasswort steht in der privaten Datei `db-password`. Der vorhandene Installer prüft eine leere eigene Datenbank und führt die nötigen Schritte aus. Er bleibt nach Abschluss gesperrt. Anschließend unter `/login/` anmelden und den öffentlichen Setupordner entfernen:

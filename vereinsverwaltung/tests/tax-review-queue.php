@@ -24,6 +24,12 @@ check(in_array('technical_sphere',array_column($rows['entry:'.$technical]['reaso
 check(isset($rows['entry:'.$old])&&count($rows['entry:'.$old]['basis'])===1,'old invoice appears in actual payment year with payment basis');
 check(isset($rows['transaction:'.$tx])&&str_contains($rows['transaction:'.$tx]['url'],'tab=bank'),'unallocated transaction links to existing bank correction route');
 check(isset(array_column($queue->build(2022)['rows'],null,'id')['entry:'.$old]),'old invoice document year remains separately selectable');
+$pending=$queue->pendingEntries();
+$selection=$queue->pendingEntrySelection('2022','');
+check($selection['years']===[2025,2022]&&array_column($selection['rows'],'id')===[$old],'filter retains every available year and matching receipts only');
+$number=$selection['rows'][0]['number'];
+$matching=array_values(array_filter($pending['rows'],fn($row)=>mb_stripos($row['number'].' '.$row['who'],$number)!==false));
+check($queue->pendingEntrySelection('',$number)['rows']===$matching,'receipt search preserves detail, grouping and sort order');
 check($snapshot()===$before,'queue uses native read-only transactions and leaves every table unchanged');
 check(!(new TaxReviewQueue($db,'reader'))->build(2025)['can_write'],'read-only finance actor can inspect without write claim');
 denied(fn()=>(new TaxReviewQueue($db,'member'))->build(2025),'ordinary member denied');

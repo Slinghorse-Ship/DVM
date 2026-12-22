@@ -44,7 +44,7 @@ final class PageSearch
     {
         $search = new EditorialSearch($this->db, $this->access);
         $search->validate($filters, $size);
-        return Db::atomic($this->db, function () use (
+        return Db::read($this->db, function () use (
             $filters,
             $size,
             $search,

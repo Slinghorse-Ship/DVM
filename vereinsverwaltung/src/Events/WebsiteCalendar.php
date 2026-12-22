@@ -14,10 +14,12 @@ final class WebsiteCalendar
 
     public function __construct(private string $clubId, private ?Closure $fetch = null) {}
 
-    public static function fromNative(\PDO $db,string $managerClub,string $nativeClub,string $origin):self
+    public static function fromNative(\PDO $db,string $managerClub,string $nativeClub,?string $origin=null):self
     {
         $calendar=new self($managerClub);
         $calendar->nativeFetch=static function()use($db,$managerClub,$nativeClub,$origin):array{
+            // Most pages need neither the event feed nor site branding.
+            $origin ??= \Kulturhus\Native\Shared\Identity::forClub($db,$nativeClub)['origin'];
             $result=[];
             foreach((new \Kulturhus\Native\Cms\PublishedEvents($db,$nativeClub))->between('1900-01-01','2200-01-01',true) as $event){
                 $id='website:'.$event['id'];$result[$id]=['id'=>$id,'club_id'=>$managerClub,'source'=>'website','source_id'=>$event['id'],'title'=>($event['cancelled']?'Abgesagt: ':'').$event['title'],'starts_at'=>$event['starts_at'],'ends_at'=>$event['ends_at'],'end_known'=>$event['end_known'],'cancelled'=>$event['cancelled'],'location'=>$event['location'],'description'=>$event['description'],'category'=>'kultur','source_url'=>rtrim($origin,'/').($event['slug']==='start'?'/':'/'.trim($event['slug'],'/').'/'),'version'=>$event['revision'],'attendees'=>[]];

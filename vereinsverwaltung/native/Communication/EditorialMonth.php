@@ -22,7 +22,7 @@ final class EditorialMonth
     public function listing(Access $access,array $input=[],?\DateTimeImmutable $now=null,?string $workspace=null):array
     {
         $now??=new \DateTimeImmutable();$q=self::query($input,$now);
-        return Db::atomic($this->db,function()use($access,$input,$q,$now,$workspace):array{
+        return Db::read($this->db,function()use($access,$input,$q,$now,$workspace):array{
             $social=$workspace===null||$workspace==='social'?self::allowed($access,'social'):null;
             $newsletter=$workspace===null||$workspace==='newsletter'?self::allowed($access,'newsletter'):null;
             if(!$social&&!$newsletter)throw new DomainException('Keine Berechtigung für den Redaktionskalender.',403);

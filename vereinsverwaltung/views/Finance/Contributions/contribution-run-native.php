@@ -1,14 +1,29 @@
 <?php declare(strict_types=1);
 $crt=static fn(string$s):string=>\Kulturhus\Native\Language\ContributionMessages::text($s,$contributionrunMessages);$crurl=static fn(array$q=[]):string=>url(['view'=>'finance','tab'=>'contribution-mails']+$q);
-$crPlan=static function(array$plan,string$title)use($crt):void{ ?>
-<section class="card" data-contributionrun-plan><h2><?=e($title)?></h2><p><?=e($crt('Stichtag'))?>: <?=e($plan['today'])?></p>
+$crPlan=static function(array $plan,string $title)use($crt):void{
+    $annual=$plan['annual_candidates'];
+    $new=array_filter($annual,static fn(array $item):bool=>$item['entry_id']==='');
+    $missing=count(array_filter($annual,static fn(array $item):bool=>!filter_var(trim($item['email']??''),FILTER_VALIDATE_EMAIL)));
+    ?>
+<section class="card" data-contributionrun-plan><h2><?=e($title)?></h2>
+<p><?=e($crt('Stichtag'))?> <time datetime="<?=e($plan['today'])?>"><?=e(dateDe($plan['today']))?></time></p>
+<dl data-contributionrun-totals>
+<?php if($plan['annual_due']): ?>
+<dt><?=e($crt('Neue Jahresforderungen'))?></dt><dd><?=count($new)?> · <?=e(euro(array_sum(array_column($new,'amount_cents'))))?></dd>
+<dt><?=e($crt('Schon angelegte Jahresforderungen'))?></dt><dd><?=count($annual)-count($new)?> · <?=e(euro(array_sum(array_column($annual,'amount_cents'))-array_sum(array_column($new,'amount_cents'))))?></dd>
+<?php else: ?>
+<dt><?=e($crt('Offener Betrag der fälligen Erinnerungen'))?></dt><dd><?=e(euro(array_sum(array_column($plan['reminders'],'remaining_cents'))))?></dd>
+<?php endif ?>
+<dt><?=e($crt('Zurückgestellte Beiträge'))?></dt><dd><?=count($plan['blocked'])?></dd>
+</dl>
+<?php if($missing): ?><p role="status"><?=e($crt('Bitte vor der Freigabe prüfen. So viele E-Mail-Adressen fehlen oder sind ungültig'))?> · <?=$missing?></p><?php endif ?>
 <h3><?=e($crt('Jahresbeiträge'))?> · <?=count($plan['annual_candidates'])?></h3>
 <?php if($plan['annual_due']&&$plan['annual_candidates']): ?><p><?=e($crt('Neue Rechnungen erhalten das heutige Datum. Bestehende Rechnungen behalten ihr Datum.'))?></p><?php endif ?>
 <?php if(!$plan['annual_due']): ?><p><?=e($crt('Neue Jahresbeiträge werden nur für den 1. Januar vorbereitet. Bereits bestehende Forderungen bleiben unverändert.'))?></p><?php endif ?>
 <?php foreach($plan['annual_candidates']as$row): ?><article class="card"><h4><?=e($row['name'])?></h4><p><?=e($crt($row['family_id']===''?'Einzelbeitrag':'Familienbeitrag'))?> · <?=e($row['email']?:$crt('E-Mail-Adresse fehlt'))?></p><p><?=e($crt('Beitragsjahr'))?> <?=e((string)$row['year'])?> · <?=e(euro($row['amount_cents']))?></p><p><?=e($row['entry_id']===''?$crt('Noch ohne Jahresforderung'):$crt('Bereits vorhandene Jahresforderung'))?></p></article><?php endforeach ?>
 <h3><?=e($crt('Fällige Zahlungserinnerungen'))?> · <?=count($plan['reminders'])?></h3>
 <?php if(!$plan['reminders']): ?><p><?=e($crt('Für diesen Stichtag ist keine Zahlungserinnerung fällig.'))?></p><?php endif ?>
-<?php foreach($plan['reminders']as$row): ?><article class="card"><h4><?=e($row['name'])?></h4><p><?=e($row['recipient_email'])?></p><p><?=e($crt('Offener Betrag'))?>: <?=e(euro($row['remaining_cents']))?> · <?=e($crt('Fällig seit'))?> <?=e($row['due_date'])?></p><a class="btn btn-outline theme-secondary" href="<?=e(url(['view'=>'finance','tab'=>'contributions','entry'=>$row['entry_id']]))?>"><?=e($crt('Beitrag öffnen'))?></a></article><?php endforeach ?>
+<?php foreach($plan['reminders']as$row): ?><article class="card"><h4><?=e($row['name'])?></h4><p><?=e($row['recipient_email'])?></p><p><?=e($crt('Offener Betrag'))?>: <?=e(euro($row['remaining_cents']))?> · <?=e($crt('Fällig seit'))?> <time datetime="<?=e($row['due_date'])?>"><?=e(dateDe($row['due_date']))?></time></p><a class="btn btn-outline theme-secondary" href="<?=e(url(['view'=>'finance','tab'=>'contributions','entry'=>$row['entry_id']]))?>"><?=e($crt('Beitrag öffnen'))?></a></article><?php endforeach ?>
 <?php if($plan['blocked']): ?><details><summary class="btn btn-outline theme-secondary"><?=e($crt('Zurückgestellte Beiträge'))?> · <?=count($plan['blocked'])?> <?=icon('chevron')?></summary><?php foreach($plan['blocked']as$row): ?><p><?=e($crt($row['reason']))?> <a href="<?=e(url(['view'=>'finance','tab'=>'contributions','entry'=>$row['entry_id']]))?>"><?=e($crt('Beitrag öffnen'))?></a></p><?php endforeach ?></details><?php endif ?>
 </section><?php };
 ?>
@@ -39,6 +54,8 @@ $crPlan=static function(array$plan,string$title)use($crt):void{ ?>
 <?php endif ?>
 <?php if(!$contributionrunState['receipt']&&($draft=$contributionrunDraft)):if($draft['accepted']===null):$review=$draft['review'];$readonly=$draft['pending']||!$contributionrunState['can_write']; ?>
 <section class="card" data-contributionrun-editor>
+<h2><?=e($crt('Was möchtest du prüfen?'))?></h2>
+<p><?=e($crt('Für neue Jahresrechnungen wähle die Jahresprüfung. Für Erinnerungen wähle den Stichtag und prüfe die offenen Beträge. Die Vorschau löst keinen Versand aus.'))?></p>
 <?php if($draft['pending']): ?><p role="status"><?=e($crt('Speichern noch nicht bestätigt. Prüfe den gespeicherten Stand, bevor du erneut freigibst.'))?></p><a class="btn btn-outline theme-secondary" href="<?=e($crurl(['contributionrun_draft'=>$draft['id'],'contributionrun_receipt'=>$draft['key']]))?>"><?=e($crt('Gespeicherten Stand prüfen'))?></a><?php endif ?>
 <form method="post" action="<?=e($crurl())?>" novalidate data-contributionrun-form><?=csrf().hidden('action','contribution-run-native').hidden('contributionrun_draft',$draft['id'])?>
 <?php $crDateType='text';try{\Kulturhus\Verein\Finance\Contributions\ContributionRunInput::normalize($draft['input']);$crDateType='date';}catch(DomainException){}$crToday=\Kulturhus\Verein\Finance\Contributions\ContributionRunInput::today(); ?>

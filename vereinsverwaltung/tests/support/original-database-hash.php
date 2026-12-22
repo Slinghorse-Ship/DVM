@@ -1,6 +1,17 @@
 <?php declare(strict_types=1);
 use Kulturhus\Native\Shared\Db;
 
+/** Return migrations exercise a fresh, isolated installation. Five independent
+ * communication tables joined the initial 470 and must be preserved too. */
+function ownReturnFixtureTables(array $tables):bool
+{
+    $communication=[
+        'native_social_event_preparation_settings','native_social_event_preparation_history',
+        'native_social_event_preparations','native_stadtland_event_news','native_mailbox_outgoing',
+    ];
+    return count($tables)===475 && !array_diff($communication,$tables);
+}
+
 /** Explicit columns include INVISIBLE/generated originals; stream one row at a time. */
 function ownOriginalDatabaseHash(PDO $db,array $tables,?callable $filter=null,bool $selectedMetadataOnly=false):string
 {

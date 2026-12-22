@@ -24,6 +24,52 @@ final class Pages
         return array_map(fn (array $row): array => $this->present($row), $rows);
     }
 
+    /** One small editor page. Read, button and anonymous publication policies
+     * are separate. Do not select any public body or scheduling snapshot. */
+    public function newsSummaries(array $ids):array
+    {
+        $this->access->require('website','read');
+        if(!$ids)return ['items'=>[],'display'=>[]];
+        if(count($ids)>ArticleCatalogue::PAGE_SIZE)throw new InvalidArgumentException('Beitragsseite prüfen.');
+        [$read,$readArgs]=TemplatePolicy::readFilter($this->db,$this->access);
+        [$public,$publicArgs]=TemplatePolicy::readFilter($this->db,$this->access,'p',true);
+        $buttons=[];
+        $args=[];
+        foreach(['edit','publish'] as $action){
+            try{
+                [$filter,$values]=TemplatePolicy::readFilter($this->db,$this->access,'p',false,$action);
+                $buttons[]="($filter) AS can_$action";
+                array_push($args,...$values);
+            }catch(\DomainException){
+                $buttons[]="0 AS can_$action";
+            }
+        }
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $sql="SELECT p.*,a.archived_at,".implode(',',$buttons).",
+            (($public) AND JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.template'))='news') AS public_news,
+            ".NewsChannels::where('website')." AS on_site,".NewsChannels::where('rss')." AS on_feed,
+            job.status AS plan_status,job.page_version AS plan_version,job.due_at AS plan_due
+            FROM khcms_pages p
+            LEFT JOIN khcms_archives a ON a.club_id=p.club_id AND a.page_id=p.id
+            LEFT JOIN khcms_revisions r ON r.club_id=p.club_id AND r.page_id=p.id AND r.revision=p.published_revision
+            LEFT JOIN khcms_publication_schedule job ON job.club_id=p.club_id AND job.page_id=p.id AND job.sequence_id=(
+                SELECT MAX(j.sequence_id) FROM khcms_publication_schedule j WHERE j.club_id=p.club_id AND j.page_id=p.id)
+            WHERE p.id IN ($marks) AND ".PageTrash::activeSql()." AND ($read)";
+        $rows=array_column(Db::run($this->db,$sql,[...$args,...$publicArgs,...$ids,...$readArgs])->fetchAll(),null,'id');
+        $items=$display=[];
+        foreach($ids as $id){
+            $row=$rows[$id]??throw new \DomainException('Beitrag nicht verfügbar.');
+            $item=$this->present($row);
+            if($item['template']!=='news')throw new \DomainException('Beitrag nicht verfügbar.');
+            $items[]=$item;
+            $display[$id]=['edit'=>(bool)$row['can_edit'],'publish'=>(bool)$row['can_publish'],
+                'website'=>$row['public_news']&&$row['on_site'],'rss'=>$row['public_news']&&$row['on_feed'],
+                'plan'=>$row['plan_status']===null?null:['status'=>$row['plan_status'],
+                    'page_version'=>(int)$row['plan_version'],'due_at'=>(int)$row['plan_due']]];
+        }
+        return compact('items','display');
+    }
+
     public function get(string $id): array
     {
         $this->access->require('website', 'read');

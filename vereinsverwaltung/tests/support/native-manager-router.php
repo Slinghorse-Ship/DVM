@@ -10,9 +10,9 @@ $config=Kulturhus\Native\TestSupport::config();if(($config['label']??'')!==$fixt
 $runtime=$root.'/.local/native-cms-integration/'.$fixtureLabel.'-runtime';
 if(!is_file($runtime.'/auth.key')){http_response_code(503);exit('Fixture zuerst explizit einrichten.');}
 ini_set('log_errors','1');ini_set('error_log',$runtime.'/php.errors.log');
-$pdfPython=getenv('VEREIN_PYTHON');$pdfRoots=is_string($pdfPython)&&str_starts_with($pdfPython,'/')?[dirname($pdfPython)]:[];
-ini_set('open_basedir',implode(PATH_SEPARATOR,[$root.'/vereinsverwaltung',$root.'/banking',$runtime,$root.'/.local/native-cms-integration/'.$fixtureLabel.'.json',$root.'/.local/vereinsverwaltung',...$pdfRoots,...($workflowDemo?['C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/python']:[]),sys_get_temp_dir()]));
-if($workflowDemo){putenv('VEREIN_PYTHON=C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe');putenv('VEREIN_PUBLIC_URL='.$fixtureOrigin.'/vereinsverwaltung');}
+$pdfPython=getenv('VEREIN_PYTHON');$pdfRoots=is_string($pdfPython)&&(str_starts_with($pdfPython,'/')||($workflowDemo&&PHP_OS_FAMILY==='Windows'&&is_file($pdfPython)))?[dirname($pdfPython)]:[];
+ini_set('open_basedir',implode(PATH_SEPARATOR,[$root.'/vereinsverwaltung',$root.'/banking',$runtime,$root.'/.local/native-cms-integration/'.$fixtureLabel.'.json',$root.'/.local/vereinsverwaltung',...$pdfRoots,sys_get_temp_dir()]));
+if($workflowDemo){putenv('VEREIN_PUBLIC_URL='.$fixtureOrigin.'/vereinsverwaltung');}
 putenv('SMTP_DSN');putenv('VEREIN_AUTH=native');
 putenv('KH_NATIVE_MANAGER=1');putenv('VEREIN_MODE=synthetic');putenv('KULTURHUS_LOCAL_DEMO=php');putenv('KULTURHUS_DISABLE_MAIL=1');putenv('KULTURHUS_DISABLE_WEBSITE=1');
 putenv('VEREIN_PROCESSWIRE_ROOT');

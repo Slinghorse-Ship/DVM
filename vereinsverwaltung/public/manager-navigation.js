@@ -125,6 +125,12 @@
   let status = main.querySelector('[data-manager-navigation-error]');
   if (!status) {status = document.createElement('p');status.dataset.managerNavigationError = '';status.className = 'error';status.setAttribute('role','alert');main.prepend(status);}
   status.textContent = message;
+  // The mobile sidebar makes the current workspace inert while it is open.
+  if (document.body.classList.contains('menu-open')) {
+   document.querySelector('#navigation [data-menu-close]')?.click();
+   status.tabIndex = -1;
+   status.focus();
+  }
  }
  function restoreFocus(options, url) {
   const main = document.getElementById('main'), focus = options.focus;
@@ -174,7 +180,12 @@
   document.getElementById('main').replaceWith(document.importNode(clean(doc.querySelector('#main')),true));
   for (const name of ['manager-interface','form-validation-post','live-upload-restore','iban-country-lengths','iban-country-patterns']) {
    const next = doc.querySelector(`meta[name="${name}"]`), old = document.querySelector(`meta[name="${name}"]`);
-   if (next) {if (old) old.content = next.content;else document.head.append(document.importNode(next,true));} else old?.remove();
+   if (name === 'manager-interface' && next?.dataset.unchanged === '1') continue;
+   if (!next) { old?.remove(); continue; }
+   if (old) {
+    old.content = next.content;
+    if (name === 'manager-interface') old.dataset.version = next.dataset.version || '';
+   } else document.head.append(document.importNode(next,true));
   }
   // An empty brand is the server's original design, not an omitted default.
   if (doc.body.hasAttribute('data-brand')) document.body.dataset.brand = doc.body.dataset.brand;
@@ -203,20 +214,29 @@
    const accepted = await window.KulturhusDialog.confirm(uiText('Ungespeicherte Änderungen oder laufende Vorgänge verwerfen und den Bereich öffnen?'),{accept:uiText('Änderungen verwerfen'),danger:true});
    if (!accepted || request !== generation || revision !== before || pageSignature() !== beforeSignature) return false;
   }
-  // Direct links open a complete document. Keep partial navigation for live controls.
+  // Standalone pages must remain full documents in browser history.
   if (options.fullPage || !eligible(new URL(current))) return navigateDocument(url, options);
   const main = document.getElementById('main');main.setAttribute('aria-busy','true');
   const timer = setTimeout(() => controller.abort(),20000);
+  let overloaded = false;
   try {
-   const response = await fetch(url.href,{credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{Accept:'text/html','X-Kulturhus-Navigation':'1'}});
+   const labels = document.querySelector('meta[name="manager-interface"][content]');
+   const version = labels?.dataset.version;
+   const headers = {Accept:'text/html','X-Kulturhus-Navigation':'1'};
+   if (version) headers['X-Kulturhus-Interface'] = version;
+   const response = await fetch(url.href,{credentials:'same-origin',cache:'no-store',signal:controller.signal,headers});
+   overloaded = response.status === 429 || response.status >= 500;
    // Authenticated validation pages retain the submitted search and its specific errors.
    if ((!response.ok && response.status !== 422) || !eligible(new URL(response.url)) || !response.headers.get('content-type')?.includes('text/html') || response.headers.get('X-Kulturhus-Page') !== 'manager-v1') throw new Error('Page unavailable');
    const doc = new DOMParser().parseFromString(await response.text(),'text/html');
    const next = JSON.parse(doc.querySelector('meta[name="manager-navigation"]')?.content || 'null');
    if (!next || next.protocol !== config.protocol || next.identity !== config.identity || !doc.querySelector('#main') || !doc.querySelector('#navigation') || !doc.querySelector('.topbar')) throw new Error('Session or page changed');
+   const reuse = doc.querySelector('meta[name="manager-interface"][data-unchanged="1"]');
+   if (reuse && (!version || reuse.dataset.version !== version || !labels.isConnected)) throw new Error('Interface changed');
    // A changed build needs one fresh document, not a dead-end error banner.
    // The dirty-form confirmation above and the final edit checks still apply.
-   const updated = JSON.stringify(next.assets) !== JSON.stringify(config.assets);
+   const reuseAssets = reuse && next.reuseAssets === true && !Object.hasOwn(next,'assets');
+   const updated = !reuseAssets && JSON.stringify(next.assets) !== JSON.stringify(config.assets);
    const needed = updated ? null : await prepareAssets(doc);
    if (request !== generation || before !== revision || controller.signal.aborted || pageSignature() !== beforeSignature) return false;
    const finalUrl = new URL(response.url);if (url.hash) finalUrl.hash = url.hash;
@@ -249,8 +269,9 @@
    commit(doc,needed,destination,options);return true;
   } catch (error) {
    if (request !== generation || before !== revision) return false;
-   // This request was a GET. Use a full navigation if no edits would be lost.
-   if (!options.pop && !committing && !dirty() && pageSignature() === beforeSignature) {
+   // A second GET on timeout or overload adds another request to the same queue.
+   // Preserve the current document and let the user retry explicitly.
+   if (!overloaded && !controller.signal.aborted && !options.pop && !committing && !dirty() && pageSignature() === beforeSignature) {
     return navigateDocument(url, options);
    }
    failure(error.name === 'AbortError' ? uiText('Der Bereich antwortet nicht rechtzeitig. Deine Eingaben bleiben erhalten. Bitte erneut versuchen.') : undefined);
@@ -345,7 +366,9 @@
   }
   event.preventDefault();
   navigate(target.href,{
-   fullPage:true,
+   // The server-rendered sidebar uses the same lifecycle as live controls.
+   // Links in content, callbacks and native downloads retain their semantics.
+   fullPage:!link.closest('#navigation .subnav, #menu-search-results'),
    discardForm:link.hasAttribute('data-appearance-discard')?link.closest('form[data-appearance-form]'):null
   });
  });

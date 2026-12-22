@@ -51,7 +51,11 @@ final class TokensView
     }
     public static function render(\PDO $db,#[\SensitiveParameter]string $session,string $csrf,array $query=[],?array $issued=null,?array $pending=null,?string $error=null,array $draft=[],string $accountUrl='/account'):string
     {
-        $context=Factory::session($db,$session);$catalog=new Catalog($db,$context->access);$locale=$catalog->locale();$messages=$catalog->messages($locale);$allowed=$context->allowedScopes();
+        $context=Factory::session($db,$session);
+        [$locale,$messages,$allowed]=$context->access->readView(static function()use($db,$context):array {
+            $pack=(new Catalog($db,$context->access))->interfacePack();
+            return [$pack['locale'],$pack['messages'],$context->allowedScopes()];
+        });
         $listing=Factory::tokens($db)->listing($session,self::page($query));
         // Legacy PHP callers may supply a safe flat draft; a missing original ID still blocks it.
         if($draft!==[]&&!isset($draft['original']))$draft=TokenForm::capture($draft+['action'=>'api-token-create'])+['retry_allowed'=>true];

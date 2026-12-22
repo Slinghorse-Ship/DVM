@@ -11,9 +11,15 @@ final class InventoryAcquisitionValues
   $a=Permissions::actor($db,$actor);if($a['finance_access']==='none')throw new DomainException('Finanzberechtigung für Anschaffungswerte erforderlich.');
   $q=$db->prepare('SELECT p.* FROM inventory_acquisition_pools p WHERE p.club_id=?'.($item!==null?' AND EXISTS(SELECT 1 FROM inventory_acquisition_sources s WHERE s.club_id=p.club_id AND s.pool_id=p.id AND s.item_id=?)':'').' ORDER BY p.created_at,p.id');
   $q->execute($item!==null?[$a['club_id'],$item]:[$a['club_id']]);$pools=$q->fetchAll(PDO::FETCH_ASSOC);$out=[];
+  $items=[];
+  foreach(array_chunk(array_column($pools,'id'),500) as $ids){
+   $marks=implode(',',array_fill(0,count($ids),'?'));
+   $q=$db->prepare('SELECT s.pool_id,i.id,i.name,i.code,i.unit,i.active,i.deleted_at,i.ownership,i.cash_account,i.unit_value_cents,s.pool_quantity,COALESCE((SELECT SUM(st.shelf+st.lent+st.blocked) FROM inventory_stock st WHERE st.club_id=i.club_id AND st.item_id=i.id),0) quantity,(SELECT COUNT(*) FROM inventory_purchase_units u WHERE u.club_id=i.club_id AND u.item_id=i.id AND u.retired_event IS NULL) piece_count,(SELECT COUNT(unit_value_cents) FROM inventory_purchase_units u WHERE u.club_id=i.club_id AND u.item_id=i.id AND u.retired_event IS NULL) valued_pieces FROM inventory_acquisition_sources s JOIN inventory_items i ON i.club_id=s.club_id AND i.id=s.item_id WHERE s.club_id=? AND s.pool_id IN ('.$marks.') ORDER BY s.pool_id,i.name,i.code');
+   $q->execute([$a['club_id'],...$ids]);
+   foreach($q->fetchAll(PDO::FETCH_GROUP|PDO::FETCH_ASSOC) as $poolId=>$rows)$items[$poolId]=$rows;
+  }
   foreach($pools as $pool){
-   $q=$db->prepare('SELECT i.id,i.name,i.code,i.unit,i.active,i.deleted_at,i.ownership,i.cash_account,i.unit_value_cents,s.pool_quantity,COALESCE((SELECT SUM(st.shelf+st.lent+st.blocked) FROM inventory_stock st WHERE st.club_id=i.club_id AND st.item_id=i.id),0) quantity,(SELECT COUNT(*) FROM inventory_purchase_units u WHERE u.club_id=i.club_id AND u.item_id=i.id AND u.retired_event IS NULL) piece_count,(SELECT COUNT(unit_value_cents) FROM inventory_purchase_units u WHERE u.club_id=i.club_id AND u.item_id=i.id AND u.retired_event IS NULL) valued_pieces FROM inventory_acquisition_sources s JOIN inventory_items i ON i.club_id=s.club_id AND i.id=s.item_id WHERE s.club_id=? AND s.pool_id=? ORDER BY i.name,i.code');
-   $q->execute([$a['club_id'],$pool['id']]);$pool['items']=$q->fetchAll(PDO::FETCH_ASSOC);$pool['complete_pending']=count($pool['items'])>1;$pool['all_priced']=count($pool['items'])>1;
+   $pool['items']=$items[$pool['id']]??[];$pool['complete_pending']=count($pool['items'])>1;$pool['all_priced']=count($pool['items'])>1;
    foreach($pool['items'] as $row){
     $present=(bool)$row['active']&&$row['deleted_at']===null&&$row['ownership']==='club'&&!$row['cash_account']&&(int)$row['quantity']===(int)$row['pool_quantity'];
     $unknown=(int)$row['piece_count']===(int)$row['quantity']&&(int)$row['valued_pieces']===0;

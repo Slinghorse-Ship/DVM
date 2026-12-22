@@ -11,7 +11,15 @@ trait BankCatalogue
     {
         $actor=$this->actor(true);
         if(!$this->hasTable('fints_sync_runs'))return [];
-        $q=$this->db->prepare("SELECT m.account_id,a.name,r.phase,r.started_at,
+        $q=$this->db->prepare(self::pendingApprovalSql());
+        $q->execute([$actor['club_id']]);
+        return self::activeApprovals($q->fetchAll());
+    }
+
+    /** Bind only the verified source club after checking finance write access. */
+    public static function pendingApprovalSql():string
+    {
+        return "SELECT m.account_id,a.name,r.phase,r.started_at,
             CASE WHEN r.message LIKE 'Saldoabfrage %' THEN 'Saldoabfrage' WHEN r.message LIKE 'Umsatzabfrage %' THEN 'Umsatzabfrage' WHEN r.message LIKE 'Anmeldung bei %' THEN 'Anmeldung' ELSE 'Bankabruf' END approval_step,
             (SELECT MAX(b.started_at) FROM bank_import_runs b WHERE b.club_id=m.club_id AND b.mapping_id=m.id AND b.state='complete') imported
             FROM bank_account_mappings m JOIN finance_accounts a ON a.club_id=m.club_id AND a.id=m.account_id
@@ -20,9 +28,12 @@ trait BankCatalogue
             JOIN fints_sync_runs r ON r.club_id=m.club_id AND r.mapping_id=m.id
             WHERE m.club_id=? AND m.provider='fints' AND m.environment='PRODUCTION' AND COALESCE(s.active,1)=1
             AND COALESCE(s.fints_read,1)=1 AND COALESCE(p.enabled,1)=1 AND r.state='needs_auth'
-            AND r.id=(SELECT l.id FROM fints_sync_runs l WHERE l.club_id=m.club_id AND l.mapping_id=m.id ORDER BY l.started_at DESC,l.id DESC LIMIT 1)");
-        $q->execute([$actor['club_id']]);
-        return array_filter($q->fetchAll(),static fn($r)=>!$r['imported']||strtotime($r['imported'])<=strtotime($r['started_at']));
+            AND r.id=(SELECT l.id FROM fints_sync_runs l WHERE l.club_id=m.club_id AND l.mapping_id=m.id ORDER BY l.started_at DESC,l.id DESC LIMIT 1)";
+    }
+
+    public static function activeApprovals(array $rows):array
+    {
+        return array_filter($rows,static fn($r)=>!$r['imported']||strtotime($r['imported'])<=strtotime($r['started_at']));
     }
 
     public function latestStatement(string $account):?array
@@ -102,7 +113,14 @@ trait BankCatalogue
                 $q=$this->db->prepare('SELECT t.id,t.id AS transaction_id,t.booked_on AS day,t.counterparty,t.description,t.cents,t.reversal_of IS NOT NULL AS reversal,r.booked_on AS reversed_on,'.$this->transactionAllocatedSql().' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents FROM finance_transactions t LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE t.club_id=? AND t.account_id=? AND t.id IN ('.$marks.')');
                 $q->execute([$a['club_id'],$id,...$ids]);$byId=[];foreach($q as $row){$row['remaining_cents']=($row['reversal']||$row['reversed_on'])?0:abs((int)$row['cents'])-(int)$row['allocated_cents'];$row['receipts']=[];$byId[$row['id']]=$row;}
                 // Typed original receipt identities; never parse, translate or truncate GROUP_CONCAT output.
-                $q=$this->db->prepare('SELECT DISTINCT t.id AS transaction_id,e.id,e.display_number FROM finance_transactions t JOIN '.PaymentFunding::rows($this->db).' l ON l.club_id=t.club_id AND l.transaction_id=COALESCE(t.reversal_of,t.id) AND l.voided_at IS NULL JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id WHERE t.club_id=? AND t.account_id=? AND t.id IN ('.$marks.') ORDER BY t.id,e.display_number,e.id');
+                $links=PaymentFunding::movementRows($this->db);
+                $q=$this->db->prepare("WITH selected_payments AS (
+                        SELECT club_id,id,reversal_of FROM finance_transactions
+                        WHERE club_id=? AND account_id=? AND id IN ($marks)
+                    ), links AS ($links)
+                    SELECT DISTINCT l.movement_id AS transaction_id,e.id,e.display_number
+                    FROM links l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
+                    ORDER BY l.movement_id,e.display_number,e.id");
                 $q->execute([$a['club_id'],$id,...$ids]);foreach($q as $receipt)$byId[$receipt['transaction_id']]['receipts'][]=['id'=>$receipt['id'],'number'=>$receipt['display_number']];
                 foreach($positions as $position){$row=$byId[$position['id']];$row['balance']=$opening+(int)$position['running_cents'];$rows[]=$row;}
             }
@@ -130,7 +148,7 @@ trait BankCatalogue
         }
         try{
             if($own&&$this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');
-            $result=$read();
+            $result=Database::withTableCache($this->db,$read);
             if($own)$this->db->commit();
             if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');
             return $result;
@@ -159,21 +177,66 @@ trait BankCatalogue
             if($filter['q']!==''){$where[]='(INSTR(LOWER(t.description),LOWER(?))>0 OR INSTR(LOWER(t.counterparty),LOWER(?))>0 OR INSTR(LOWER(a.name),LOWER(?))>0 OR t.id=?)';array_push($args,$filter['q'],$filter['q'],$filter['q'],$filter['q']);}
             $where=implode(' AND ',$where);
             $joins=' FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE '.$where;
-            $facts='SELECT t.id,t.booked_on,t.cents,t.reversal_of,r.booked_on AS reversed_on,'.$this->transactionAllocatedSql().' AS allocated_cents'.$joins;
-            $facts="SELECT f.*,CASE WHEN reversal_of IS NOT NULL OR reversed_on IS NOT NULL THEN 'reversal' WHEN ABS(cents)=allocated_cents THEN 'assigned' WHEN allocated_cents>0 THEN 'partial' ELSE 'open' END AS assignment FROM (".$facts.') f';
-            $available=!empty($filter['available']);$scope=$available?" WHERE assignment IN ('open','partial')":'';
-            $q=$this->db->prepare('SELECT assignment,COUNT(*) AS total FROM ('.$facts.') catalogue'.$scope.' GROUP BY assignment');$q->execute($args);
-            $counts=['open'=>0,'partial'=>0,'assigned'=>0,'reversal'=>0];foreach($q as $row)$counts[$row['assignment']]=(int)$row['total'];
-            $states=match($filter['assignment']){'pending'=>['open','partial'],''=>array_keys($counts),default=>[$filter['assignment']]};
+            // A name search needs the account join. Otherwise the account is
+            // already guaranteed by the composite foreign key on the movement.
+            $accounts=$filter['q']!==''?'JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id':'';
+            $allocated=$this->transactionAllocatedSql();
+            $facts="WITH movements AS (
+                SELECT t.id,t.booked_on,t.cents,t.reversal_of,r.id AS reversed_by,$allocated AS allocated_cents
+                FROM finance_transactions t $accounts
+                LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE $where
+            ), classified AS (
+                SELECT id,booked_on,CASE
+                    WHEN reversal_of IS NOT NULL OR reversed_by IS NOT NULL THEN 'reversal'
+                    WHEN ABS(cents)=allocated_cents THEN 'assigned'
+                    WHEN allocated_cents>0 THEN 'partial' ELSE 'open' END AS assignment
+                FROM movements
+            )";
+            $available=!empty($filter['available']);
+            $states=match($filter['assignment']){
+                'pending'=>['open','partial'],
+                ''=>['open','partial','assigned','reversal'],
+                default=>[$filter['assignment']]
+            };
             if($available)$states=array_values(array_intersect($states,['open','partial']));
-            $total=0;foreach($states as $state)$total+=$counts[$state];
-            $pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);$ids=[];$rows=[];
+            $condition=$states?'assignment IN ('.implode(',',array_fill(0,count($states),'?')).')':'FALSE';
+            $scope=$available?" WHERE assignment IN ('open','partial')":'';
+            $preferred=$filter['preferred']!==''?'(id=?) DESC,':'';
+            $sortArgs=$preferred!==''?[$filter['preferred']]:[];
+            // Share the materialized payment facts between counts and page
+            // selection. Even an empty or out-of-range page returns the counts.
+            $offset=($page-1)*$size;
+            $sql=$facts.", counts AS (
+                SELECT SUM(assignment='open') AS n_open,SUM(assignment='partial') AS n_partial,
+                    SUM(assignment='assigned') AS n_assigned,SUM(assignment='reversal') AS n_reversal
+                FROM classified $scope
+            ), visible AS (
+                SELECT id,booked_on FROM classified WHERE $condition
+                ORDER BY {$preferred}booked_on DESC,id DESC LIMIT $size OFFSET $offset
+            )
+            SELECT counts.*,visible.id FROM counts LEFT JOIN visible ON TRUE
+            ORDER BY {$preferred}booked_on DESC,id DESC";
+            $q=$this->db->prepare($sql);
+            $q->execute([...$args,...$states,...$sortArgs,...$sortArgs]);
+            $result=$q->fetchAll();
+            $counts=[];
+            foreach(['open','partial','assigned','reversal'] as $state)$counts[$state]=(int)$result[0]['n_'.$state];
+            $total=0;
+            foreach($states as $state)$total+=$counts[$state];
+            $pages=max(1,(int)ceil($total/$size));
+            $rows=[];
+            if($total && $page>$pages){
+                // Clamp stale deep links within the same snapshot.
+                $offset=($pages-1)*$size;
+                $q=$this->db->prepare($facts." SELECT id FROM classified WHERE $condition
+                    ORDER BY {$preferred}booked_on DESC,id DESC LIMIT $size OFFSET $offset");
+                $q->execute([...$args,...$states,...$sortArgs]);
+                $result=$q->fetchAll();
+            }
+            $page=min($page,$pages);
             if($total){
-                $stateWhere=' WHERE assignment IN ('.implode(',',array_fill(0,count($states),'?')).')';
-                $order=$filter['preferred']!==''?'(id=?) DESC,':'';$sortArgs=$filter['preferred']!==''?[$filter['preferred']]:[];
-                $q=$this->db->prepare('SELECT id FROM ('.$facts.') catalogue'.$stateWhere.' ORDER BY '.$order.'booked_on DESC,id DESC LIMIT '.$size.' OFFSET '.(($page-1)*$size));
-                $q->execute([...$args,...$states,...$sortArgs]);$ids=$q->fetchAll(\PDO::FETCH_COLUMN);
-                $q=$this->db->prepare('SELECT t.*,a.name AS account_name,a.kind AS account_kind,r.booked_on AS reversed_on,'.$this->transactionAllocatedSql().' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents'.$this->transactionSourceColumns().$joins.' AND t.id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
+                $ids=array_column($result,'id');
+                $q=$this->db->prepare('SELECT t.*,a.name AS account_name,a.kind AS account_kind,r.booked_on AS reversed_on,'.$allocated.' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents'.$this->transactionSourceColumns().$joins.' AND t.id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
                 $q->execute([...$args,...$ids]);$byId=[];foreach($q as $row){$row['allocated_cents']=(int)$row['allocated_cents'];$row['remaining_cents']=($row['reversal_of']||$row['reversed_on'])?0:abs((int)$row['cents'])-$row['allocated_cents'];$row['transaction_id']=$row['id'];$row['day']=$row['booked_on'];$row['reversal']=$row['reversal_of']!==null;$byId[$row['id']]=$row;}
                 foreach($ids as $id)$rows[]=$byId[$id];$rows=$this->bankProofRows($rows,$a['club_id']);
             }

@@ -7,8 +7,7 @@ final class Factory
         $guard=null;
         if($session&&PHP_SAPI!=='cli'){
             if(!is_string($_SESSION['auth_token']??null))throw new \DomainException('Native Anmeldung erforderlich.');
-            $bridge=\Kulturhus\Native\Integration\ManagerBridge::fromNativeSession($db,\Kulturhus\Native\Auth\Runtime::service($db),$_SESSION['auth_token']);
-            $guard=static function()use($bridge,$actor):void{if($bridge->managerActor()!==$actor)throw new \DomainException('Aktuelle Anmeldung geändert.');};
+            $guard=\Kulturhus\Native\Integration\ManagerBridge::sessionGuard($db,$actor,$_SESSION['auth_token']);
         }
         return new Manager($db,new Access($db,$actor,$guard),Runtime::catalog());
     }

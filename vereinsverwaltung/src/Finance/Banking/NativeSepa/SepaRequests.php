@@ -5,6 +5,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use Kulturhus\Native\Shared\Db;
 use Kulturhus\Verein\{Permissions,Finance,FinancePaymentAuthority,SepaOrders,MemberBankVault,ProductionRuntime,ContributionInvoices,Documents,PaymentFunding,NativeDebitReturnHistory};
 use Kulturhus\Verein\Infrastructure\Database\Transactions;
@@ -41,14 +42,31 @@ final class SepaRequests
     }
     private static function orderId(string $id):void{if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Lastschriftauftrag nicht verfügbar.',404);}
     private static function hash(array $review):string{unset($review['hash']);return hash('sha256',self::json($review));}
-    private function entrySource(string $id):array
+    /** Batch the physical locks. Keep each issued original's full verification. */
+    private function entrySources(array $ids):\Generator
     {
-        $actor=$this->actor();$entry=(new Finance($this->db,$this->actorId))->currentEntry($id);$invoice=null;
-        if(Db::run($this->db,'SELECT 1 FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT',[$actor['club_id'],$id])->fetchColumn()){
-            $original=(new ContributionInvoices($this->db,$this->actorId))->currentOriginal($id);$invoice=['invoice'=>$original['invoice'],'file'=>['document_id'=>$original['invoice']['document_id']]+$original['original']['file']+['snapshot_sha256'=>hash('sha256',$original['file']['snapshot']),'draft'=>$original['snapshot']['draft']]];
+        $actor=$this->actor();
+        $finance=new Finance($this->db,$this->actorId);
+        foreach(array_chunk($ids,50) as $chunk){
+            $entries=$finance->currentEntries($chunk);
+            $marks=implode(',',array_fill(0,count($chunk),'?'));
+            $issued=Db::run($this->db,"SELECT entry_id FROM contribution_invoices WHERE club_id=?
+                AND entry_id IN ($marks) ORDER BY entry_id FOR SHARE NOWAIT",[$actor['club_id'],...$chunk])->fetchAll(PDO::FETCH_COLUMN);
+            $issued=array_fill_keys($issued,true);
+            foreach($entries as $index=>$entry){
+                $id=$chunk[$index];
+                $invoice=null;
+                if(isset($issued[$entry['id']])){
+                    $original=(new ContributionInvoices($this->db,$this->actorId))->currentOriginal($id);
+                    $invoice=['invoice'=>$original['invoice'],'file'=>['document_id'=>$original['invoice']['document_id']]
+                        +$original['original']['file']+['snapshot_sha256'=>hash('sha256',$original['file']['snapshot']),'draft'=>$original['snapshot']['draft']]];
+                }
+                $entry_sha256=hash('sha256',self::json($entry));
+                $notes_sha256=hash('sha256',(string)$entry['notes']);
+                unset($entry['notes']);
+                yield $id=>compact('entry','entry_sha256','notes_sha256','invoice');
+            }
         }
-        $entry_sha256=hash('sha256',self::json($entry));$notes_sha256=hash('sha256',(string)$entry['notes']);unset($entry['notes']);
-        return compact('entry','entry_sha256','notes_sha256','invoice');
     }
     public function context(string $id):array
     {
@@ -85,7 +103,7 @@ final class SepaRequests
                     if($data['document']!=='')$source['return']['document']=$this->document($data['document']);
                 }
             }
-            foreach($ids as$id){$source['entries'][$id]=$this->entrySource($id);if(in_array($operation,['prepare','approve','export'],true)&&($source['entries'][$id]['invoice']['file']['draft']??false))throw new DomainException('Beitragsrechnung zuerst endgültig ausgeben und tatsächlich über die Lastschrift informieren.',422);}
+            foreach($this->entrySources($ids) as $id=>$row){$source['entries'][$id]=$row;if(in_array($operation,['prepare','approve','export'],true)&&($source['entries'][$id]['invoice']['file']['draft']??false))throw new DomainException('Beitragsrechnung zuerst endgültig ausgeben und tatsächlich über die Lastschrift informieren.',422);}
             $review=['input'=>$input,'normalized'=>$normalized,'source'=>$source,'no_transport'=>true,'no_new_money'=>true];return $review+['hash'=>self::hash($review)];
         });
     }
@@ -168,10 +186,13 @@ final class SepaRequests
         if(!is_string($search)||preg_match('//u',$search)!==1||mb_strlen($search,'UTF-8')>200||preg_match('/[\x00-\x1f\x7f]/',$search)||(!is_string($page)&&!is_int($page))||!preg_match('/\A[1-9][0-9]{0,8}\z/D',(string)$page)||($state&&(!is_string($status)||!in_array($status,['','prepared','approved','exported','submitted','cancelled'],true))))throw new DomainException('Ganze Lastschriftsuche, Status und Seite prüfen.',422);
         return ['search'=>$search,'page'=>(string)$page,'state'=>$status];
     }
-    private function page(string $select,string $from,string $where,array $args,string $sort,array $filter):array
+    private function page(string $select,string $from,string $where,array $args,string $sort,array $filter,bool $browse=false):array
     {
-        $total=(int)Db::run($this->db,'SELECT COUNT(*) '.$from.$where.' FOR SHARE NOWAIT',$args)->fetchColumn();$pages=max(1,(int)ceil($total/25));$error=(int)$filter['page']>$pages?'Verfügbare Lastschriftseite auswählen.':'';
-        $rows=$error===''?Db::run($this->db,'SELECT '.$select.' '.$from.$where.' ORDER BY '.$sort.' LIMIT 25 OFFSET '.(((int)$filter['page']-1)*25).' FOR SHARE NOWAIT',$args)->fetchAll():[];return ['rows'=>$rows,'total'=>$total,'pages'=>$pages,'page_input'=>$filter['page'],'page'=>$error===''?(int)$filter['page']:null,'error'=>$error,'per_page'=>25];
+        $fetch=$browse ? PreparedQueries::snapshotPage(...) : PreparedQueries::lockedPage(...);
+        ['rows'=>$rows,'total'=>$total,'pages'=>$pages]=$fetch($this->db,
+            $select,$from.$where,$sort,$args,(int)$filter['page'],25);
+        $error=(int)$filter['page']>$pages?'Verfügbare Lastschriftseite auswählen.':'';
+        return ['rows'=>$rows,'total'=>$total,'pages'=>$pages,'page_input'=>$filter['page'],'page'=>$error===''?(int)$filter['page']:null,'error'=>$error,'per_page'=>25];
     }
     public function listing(array $query=[]):array
     {
@@ -179,7 +200,30 @@ final class SepaRequests
     }
     public function candidates(array $query=[]):array
     {
-        $filter=self::controls($query);return $this->read(function()use($filter):array{$actor=$this->authority()['actor'];$where=" WHERE e.club_id=? AND e.kind='contribution' AND e.status='open' AND NOT EXISTS(SELECT 1 FROM sepa_order_items i WHERE i.club_id=e.club_id AND i.entry_id=e.id AND i.state='active')";$args=[$actor['club_id']];if($filter['search']!==''){$where.=' AND LOCATE(LOWER(?),LOWER(CONCAT_WS(CHAR(10),e.display_number,e.counterparty,e.description)))>0';$args[]=$filter['search'];}$result=$this->page('e.*','FROM finance_entries e',$where,$args,'e.due_date,e.id',$filter);$finance=new Finance($this->db,$this->actorId);foreach($result['rows']as&$row)$row=$finance->currentEntry($row['id']);unset($row);return $result;});
+        $filter=self::controls($query);
+        return $this->read(function()use($filter):array{
+            $actor=$this->authority()['actor'];
+            $where=" WHERE e.club_id=? AND e.kind='contribution' AND e.status='open'
+                AND NOT EXISTS(SELECT 1 FROM sepa_order_items i
+                    WHERE i.club_id=e.club_id AND i.entry_id=e.id AND i.state='active')";
+            $args=[$actor['club_id']];
+            if($filter['search']!==''){
+                $where.=' AND LOCATE(LOWER(?),LOWER(CONCAT_WS(CHAR(10),e.display_number,e.counterparty,e.description)))>0';
+                $args[]=$filter['search'];
+            }
+            // A locking range scan would also conflict with unrelated income
+            // and expense rows. Only the HTML page can discover IDs by snapshot.
+            $browse=$this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection && $this->db->pageRead()!==null;
+            $result=$this->page('e.id','FROM finance_entries e',$where,$args,'e.due_date,e.id',$filter,$browse);
+            $finance=new Finance($this->db,$this->actorId);
+            $result['rows']=$finance->currentEntries(array_column($result['rows'],'id'));
+            if ($browse) foreach ($result['rows'] as $entry) {
+                if ($entry['kind']!=='contribution' || $entry['status']!=='open') {
+                    throw new DomainException('Beleg geändert. Bitte erneut prüfen.',409);
+                }
+            }
+            return $result;
+        });
     }
     public function accounts():array
     {
@@ -188,7 +232,7 @@ final class SepaRequests
     public function selected(array $ids):array
     {
         if(count($ids)>500)throw new DomainException('1 bis 500 verschiedene Beitragsrechnungen auswählen.',422);
-        return $this->read(function()use($ids):array{$actor=$this->authority()['actor'];$ids=array_values(array_filter($ids,static fn(mixed $id):bool=>is_string($id)&&preg_match('/\A[a-zA-Z0-9_-]{1,128}\z/D',$id)===1));if(!$ids)return[];$rows=Db::run($this->db,"SELECT id,display_number,counterparty,amount_cents FROM finance_entries WHERE club_id=? AND kind='contribution' AND id IN (".implode(',',array_fill(0,count($ids),'?')).') FOR SHARE NOWAIT',[$actor['club_id'],...$ids])->fetchAll();$finance=new Finance($this->db,$this->actorId);foreach($rows as&$row)$row=$finance->currentEntry($row['id']);unset($row);return array_column($rows,null,'id');});
+        return $this->read(function()use($ids):array{$actor=$this->authority()['actor'];$ids=array_values(array_filter($ids,static fn(mixed $id):bool=>is_string($id)&&preg_match('/\A[a-zA-Z0-9_-]{1,128}\z/D',$id)===1));if(!$ids)return[];$rows=Db::run($this->db,"SELECT id FROM finance_entries WHERE club_id=? AND kind='contribution' AND id IN (".implode(',',array_fill(0,count($ids),'?')).') FOR SHARE NOWAIT',[$actor['club_id'],...$ids])->fetchAll();$finance=new Finance($this->db,$this->actorId);return array_column($finance->currentEntries(array_column($rows,'id')),null,'id');});
     }
     public function returns(string $order,array $query=[]):array
     {

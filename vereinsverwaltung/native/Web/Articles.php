@@ -98,18 +98,20 @@ final class Articles
         if ($id === '') {
             $query=$this->string($filters,'q');$status=$this->string($filters,'status')?:'active';$year=$this->string($filters,'year');
             if($year!==''&&!preg_match('/^(?:19|20|21)[0-9]{2}$/D',$year))throw new InvalidArgumentException('Ungültiges Beitragsjahr.');
-            $result=(new \Kulturhus\Native\Cms\ArticleCatalogue($this->db,$this->access))->listing($filters);
+            $result=(new \Kulturhus\Native\Cms\ArticleCatalogue($this->db,$this->access))->listing($filters,true);
             $items=$result['items'];$filters=$result['filters'];$this->listFilters=$filters;$query=$filters['q'];$status=$filters['status'];$year=$filters['year'];
             $states=['active'=>$this->contentText('Aktive Beiträge'),'draft'=>$this->contentText('Entwürfe'),'review'=>$this->contentText('Zur Prüfung'),'approved'=>$this->contentText('Freigegeben'),'published'=>$this->contentText('Veröffentlicht'),'archive'=>'Archiv','all'=>$this->contentText('Alle Beiträge')];
             $h.='<nav class="content-status-tabs" aria-label="'.Html::e($this->contentText('Beitragsstatus')).'">';
             foreach(['active','draft','review','approved','archive'] as $state)$h.='<a data-nav href="'.$e('/?'.http_build_query(['view'=>'news','status'=>$state,'q'=>$query,'year'=>$year])).'"'.($status===$state?' aria-current="page"':'').'>'.Html::e($this->contentText($states[$state])).'</a>';
             $h.='</nav><form method="get" action="/" class="content-list-filters">'.Html::hidden('view','news').Html::input('q',$this->contentText('Beiträge suchen'),$query,'search','maxlength="120"').Html::select('status',$this->contentText('Status'),$this->contentOptions($states),$status).Html::input('year',$this->contentText('Jahr'),$year,'number','min="1900" max="2199"').('<button class="btn btn-solid theme-primary">' . Html::e($this->contentText('Suchen')) . '</button><a data-nav href="/?view=news">' . Html::e($this->contentText('Zurücksetzen')) . '</a></form><p class="content-list-count">').$result['total'].(' ' . Html::e($this->contentText('Beiträge')) . '</p><div class="content-table-wrap"><table class="table content-management-table"><thead><tr><th scope="col">' . Html::e($this->contentText('Titel')) . '</th><th scope="col">' . Html::e($this->contentText('Datum')) . '</th><th scope="col">' . Html::e($this->contentText('Status')) . '</th><th scope="col">' . Html::e($this->contentText('Aktionen')) . '</th></tr></thead><tbody>');
             foreach ($items as $item) {
-                $rowEdit=$this->can('edit',$item['id']);
-                $h.='<tr data-news-row="'.$e($item['id']).('"><td data-label="' . Html::e($this->contentText('Titel')) . '"><a data-nav href="').$e($this->listUrl($item['id'])).'">'.$e($item['title']).'</a><small>/'.$e($item['slug']).('/</small></td><td data-label="' . Html::e($this->contentText('Datum')) . '">').$this->time($item['news_date']).('</td><td data-label="' . Html::e($this->contentText('Status')) . '"><span class="badge">').$this->status($item).'</span>'.$this->planning->summary($item).('</td><td data-label="' . Html::e($this->contentText('Aktionen')) . '"><div class="content-row-actions"><a data-nav href="').$e($this->listUrl($item['id'])).'">'.($rowEdit?Html::e($this->contentText('Bearbeiten')):Html::e($this->contentText('Ansehen'))).'</a>';
-                if($item['published_slug'] && $this->articles->publicArticle($item['published_slug']))$h.='<a href="/site/'.$e($item['published_slug']).('" target="_blank" rel="noopener">' . Html::e($this->contentText('Website ↗')) . '</a>');
+                $display=$result['display'][$item['id']]??null;
+                $rowEdit=$display['edit']??$this->can('edit',$item['id']);
+                $plan=$display===null?$this->planning->summary($item):$this->planning->summaryLabel($item,$display['plan']);
+                $h.='<tr data-news-row="'.$e($item['id']).('"><td data-label="' . Html::e($this->contentText('Titel')) . '"><a data-nav href="').$e($this->listUrl($item['id'])).'">'.$e($item['title']).'</a><small>/'.$e($item['slug']).('/</small></td><td data-label="' . Html::e($this->contentText('Datum')) . '">').$this->time($item['news_date']).('</td><td data-label="' . Html::e($this->contentText('Status')) . '"><span class="badge">').$this->status($item,$display).'</span>'.$plan.('</td><td data-label="' . Html::e($this->contentText('Aktionen')) . '"><div class="content-row-actions"><a data-nav href="').$e($this->listUrl($item['id'])).'">'.($rowEdit?Html::e($this->contentText('Bearbeiten')):Html::e($this->contentText('Ansehen'))).'</a>';
+                if($item['published_slug'] && ($display['website']??$this->articles->publicArticle($item['published_slug'])))$h.='<a href="/site/'.$e($item['published_slug']).('" target="_blank" rel="noopener">' . Html::e($this->contentText('Website ↗')) . '</a>');
                 if($item['archived']&&$rowEdit)$h.=$this->form('article-unarchive',$item).('<button class="btn btn-outline theme-secondary secondary">' . Html::e($this->contentText('Zurückholen')) . '</button></form>');
-                elseif(!$item['archived']&&$this->can('publish',$item['id']))$h.=$this->form('article-archive',$item).'<button class="btn btn-outline theme-secondary secondary">'.($item['published_revision']?'Archivieren &amp; offline nehmen':'Archivieren').'</button></form>';
+                elseif(!$item['archived']&&($display['publish']??$this->can('publish',$item['id'])))$h.=$this->form('article-archive',$item).'<button class="btn btn-outline theme-secondary secondary">'.($item['published_revision']?'Archivieren &amp; offline nehmen':'Archivieren').'</button></form>';
                 $h.='</div></td></tr>';
             }
             if(!$items)$h.=('<tr><td colspan="4">' . Html::e($this->contentText('Keine Beiträge für diese Auswahl.')) . '</td></tr>');
@@ -235,13 +237,13 @@ final class Articles
         return '<figure class="news-picture"><img src="/' . ($public ? 'media' : 'media-preview') . '/' . Html::e($id) . '/' . $size . '" alt="' . Html::e($caption) . '" width="' . Html::e($media['width']) . '" height="' . Html::e($media['height']) . '"'.$sources.($lead?' loading="eager" fetchpriority="high"':' loading="lazy"').' decoding="async">' . ($size === 'large' ? '<figcaption>' . Html::e($caption) . MediaCredit::render($media) . '</figcaption>' : '') . '</figure>';
     }
 
-    private function status(array $item): string
+    private function status(array $item,?array $display=null): string
     {
         if(!empty($item['archived']))return Html::e($this->contentText('Archiviert'));
         $review=$this->contentText(\Kulturhus\Native\Cms\NewsReview::LABELS[\Kulturhus\Native\Cms\NewsReview::status($item)]);
         if(empty($item['published_revision']))return Html::e($review).' / offline';
         $channels=[];
-        foreach(['website'=>'Website','rss'=>'RSS-Feed']as$channel=>$label)if($this->articles->publicArticle($item['published_slug'],$channel))$channels[]=$label;
+        foreach(['website'=>'Website','rss'=>'RSS-Feed']as$channel=>$label)if($display[$channel]??$this->articles->publicArticle($item['published_slug'],$channel))$channels[]=$label;
         return Html::e($channels?$this->contentFormat('Veröffentlicht · {channels}',['channels'=>implode(', ',$channels)]):$this->contentText('Freigegeben · kein öffentlicher Kanal'))
             .(!empty($item['has_unpublished_changes'])?' · '.Html::e($this->contentFormat('neuer Entwurf ({review})',['review'=>$review])):'');
     }

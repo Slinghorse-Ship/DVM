@@ -10,9 +10,9 @@ final class MemberCustomFields
     {
         return !empty($row['id'])?(string)$row['id']:substr(hash('sha256','legacy-field:'.($row['name']??'')),0,32);
     }
-    public static function definition(PDO $db,string $club):array
+    public static function definition(PDO $db,string $club,bool $lock=false):array
     {
-        $q=$db->prepare("SELECT payload,version FROM club_settings WHERE club_id=? AND section='fields'");$q->execute([$club]);$r=$q->fetch();
+        $q=$db->prepare("SELECT payload,version FROM club_settings WHERE club_id=? AND section='fields'".($lock?' FOR SHARE':''));$q->execute([$club]);$r=$q->fetch();
         $data=json_decode($r['payload']??'{}',true)?:[];$rows=[];
         foreach($data['rows']??[] as $row){$row['id']=self::id($row);$rows[]=$row;}
         return ['rows'=>$rows,'version'=>(int)($r['version']??0)];
@@ -24,7 +24,7 @@ final class MemberCustomFields
     public static function values(?string $json):array {return json_decode($json??'{}',true)?:[];}
     public static function save(PDO $db,string $club,string $contact,mixed $input,int $version):void
     {
-        $definition=self::definition($db,$club);
+        $definition=self::definition($db,$club,true);
         if($version!==$definition['version'])throw new DomainException('Die individuellen Felder wurden inzwischen geändert. Bitte die Seite neu laden und die Eingaben vergleichen.');
         if(!is_array($input))throw new DomainException('Individuelle Angaben prüfen.');
         $q=$db->prepare('SELECT custom_fields FROM contacts WHERE club_id=? AND id=?');$q->execute([$club,$contact]);$values=self::values($q->fetchColumn()?:'{}');$previousValues=$values;

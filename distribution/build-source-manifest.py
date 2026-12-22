@@ -73,6 +73,33 @@ def main():
         if name not in untracked or candidate.is_symlink() or not candidate.is_file() or not candidate.resolve().is_relative_to(root):
             raise RuntimeError('Explicit untracked source path is not safe: ' + name)
         paths.append(name)
+    # OPcache can serve literal arrays without hashing thousands of labels on every page.
+    for language in ('interface', 'de', 'en', 'browser'):
+        dictionary = root / f'vereinsverwaltung/native/Language/compiled-{language}.php'
+        if dictionary.is_symlink():
+            raise RuntimeError('Unsafe language catalogue path')
+        data = subprocess.check_output(['php', 'distribution/build-language.php', language], cwd=root)
+        if options.check:
+            if not dictionary.is_file() or dictionary.read_bytes() != data:
+                print(f'Stale manager labels for {language}')
+                return 1
+        else:
+            dictionary.write_bytes(data)
+    # Reuse the release hashes. The runtime still chooses allowed assets
+    # exclusively from its own registries, never from this version index.
+    index = root / 'vereinsverwaltung/src/Web/asset-versions.json'
+    if index.is_symlink():
+        raise RuntimeError('Unsafe asset index path')
+    assets = inventory(root, [name for name in paths if name.startswith('vereinsverwaltung/')
+                              and name.endswith(('.js', '.css'))])['files']
+    versions = {item['path'].removeprefix('vereinsverwaltung/'): item['sha256'][:16] for item in assets}
+    encoded = json.dumps(versions, ensure_ascii=False, indent=2) + '\n'
+    if options.check:
+        if not index.is_file() or index.read_text(encoding='utf-8') != encoded:
+            print('Stale manager asset versions')
+            return 1
+    else:
+        index.write_text(encoded, encoding='utf-8', newline='\n')
     expected = inventory(root, paths)
     destination = root / 'distribution/source-files.json'
     if options.check:

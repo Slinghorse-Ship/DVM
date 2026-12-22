@@ -10,7 +10,7 @@ final class PageOverview
     public function __construct(private PDO $db, private Access $access) {}
     public function read(): array
     {
-        return Db::atomic(
+        return Db::read(
             $this->db,
             fn() => [
                 "counts" => (new PageSummary($this->db, $this->access))->read(),

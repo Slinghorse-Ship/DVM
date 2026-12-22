@@ -1,4 +1,4 @@
-const {chromium}=require('C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const path=require('node:path'),fs=require('node:fs'),assert=require('node:assert/strict');
 const origin='http://127.0.0.1:8108',output=path.resolve(__dirname,'../../.local/native-cms-integration');
 (async()=>{const browser=await chromium.launch({headless:true}),page=await browser.newPage({viewport:{width:1440,height:1000}}),checks=[];const check=(v,s)=>{assert.ok(v,s);checks.push(s);};try{

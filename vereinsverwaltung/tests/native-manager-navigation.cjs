@@ -1,4 +1,4 @@
-const {chromium}=require('C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const origin='http://127.0.0.1:8111',output=path.resolve(__dirname,'../../.local/native-cms-integration/integrated-manager-runtime');
 const credentials=JSON.parse(fs.readFileSync(path.join(output,'browser-credentials.json'),'utf8'));

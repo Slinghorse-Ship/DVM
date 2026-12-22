@@ -63,9 +63,31 @@ final class ActivityReportReview
         $a=$this->access();$supplement=self::text($supplement,true);
         // Calendar facts are shared. Restricted minutes are separate evidence, not silently copied.
         $generated=(new ActivityReport($this->db,$this->actor,$this->website))->build($from,$to,$this->kind,false);
-        $raw=$this->q("SELECT payload FROM club_settings WHERE club_id=? AND section='club'",[$a['club_id']])->fetchColumn();$settings=$raw?json_decode($raw,true,32,JSON_THROW_ON_ERROR):[];
+        return $this->formatSource($a['club_id'],$from,$to,$supplement,$generated);
+    }
+
+    /** Generate the internal worksheet and the minutes-free report in the
+     * same read. Existing approvals still verify their original source. */
+    public function taxPackage(int $from,int $to,string $supplement):array
+    {
+        if($this->kind!=='tax')throw new \LogicException('Steuerbericht erforderlich.');
+        $a=$this->access();
+        $reports=(new ActivityReport($this->db,$this->actor,$this->website))->versions($from,$to,'tax');
+        $draft=$this->forPeriod($from,$to);
+        $review=['kind'=>'tax','id'=>$draft['id']??null,'version'=>(int)($draft['version']??0),
+            'body'=>$draft['body']??$this->formatSource($a['club_id'],$from,$to,self::text($supplement,true),$reports['facts'])['text'],
+            'approved'=>$draft!==null&&$draft['supplement']===$supplement&&$this->approved($draft)];
+        return [$reports['internal'],$draft,$review];
+    }
+
+    private function formatSource(string $clubId,int $from,int $to,string $supplement,array $generated):array
+    {
+        $sections=$this->kind==='tax'?"'club','tax'":"'club'";
+        $values=$this->q("SELECT section,payload FROM club_settings WHERE club_id=? AND section IN ($sections)",[$clubId])->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $settings=!empty($values['club'])?json_decode($values['club'],true,32,JSON_THROW_ON_ERROR):[];
         $club=array_intersect_key($settings,array_flip(['name','street','postcode','city']));
-        $purpose='';if($this->kind==='tax'){$raw=$this->q("SELECT payload FROM club_settings WHERE club_id=? AND section='tax'",[$a['club_id']])->fetchColumn();$tax=$raw?json_decode($raw,true,32,JSON_THROW_ON_ERROR):[];$purpose=(string)($tax['purpose']??'');}
+        $tax=!empty($values['tax'])?json_decode($values['tax'],true,32,JSON_THROW_ON_ERROR):[];
+        $purpose=(string)($tax['purpose']??'');
         $period=$from===$to?(string)$from:$from.' - '.$to;
         $facts=preg_replace('/^Tätigkeitsbericht[^\n]*\n/u','',$generated['text'],1);
         $text=self::KINDS[$this->kind].' '.$period."\n";

@@ -24,6 +24,10 @@ final class EditionSaveRequests
     }
     public static function installed(PDO $db):bool
     {
+        if($db instanceof \Kulturhus\Verein\MySqlDatabaseConnection){
+            $flags=\Kulturhus\Native\Integration\ManagerPageSettings::editorModules($db);
+            if($flags!==null)return $flags['requests'];
+        }
         if((int)Db::run($db,"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('native_schema_versions','native_communication_save_requests')")->fetchColumn()!==2)return false;
         return (int)Db::run($db,"SELECT version FROM native_schema_versions WHERE module='communication'")->fetchColumn()>=16;
     }

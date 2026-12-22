@@ -52,25 +52,34 @@ final class TaxPreparation
     }
     public function build(int $from,int $to,string $activity,array $selected=[],array $yearNotes=[],array $guide=[]):array
     {
-        $a=$this->access();if($from<2000||$to>(int)date('Y')||$to<$from||$to-$from>2)throw new DomainException('Ein bis drei Kalenderjahre zwischen 2000 und dem laufenden Jahr auswählen.');
-        if(strlen($activity)>40000||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$activity))throw new DomainException('Tätigkeitsbericht prüfen (maximal 40.000 Zeichen).');
-        if(count($selected)>10||count(array_unique($selected,SORT_REGULAR))!==count($selected))throw new DomainException('Höchstens zehn unterschiedliche PDF-Unterlagen wählen.');
-        foreach($selected as $id)if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))throw new DomainException('Dokumentauswahl prüfen.');
-        $manual=TaxYearNotes::normalize($yearNotes,$from,$to);$declaration=TaxDeclarationGuide::normalize($guide);
-        $files=[];$reports=[];$periodReports=[];$docs=new Documents($this->db,$this->actor);$sources=[];$size=0;$rowCount=0;
-        $own=!$this->db->inTransaction();if($own)$this->db->beginTransaction();
+        $own=!$this->db->inTransaction();
+        if($own){
+            if($this->db instanceof MySqlDatabaseConnection){
+                $this->db->exec('START TRANSACTION READ ONLY');
+            }else{
+                // Preserve the transaction boundary for PDO adapters and their hooks.
+                $this->db->exec('SET TRANSACTION READ ONLY');
+                $this->db->beginTransaction();
+            }
+        }
         try{
-            $generatedActivity=(new ActivityReport($this->db,$this->actor))->build($from,$to);
-            $review=new ActivityReportReview($this->db,$this->actor);$activityDraft=$review->forPeriod($from,$to);
-            $reviewedActivity=['kind'=>'tax','id'=>$activityDraft['id']??null,'version'=>(int)($activityDraft['version']??0),
-                'body'=>$activityDraft['body']??$review->source($from,$to,$activity)['text'],
-                'approved'=>$activityDraft!==null&&$activityDraft['supplement']===$activity&&$review->approved($activityDraft)];
+            $a=$this->access();
+            if($from<2000||$to>(int)date('Y')||$to<$from||$to-$from>2)throw new DomainException('Ein bis drei Kalenderjahre zwischen 2000 und dem laufenden Jahr auswählen.');
+            if(strlen($activity)>40000||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$activity))throw new DomainException('Tätigkeitsbericht prüfen (maximal 40.000 Zeichen).');
+            if(count($selected)>10||count(array_unique($selected,SORT_REGULAR))!==count($selected))throw new DomainException('Höchstens zehn unterschiedliche PDF-Unterlagen wählen.');
+            foreach($selected as $id)if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))throw new DomainException('Dokumentauswahl prüfen.');
+            $manual=TaxYearNotes::normalize($yearNotes,$from,$to);$declaration=TaxDeclarationGuide::normalize($guide);
+            $files=[];$reports=[];$periodReports=[];$docs=new Documents($this->db,$this->actor);$sources=[];$size=0;$rowCount=0;
+            [$generatedActivity,$activityDraft,$reviewedActivity]=(new ActivityReportReview($this->db,$this->actor))->taxPackage($from,$to,$activity);
             $stored=DocumentCatalog::query($this->db,"SELECT payload FROM club_settings WHERE club_id=? AND section='club'",[$a['club_id']])->fetchColumn();$club=$stored?json_decode($stored,true,32,JSON_THROW_ON_ERROR):SettingsSchema::defaults('club');
             $tax=(new Settings($this->db,$this->actor))->section('tax');$basis=(string)($tax['data']['accounting_basis']??'euer');
             if(!in_array($basis,['euer','balance'],true))throw new DomainException('Jahresabschlussart in den Steuereinstellungen prüfen.');
             $finance=new FinanceReports($this->db,$this->actor);
             for($year=$from;$year<=$to;$year++){
-                $range=['from'=>$year.'-01-01','to'=>$year.'-12-31','resolution'=>'month'];$income=$finance->income($range);$annual=(new TaxAnnualReport($this->db,$this->actor))->build($year);$journal=['rows'=>$annual['rows'],'signed_total_cents'=>$annual['totals']['result_cents'],'count'=>count($annual['rows'])];
+                [$income,$recorded,$detail]=$finance->annualStatements($year);
+                $annual=TaxAnnualReport::fromRecordedPayments($year,$recorded,$detail);
+                unset($recorded,$detail);
+                $journal=['rows'=>$annual['rows'],'signed_total_cents'=>$annual['totals']['result_cents'],'count'=>count($annual['rows'])];
                 $rowCount+=count($journal['rows']);if($rowCount>20000)throw new DomainException('Mehr als 20.000 Journalzeilen. Die Steuerunterlagen bitte für einzelne Kalenderjahre erstellen.');
                 unset($annual['rows']);$reports[$year]=['income'=>$income,'journal'=>$journal,'annual'=>$annual];$rows=[['Zahlungsdatum','Transaktion','Belegnummer','Betrag in Cent mit Vorzeichen','Steuersphäre','Sollkonto','Habenkonto','Beschreibung','Zahlungspartner','Prüfhinweis']];
                 foreach($journal['rows'] as $r)$rows[]=[$r['payment_date'],$r['transaction_id'],$r['receipt_number'],$r['signed_cents'],$r['sphere'],$r['debit_account_number'],$r['credit_account_number'],$r['description'],$r['counterparty'],$r['info']];

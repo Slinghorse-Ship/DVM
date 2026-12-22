@@ -1,5 +1,5 @@
 /* Local synthetic integration only. No remote browser or production fixtures. */
-const { chromium } = require(process.env.KH_PLAYWRIGHT_MODULE || 'C:/Users/wehla/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const { chromium } = require(process.env.KH_PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');

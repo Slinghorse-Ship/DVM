@@ -3,6 +3,7 @@ namespace Kulturhus\Verein;
 require_once __DIR__.'/Pagination.php';
 require_once __DIR__.'/../Events/AppointmentSeries.php';
 use DomainException;
+use Kulturhus\Verein\Infrastructure\Database\{PreparedQueries,Transactions};
 use PDO;
 /** Actor IDs must originate from the application's own authenticated session. */
 final class Registry
@@ -92,7 +93,7 @@ final class Registry
     }
     public function saveContact(?string $id, int $version, string $kind, string $name, string $email, string $address, ?array $details = null): string
     {
-        return $this->transaction(function () use ($id, $version, $kind, $name, $email, $address, $details): string {
+        $save=function () use ($id, $version, $kind, $name, $email, $address, $details): string {
             $a = $this->actor(true);
             $name = trim($name); $email = trim($email); $address = trim($address);
             if (!in_array($kind, ['person', 'organisation'], true) || $name === '' || strlen($name) > 200
@@ -105,7 +106,8 @@ final class Registry
                     ->execute([$id,$a['club_id'],$kind,$name,$email,$address]);
                 $version = 1;
             } else {
-                $existing = $this->contact($id);
+                $existing=DocumentCatalog::query($this->db,'SELECT kind FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL FOR UPDATE',[$a['club_id'],$id])->fetch();
+                if(!$existing)throw new DomainException('Profil nicht verfügbar.');
                 if ($existing['kind'] !== $kind) throw new DomainException('Profilart kann nach Anlage nicht geändert werden.');
                 $q = $this->db->prepare('UPDATE contacts SET name=?,email=?,address=?,version=version+1 WHERE club_id=? AND id=? AND version=?');
                 $q->execute([$name,$email,$address,$a['club_id'],$id,$version]);
@@ -128,7 +130,11 @@ final class Registry
             if($details!==null&&array_key_exists('custom_fields',$details))MemberCustomFields::save($this->db,$a['club_id'],$id,$details['custom_fields'],(int)($details['custom_fields_version']??-1));
             $this->audit($a, 'contact.saved', $id, $version);
             return $id;
-        });
+        };
+        // Creation may also enrol a member. An existing profile owns its row
+        // and version and can be edited independently of invoice numbering.
+        if($id===null||$this->insideTransaction)return $this->transaction($save);
+        return Transactions::rowLocked($this->db,$save);
     }
     public function createOrganisationOnce(array $data,string $key,callable $guard,?callable $afterCreate=null,array $requestExtra=[]):array
     {
@@ -220,7 +226,7 @@ final class Registry
     {
         try {$this->actor();return true;}catch(DomainException){return false;}
     }
-    public function contactPage(array $filters = [], int $page = 1, int $size = 25): array
+    public function contactPage(array $filters = [], int $page = 1, int $size = 25, ?int $duesYear = null): array
     {
         $a=$this->actor();$filters=self::filters($filters);
         [$base,$params]=$this->contactProjection($a,$filters['as_of']);$where=['1=1'];
@@ -229,21 +235,61 @@ final class Registry
         $where[]=$scope[$filters['list']];
         if($filters['status']!==''){$where[]='member_status=?';$params[]=$filters['status'];}
         if($filters['kind']!==''){$where[]='kind=?';$params[]=$filters['kind'];}
-        $sql=' FROM ('.$base.') profiles WHERE '.implode(' AND ',$where);
-        $q=$this->db->prepare('SELECT COUNT(*)'.$sql);$q->execute($params);$count=(int)$q->fetchColumn();
-        $size=max(10,min(100,$size));$window=Pagination::window($count,max(1,$page),$size);$pages=$window['pages'];$page=$window['page'];
-        $sort=['name'=>'name','number'=>'member_number','status'=>'member_status','birthday'=>"substr(birthday,6)"][$filters['sort']];
-        $q=$this->db->prepare('SELECT *'.$sql.' ORDER BY '.$sort.' '.$filters['direction'].', id LIMIT '.$size.' OFFSET '.(($page-1)*$size));$q->execute($params);
-        return ['rows'=>$q->fetchAll(),'total'=>$count,'page'=>$page,'pages'=>$pages,'size'=>$size,'filters'=>$filters];
+        $size = max(10, min(100, $size));
+        $sort = ['name'=>'name','number'=>'member_number','status'=>'member_status','birthday'=>'SUBSTR(birthday,6)'][$filters['sort']];
+        $order = $sort.' '.$filters['direction'].', id';
+        $predicate = implode(' AND ', $where);
+
+        // One statement and one snapshot. Rank narrow keys only, then fetch
+        // full contacts for the visible page. Clamp oversized page numbers in
+        // SQL so even the last page needs no second count or fallback query.
+        $ranked = "WITH ranked AS (
+                    SELECT club_id,id,member_number,member_status,
+                           ROW_NUMBER() OVER (ORDER BY $order) AS row_num,
+                           COUNT(*) OVER () AS match_count
+                    FROM ($base) profiles WHERE $predicate
+                ), visible AS (
+                    SELECT ranked.*,ROW_NUMBER() OVER (ORDER BY row_num) AS first_row
+                    FROM ranked WHERE (row_num-1) DIV $size = LEAST(?, (match_count-1) DIV $size)
+                )";
+        $params[]=max(1,$page)-1;
+        $columns=$joins='';
+        $source='visible v JOIN';
+        $dues=[];
+        if ($duesYear!==null) {
+            $finance=new Finance($this->db,$this->actorId);
+            [$columns,$joins,$args]=$finance->catalogueDuesSql($duesYear,(int)substr(Finance::today(),0,4));
+            array_push($params,...$args);
+            // Preserve a single carrier row for historical payers if no contacts match.
+            $source='(SELECT 1) anchor LEFT JOIN visible v ON TRUE LEFT JOIN';
+        }
+        $sql="$ranked SELECT c.*,v.member_number,v.member_status,v.match_count AS _match_count $columns
+              FROM $source contacts c ON c.club_id=v.club_id AND c.id=v.id $joins ORDER BY v.row_num";
+        $q=$this->db->prepare($sql);
+        $q->execute($params);
+        $rows=$q->fetchAll();
+        if ($duesYear!==null) $dues['dues']=$finance->extractCatalogueDues($rows,$duesYear);
+        $window = Pagination::window((int)($rows[0]['_match_count'] ?? 0), max(1,$page), $size);
+        foreach ($rows as &$row) unset($row['_match_count']);
+        unset($row, $window['offset']);
+        return ['rows'=>$rows] + $window + ['filters'=>$filters] + $dues;
     }
     /** Read membership periods at a date; names and contact details remain the current permitted profile. */
     private function contactProjection(array $actor,string $day):array
     {
         $access="c.archived_at IS NULL AND c.club_id=? AND (?='members' OR c.id=?)";
         $params=[$actor['club_id'],$actor['role'],$actor['contact_id']];
-        if($day==='')return ["SELECT c.*, (SELECT m.member_number FROM memberships m FORCE INDEX (membership_contact) WHERE m.club_id=c.club_id AND m.contact_id=c.id ORDER BY m.starts_on DESC,m.id DESC LIMIT 1) AS member_number,
-            COALESCE((SELECT m.status FROM memberships m FORCE INDEX (membership_contact) WHERE m.club_id=c.club_id AND m.contact_id=c.id ORDER BY m.starts_on DESC,m.id DESC LIMIT 1),'kontakt') AS member_status
-            FROM contacts c WHERE ".$access,$params];
+        // A contact may have several membership periods. Pick exactly one
+        // indexed period per visible contact, even if start dates coincide.
+        if ($day === '') return ["SELECT c.*,m.member_number,COALESCE(m.status,'kontakt') AS member_status
+            FROM contacts c
+            LEFT JOIN LATERAL (
+                SELECT period.member_number,period.status
+                FROM memberships period FORCE INDEX (membership_contact)
+                WHERE period.club_id=c.club_id AND period.contact_id=c.id
+                ORDER BY period.starts_on DESC,period.id DESC LIMIT 1
+            ) m ON TRUE
+            WHERE ".$access,$params];
         // The old 'ehemalig' value destroyed the previous type. Only a recorded original can restore it.
         $sql="SELECT c.*,m.member_number,CASE
             WHEN m.id IS NULL THEN 'kontakt'
@@ -275,13 +321,18 @@ final class Registry
     }
     public function saveList(string $name,array $filters): string
     {
-        return $this->transaction(function()use($name,$filters):string{
+        return Transactions::rowLocked($this->db,function()use($name,$filters):string{
             $a=$this->actor(true);$name=trim($name);
             if($name===''||strlen($name)>100)throw new DomainException('Bitte einen Listennamen bis 100 Zeichen eingeben.');
-            $q=$this->db->prepare('SELECT 1 FROM saved_lists WHERE club_id=? AND name=?');$q->execute([$a['club_id'],$name]);
-            if($q->fetchColumn())throw new DomainException('Eine Liste mit diesem Namen existiert bereits.');
             $id=bin2hex(random_bytes(16));
-            $this->db->prepare('INSERT INTO saved_lists VALUES (?,?,?,?,?)')->execute([$id,$a['club_id'],$name,json_encode(self::filters($filters),JSON_THROW_ON_ERROR),$a['id']]);
+            // The unique (club_id,name) key arbitrates concurrent first saves.
+            try{
+                $this->db->prepare('INSERT INTO saved_lists (id,club_id,name,filters,created_by) VALUES (?,?,?,?,?)')
+                    ->execute([$id,$a['club_id'],$name,json_encode(self::filters($filters),JSON_THROW_ON_ERROR),$a['id']]);
+            }catch(\PDOException $failure){
+                if((int)($failure->errorInfo[1]??0)!==1062)throw $failure;
+                throw new DomainException('Eine Liste mit diesem Namen existiert bereits.',0,$failure);
+            }
             $this->audit($a,'list.created',$id,1);return $id;
         });
     }
@@ -291,7 +342,7 @@ final class Registry
     }
     public function deleteList(string $id): void
     {
-        $this->transaction(function()use($id):void{
+        Transactions::rowLocked($this->db,function()use($id):void{
             $a=$this->actor(true);$q=$this->db->prepare('DELETE FROM saved_lists WHERE club_id=? AND id=?');$q->execute([$a['club_id'],$id]);
             if($q->rowCount()!==1)throw new DomainException('Liste nicht verfügbar.');$this->audit($a,'list.deleted',$id,1);
         });
@@ -359,21 +410,63 @@ final class Registry
         return $events;
     }
     /** Small current dashboard event metadata, without descriptions or participant bodies. */
+    private ?\WeakMap $dashboardCalendar=null;
     public function dashboardAppointments(string $from,string $to):array
     {
         self::date($from);self::date($to);if($from>=$to)throw new DomainException('Ungültiger Zeitraum.');
         return$this->overviewRead(function()use($from,$to):array{
             $a=$this->calendarActor();$zone=new \DateTimeZone('Europe/Berlin');$utc=new \DateTimeZone('UTC');
             $until=(new \DateTimeImmutable($to.' 00:00:00',$zone))->setTimezone($utc)->format('Y-m-d\TH:i:s\Z');$now=max(gmdate('Y-m-d\TH:i:s\Z'),(new \DateTimeImmutable($from.' 00:00:00',$zone))->setTimezone($utc)->format('Y-m-d\TH:i:s\Z'));
-            $q=$this->db->prepare("SELECT e.id,e.title,e.starts_at,e.ends_at,e.location FROM appointments e WHERE e.club_id=? AND e.activity_state<>'cancelled' AND e.starts_at<? AND e.ends_at>=? AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?".$this->overviewLock().")) ORDER BY e.starts_at,e.id".$this->overviewLock());$q->execute([$a['club_id'],$until,$now,$a['role'],$a['contact_id']]);$rows=$q->fetchAll();
-            foreach($this->websiteCalendar?->choiceIndex($a['club_id'],true,true)??[]as$row)if(!$row['cancelled']&&$row['starts_at']<$until&&$row['ends_at']>=$now)$rows[]=array_intersect_key($row,array_flip(['id','title','starts_at','ends_at','location']));
-            usort($rows,static fn(array $left,array $right):int=>[$left['starts_at'],$left['id']]<=>[$right['starts_at'],$right['id']]);return ['rows'=>array_slice($rows,0,4),'total'=>count($rows),'from'=>$from,'to'=>$to];
+            $lock=$this->overviewLock();
+            $sql="SELECT e.id,e.title,e.starts_at,e.ends_at,e.location,COUNT(*) OVER () AS match_count
+                FROM appointments e WHERE e.club_id=? AND e.activity_state<>'cancelled' AND e.starts_at<? AND e.ends_at>=?
+                AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t
+                    WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?$lock))
+                ORDER BY e.starts_at,e.id LIMIT 4$lock";
+            $params=[$a['club_id'],$until,$now,$a['role'],$a['contact_id']];
+            $page=$this->db instanceof MySqlDatabaseConnection?$this->db->pageRead():null;
+            // Setup counts earlier and later appointments too, but only staff can
+            // see that indicator. Do not fetch any out-of-range event details.
+            $setup=$page && $a['role']==='members' && $this->canWriteCalendar();
+            if($setup){
+                $sql="WITH upcoming AS ($sql)
+                    SELECT u.*,IF(u.id IS NOT NULL,1,EXISTS(SELECT 1 FROM appointments
+                        WHERE club_id=? AND activity_state<>'cancelled' LIMIT 1$lock)) AS any_appointment
+                    FROM (SELECT 1) anchor LEFT JOIN upcoming u ON TRUE";
+                $params[]=$a['club_id'];
+            }
+            $q=$this->db->prepare($sql);
+            $q->execute($params);
+            $rows=$q->fetchAll();
+            $total=(int)($rows[0]['match_count']??0);
+            $exists=$total>0||!empty($rows[0]['any_appointment']);
+            if(!$total)$rows=[];
+            foreach($rows as &$entry)unset($entry['match_count'],$entry['any_appointment']);
+            unset($entry);
+            foreach($this->websiteCalendar?->choiceIndex($a['club_id'],true,true)??[] as $row){
+                if($row['cancelled'])continue;
+                $exists=true;
+                if($row['starts_at']<$until&&$row['ends_at']>=$now){
+                    ++$total;
+                    $rows[]=array_intersect_key($row,array_flip(['id','title','starts_at','ends_at','location']));
+                }
+            }
+            if($setup){
+                $this->dashboardCalendar??=new \WeakMap();
+                $this->dashboardCalendar[$page]=$exists;
+            }
+            usort($rows,static fn(array $left,array $right):int=>[$left['starts_at'],$left['id']]<=>[$right['starts_at'],$right['id']]);
+            return ['rows'=>array_slice($rows,0,4),'total'=>$total,'from'=>$from,'to'=>$to];
         });
     }
     public function hasDashboardAppointment():bool
     {
         return$this->overviewRead(function():array{
-            $a=$this->calendarActor();$q=$this->db->prepare("SELECT e.id FROM appointments e WHERE e.club_id=? AND e.activity_state<>'cancelled' AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?".$this->overviewLock().")) ORDER BY e.id LIMIT 1".$this->overviewLock());$q->execute([$a['club_id'],$a['role'],$a['contact_id']]);if($q->fetchColumn())return ['exists'=>true];
+            $a=$this->calendarActor();
+            $page=$this->db instanceof MySqlDatabaseConnection?$this->db->pageRead():null;
+            $known=$page?($this->dashboardCalendar[$page]??null):null;
+            if($known!==null)return ['exists'=>$known];
+            $q=$this->db->prepare("SELECT e.id FROM appointments e WHERE e.club_id=? AND e.activity_state<>'cancelled' AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?".$this->overviewLock().")) ORDER BY e.id LIMIT 1".$this->overviewLock());$q->execute([$a['club_id'],$a['role'],$a['contact_id']]);if($q->fetchColumn())return ['exists'=>true];
             foreach($this->websiteCalendar?->choiceIndex($a['club_id'],true)??[]as$row)if(!$row['cancelled'])return ['exists'=>true];return ['exists'=>false];
         })['exists'];
     }
@@ -401,22 +494,36 @@ final class Registry
             if (!$this->websiteCalendar) throw new DomainException('Veranstaltung nicht verfügbar.');
             return $this->websiteCalendar->appointment($a['club_id'],$id);
         }
+        return $this->internalAppointment($id,true);
+    }
+    private function internalAppointment(string $id,bool $includePeople):array
+    {
         $a=$this->calendarActor();$q=$this->db->prepare("SELECT * FROM appointments e WHERE club_id=? AND id=? AND (?='members' OR EXISTS (SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?))".($this->db->inTransaction()&&$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR SHARE':''));
         $q->execute([$a['club_id'],$id,$a['role'],$a['contact_id']]);$event=$q->fetch();
         if(!$event)throw new DomainException('Termin nicht verfügbar.');
+        if(!$includePeople)return $event;
         $q=$this->db->prepare("SELECT t.contact_id,t.response,c.name FROM appointment_attendees t JOIN contacts c ON c.club_id=t.club_id AND c.id=t.contact_id WHERE t.club_id=? AND t.appointment_id=? AND (?='members' OR t.contact_id=?) ORDER BY c.name");
         $q->execute([$a['club_id'],$id,$a['role'],$a['contact_id']]);$event['attendees']=$q->fetchAll();return $event;
     }
     public function saveAppointment(?string $id,int $version,array $data,array $attendees): string
     {
         if ($id !== null && str_starts_with($id, 'website:')) throw new DomainException('Datum und Uhrzeit dieser Veranstaltung bitte in Eventbrite ändern.');
-        return $this->transaction(function()use($id,$version,$data,$attendees):string{
+        $save=function()use($id,$version,$data,$attendees):string{
             $a=$this->calendarWriter();$title=trim((string)($data['title']??''));$location=trim((string)($data['location']??''));$description=trim((string)($data['description']??''));$category=(string)($data['category']??'verein');
             if($title===''||strlen($title)>200||strlen($location)>300||strlen($description)>10000||!in_array($category,['verein','vorstand','kultur'],true)||count($attendees)>10000)throw new DomainException('Bitte Titel, Kategorie und Termindaten prüfen.');
             $start=self::localTime((string)($data['start']??''));$end=self::localTime((string)($data['end']??''));
             if($end<=$start)throw new DomainException('Das Ende muss nach dem Beginn liegen.');
-            foreach(array_unique($attendees) as $contact)if(!is_string($contact)||!DocumentCatalog::query($this->db,'SELECT 1 FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL',[$a['club_id'],$contact])->fetchColumn())throw new DomainException('Teilnehmer nicht verfügbar.');
-            $old=$id!==null?$this->appointment($id):[];
+            foreach($attendees as $contact)if(!is_string($contact))throw new DomainException('Teilnehmer nicht verfügbar.');
+            $attendees=array_values(array_unique($attendees));
+            sort($attendees,SORT_STRING);
+            foreach(array_chunk($attendees,500) as $batch){
+                $marks=implode(',',array_fill(0,count($batch),'?'));
+                $q=DocumentCatalog::query($this->db,"SELECT id FROM contacts
+                    WHERE club_id=? AND archived_at IS NULL AND id IN ($marks) ORDER BY id FOR SHARE",
+                    [$a['club_id'],...$batch]);
+                if(array_diff($batch,$q->fetchAll(PDO::FETCH_COLUMN)))throw new DomainException('Teilnehmer nicht verfügbar.');
+            }
+            $old=$id!==null?$this->internalAppointment($id,false):[];
             $state=(string)($data['activity_state']??$old['activity_state']??'planned');$kind=(string)($data['activity_kind']??$old['activity_kind']??'event');$summary=trim((string)($data['report_summary']??$old['report_summary']??''));$source=trim((string)($data['source_reference']??$old['source_reference']??''));
             if(!in_array($state,['planned','completed','cancelled'],true)||!in_array($kind,['event','external','assembly','board','other'],true)||strlen($summary)>5000||($source!==''&&!preg_match('~^https://www\.facebook\.com/events/[0-9]+/$~D',$source)))throw new DomainException('Veranstaltungsstatus, Berichtstext oder Facebook-Quelle prüfen.');
             if(in_array($old['activity_kind']??'',['assembly','board'],true))BoardAccess::require($this->db,$this->actorId);
@@ -427,21 +534,45 @@ final class Registry
             }
             if($state==='completed'&&$end>gmdate('Y-m-d\TH:i:s\Z'))throw new DomainException('Zukünftige Termine können noch nicht als durchgeführt bestätigt werden.');
             if($source!==''&&DocumentCatalog::query($this->db,'SELECT 1 FROM appointments WHERE club_id=? AND source_reference=? AND id!=?',[$a['club_id'],$source,$id??''])->fetchColumn())throw new DomainException('Diese Facebook-Veranstaltung ist bereits erfasst.');
+            $creating=$id===null;
             if($id===null){$id=bin2hex(random_bytes(16));$version=1;$this->db->prepare('INSERT INTO appointments (id,club_id,title,starts_at,ends_at,location,description,category) VALUES (?,?,?,?,?,?,?,?)')->execute([$id,$a['club_id'],$title,$start,$end,$location,$description,$category]);}
             else{$q=$this->db->prepare('UPDATE appointments SET title=?,starts_at=?,ends_at=?,location=?,description=?,category=?,version=version+1 WHERE club_id=? AND id=? AND version=?');$q->execute([$title,$start,$end,$location,$description,$category,$a['club_id'],$id,$version]);if($q->rowCount()!==1)throw new DomainException('Termin wurde inzwischen geändert oder ist nicht verfügbar.');++$version;}
-            $q=$this->db->prepare('SELECT contact_id FROM appointment_attendees WHERE club_id=? AND appointment_id=?');$q->execute([$a['club_id'],$id]);
-            foreach($q->fetchAll(PDO::FETCH_COLUMN) as $old)if(!in_array($old,$attendees,true))$this->db->prepare('DELETE FROM appointment_attendees WHERE club_id=? AND appointment_id=? AND contact_id=?')->execute([$a['club_id'],$id,$old]);
-            foreach(array_unique($attendees) as $contact)$this->db->prepare('INSERT IGNORE INTO appointment_attendees (club_id,appointment_id,contact_id) VALUES (?,?,?)')->execute([$a['club_id'],$id,$contact]);
+            // The appointment version is locked before the participant set.
+            // Retaining existing rows preserves each individual response.
+            $existing=$creating?[]:DocumentCatalog::query($this->db,
+                'SELECT contact_id FROM appointment_attendees WHERE club_id=? AND appointment_id=? ORDER BY contact_id FOR UPDATE',
+                [$a['club_id'],$id])->fetchAll(PDO::FETCH_COLUMN);
+            foreach(array_chunk(array_diff($existing,$attendees),500) as $removed){
+                $marks=implode(',',array_fill(0,count($removed),'?'));
+                DocumentCatalog::query($this->db,"DELETE FROM appointment_attendees
+                    WHERE club_id=? AND appointment_id=? AND contact_id IN ($marks)",[$a['club_id'],$id,...$removed]);
+            }
+            PreparedQueries::insertRows($this->db,'INSERT INTO appointment_attendees (club_id,appointment_id,contact_id)',
+                array_map(static fn($contact)=>[$a['club_id'],$id,$contact],array_diff($attendees,$existing)));
             $this->db->prepare('UPDATE event_gema SET event_title=?,event_date=? WHERE club_id=? AND event_id=?')->execute([$title,substr((string)$data['start'],0,10),$a['club_id'],$id]);
             $this->db->prepare('UPDATE appointments SET activity_state=?,activity_kind=?,report_summary=?,source_reference=? WHERE club_id=? AND id=?')->execute([$state,$kind,$summary,$source,$a['club_id'],$id]);
             $this->audit($a,'appointment.saved',$id,$version);return $id;
-        });
+        };
+        // A fresh local event owns a random key. Existing events, meeting eligibility
+        // and source deduplication still require coordination with other workflows.
+        if($id===null && ($data['source_reference']??'')===''
+            && in_array($data['activity_kind']??'event',['event','other'],true)){
+            return Transactions::rowLocked($this->db,$save);
+        }
+        return $this->transaction($save);
     }
     public function respond(string $id,string $response,?int $expectedVersion=null): void
     {
         if (str_starts_with($id, 'website:')) throw new DomainException('Für diese Veranstaltung gilt die Anmeldung über die Website.');
-        $this->transaction(function()use($id,$response,$expectedVersion):void{
-            $a=$this->actor();$event=$this->appointment($id);
+        Transactions::rowLocked($this->db,function()use($id,$response,$expectedVersion):void{
+            $a=$this->actor();
+            // Shared appointment lock allows distinct people to respond at once.
+            // Only the caller's own attendance row is updated exclusively.
+            $event=DocumentCatalog::query($this->db,"SELECT e.version FROM appointments e
+                WHERE e.club_id=? AND e.id=? AND EXISTS(SELECT 1 FROM appointment_attendees t
+                    WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?) FOR SHARE",
+                [$a['club_id'],$id,$a['contact_id']])->fetch();
+            if(!$event)throw new DomainException('Termin nicht verfügbar.');
             if($expectedVersion!==null&&(int)$event['version']!==$expectedVersion)throw new DomainException('Der Termin wurde geändert. Die aktuellen Angaben vor der Rückmeldung prüfen.');
             if(!in_array($response,['ja','nein','vielleicht'],true)||!$a['contact_id'])throw new DomainException('Keine eigene Einladung verfügbar.');
             $q=$this->db->prepare('UPDATE appointment_attendees SET response=? WHERE club_id=? AND appointment_id=? AND contact_id=?');$q->execute([$response,$a['club_id'],$id,$a['contact_id']]);
@@ -452,7 +583,7 @@ final class Registry
     {
         if (str_starts_with($id, 'website:')) throw new DomainException('Diese Veranstaltung wird automatisch von der Website übernommen. Bitte dort oder in Eventbrite bearbeiten.');
         $this->transaction(function()use($id,$version):void{
-            $a=$this->calendarWriter();$old=$this->appointment($id);if(in_array($old['activity_kind']??'',['assembly','board'],true))BoardAccess::require($this->db,$this->actorId);$q=$this->db->prepare('DELETE FROM appointments WHERE club_id=? AND id=? AND version=?');$q->execute([$a['club_id'],$id,$version]);
+            $a=$this->calendarWriter();$old=$this->internalAppointment($id,false);if(in_array($old['activity_kind']??'',['assembly','board'],true))BoardAccess::require($this->db,$this->actorId);$q=$this->db->prepare('DELETE FROM appointments WHERE club_id=? AND id=? AND version=?');$q->execute([$a['club_id'],$id,$version]);
             if($q->rowCount()!==1)throw new DomainException('Termin wurde inzwischen geändert oder ist nicht verfügbar.');$this->audit($a,'appointment.deleted',$id,$version);
         });
     }
@@ -474,7 +605,7 @@ final class Registry
     private function transaction(callable $fn): mixed
     {
         if($this->insideTransaction)return $fn();
-        return \Kulturhus\Verein\Infrastructure\Database\Transactions::run($this->db,function()use($fn):mixed{
+        return Transactions::run($this->db,function()use($fn):mixed{
             $this->insideTransaction=true;
             try{return $fn();}finally{$this->insideTransaction=false;}
         });

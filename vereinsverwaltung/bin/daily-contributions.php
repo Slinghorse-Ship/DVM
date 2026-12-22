@@ -18,7 +18,9 @@ try{
     $path=$options['database']??getenv('VEREIN_DATABASE')?:'';
     if(!is_string($path)||!str_starts_with(strtolower($path),'mysql:'))throw new RuntimeException('Bestehende Datenbank erforderlich; der Worker initialisiert keine Datenbank.');
     $execute=isset($options['execute']);if(isset($options['dispatch'])&&!$execute)throw new RuntimeException('--dispatch erfordert --execute.');
-    $db=Database::connect($path);$policy=new \Kulturhus\Verein\Finance\Contributions\ContributionMailPolicy($db,$actor);
+    $db=Database::connect($path);
+    $db->bindManagerClub(\Kulturhus\Verein\Permissions::actor($db,$actor)['club_id']);
+    $policy=new \Kulturhus\Verein\Finance\Contributions\ContributionMailPolicy($db,$actor);
     $grant=$policy->state()['version'];$automatic=$policy->automaticAllowed($grant);$worker=new ContributionReminders($db,$actor);$result=$worker->run(date('Y-m-d'),$execute&&$automatic,$automatic?$grant:null);$result['automatic_enabled']=$automatic;$result['sent']=0;
     $publicUrl=(string)getenv('VEREIN_PUBLIC_URL');$result['mail_allowed']=MailPolicy::allowed($publicUrl);
     if(isset($options['dispatch'])&&$result['mail_allowed']){

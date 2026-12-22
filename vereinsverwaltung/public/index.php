@@ -86,27 +86,61 @@ $_SESSION['csrf']??=bin2hex(random_bytes(32));
 // Automatic identity exists only in this loopback-only synthetic entry point.
 $_SESSION['actor']??='demo-manager';
 }
-require __DIR__.'/../src/bootstrap.php';require_once __DIR__.'/../src/Auth/WorkspaceAccess.php';require __DIR__.'/../src/Web/View.php';
+require_once __DIR__.'/../src/autoload.php';require_once __DIR__.'/../src/Auth/WorkspaceAccess.php';require __DIR__.'/../src/Web/View.php';
 use Kulturhus\Verein\Database;
 use Kulturhus\Verein\Registry;
 use Kulturhus\Verein\Finance;
 $path=$production?\Kulturhus\Verein\ProductionRuntime::database():\Kulturhus\Verein\LocalRuntime::database();
 try{
-    $db=Database::connect($path);
-    if(!Database::tableExists($db,'schema_migrations')||(int)$db->query('SELECT MAX(version) FROM schema_migrations')->fetchColumn()!==Database::SCHEMA_VERSION){http_response_code(503);exit('Die Datenbank wird vorbereitet. Bitte den Betrieb prüfen.');}
-}catch(PDOException){http_response_code(503);exit('Die Datenbank ist derzeit nicht erreichbar. Bitte den Betrieb prüfen.');}
-if($nativeManagerEnabled){
+    $db=Database::forManager($path,$production && $nativeManagerEnabled && !\Kulturhus\Native\Demo\Runtime::active()
+        ? ($managerSiteConnection??null) : null);
     $memberCardBoundedRead=($_GET['view']??null)==='portal'&&($_GET['tab']??null)==='card'||($_GET['view']??null)==='settings'&&($_GET['tab']??null)==='member-cards';
     // Shared identity projection also reads contact rows before the feature controller.
     // Bound that wait and retain only the caller's posted input if it cannot complete.
-    if($memberCardBoundedRead)$db->exec('SET SESSION innodb_lock_wait_timeout=1');
+    if($nativeManagerEnabled && $memberCardBoundedRead)$db->exec('SET SESSION innodb_lock_wait_timeout=1');
+    $pageBinding=null;
+    $personalCommand=$nativeManagerEnabled && ($_SERVER['REQUEST_METHOD']??'')==='POST'
+        && \Kulturhus\Native\Integration\ManagerPage::personalCommand($_GET,$_POST,$_FILES);
+    $directoryPage=$nativeManagerEnabled && \Kulturhus\Native\Integration\ManagerPage::directory($_GET,$_SERVER['REQUEST_METHOD']??'');
+    $supportedRead=$nativeManagerEnabled && (
+        \Kulturhus\Native\Integration\ManagerPage::supports($_GET,$_SERVER['REQUEST_METHOD']??'')
+        || (($_SERVER['REQUEST_METHOD']??'')==='POST'
+            && \Kulturhus\Native\Integration\ManagerPage::contributionPreview($_GET,$_POST,$_FILES))
+    );
+    // Only the exact badge query is a supported native endpoint.
+    $personalBadge=$supportedRead && ($_GET['native_endpoint']??null)==='chat-status';
+    if ($personalCommand || $directoryPage || $supportedRead) {
+        try {
+            $nativeAuth=\Kulturhus\Native\Auth\Runtime::service($db);
+            $pageBinding=\Kulturhus\Native\Integration\ManagerBridge::bindPage(
+                $db,$nativeAuth,is_string($_SESSION['auth_token']??null)?$_SESSION['auth_token']:'',$directoryPage,$personalCommand || $personalBadge
+            );
+        } catch (PDOException $failure) {
+            if (!$memberCardBoundedRead || !in_array((int)($failure->errorInfo[1]??0),[1205,1213,3572],true)) throw $failure;
+            \Kulturhus\Verein\Web\MemberCardUnavailablePage::serve($_GET,$_POST,$_SESSION);
+            exit;
+        } catch (DomainException) {
+            // Keep the existing login redirect, session reset and denial handling.
+        }
+    }
+    try {
+        $schemaVersion=$pageBinding!==null ? Database::SCHEMA_VERSION : (int)$db->query('SELECT MAX(version) FROM schema_migrations')->fetchColumn();
+    } catch (PDOException $schemaError) {
+        if (($schemaError->errorInfo[1]??null)!==1146) throw $schemaError;
+        $schemaVersion=0;
+    }
+    if($schemaVersion!==Database::SCHEMA_VERSION){http_response_code(503);exit('Die Datenbank wird vorbereitet. Bitte den Betrieb prüfen.');}
+}catch(PDOException){http_response_code(503);exit('Die Datenbank ist derzeit nicht erreichbar. Bitte den Betrieb prüfen.');}
+$finishPageRead = null;
+try {
+if($nativeManagerEnabled){
     try{require __DIR__.'/../native/Integration/manager-bind.php';}
     catch(PDOException $failure){if(!$memberCardBoundedRead||!in_array((int)($failure->errorInfo[1]??0),[1205,1213,3572],true))throw$failure;\Kulturhus\Verein\Web\MemberCardUnavailablePage::serve($_GET,$_POST,$_SESSION);exit;}
 }
 if($nativeManagerEnabled&&(isset($_GET['sepa_original'])||isset($_GET['sepa_xml'])||isset($_GET['sepa_order_xml'])||isset($_GET['transfer_original'])||isset($_GET['transfer_xml'])||isset($_GET['transfer_order_xml'])||isset($_GET['cover_original'])||isset($_GET['cover_pdf'])||isset($_GET['cover_preview_pdf'])||isset($_GET['reminder_original'])||isset($_GET['reminder_pdf'])||isset($_GET['reminder_eml'])||isset($_GET['reminder_preview_pdf'])||isset($_GET['reminder_preview_eml'])||isset($_GET['reminder_decision_original']))&&!in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','HEAD'],true)){http_response_code(405);header('Allow: GET, HEAD');header('Content-Type: text/plain; charset=utf-8');header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');exit;}
 $admissionVotes=new \Kulturhus\Verein\AdmissionVotes($db,(string)$_SESSION['actor']);if(isset($_GET['admission_file'])){try{$admissionFile=$admissionVotes->documentFile(input($_GET,'application'),input($_GET,'admission_file'));header('Content-Type: '.$admissionFile['mime']);header('Content-Disposition: '.(isset($_GET['preview'])?'inline':'attachment').'; filename="antrag-datei.pdf"; filename*=UTF-8\'\''.rawurlencode($admissionFile['name']));echo $admissionFile['bytes'];exit;}catch(DomainException){http_response_code(403);exit('Antragsdatei nicht verfügbar.');}}
 $websiteCalendar=null;
-if(getenv('KH_NATIVE_MANAGER')==='1'){require_once dirname(__DIR__).'/native/bootstrap.php';$calendarActor=\Kulturhus\Verein\Permissions::actor($db,(string)$_SESSION['actor']);$calendarClub=\Kulturhus\Native\Integration\ManagerBridge::clubKey($calendarActor['club_id']);$calendarIdentity=\Kulturhus\Native\Shared\Identity::forClub($db,$calendarClub);$websiteCalendar=\Kulturhus\Verein\WebsiteCalendar::fromNative($db,$calendarActor['club_id'],$calendarClub,$calendarIdentity['origin']);}
+if(getenv('KH_NATIVE_MANAGER')==='1'){require_once dirname(__DIR__).'/native/bootstrap.php';$calendarActor=\Kulturhus\Verein\Permissions::actor($db,(string)$_SESSION['actor']);$calendarClub=\Kulturhus\Native\Integration\ManagerBridge::clubKey($calendarActor['club_id']);$websiteCalendar=\Kulturhus\Verein\WebsiteCalendar::fromNative($db,$calendarActor['club_id'],$calendarClub);}
 $registry=new Registry($db,(string)$_SESSION['actor'],$websiteCalendar);
 require __DIR__.'/../src/Web/member-excel-download.php';
 if(input($_GET,'view')==='pos'){
@@ -209,14 +243,26 @@ if(isset($_GET['settings_asset'])){
 $intakeClub=$production?\Kulturhus\Verein\ProductionRuntime::club():\Kulturhus\Verein\Permissions::actor($db,(string)$_SESSION['actor'])['club_id'];
 $intake=new \Kulturhus\Verein\MembershipApplications($db,$intakeClub,(string)$_SESSION['actor']);
 if(input($_GET,'view')==='apply'){require __DIR__.'/../views/People/Members/application-public.php';exit;}
-$accountPreferences=$settings->section('account')['data'];$view=input($_GET,'view',$accountPreferences['start_view']);if(isset($_GET['id'])||isset($_GET['new']))$view='members';
+$managerPageSettings=!$personalCommand && $finishPageRead!==null
+    ? \Kulturhus\Native\Integration\ManagerPageSettings::load($db,$nativeAccess,$_GET)
+    : null;
+// Every reviewed command has an explicit view. Fetch paging preferences
+// only if validation later returns the member catalogue instead of redirecting.
+$accountPreferences=$personalCommand ? null : ($managerPageSettings['account']??$settings->section('account')['data']);
+$view=input($_GET,'view',$accountPreferences['start_view']??'dashboard');if(isset($_GET['id'])||isset($_GET['new']))$view='members';
 if($view==='portal'&&input($_GET,'tab')==='')redirectTo(['view'=>'portal','tab'=>'own']);
 if($view==='portal'&&in_array(input($_GET,'tab'),['application','admissions'],true)&&!$canAdmissions){http_response_code(403);exit('Dieser Bereich ist nur für den aktuellen Vorstand und Superuser freigegeben.');}
 if($view==='portal'&&input($_GET,'tab')==='admissions')redirectTo(['view'=>'portal','tab'=>'application','application'=>input($_GET,'application')]);
 $views=['appearance'=>'Ansicht','help'=>'Hilfe','press'=>'Presse','social'=>'Social Media','newsletter'=>'Newsletter','handbook'=>'Handbuch','gema'=>'GEMA','website'=>'Website','inventory'=>'Inventar & Ausleihe','dashboard'=>'Dashboard','members'=>'Mitglieder & Kontakte','calendar'=>'Kalender','documents'=>'Dokumente','minutes'=>'Protokolle','material'=>'Material','messages'=>'Sendungen','chat'=>'Chat','free'=>'Freie Listen','contacts-extra'=>'Kontakte','members-extra'=>'Mitglieder','webinars'=>'Webinare','surveys'=>'Befragungen','finance'=>'Finanzen','donations'=>'Spenden','portal'=>'Vereinsportal','settings'=>'Einstellungen','audit'=>'Änderungsverlauf'];
 if(!isset($views[$view])){$view='dashboard';http_response_code(404);}
 if($view==='dashboard'&&$canWebsite&&!$registry->canRead()&&!$finance->canRead())foreach(['website','social','newsletter','press'] as $candidateModule){if((new \Kulturhus\Verein\EditorialModuleWorkspace($db,(string)$_SESSION['actor'],$candidateModule))->canRead()){$view=$candidateModule;break;}}
-$workspaceAccess=new \Kulturhus\Verein\WorkspaceAccess($db,(string)$_SESSION['actor']);$workspaceAllowed=$workspaceAccess->allows(array_replace($_GET,['view'=>$view]));if(!$workspaceAllowed&&!isset($_GET['view'])&&!isset($_GET['id'])&&!isset($_GET['new'])){$view='dashboard';$workspaceAllowed=$workspaceAccess->allows(['view'=>'dashboard']);}$error='';$notice=(string)($_SESSION['notice']??'');unset($_SESSION['notice']);
+$workspaceAccess=new \Kulturhus\Verein\WorkspaceAccess($db,(string)$_SESSION['actor'],$resolvedClub??null);$workspaceAllowed=$workspaceAccess->allows(array_replace($_GET,['view'=>$view]));if(!$workspaceAllowed&&!isset($_GET['view'])&&!isset($_GET['id'])&&!isset($_GET['new'])){$view='dashboard';$workspaceAllowed=$workspaceAccess->allows(['view'=>'dashboard']);}$error='';$notice=(string)($_SESSION['notice']??'');unset($_SESSION['notice']);
+// The joined session/role read ends before dispatching the write.
+// Do not carry read locks, viewer caches or a read transaction into a write.
+if ($personalCommand && $finishPageRead!==null) {
+    $finishPageRead();
+    $finishPageRead=$pageBinding=null;
+}
 if(isset($_GET['account_list'])&&$view==='settings'){
  header('Content-Type: application/json; charset=utf-8');header('Cache-Control: private, no-store');
  try{
@@ -230,7 +276,12 @@ if(isset($_GET['account_list'])&&$view==='settings'){
 $financialOriginalSource=\Kulturhus\Verein\Web\FinancialOriginalSource::request(($nativeManagerEnabled??false)?$view:'',$_GET,$_SERVER['REQUEST_METHOD']??'GET');
 $freeInterfaceText=static fn(string $source):string=>$source;
 if($view==='free'&&($nativeManagerEnabled??false)&&isset($nativeAccess)){
- $freeInterfaceMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$freeInterfaceText=static fn(string $source):string=>\Kulturhus\Native\Language\ManagerMessages::text($source,$freeInterfaceMessages);
+ // Most free-list commands redirect without any translated notice.
+ $freeInterfaceText=static function(string $source)use($db,$nativeAccess):string{
+    static $messages=null;
+    $messages??=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();
+    return \Kulturhus\Native\Language\ManagerMessages::text($source,$messages);
+ };
 }
 $documentActionText=static fn(string $source):string=>$source;
 if(($view==='documents'||($view==='portal'&&in_array(input($_GET,'tab'),['signatures','documents','safety'],true))||str_starts_with(input($_POST,'action'),'document-')||str_starts_with(input($_POST,'action'),'live-upload-'))&&($nativeManagerEnabled??false)&&isset($nativeAccess)){
@@ -1032,8 +1083,9 @@ try{
   }
  }
 }catch(DomainException $ex){
- if(($_POST['action']??null)==='account-native'&&http_response_code()<400)http_response_code($ex instanceof \Kulturhus\Native\Appearance\Conflict?409:(in_array($ex->getCode(),[403,404,409,422,503],true)?$ex->getCode():422));
- if((($simpleSettingsRoute??false)||($_POST['action']??null)==='appearance-save')&&http_response_code()<400)http_response_code(in_array($ex->getCode(),[403,404,409,422,503],true)?$ex->getCode():422);
+ if((($simpleSettingsRoute??false)||in_array($_POST['action']??null,['account-native','appearance-save'],true))&&http_response_code()<400){
+     http_response_code($ex instanceof \Kulturhus\Native\Appearance\Conflict?409:(in_array($ex->getCode(),[403,404,409,422,503],true)?$ex->getCode():422));
+ }
  if(is_string($_POST['action']??null)&&str_starts_with(trim($_POST['action']),'activity-report-')&&http_response_code()<400)http_response_code(\Kulturhus\Verein\Web\ActivityReportPageState::status($ex));
  if(is_string($_POST['action']??null)&&str_starts_with(trim($_POST['action']),'member-change-')&&http_response_code()<400)http_response_code(\Kulturhus\Verein\Web\MemberChangePageState::status($ex));
  if(is_string($_POST['action']??null)&&str_starts_with(trim($_POST['action']),'minutes-')&&http_response_code()<400)http_response_code(\Kulturhus\Verein\Web\MinutesPageState::status($ex));
@@ -1222,8 +1274,8 @@ try{
  if(!$workflowWorkspace&&!($workspaceAllowed&&(($view==='settings'&&input($_GET,'tab')==='api')||($view==='documents'&&input($_GET,'tab')==='activity-reports')||($view==='portal'&&input($_GET,'tab')==='vouchers')||($view==='messages'&&input($_GET,'tab')==='inbox')))&&!in_array($view,['free','minutes','handbook'],true)&&!$canRead&&!$canFinance&&!$settings->canManage()&&!$inventory->canReadLoans()&&!$documents->canRead()&&!($canCalendar&&$view==='calendar')&&!($workspaceAllowed&&in_array($view,['website','social','newsletter','press'],true))&&!($canAdmissions&&$view==='portal'&&in_array(input($_GET,'tab'),['application','admissions'],true)))throw new DomainException('Keine Berechtigung für diese Vereinsdaten. Die Redaktionszentrale hat einen eigenen Zugang.');
  if($canWrite&&$view==='audit')$history=$registry->history();
  if($view==='members'&&($_GET['list']??null)==='birthdays')$filters['list']='birthdays';
- if($canRead&&$view==='members'&&($_GET['list']??null)!=='birthdays'){
- if($canWrite){$lists=$registry->savedLists();$history=$registry->history();}
+ if($canRead&&($pageBinding===null||$workspaceAllowed)&&$view==='members'&&($_GET['list']??null)!=='birthdays'){
+ if($canWrite && (isset($_GET['show_lists'])||isset($_GET['saved'])))$lists=$managerPageSettings['lists']??$registry->savedLists();
  $requestedFilters=array_intersect_key($_GET,array_flip(['q','list','status','kind','sort','direction','as_of']));
  $filters=Registry::filters([]);
  if($view==='members'&&input($_GET,'saved')!==''){
@@ -1232,7 +1284,13 @@ try{
  }
  $filters=Registry::filters($requestedFilters);
  if(isset($savedList)&&$filters['list']==='birthdays')$occasionSavedQuery=\Kulturhus\Verein\Web\OccasionForm::saved($_GET,$savedList,$filters);
- $pageData=$registry->contactPage($filters,(int)input($_GET,'page','1'),(int)input($_GET,'size',$accountPreferences['page_size']));$filters=$pageData['filters'];
+ $catalogueYear=null;
+ if($pageBinding!==null && $workspaceAllowed && $canFinance && $finance->canRead()
+    && !in_array($filters['list'],['contacts','birthdays'],true)){
+     $catalogueYear=Finance::catalogueYear($_GET,$filters);
+ }
+ $accountPreferences??=$settings->section('account')['data'];
+ $pageData=$registry->contactPage($filters,(int)input($_GET,'page','1'),(int)input($_GET,'size',$accountPreferences['page_size']),$catalogueYear);$filters=$pageData['filters'];
  $profileId=input($_GET,'id');
  if($_SERVER['REQUEST_METHOD']==='POST'&&in_array(input($_POST,'action'),['join','leave','assign-family','save-family'],true))$profileId=input($_POST,'id');
  if($profileId!==''){$profile=$registry->contact($profileId);$memberships=$registry->memberships($profileId);}
@@ -1491,7 +1549,7 @@ if($view==='inventory'&&$tab==='locations'&&$workspaceAllowed){
 }
 if($view==='inventory'&&$tab==='locations'&&isset($nativeAccess)){$inventoryLocationFieldError=\Kulturhus\Verein\FormValidation::fieldError($error);$inventoryLocationMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\InventoryLocationMessages::text($error,$inventoryLocationMessages);$notice=\Kulturhus\Native\Language\InventoryLocationMessages::text($notice,$inventoryLocationMessages);}
 if($view==='members'&&isset($nativeAccess)&&(isset($_GET['id'])||isset($_GET['new'])||input($_POST,'action')==='save')){$memberProfileFieldError=\Kulturhus\Verein\FormValidation::fieldError($error);$memberProfileMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\MemberProfileMessages::failure($error,$memberProfileMessages);$notice=\Kulturhus\Native\Language\MemberProfileMessages::text($notice,$memberProfileMessages);}
-if($view==='members'&&!$editingProfile&&$tab===''&&!isset($_GET['import'])&&isset($nativeAccess)){$memberCatalogueMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\MemberCatalogueMessages::text($error,$memberCatalogueMessages);$notice=\Kulturhus\Native\Language\MemberCatalogueMessages::text($notice,$memberCatalogueMessages);}
+if($view==='members'&&!$editingProfile&&$tab===''&&!isset($_GET['import'])&&isset($nativeAccess)){$memberCataloguePack=$managerPageSettings['language']??(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->interfacePack();$memberCatalogueMessages=$memberCataloguePack['messages'];$error=\Kulturhus\Native\Language\MemberCatalogueMessages::text($error,$memberCatalogueMessages);$notice=\Kulturhus\Native\Language\MemberCatalogueMessages::text($notice,$memberCatalogueMessages);}
 if(isset($nativeAccess)&&(input($_POST,'action')==='contribution-invoice'||in_array($notice,['Beitragsrechnung erstellt.','Rechnungsentwurf gespeichert. Fehlende Angaben bitte ergänzen.'],true))){$contributionInvoiceMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\FinanceReceiptMessages::text($error,$contributionInvoiceMessages);$notice=\Kulturhus\Native\Language\FinanceReceiptMessages::text($notice,$contributionInvoiceMessages);}
 // Translate only declared account/journal interface messages; raw bank originals
 // and the separate receipt/transfer workflows keep their own contexts.
@@ -1511,4 +1569,11 @@ if($view==='finance'&&$tab==='tax'&&input($_GET,'tax_filings')==='1'&&isset($nat
 if(isset($nativeAccess)&&in_array(input($_POST,'action'),[...\Kulturhus\Verein\BalanceSourceDecisionForm::ACTIONS,...\Kulturhus\Verein\BalancePostingForm::ACTIONS,...\Kulturhus\Verein\BalanceYearClosingForm::ACTIONS,...\Kulturhus\Verein\BalanceSetupForm::ACTIONS,...\Kulturhus\Verein\BalanceMappingForm::ACTIONS],true)){$annualSourceMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\BalanceFilingMessages::text($error,$annualSourceMessages);$notice=\Kulturhus\Native\Language\BalanceFilingMessages::text($notice,$annualSourceMessages);}
 if(isset($nativeAccess)&&input($_POST,'action')==='balance-close'&&$error!=='')try{$yearClosingInput=\Kulturhus\Verein\BalanceYearClosingForm::metadata($_POST);$error=(new \Kulturhus\Verein\BalanceYearClosingRead($db,(string)$_SESSION['actor']))->failure($error,$yearClosingInput['year'],$annualSourceMessages??[]);}catch(DomainException){}
 if(isset($nativeAccess)&&input($_POST,'action')===\Kulturhus\Verein\BalanceMappingForm::ACTION&&$error!=='')try{$mappingErrorInput=\Kulturhus\Verein\BalanceMappingForm::metadata($_POST);$error=(new \Kulturhus\Verein\BalanceMappingCurrentRead($db,(string)$_SESSION['actor']))->failure($error,$mappingErrorInput['year'],$annualSourceMessages??[]);}catch(DomainException){}
-require \Kulturhus\Verein\Web\Templates::path('layout');
+$renderedManagerPage=require \Kulturhus\Verein\Web\Templates::path('layout');
+} finally {
+    if ($finishPageRead !== null) $finishPageRead();
+}
+// Slow clients and HTML post-processing must not keep the viewer's locks.
+// The layout has finished consuming flash notices and writing draft state.
+if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+echo \Kulturhus\Verein\ManagerPageAssets::versionHtml($renderedManagerPage,$managerAssets);

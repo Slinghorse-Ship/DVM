@@ -21,8 +21,11 @@ final class Push
         if(!$db->inTransaction())throw new \LogicException('Push benötigt die ursprüngliche Nachrichtentransaktion.');
         if(!self::available($db))return;
         $rows=Db::run($db,'SELECT o.actor_id,i.manager_actor_id,i.manager_club_id,s.id,s.subscription FROM native_chat_outbox o JOIN native_manager_identities i ON i.native_id=o.actor_id JOIN native_auth_accounts a ON a.actor_id=o.actor_id AND a.active=1 AND a.verified=1 AND a.suspended=0 JOIN push_subscriptions s ON s.actor_id=i.manager_actor_id AND s.club_id=i.manager_club_id WHERE o.club_id=? AND o.thread_id=? AND o.message_seq=? AND o.status="pending"',[$thread['club_id'],$thread['id'],$seq])->fetchAll();
+        $enabled=[];
         foreach($rows as$row){
-            if(!ManagerNotifications::chatEnabled($db,$row['manager_actor_id']))continue;
+            $actor=$row['manager_actor_id'];
+            $enabled[$actor]??=ManagerNotifications::chatEnabled($db,$actor);
+            if(!$enabled[$actor])continue;
             try{$subscription=json_decode($row['subscription'],true,16,JSON_THROW_ON_ERROR);if(!is_array($subscription))continue;PushNotifications::validate($subscription);}catch(DomainException|\JsonException){continue;}
             $payload=['title'=>'DVM','body'=>'Neue Nachricht im Vereinschat.','url'=>'/vereinsverwaltung/?'.http_build_query(['view'=>'chat','native_item'=>$thread['id']]),'tag'=>'dvm-native-chat-'.substr(hash('sha256',$thread['club_id'].':'.$thread['id']),0,32)];
             Db::run($db,'INSERT IGNORE INTO native_chat_push_deliveries(club_id,thread_id,message_seq,actor_id,subscription_id,manager_club_id,manager_actor_id,subscription_hash,payload,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))',[$thread['club_id'],$thread['id'],$seq,$row['actor_id'],$row['id'],$row['manager_club_id'],$row['manager_actor_id'],hash('sha256',$row['subscription']),json_encode($payload,JSON_THROW_ON_ERROR)]);
@@ -39,9 +42,11 @@ final class Push
     public static function devices(PDO $db,Access $access):array
     {
         $actor=$access->require('chat','read');if(!self::available($db))return ['linked'=>false,'count'=>0,'enabled'=>false];
-        $binding=Db::run($db,'SELECT manager_actor_id,manager_club_id FROM native_manager_identities WHERE native_id=?',[$actor['id']])->fetch();
+        $binding=Db::run($db,'SELECT i.manager_actor_id,i.manager_club_id,
+            (SELECT COUNT(*) FROM push_subscriptions s WHERE s.club_id=i.manager_club_id AND s.actor_id=i.manager_actor_id) AS devices
+            FROM native_manager_identities i WHERE i.native_id=?',[$actor['id']])->fetch();
         if(!$binding)return ['linked'=>false,'count'=>0,'enabled'=>false];
-        $count=(int)Db::run($db,'SELECT COUNT(*) FROM push_subscriptions WHERE club_id=? AND actor_id=?',[$binding['manager_club_id'],$binding['manager_actor_id']])->fetchColumn();
+        $count=(int)$binding['devices'];
         return ['linked'=>true,'count'=>$count,'enabled'=>ManagerNotifications::chatEnabled($db,$binding['manager_actor_id'])];
     }
     private static function identity(array $row):array
@@ -52,7 +57,9 @@ final class Push
     }
     private static function current(PDO $db,array $row):array
     {
-        $binding=Db::run($db,'SELECT manager_actor_id,manager_club_id FROM native_manager_identities WHERE native_id=?',[$row['actor_id']])->fetch();
+        $binding=Db::run($db,'SELECT i.manager_actor_id,i.manager_club_id,
+            (SELECT COUNT(*) FROM push_subscriptions s WHERE s.club_id=i.manager_club_id AND s.actor_id=i.manager_actor_id) AS devices
+            FROM native_manager_identities i WHERE i.native_id=?',[$row['actor_id']])->fetch();
         if(!$binding||$binding['manager_actor_id']!==$row['manager_actor_id']||$binding['manager_club_id']!==$row['manager_club_id'])throw new DomainException('Gerätezuordnung geändert.');
         if(!Db::run($db,'SELECT 1 FROM native_auth_accounts WHERE actor_id=? AND active=1 AND verified=1 AND suspended=0',[$row['actor_id']])->fetchColumn())throw new DomainException('Persönlicher Zugang nicht aktiv.');
         $access=(new ManagerBridge($db,$row['manager_actor_id'],'native',static fn()=>null))->access();

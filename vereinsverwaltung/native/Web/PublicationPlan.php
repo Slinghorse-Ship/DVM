@@ -33,7 +33,12 @@ final class PublicationPlan
 
     public function summary(array $page):string
     {
-        $plan=$this->schedule->forPage($page['id']);if(!$plan)return '';
+        return $this->summaryLabel($page,$this->schedule->forPage($page['id']));
+    }
+
+    public function summaryLabel(array $page,?array $plan):string
+    {
+        if(!$plan)return '';
         return '<small class="publication-plan-status">'.Html::e($this->label($plan,$page)).'</small>';
     }
 

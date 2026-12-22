@@ -29,6 +29,18 @@ $archived=$person('Own protected archived profile');$archivedMembership=$registr
 $archive=new ContactArchive($db,'own-price-admin',str_repeat('synthetic-key-',4));$archive->archive($archived,1,'Own protected archived profile','Own deliberate archived original','2021-12-31');
 $check(Db::run($db,"SELECT COUNT(*) FROM audit_events WHERE club_id='own-catalog-a' AND object_id=? AND action='membership.ended.passiv'",[$archivedMembership])->fetchColumn()==1,'archive captures its exact original membership type atomically');
 $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$original=ownOriginalDatabaseHash($db,$tables);
+// Count the list statement separately from the fresh actor/role check.
+$reads=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$before=$reads();
+$registry->canReadProfiles();
+$authorization=$reads()-$before;
+$before=$reads();
+$members=$registry->contactPage(['list'=>'members'],PHP_INT_MAX,10);
+$check($reads()-$before===$authorization+1,'member rows and count share one statement after authorization');
+$check($members['total']===5 && $members['page']===1 && count($members['rows'])===5 && count(array_unique(array_column($members['rows'],'id')))===5,'rejoining member occurs once on last available page');
+$check($members['rows'][0]['member_number']==='DATE-REJOIN' && !array_key_exists('_match_count',$members['rows'][0]),'latest membership supplies the number without leaking pagination fields');
+$empty=$registry->contactPage(['q'=>'no matching example'],PHP_INT_MAX,25);
+$check($empty['rows']===[] && $empty['total']===0 && $empty['pages']===1 && $empty['page']===1,'empty list keeps stable pagination');
 $row=static function(string$id,string$day)use($registry):array{foreach($registry->contactPage(['as_of'=>$day],1,100)['rows']as$r)if($r['id']===$id)return$r;throw new RuntimeException('Missing own dated member');};
 foreach([
     [$active,'2020-02-29','kontakt',null],[$active,'2020-03-01','aktiv','DATE-A'],
