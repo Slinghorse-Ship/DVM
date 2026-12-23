@@ -4273,8 +4273,8 @@
     },
     {
       "path": "vereinsverwaltung/native/Installer/RuntimeBundle.php",
-      "bytes": 5189,
-      "sha256": "d5b93ca29c2d34c7a3e2aa73997726f6e2e14ba3f4eafdc6784ba6a55e7c0044",
+      "bytes": 5217,
+      "sha256": "605a0a3ba56f4ac496977da17ae7ca717a0d9c8ed8b21ab39f54e52a86c3c20a",
       "normalized_lf": true,
       "executable": false
     },
@@ -20913,7 +20913,7 @@
     {
       "path": "vereinsverwaltung/src/Web/asset-versions.json",
       "bytes": 19665,
-      "sha256": "35d7fe2a28d526ed2815954c315661a6285147c1e806c330c9393550e75212b9",
+      "sha256": "d232a4df8cff8c17ab26e312220e0ecf2ea6ba50a788f4710dcb07e26ab4cb4f",
       "normalized_lf": true,
       "executable": false
     },
@@ -47528,8 +47528,8 @@
     },
     {
       "path": "distribution/packages/linux-runtime/README.md",
-      "bytes": 7467,
-      "sha256": "6ea735c5bfffb5350c971ace8207b2e9a16eb3dee6854c4d44c3fe32b4998afc",
+      "bytes": 7938,
+      "sha256": "4d95d5886bfb84ca426a30cb029e946b09d1e652c4e6cb2214aca12e43c24979",
       "normalized_lf": false,
       "executable": false
     },
@@ -47542,8 +47542,8 @@
     },
     {
       "path": "distribution/packages/linux-runtime/manifest.json",
-      "bytes": 24738,
-      "sha256": "e17263ca148906c7dcf26e5614c7d1e9afab5030a912c0b01d6758770bab2455",
+      "bytes": 25547,
+      "sha256": "10d1108d44cce703ae8164d848fc49c6d57a89548f6b8fb03238c628a62f284d",
       "normalized_lf": false,
       "executable": false
     },
@@ -47920,8 +47920,8 @@
     },
     {
       "path": "distribution/prepare-runtimes.php",
-      "bytes": 7651,
-      "sha256": "9ce93c3645b5a490a77878fe802a7e58e4d8cdd658be1ca87c107ee4d5ac6cd6",
+      "bytes": 7670,
+      "sha256": "4e296bebb153e759cb83037d112f085c50137c2b348b47d9d58112dabfc235fe",
       "normalized_lf": true,
       "executable": false
     },

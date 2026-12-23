@@ -43,6 +43,8 @@ Die vom vollständigen Konfigurator zurückgegebenen Variablen sind `VEREIN_PYTH
 
 Die PDF-Laufzeit verwendet ReportLab 4.4.9 entsprechend `vereinsverwaltung/requirements-pdf.txt`. Der vorherige Stand 3.6.12 erzeugte bei bestimmten Vera-Bold-Zeichen widersprüchliche Glyphenbreiten und bestand deshalb die echte PDF/A-Prüfung nicht. Die aktualisierte, weiterhin eigenständige Python-3.11-Laufzeit wurde mit neu erzeugten Originalrechnungen gegen Mustang und veraPDF geprüft; die Validatorprüfung wurde nicht gelockert. `provenance/pdf-reportlab-upgrade.json` enthält den nachvollziehbaren Versions- und Hashnachweis.
 
+Für schreibgeschützte Zuwendungsbestätigungen wird PyCryptodome 3.23.0 mit der PDF-Laufzeit eingerichtet. Das Linux-Paket enthält das unveränderte Python-Wheel einschließlich der Lizenz in `pycryptodome-3.23.0.dist-info/LICENSE.rst`. Die Paketprüfung vergleicht den SHA-256-Wert vor dem Entpacken. Wer einen eigenen Python-Interpreter über `VEREIN_PYTHON` einbindet, benötigt dort ebenfalls die PDF-Abhängigkeiten aus `vereinsverwaltung/requirements-pdf.txt`.
+
 ## Voraussetzungen und Abschlussprüfung
 
 - Linux x86_64, PHP ab 8.3 mit `proc_open` und den vom Hauptinstaller geprüften Erweiterungen.

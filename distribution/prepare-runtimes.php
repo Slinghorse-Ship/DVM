@@ -36,7 +36,7 @@ try {
     if($target===$source||str_starts_with($target,$source.'/'))throw new DomainException('Ziel außerhalb des Checkouts und Webroots wählen.');
     $store=new PackageStore(__DIR__);$verified=$store->verify();
     $selected=[];
-    if(in_array('ocr',$groups,true))$selected=array_merge($selected,['pdf-python','ocr','ocr-models','heic','glibc-compat-2.36']);
+    if(in_array('ocr',$groups,true))$selected=array_merge($selected,['pdf-python','pdf-pycryptodome','ocr','ocr-models','heic','glibc-compat-2.36']);
     if(in_array('kosit',$groups,true))$selected=array_merge($selected,['java17','kosit','kosit-config','glibc-compat-2.41']);
     if(in_array('eric',$groups,true))$selected[]='eric-runtime';
     $components=[];foreach($verified['linux']['components']as$c)if(in_array($c['id'],$selected,true))$components[$c['id']]=$c;

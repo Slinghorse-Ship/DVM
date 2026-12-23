@@ -38,6 +38,26 @@
       ]
     },
     {
+      "id": "pdf-pycryptodome",
+      "version": "3.23.0",
+      "url": "https://files.pythonhosted.org/packages/5f/e9/a09476d436d0ff1402ac3867d933c61805ec2326c6ea557aeeac3825604e/pycryptodome-3.23.0-cp37-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "bytes": 2268954,
+      "sha256": "c8987bd3307a39bc03df5c8e0e3d8be0c4c3518b7f044b0f4c15d1aa78f52575",
+      "parts": [
+        {
+          "file": "blobs/pycryptodome-3.23.0-cp37-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "bytes": 2268954,
+          "sha256": "c8987bd3307a39bc03df5c8e0e3d8be0c4c3518b7f044b0f4c15d1aa78f52575"
+        }
+      ],
+      "install": {
+        "type": "zip",
+        "target": "python/opt/pdfdeps",
+        "strip_components": 0
+      },
+      "source_ids": []
+    },
+    {
       "id": "ocr",
       "version": "Tesseract 5.5.3; PDFium 5.13.0; Pillow 12.3.0",
       "bytes": 20854331,

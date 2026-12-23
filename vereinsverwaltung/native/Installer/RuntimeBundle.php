@@ -6,6 +6,7 @@ final class RuntimeBundle
 {
     private const COMPONENTS = [
         "pdf-python",
+        "pdf-pycryptodome",
         "ocr",
         "ocr-models",
         "heic",
