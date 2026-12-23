@@ -3,7 +3,7 @@
 ## Einmal je Verein einrichten
 
 1. Prüft die Zeichnungsberechtigung und das aktuell zugewiesene Amt „1. Vorstand“. Unter **Mein Account → Vorstands-Unterschrift** einmal das Bild hochladen oder mit dem Finger zeichnen, prüfen und speichern. Die Ehrenamtsbestätigung für die Hygienebelehrung und die Mitgliedsbestätigung verwenden für berechtigte Aussteller dasselbe Bild direkt im Formular. Die Vereinsbestätigung ersetzt weder die Belehrung noch die Bescheinigung des Gesundheitsamts.
-2. Unter **Einstellungen → Steuereinstellungen & DATEV → Zuwendungsbescheinigungen** den vollständigen Namen und die Zeichnungsberechtigung prüfen. Auch Steuerbescheid, Finanzamt, Steuernummer und die Abziehbarkeit von Mitgliedsbeiträgen prüfen.
+2. Öffnet **Steuer → Steuerdaten & Freistellung**. Wählt im Abschnitt **Spendenbescheinigungen automatisch unterschreiben** die Schaltfläche **Faksimile einstellen**. Prüft den vollständigen Namen, die Zeichnungsberechtigung, den Steuerbescheid, das Finanzamt, die Steuernummer und die Abziehbarkeit von Mitgliedsbeiträgen.
 3. Das maschinelle Verfahren beim zuständigen Finanzamt anzeigen, die Voraussetzungen bestätigen und den Nachweis beim Verein aufbewahren. Der Manager sendet keine Anzeige. Erst danach **Anzeige beim Finanzamt erfolgt** ankreuzen, direkt daneben das **Datum der Anzeige** eintragen und speichern. Der Haken dokumentiert die Anzeige und die Einhaltung der Voraussetzungen. Eine zusätzliche Einzelbestätigung für das Faksimile entfällt. Die Einstellung erfordert Finanzschreibrecht und das Amt des ersten Vorstands oder Superuser-Rechte.
 
 ## Beim Ausstellen
