@@ -126,6 +126,33 @@ final class Inventory
     {
         $club=$this->actor()['club_id'];$row=$this->row('inventory_items',$club,$id);$row['stock']=$this->stock($id);$row['purchase_units']=$this->purchaseUnits($id);$row['has_purchase_units']=$this->hasPurchaseUnits($club,$id);return $this->hideValues($row);
     }
+    /**
+     * Invoice links need identity, label and current version, never stock or serial numbers.
+     * Read views may omit deleted items. Writes require every exact ID and lock in key order.
+     */
+    public function invoiceItems(array $ids,bool $write=false):array
+    {
+        if(!$ids)return [];
+        $club=$this->actor($write)['club_id'];
+        $ids=array_values(array_unique($ids));
+        sort($ids,SORT_STRING);
+        $lock=$write&&$this->db->inTransaction()?' FOR SHARE NOWAIT':'';
+        $items=[];
+        foreach(array_chunk($ids,200) as $batch){
+            $marks=implode(',',array_fill(0,count($batch),'?'));
+            try{
+                $query=$this->query("SELECT id,code,name,active,version FROM inventory_items
+                    WHERE club_id=? AND id IN ($marks) AND deleted_at IS NULL ORDER BY id".$lock,[$club,...$batch]);
+            }catch(\PDOException $error){
+                if(!$lock||($error->errorInfo[1]??null)!==3572)throw $error;
+                throw new DomainException('Ein ausgewählter Gegenstand wird gerade bearbeitet. Bitte erneut versuchen.',409,$error);
+            }
+            foreach($query as $item)$items[$item['id']]=$item;
+        }
+        if($write)foreach($ids as $id)if(!isset($items[$id]))throw new DomainException('Eintrag nicht verfügbar.');
+        return $items;
+    }
+
     /** Exact legacy filters/order over compact stock facts, then selected originals. */
     public function itemsPage(array $filters=[],mixed $page=1):array
     {

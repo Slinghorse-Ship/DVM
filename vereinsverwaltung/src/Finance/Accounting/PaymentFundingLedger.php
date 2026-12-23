@@ -16,7 +16,7 @@ final class PaymentFundingLedger
     {
         $lock=self::lock($db,$current);$basis=PaymentFundingOriginals::baseline($db,$club,$entry,$face,$current);$returns=[];
         if(PaymentFunding::available($db)){
-            $q=$db->prepare('SELECT part.return_id FROM finance_partial_return_items part JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id WHERE part.club_id=? AND part.entry_id=? AND refund.voided_at IS NULL ORDER BY part.return_id,part.ordinal'.$lock);$q->execute([$club,$entry]);$ids=array_unique($q->fetchAll(PDO::FETCH_COLUMN));
+            $q=$db->prepare('SELECT part.return_id FROM finance_partial_return_items part FORCE INDEX (partial_return_entry) STRAIGHT_JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id WHERE part.club_id=? AND part.entry_id=? AND refund.voided_at IS NULL ORDER BY part.return_id,part.ordinal'.$lock);$q->execute([$club,$entry]);$ids=array_unique($q->fetchAll(PDO::FETCH_COLUMN));
             foreach($ids as$id)$returns[$id]=PartialReturnOriginals::read($db,$club,$id,$current);
         }
         $byAllocation=[];$returned=0;

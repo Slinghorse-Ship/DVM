@@ -92,25 +92,30 @@ final class PaymentFunding
         return '('.self::ORIGINAL_CONSUMPTION.'+'.Finance::neutralAllocatedSql($db).'+'.self::returnedSql($db,'t').')';
     }
 
-    /** Catalogue queries already filter t.club_id to this exact actor's club.
+    /** The caller must filter t.club_id to this exact actor's club.
      * Each uncorrelated existence check runs in the same statement as its sums.
      * Avoid per-movement lookups in ledgers with no rows for this club.
-     * @return array{string,list<string>} SQL expression and its leading arguments
+     * @return array{string,string,list<string>} Neutral cents, returned cents and their leading arguments, in that order.
      */
+    public static function movementAdjustments(PDO $db,string $club):array
+    {
+        $args=[];
+        $whenPresent=static function(string $table,string $amount)use(&$args,$club):string{
+            if($amount==='0')return '0'; // Optional tables on older installations.
+            $args[]=$club;
+            return "IF(EXISTS(SELECT 1 FROM $table WHERE club_id=?),$amount,0)";
+        };
+        $internal=$whenPresent('finance_internal_movements',Finance::INTERNAL_ALLOCATED);
+        $excess=$whenPresent('finance_excess_returns',Finance::excessReturnAllocatedSql($db));
+        $returned=$whenPresent('finance_partial_returns',self::returnedSql($db));
+        return ["($internal+$excess)",$returned,$args];
+    }
+
+    /** @return array{string,list<string>} SQL expression and its leading arguments */
     public static function catalogueConsumption(PDO $db,string $club):array
     {
-        $parts=[self::ORIGINAL_CONSUMPTION];
-        $args=[];
-        foreach([
-            'finance_internal_movements'=>Finance::INTERNAL_ALLOCATED,
-            'finance_excess_returns'=>Finance::excessReturnAllocatedSql($db),
-            'finance_partial_returns'=>self::returnedSql($db),
-        ] as $table=>$amount){
-            if($amount==='0')continue; // Optional tables on older installations.
-            $parts[]="IF(EXISTS(SELECT 1 FROM $table WHERE club_id=?),$amount,0)";
-            $args[]=$club;
-        }
-        return ['('.implode('+',$parts).')',$args];
+        [$neutral,$returned,$args]=self::movementAdjustments($db,$club);
+        return ['('.self::ORIGINAL_CONSUMPTION."+$neutral+$returned)",$args];
     }
 
     /**

@@ -55,9 +55,34 @@ final class TaxCatalog
     {
         return $documentYear>0&&!self::hasYear($documentYear);
     }
+    /** Keep the immutable public rows in OPcache. The historical comparison
+     * proof continues to be checked by the original year-specific reader. */
+    private static function compiledView():?array
+    {
+        static $view=null;
+        if(getenv('VEREIN_MODE')!=='production'||!ini_get('opcache.enable')
+            ||(PHP_SAPI==='cli'&&!ini_get('opcache.enable_cli')))return null;
+        $path=__DIR__.'/compiled-account-view.php';
+        if($view===null&&is_file($path))$view=require $path;
+        return ($view['year']??null)===self::YEAR?$view:null;
+    }
+    private static function verifyViewSource(int $year,array $source):void
+    {
+        static $verified=[];
+        if(isset($verified[$year]))return;
+        $raw=file_get_contents(dirname(__DIR__,2).'/../data/skr42-'.$year.'.json');
+        if(!hash_equals($source['hash'],hash('sha256',str_replace("\r\n","\n",$raw))))
+            throw new \DomainException('Kontenquelle und Kontenansicht stimmen nicht überein.');
+        $verified[$year]=true;
+    }
+
     public static function accounts(int $year=self::YEAR):array
     {
         if(!self::hasYear($year))return [];
+        if($year===self::YEAR&&($view=self::compiledView())!==null){
+            self::verifyViewSource($year,$view['sources'][$year]);
+            return $view['rows'];
+        }
         $data=self::sourceData('skr42-'.$year.'.json');$comparison=DatevComparisonCatalog::codes($year,$data);
         static $cache=[];if(isset($cache[$year]))return $cache[$year];$rows=[];
         foreach($data['accounts'] as $row)$rows[$row['code']]=self::account($row,$year,$comparison);
@@ -108,6 +133,10 @@ final class TaxCatalog
     public static function sourceStatus(int $year=self::YEAR):array
     {
         if(!self::hasYear($year))return ['year'=>$year,'state'=>'unavailable','source'=>'','sha256'=>''];
+        if(($view=self::compiledView())!==null){
+            self::verifyViewSource($year,$view['sources'][$year]);
+            return $view['sources'][$year]['status'];
+        }
         $data=self::sourceData('skr42-'.$year.'.json');
         return ['year'=>$year,'state'=>'active_verified','source'=>(string)($data['source']??''),'sha256'=>(string)($data['sha256']??''),'source_entries'=>(int)($data['source_entries']??0)];
     }

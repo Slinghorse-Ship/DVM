@@ -551,7 +551,7 @@ final class Manager extends Workspace
         $user = $this->access->user();
         $t=fn(string $source):string=>$this->interfaceText($source);
         $this->interfacePack();
-        $interface=Html::e(json_encode(\Kulturhus\Native\Language\ManagerMessages::browser($this->interfaceMessages),JSON_THROW_ON_ERROR));
+        $interface=Html::e(\Kulturhus\Native\Language\ManagerMessages::browserJson($this->interfaceMessages));
         $identity =
             $this->start("identity") .
             Html::select(

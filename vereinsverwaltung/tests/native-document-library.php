@@ -4,6 +4,13 @@ require __DIR__.'/native-invoice-intake-review.php';
 use Kulturhus\Native\Shared\Db;use Kulturhus\Verein\{DocumentLibrary,ManagerDocumentWorkflows,Documents};
 $library=new DocumentLibrary($docs);$legacy=$docs->listing(['state'=>'all']);
 $check($library->page(['state'=>'all'],1)['rows']===array_slice($legacy,0,25),'new general document page retains exact first twenty-five original rows');
+$librarySelects=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$startReads=$librarySelects();
+$library->page(['state'=>'all'],1,6);
+$smallReads=$librarySelects()-$startReads;
+$startReads=$librarySelects();
+$large=$library->page(['state'=>'all'],1,100);
+$check($librarySelects()-$startReads<=$smallReads+4&&$large['rows']===array_slice($legacy,0,100),'a hundred documents retain every exact field with bounded query growth');
 foreach([['state'=>'active'],['state'=>'archived'],['state'=>'all','kind'=>'receipt'],['state'=>'trash'],['state'=>'active','unassigned'=>'1'],['state'=>'all','q'=>'unrelated'],['state'=>'all','folder'=>$docs->document($open)['folder_id'],'recursive'=>'1'],['state'=>'all','source_type'=>'entry','source_id'=>$entry]]as$filters){$old=$docs->listing($filters);$new=$library->page($filters,1,25);$check($new['total']===count($old)&&$new['rows']===array_slice($old,0,25),'bounded general selection preserves original state, kind, trash, notes, folder, source and unassigned semantics');}
 $total=count($legacy);$last=$library->page(['state'=>'all'],999999,25);$check($last['total']===$total&&$last['rows']===array_slice($legacy,($last['page']-1)*25,25),'actual last general document page retains all original final entries');
 $check(array_keys($docs->libraryIndex()[0])===['id','document_date','created_at'],'complete general index excludes every full note, file byte and document payload');
@@ -12,6 +19,15 @@ $empty=['values'=>array_fill_keys(['VEREINS_IBAN','VEREINS_BIC','KONTOINHABER','
 $check($settingsLibrary->page(['state'=>'all'])['total']===1&&$settingsLibrary->page(['state'=>'all'])['rows'][0]['id']===$safe,'original reconstructed preview finance protection applies before title, count or page disclosure');$check($library->page(['scope'=>'finance','kind'=>'preview'])['total']===1&&$library->page(['scope'=>'finance','kind'=>'preview'])['rows'][0]['id']===$preview,'effective original reconstructed preview scopes retain finance-filter discoverability');
 $workflow=new ManagerDocumentWorkflows($db,'own-price-admin');$template=$workflow->store->saveTemplate('',0,['title'=>'Own exact original library template','fields'=>[['key'=>'note','label'=>'Original human note','type'=>'text','required'=>false]],'provenance'=>[]]);$workflow->store->publishTemplate($template,1);$assessment=$workflow->store->createDocument($template,'','Own original shared assessment');$source=$workflow->store->document($assessment);$summary=$workflow->store->librarySummary($assessment);$originalSummary=array_intersect_key($source,array_flip(['id','club_id','title','status','version','updated_at','attachments']));ksort($summary);ksort($originalSummary);$check($summary===$originalSummary,'HSE metadata source preserves exact original fields and attachment revision without reading risk values');
 $combined=new DocumentLibrary($docs,$workflow);$all=$combined->page(['state'=>'all'],1,100);$check($all['total']===count($docs->listing(['state'=>'all']))+1&&count(array_unique(array_column($all['rows'],'id')))===count($all['rows']),'whole general library keeps original HSE source among central files without duplicates or source copies');$hse=$combined->page(['scope'=>'hse']);$check($hse['total']===1&&$hse['rows'][0]['route']===['view'=>'documents','tab'=>'workflows','wf_doc'=>$assessment,'wf_revision'=>1],'exact current HSE original route and revision remain separate from operational inspection');
+$activeTotal=$combined->count(['state'=>'active']);
+$unlinkedTotal=$combined->count(['state'=>'active','unassigned'=>'1']);
+foreach([[],['unassigned'=>'1'],['state'=>'archived'],['scope'=>'finance'],['scope'=>'hse'],['q'=>'unrelated']] as $filters){
+    $overview=$combined->overview($filters,2,6);
+    $check($overview['total']===$activeTotal&&$overview['unassigned']===$unlinkedTotal&&$overview['page']===$combined->page($filters,2,6),
+        'navigation totals and selected page retain independent counts, scope, search and HSE originals');
+}
+$check($settingsLibrary->overview([])['page']===$settingsLibrary->page([],1,6),'protected previews remain private in the combined library');
+$deny(fn()=>$docs->documentPage([$open,$foreign]),'no mixed-club batch even if the first original is visible');
 $p=proc_open([...\Kulturhus\Native\TestSupport::phpCommand(),'-d','memory_limit=16M',__FILE__,'--library-page'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);fclose($pipes[0]);$result=stream_get_contents($pipes[1]);$error=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$exit=proc_close($p);if($exit!==0)throw new RuntimeException('Cold general original library failed: '.substr($error!==''?$error:$result,0,400));$cold=json_decode($result,true,512,JSON_THROW_ON_ERROR);$check($cold['total']===2000&&$cold['rows']===6&&$cold['peak_bytes']<=16*1024*1024,'actual cold sixteen-megabyte general catalogue delivers six exact originals using only compact complete source keys');
 $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$before=ownOriginalDatabaseHash($db,$tables);$combined->page(['scope'=>'hse']);$settingsLibrary->page(['state'=>'all']);$library->page(['state'=>'all','unassigned'=>'1']);$check(ownOriginalDatabaseHash($db,$tables)===$before,'general catalogue, original preview and HSE summary reads preserve every complete earlier row');
 if(getenv('DVM_DOCUMENT_LIBRARY_BROWSER')==='1'){

@@ -1,8 +1,9 @@
 <?php declare(strict_types=1);
 $reviewList=true;
 $bank=input($_GET,'account');$search=input($_GET,'dues_search');$year=input($_GET,'dues_filter');$all=input($_GET,'dues_all')==='1';
+$choose=input($_GET,'dues_choose');
 try{
-    $review=$finance->possibleDues($bank,$search,$year,$all,input($_GET,'dues_page','1'));
+    $review=$finance->possibleDues($bank,$search,$year,$all,input($_GET,'dues_page','1'),overviewOnly:$choose==='');
 }catch(DomainException $error){
     if(http_response_code()<400)http_response_code(in_array($error->getCode(),[403,409,503],true)?$error->getCode():422);
     ?>
@@ -15,7 +16,6 @@ try{
 $choices=$review['choices'];$stateCache=$review['states'];
 $base=['view'=>'finance','tab'=>'bank','dues_review'=>1,'account'=>$bank,'dues_search'=>$search,'dues_filter'=>$year,'dues_all'=>(int)$all];
 $filtered=$bank!==''||$search!==''||$year!==''||$all;
-$choose=input($_GET,'dues_choose');
 $showPast=input($_GET,'dues_form')==='past';
 $duesListUrl=url($base+['dues_page'=>$review['page']]);
 $currentDuesYear=(int)substr(\Kulturhus\Verein\Finance::today(),0,4);

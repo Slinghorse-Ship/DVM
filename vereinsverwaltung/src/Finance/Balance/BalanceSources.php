@@ -52,7 +52,8 @@ final class BalanceSources
         $claim=$this->rows('SELECT r.id,r.contact_id,r.amount_cents,r.state,c.name AS contact_name FROM finance_reimbursement_claims r JOIN contacts c ON c.club_id=r.club_id AND c.id=r.contact_id WHERE r.club_id=? AND r.entry_id=?',[$club,$id])[0]??null;
         if($claim&&$claim['state']==='cancelled')$claim=null;
         if($claim){$claim['waived']=$claim['state']==='waived';unset($claim['state']);}
-        $files=$this->rows("SELECT d.id,d.state,d.kind,d.origin,f.mime,f.revision,f.sha256 FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id WHERE l.club_id=? AND l.source_type='entry' AND l.source_id=? AND f.revision=(SELECT MAX(v.revision) FROM document_files v WHERE v.club_id=d.club_id AND v.document_id=d.id) ORDER BY d.id",[$club,$id]);
+        $files=$this->rows("SELECT d.id,d.state,d.kind,d.origin,f.mime,f.revision,f.sha256 FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id " . ($this->lock?Documents::LOCKED_FILE_JOIN:Documents::LATEST_FILE_JOIN) . "
+            WHERE l.club_id=? AND l.source_type='entry' AND l.source_id=? ORDER BY d.id",[$club,$id]);
         $reversals=$this->rows('SELECT entry_id,reversed_on,reason FROM finance_reversals WHERE club_id=? AND entry_id=?',[$club,$id]);
         if($reversals)$e['cancelled']=true;
         $assets=$this->rows('SELECT l.ordinal,l.item_id,i.ownership,p.version,p.payload FROM invoice_position_items l JOIN inventory_items i ON i.club_id=l.club_id AND i.id=l.item_id LEFT JOIN asset_book_plans p ON p.club_id=l.club_id AND p.item_id=l.item_id WHERE l.club_id=? AND l.entry_id=? ORDER BY l.ordinal,l.item_id',[$club,$id]);

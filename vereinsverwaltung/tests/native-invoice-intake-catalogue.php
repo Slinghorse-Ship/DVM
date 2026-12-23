@@ -16,6 +16,15 @@ $assigned=$upload('Own original assigned invoice');$finance=new Finance($db,'own
 $mixed=$upload('Own original protected member invoice');Db::run($db,"UPDATE documents SET scopes='[\"finance\",\"members\"]' WHERE id=?",[$mixed]);$trash=$upload('Own original trashed catalogue invoice');$docs->trashReceipt($trash,1);
 $foreign=(new Documents($db,'own-price-other'))->upload('Own foreign original.png',$bytes,['title'=>'Own foreign private catalogue invoice','kind'=>'receipt','scope'=>'finance','links'=>[]],bin2hex(random_bytes(16)));
 $legacy=$inbox->listing();$catalogue=new InvoiceIntakeCatalogue($db,'own-price-admin');$first=$catalogue->page(['inbox_q'=>'Own intake invoice']);$check($first['total']===503&&$first['pages']===84&&count($first['rows'])===6,'complete original intake catalogue reads six of five-hundred-three matching original invoices');
+$intakeSelects=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$startReads=$intakeSelects();
+$catalogue->page(['status'=>'assigned']);
+$singleReads=$intakeSelects()-$startReads;
+$startReads=$intakeSelects();
+$catalogue->page(['status'=>'open']);
+$check($intakeSelects()-$startReads<=$singleReads+2,'six invoices need no extra per-row document or mail reads');
+$deny(fn()=>$inbox->pageDocuments([$baseId,$foreign]),'foreign document aborts the entire invoice batch');
+$deny(fn()=>$inbox->pageDocuments([$trash]),'deleted invoice cannot enter an active batch');
 $seen=[];for($p=1;$p<=84;$p++)array_push($seen,...array_column($catalogue->page(['inbox_q'=>'Own intake invoice','inbox_page'=>(string)$p])['rows'],'id'));
 $check(count($seen)===503&&count(array_unique($seen))===503&&count($catalogue->page(['inbox_q'=>'Own intake invoice','inbox_page'=>'84'])['rows'])===5,'every actual original is reached once across eighty-four short pages');
 $expected=InvoiceIntakeList::page(array_filter($legacy,fn($r)=>$r['inbox_status']==='open'),'Own intake invoice','1',6);$check($first['rows']===$expected['rows'],'counted SQL page retains every complete original visible metadata and file field');

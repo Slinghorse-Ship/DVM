@@ -10,7 +10,10 @@ $cancelDraft=$reimbursementOperation==='cancel';$cancelKey=$cancelDraft?$reimbur
 <button class="btn btn-outline"><?=e($reimbursementText('Verwerfen prüfen'))?></button><?=hidden(\Kulturhus\Verein\Web\ReimbursementForm::COMPLETE,'1')?><?php $reimbursementRecheck();$reimbursementReadLink($cancelKey);?></form></details>
 <?php endif;
 if($reimbursement&&$reimbursement['state']==='approved'):?><p><?=e($reimbursementText('Für eine Berichtigung zuerst die Rechnungsfreigabe zurücknehmen. Bereits zugeordnete oder laufende Zahlungen müssen vorher gesondert geklärt werden.'))?></p><?php endif;
-try{$claimHistory=\Kulturhus\Verein\ReimbursementActionOriginals::history($db,(string)$_SESSION['actor'],$r['id'],$_GET['reimbursement_history_page']??'1');?>
+try{
+    $claimHistory=($deferReceiptTransfer??false) && !$reimbursement && !isset($_GET['reimbursement_history_page'])
+        ?\Kulturhus\Verein\ReimbursementActionOriginals::previewHistory($db,(string)$_SESSION['actor'],$r['id'])
+        :\Kulturhus\Verein\ReimbursementActionOriginals::history($db,(string)$_SESSION['actor'],$r['id'],$_GET['reimbursement_history_page']??'1');?>
 <details data-reimbursement-history <?=array_key_exists('reimbursement_history_page',$_GET)?'open':''?>><summary><?=e($reimbursementText('Erstattungsverlauf · {count} gespeicherte Vorgänge',['count'=>$claimHistory['count']]))?></summary>
 <p><?=e($reimbursementText('Der Verlauf enthält die gespeicherten Auftragsnachweise. Für ältere Erfassungen ohne solchen Nachweis wird kein ursprünglicher Ausgang nachgebildet.'))?></p>
 <?php if(!$claimHistory['rows']):?><p><?=e($reimbursementText('Noch kein gespeicherter Auftragsnachweis vorhanden.'))?></p><?php else:?><ol class="reimbursement-history-list">

@@ -10,4 +10,4 @@ $recognitionSeed=$structuredInvoice?['fields'=>$inspection['fields']??[],'items'
 <?php if($structuredInvoice): ?><p><?=e($invoiceEntryText('Die XML-Datei schlägt Lieferant, Rechnungsnummer, Datum, Fälligkeit und Gesamtbetrag vor. Bitte die Angaben am Original prüfen. Es wird nur der Gesamtbetrag erfasst.'))?></p><?php else: ?><p><?=e($invoiceEntryText('„Rechnung auslesen“ ergänzt nur Lieferant, Rechnungsnummer, Datum, Fälligkeit, IBAN und Gesamtbetrag. Es wird nur der Gesamtbetrag erfasst.'))?></p><?php endif ?>
 <?php if(!$invalidXml&&(!$structuredInvoice||$inboxSelected['mime']==='application/xml')): ?><button type="button" hidden class="btn btn-outline theme-secondary secondary" data-recognition-run><?=e($invoiceEntryText('Rechnung auslesen'))?></button><?php endif ?>
 <p role="status" data-recognition-status></p><div data-recognition-fields></div>
-</section><script defer src="invoice-entry-text.js?v=1"></script><script defer src="invoice-recognition.js?v=31"></script>
+</section><script defer src="invoice-entry-text.js?v=1"></script><script defer src="invoice-recognition.js?v=36"></script>

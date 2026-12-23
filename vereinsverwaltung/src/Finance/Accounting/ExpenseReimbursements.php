@@ -49,6 +49,18 @@ final class ExpenseReimbursements
             ORDER BY c.name,c.id LIMIT 1000", [$a['club_id']])->fetchAll();
     }
 
+    /** A locking join can visit the expense even when no claim exists.
+     * In a buffered preview only check the claim key first. Existing claims
+     * still need the complete locked contact and expense. */
+    public function previewForEntry(string $entry):?array
+    {
+        if(!Permissions::verifiedPage($this->db,$this->actorId))return $this->forEntry($entry);
+        $a=$this->actor();
+        $claim=$this->q('SELECT id FROM finance_reimbursement_claims WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT',
+            [$a['club_id'],$entry])->fetchColumn();
+        return $claim===false?null:$this->forEntry($entry);
+    }
+
     public function forEntry(string $entry): ?array
     {
         $a = $this->actor();
@@ -67,6 +79,13 @@ final class ExpenseReimbursements
             'cancelled' => 'Erstattung verworfen',
         ][$row['state']] ?? $row['state'];
         return $row;
+    }
+
+    /** The page review already checked the issued original. Saving an advance
+     * always calls isCredit() again in the write transaction. */
+    public function previewIsCredit(string $entry):bool
+    {
+        return InvoiceApprovals::displayedEvidence($this->db,$this->actorId,$entry)['credit']??$this->isCredit($entry);
     }
 
     /** Credit refunds use their original buyer instead of a private advance. */

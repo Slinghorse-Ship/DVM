@@ -33,15 +33,29 @@ trait DocumentDeletion
         // disposable; the opaque request hash separately prevents mail reimport.
         $technical=['document_files','document_links','invoice_recognition','einvoice_validations','invoice_mail_imports','invoice_mail_original_links','document_purge_requests'];
         $refs=$this->q("SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_SCHEMA=DATABASE() AND ((REFERENCED_TABLE_NAME='documents' AND REFERENCED_COLUMN_NAME='id') OR (REFERENCED_TABLE_NAME='document_files' AND REFERENCED_COLUMN_NAME='document_id'))")->fetchAll();
+        $checks=[];$args=[];
         foreach($refs as $ref){
             $table=$ref['TABLE_NAME'];$column=$ref['COLUMN_NAME'];if(in_array($table,$technical,true))continue;
             if(!preg_match('/^[a-z_0-9]+$/D',$table)||!preg_match('/^[a-z_0-9]+$/D',$column))throw new DomainException('Dokumentverwendung zuerst prüfen.');
-            if($this->q("SELECT 1 FROM `$table` WHERE club_id=? AND `$column`=? LIMIT 1",[$doc['club_id'],$doc['id']])->fetchColumn())throw new DomainException('Diese Rechnung wird noch verwendet und kann nicht gelöscht werden.');
+            $checks[]="EXISTS(SELECT 1 FROM `$table` WHERE club_id=? AND `$column`=?)";
+            array_push($args,$doc['club_id'],$doc['id']);
+        }
+        if($checks&&$this->q('SELECT '.implode(' OR ',$checks),$args)->fetchColumn())throw new DomainException('Diese Rechnung wird noch verwendet und kann nicht gelöscht werden.');
+    }
+    /** @return array{trash:bool,purge:bool} */
+    public function receiptDeletionOptions(string $id):array
+    {
+        try{
+            $doc=$this->editableDocument($id,true);
+            $this->assertUnassignedReceipt($doc);
+            return ['trash'=>!$doc['trashed'],'purge'=>true];
+        }catch(DomainException){
+            return ['trash'=>false,'purge'=>false];
         }
     }
     public function canTrashReceipt(string $id):bool
     {
-        try{$doc=$this->document($id,true);$this->assertUnassignedReceipt($doc);return true;}catch(DomainException){return false;}
+        return $this->receiptDeletionOptions($id)['trash'];
     }
     public function trashReceipt(string $id,int $version):void
     {
@@ -69,7 +83,7 @@ trait DocumentDeletion
     }
     public function canPurgeReceipt(string $id):bool
     {
-        try{$doc=$this->document($id,true,true);$this->assertUnassignedReceipt($doc);return true;}catch(DomainException){return false;}
+        return $this->receiptDeletionOptions($id)['purge'];
     }
     public function purgeReceipt(string $id,int $version,bool $notRequired):void
     {

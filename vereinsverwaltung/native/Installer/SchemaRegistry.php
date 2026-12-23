@@ -7,7 +7,7 @@ use Kulturhus\Native\Shared\Db;
 /** Explicit maintenance connection; completed module versions survive interrupted DDL. */
 final class SchemaRegistry
 {
-    public const VERSIONS=['identity'=>10,'cms'=>18,'auth'=>8,'communication'=>19,'delivery'=>15,'chat'=>3,'pos'=>1,'workflows'=>3,'status'=>1,'extensions'=>1,'language'=>1,'api'=>1,'files'=>1,'system'=>1,'cms_transfer'=>1,'comments'=>1,'appearance'=>1];
+    public const VERSIONS=['identity'=>10,'cms'=>19,'auth'=>8,'communication'=>19,'delivery'=>16,'chat'=>3,'pos'=>1,'workflows'=>3,'status'=>1,'extensions'=>1,'language'=>1,'api'=>1,'files'=>1,'system'=>1,'cms_transfer'=>1,'comments'=>1,'appearance'=>1];
 
     public static function assertCurrent(PDO $db): void
     {
@@ -65,9 +65,14 @@ final class SchemaRegistry
                     throw new \DomainException('Nicht unterstützte Modulversion: '.$module);
                 }
                 if ($version === false || (int)$version<$target) {
-                    $install($db);
+                    if($module==='cms' && (int)$version===18 && $target===19){
+                        // This upgrade needs no backfill or reprocessing of published originals.
+                        \Kulturhus\Native\Cms\EventIndex::installEndIndex($db);
+                    }else{
+                        $install($db);
+                    }
                     Db::run($db, 'INSERT INTO native_schema_versions VALUES(?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE version=VALUES(version),applied_at=VALUES(applied_at)', [$module,$target]);
-                } elseif ($module==='delivery' && $target===15) {
+                } elseif ($module==='delivery') {
                     // Older delivery-15 installations logged standalone sends without retaining their contents.
                     \Kulturhus\Native\Communication\Mail\MailboxSchema::installOutbox($db);
                 } elseif ($module==='communication' && $target===19) {

@@ -5,9 +5,34 @@ $db=TestSupport::db();SchemaRegistry::install($db);$n=0;$check=static function(b
 $db->exec("INSERT INTO clubs VALUES('own-list-club','Own bilingual calendar'),('foreign-list-club','Foreign calendar');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('own-list-admin','own-list-club','members',1),('own-list-reader','own-list-club','member',0),('own-list-foreign','foreign-list-club','members',1);INSERT INTO settings_roles(club_id,id,name,description,members_access,finance_access,settings_access,version) VALUES('own-list-club','own-list-reader','Own reader','','read','read',0,1);INSERT INTO settings_role_assignments VALUES('own-list-reader','own-list-club','own-list-reader',1)");
 $registry=new \Kulturhus\Verein\Registry($db,'own-list-admin');$contacts=[];for($i=0;$i<14;$i++){$contacts[]=$id=$registry->saveContact(null,0,'person',sprintf('Termin speichern %02d ä🙂 <&>',$i),'calendar'.$i.'@example.invalid','Original address '.$i);$registry->addMembership($id,'CAL-'.$i,'aktiv','2020-01-01',false);}
 Db::run($db,'UPDATE actors SET contact_id=? WHERE id=?',[$contacts[0],'own-list-reader']);
+$selects=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+// Non-native CLI runs also validate the legacy identity binding for each actor.
+$start=$selects();
+\Kulturhus\Verein\Permissions::actor($db,'own-list-admin');
+$actorQueries=$selects()-$start;
+$start=$selects();
+$available=$registry->calendarContacts();
+$check(count($available)===14&&$selects()-$start===$actorQueries+1,'one current superuser check and one calendar contact query');
+$reader=new \Kulturhus\Verein\Registry($db,'own-list-reader');
+$db->beginTransaction();
+try{
+    $db->exec("INSERT INTO admission_board VALUES('own-list-club','own-list-reader','chair',1,1)");
+    $start=$selects();
+    $available=$reader->calendarContacts();
+    $check(count($available)===14&&$selects()-$start===$actorQueries+2,'one actor and one office check before reading contacts');
+    $db->exec("UPDATE admission_board SET enabled=0 WHERE club_id='own-list-club' AND actor_id='own-list-reader'");
+    $denied=false;
+    try{$reader->calendarContacts();}catch(DomainException){$denied=true;}
+    $check($denied&&$reader->canReadCalendar(),'revocation immediately removes board writing while retaining member reading');
+}finally{$db->rollBack();}
 $data=['title'=>'Termin speichern ä🙂 <&>','start'=>'2028-06-01T18:00','end'=>'2028-06-01T20:00','location'=>'Wöchentlich <&>🙂','description'=>'Termin speichern\nOriginal Tagesordnung <&>🙂','activity_kind'=>'assembly','category'=>'verein'];
 $event=$registry->saveAppointment(null,0,$data,$contacts);$series=$registry->createAppointmentSeries(array_replace($data,['title'=>'Original Serie Termin speichern']),$contacts,['frequency'=>'weekly','every'=>1,'until'=>'2028-07-13'],bin2hex(random_bytes(16)));$registry->protectAppointmentSeriesOccurrence($series,1,0,true,bin2hex(random_bytes(16)));
 $access=(new ManagerBridge($db,'own-list-admin','native',static fn()=>null))->access();$catalog=new Catalog($db,$access);$catalog->select('en');$messages=$catalog->messages();$text=static fn(string $s):string=>ManagerMessages::text($s,$messages);
+$start=$selects();
+$access->user();
+$userQueries=$selects()-$start;
+$start=$selects();
+$check($catalog->locale()==='en'&&$selects()-$start===$userQueries+1,'personal language and club configuration share one query');
 $check($text('Wiederholung und Ausnahmedaten')==='Recurrence and exception dates'&&$text('Diese Uhrzeit ist bei der Zeitumstellung doppeldeutig. Bitte eine eindeutige Uhrzeit wählen.')==='This time is ambiguous at the daylight saving change. Choose an unambiguous time.','personal language includes series controls and original civil-time rejection');
 $check(CalendarMessages::format('Fassung {version}',['version'=>'Original {count} <&>🙂'],$text)==='Version Original {count} <&>🙂','declared formatting does not recursively interpret original parameters');
 $invite=new \Kulturhus\Verein\CalendarInvitations($db,'own-list-admin',$registry);$preview=$invite->preview($event,['members'],[],'Einladung: '.$data['title'],'Original Nachricht <&>🙂');$catalog->select('de');$check($invite->preview($event,['members'],[],'Einladung: '.$data['title'],'Original Nachricht <&>🙂')===$preview,'personal interface language never changes invitation body recipient names original subject or confirmation fingerprint');

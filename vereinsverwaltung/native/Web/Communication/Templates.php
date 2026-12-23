@@ -59,20 +59,21 @@ final class Templates extends BaseWorkspace
         $page=TemplateCatalogue::socialPage($this->db,$this->access,['query'=>$_GET['template_query']??'','page'=>$_GET['template_page']??1,'reels_available'=>(new \Kulturhus\Native\Communication\Videos($this->db,$this->access,$this->mediaRoot))->installed()]);
         $url=static fn(array $change):string=>'?'.http_build_query(array_replace(['view'=>'social','section'=>'templates','template_query'=>$page['query'],'template_page'=>$page['page']],$change),'','&',PHP_QUERY_RFC3986);
         $h='<section class="communication-templates"><h2>'.$e($this->contentText('Vorlagen')).'</h2>';
-        $identity=extension_loaded('gd')&&($page['rows']||$preview!=='')?
-            \Kulturhus\Native\Shared\Identity::forClub($this->db,$this->access->club()):[];
+        $club=extension_loaded('gd')&&($page['rows']||$preview!=='')?$this->access->club():null;
+        $identity=$club!==null?\Kulturhus\Native\Shared\Identity::forClub($this->db,$club):[];
         $design=new ImageDesign();
+        $previews=new BuiltinPreviewCache($club??'');
         if($preview!==''){
             $selected=array_column($page['rows'],null,'id')[$preview]??$w->getTemplate($preview);
-            $h.='<section class="panel" data-social-template-preview><h3>'.$e($selected['name']).'</h3>'.$this->socialPreview($design,$selected,540,$identity).Content::preview(Content::document('social',$selected));if($this->can('social','edit'))$h.=$this->start('communication-from-template').Html::hidden('template_id',$selected['id']).Html::hidden('template_version',$selected['version']).'<button class="btn btn-solid theme-primary">'.$e($this->contentText('Vorlage verwenden')).'</button></form>';$h.='<p><a class="btn btn-outline theme-secondary" href="'.$e($url([])).'">'.$e($this->contentText('Schließen')).'</a></p></section>';}
+            $h.='<section class="panel" data-social-template-preview><h3>'.$e($selected['name']).'</h3>'.$this->socialPreview($design,$previews,$selected,540,$identity).Content::preview(Content::document('social',$selected));if($this->can('social','edit'))$h.=$this->start('communication-from-template').Html::hidden('template_id',$selected['id']).Html::hidden('template_version',$selected['version']).'<button class="btn btn-solid theme-primary">'.$e($this->contentText('Vorlage verwenden')).'</button></form>';$h.='<p><a class="btn btn-outline theme-secondary" href="'.$e($url([])).'">'.$e($this->contentText('Schließen')).'</a></p></section>';}
         $h.='<form method="get">'.Html::hidden('view','social').Html::hidden('section','templates').Html::input('template_query',$this->contentText('Vorlagenname'),$page['query'],'search','maxlength="200"').'<button class="btn btn-outline theme-secondary">'.$e($this->contentText('Suchen')).'</button></form><div class="draft-cards">';
-        foreach($page['rows'] as $row){$h.='<article class="panel"><h3><span data-original-content>'.$e($row['name']).'</span></h3><a href="'.$e($url(['template_preview'=>$row['id']])).'" aria-label="'.$e($this->contentText('Ansehen').': '.$row['name']).'">'.$this->socialPreview($design,$row,270,$identity).'</a><p><a class="btn btn-outline theme-secondary" href="'.$e($url(['template_preview'=>$row['id']])).'">'.$e($this->contentText('Ansehen')).'</a></p>';if($this->can('social','edit'))$h.=$this->start('communication-from-template').Html::hidden('template_id',$row['id']).Html::hidden('template_version',$row['version']).'<button class="btn btn-solid theme-primary">'.$e($this->contentText('Vorlage verwenden')).'</button></form>';$h.='</article>';}
+        foreach($page['rows'] as $row){$h.='<article class="panel"><h3><span data-original-content>'.$e($row['name']).'</span></h3><a href="'.$e($url(['template_preview'=>$row['id']])).'" aria-label="'.$e($this->contentText('Ansehen').': '.$row['name']).'">'.$this->socialPreview($design,$previews,$row,270,$identity).'</a><p><a class="btn btn-outline theme-secondary" href="'.$e($url(['template_preview'=>$row['id']])).'">'.$e($this->contentText('Ansehen')).'</a></p>';if($this->can('social','edit'))$h.=$this->start('communication-from-template').Html::hidden('template_id',$row['id']).Html::hidden('template_version',$row['version']).'<button class="btn btn-solid theme-primary">'.$e($this->contentText('Vorlage verwenden')).'</button></form>';$h.='</article>';}
         $h.='</div><p role="status">'.$e($this->contentText('Seite')).' '.$page['page'].' '.$e($this->contentText('von')).' '.$page['pages'].'</p>';
         if($page['page']>1)$h.='<a class="btn btn-outline theme-secondary" href="'.$e($url(['template_page'=>$page['page']-1])).'">'.$e($this->contentText('Zurück')).'</a>';
         if($page['page']<$page['pages'])$h.='<a class="btn btn-outline theme-secondary" href="'.$e($url(['template_page'=>$page['page']+1])).'">'.$e($this->contentText('Weiter')).'</a>';
         if(!$page['rows'])$h.='<p>'.$e($this->contentText('Keine passenden Vorlagen.')).'</p>';return$h.'</section>';
     }
-    private function socialPreview(ImageDesign $design,array $row,int $width,array $identity):string
+    private function socialPreview(ImageDesign $design,BuiltinPreviewCache $previews,array $row,int $width,array $identity):string
     {
         $e=Html::e(...);if(!extension_loaded('gd'))return'<p>'.$e($row['title']).'</p>';
         $destination=$row['destination_url']??'';if($destination==='')$destination=$identity['origin'];if($destination==='')$destination='https://example.invalid/';
@@ -85,8 +86,12 @@ final class Templates extends BaseWorkspace
         }elseif($pictureId!=='')$imageMissing=true;
         try{
             $height=in_array($row['kind'],['story','reel'],true)?1920:1350;
-            $thumb=$design->preview($slide,$height,$picture,$logo,$identity,$destination,$row['image_design']??[],$width);
-            ob_start();imagepng($thumb);$bytes=ob_get_clean();unset($thumb);
+            $bytes=$previews->png($row,$identity,$width,$pictureId!==''||$logo!==null||$imageMissing,
+                static function()use($design,$slide,$height,$picture,$logo,$identity,$destination,$row,$width):string{
+                    $thumb=$design->preview($slide,$height,$picture,$logo,$identity,$destination,$row['image_design']??[],$width);
+                    ob_start();
+                    try{imagepng($thumb);return ob_get_contents();}finally{ob_end_clean();}
+                });
             $h='<img src="data:image/png;base64,'.base64_encode($bytes).'" width="'.$width.'" height="'.(int)round($height*$width/1080).'" style="max-width:100%;height:auto" alt="'.$e($this->contentText('Vorschau').': '.$row['name']).'">';
             if($imageMissing)$h.='<p>'.$e($this->contentText('Das gespeicherte Foto ist für diese Vorschau nicht verfügbar.')).'</p>';if($row['kind']==='reel')$h.='<p>'.$e($this->contentText('Standbild-Vorschau für das animierte Video')).'</p>';return$h;
         }catch(\DomainException){return'<div class="panel"><strong>'.$e($slide['title']).'</strong><p>'.$e($slide['text']).'</p><p>'.$e($this->contentText('Die Bildvorschau benötigt ein passendes Foto und ausreichend kurzen Text.')).'</p></div>';}

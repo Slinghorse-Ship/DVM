@@ -1,14 +1,10 @@
 <?php declare(strict_types=1);
 if(!isset($invoiceEntryText))require __DIR__.'/../../../src/Web/invoice-draft-labels.php';
 $invoiceYear=\Kulturhus\Verein\TaxCatalog::documentYear($invoiceDocumentDate??'');
-$invoiceYearOptions=[];$formPreferences=new \Kulturhus\Verein\FinancePreferences($db,(string)$_SESSION['actor']);
-$invoiceCatalogOptions=static function(int $requestedYear)use($formPreferences,$finance,$invoiceEntryText):array{
+$invoiceYearOptions=[];
+$invoiceCatalogOptions=static function(int $requestedYear)use($finance,$invoiceEntryText):array{
  $catalogYear=\Kulturhus\Verein\TaxCatalog::assignmentYear($requestedYear);
- $visible=$formPreferences->visibleAccounts($finance->taxAccounts($catalogYear),$catalogYear);
- $common=array_fill_keys(array_keys(\Kulturhus\Verein\TaxCatalog::commonInvoiceAccounts($catalogYear)),true);
- $preference=$formPreferences->data()['accounts'][$catalogYear]??['mode'=>'all','codes'=>[]];
- $chosen=array_fill_keys(array_map('strval',$preference['codes']??[]),true);
- $visible=array_filter($visible,static fn($a)=>!empty($a['active'])&&(isset($common[(string)$a['code']])||isset($chosen[(string)$a['code']])||!empty($a['custom'])));
+ $visible=$finance->invoiceAccounts($catalogYear,true);
  return ['sphere'=>array_map($invoiceEntryText,\Kulturhus\Verein\TaxCatalog::costCenters()),
   'account'=>array_map(static fn($a)=>$a['code'].' · '.$a['name'],$visible),
   'booking_key'=>array_map(static fn($k)=>$k['name'],\Kulturhus\Verein\TaxCatalog::supportedKeys($catalogYear)),
@@ -20,7 +16,7 @@ $invoiceCatalogOptions=static function(int $requestedYear)use($formPreferences,$
 };
 foreach(\Kulturhus\Verein\TaxCatalog::YEARS as $taxYear)$invoiceYearOptions[(string)$taxYear]=$invoiceCatalogOptions($taxYear);
 if($invoiceYear>0&&!\Kulturhus\Verein\TaxCatalog::hasYear($invoiceYear))$invoiceYearOptions[(string)$invoiceYear]=$invoiceCatalogOptions($invoiceYear);
-$invoiceYearOptions['fallback']=$invoiceCatalogOptions(\Kulturhus\Verein\TaxCatalog::YEAR);
+$invoiceYearOptions['fallback']=$invoiceYearOptions[\Kulturhus\Verein\TaxCatalog::YEAR];
 $invoiceYearMessage=$invoiceYear?$invoiceEntryText('Rechnungsjahr {year} · ',['year'=>$invoiceYear]):$invoiceEntryText('Bitte das Rechnungsdatum angeben. ');
 $invoiceYearMessage.=$invoiceYear?(\Kulturhus\Verein\TaxCatalog::hasYear($invoiceYear)?$invoiceEntryText('Steuerkonten werden aus dem geprüften SKR42-Katalog {year} angeboten.',['year'=>$invoiceYear]):$invoiceEntryText('Für die Zuordnung dieses historischen Belegs wird der SKR42-Vergleichsplan {year} angeboten. Das Rechnungsjahr bleibt erhalten; ein Export für dieses historische Jahr wird separat geprüft.',['year'=>\Kulturhus\Verein\TaxCatalog::assignmentYear($invoiceYear)])):$invoiceEntryText('Das Jahr wird automatisch übernommen.');
 if($invoiceYear&&\Kulturhus\Verein\TaxCatalog::hasYear($invoiceYear)&&!\Kulturhus\Verein\TaxCatalog::supportedKeys($invoiceYear))$invoiceYearMessage.=$invoiceEntryText(' Für dieses Jahr sind keine geprüften BU-Schlüssel hinterlegt. Eine erforderliche Steuerbehandlung vor dem Export klären.');

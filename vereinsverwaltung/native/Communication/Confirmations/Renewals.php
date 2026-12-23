@@ -121,33 +121,28 @@ final class Renewals
                 );
             }
             $brand = Message::brand($this->db, $club, $this->mediaRoot);
-            $ids = [];
-            foreach ($selection["eligible"] as $row) {
-                $job = (new Outbox($this->db, $this->box))->enqueue(
-                    $club,
-                    "renewal",
-                    $request . ":" . $row["id"],
-                    [
-                        "subscriber" => $row["id"],
-                        "to" => $row["email"],
-                        "renewal_snapshot" => $row["snapshot"],
-                        "renewal_brand" => $brand,
-                    ],
-                    gmdate("Y-m-d H:i:s"),
-                    $this->access,
-                    "manage",
-                );
+            $ids = (new Outbox($this->db, $this->box))->enqueueRenewals(
+                $club, $this->access, $request, $selection["eligible"], $brand,
+            );
+            foreach (array_chunk($ids, 100, true) as $page) {
+                $values = [];
+                foreach ($page as $key => $job) {
+                    array_push($values, $club, $selection["eligible"][$key]["id"], $job);
+                }
+                $slots = implode(",", array_fill(0, count($page), "(?,?,?)"));
                 Db::run(
                     $this->db,
-                    "INSERT INTO native_newsletter_renewals(club_id,subscriber_id,job_id) VALUES(?,?,?) ON DUPLICATE KEY UPDATE job_id=VALUES(job_id)",
-                    [$club, $row["id"], $job],
+                    "INSERT INTO native_newsletter_renewals(club_id,subscriber_id,job_id)
+                     VALUES $slots ON DUPLICATE KEY UPDATE job_id=VALUES(job_id)",
+                    $values,
                 );
+                $events = implode(",", array_fill(0, count($page), "(?,?,?,UTC_TIMESTAMP())"));
                 Db::run(
                     $this->db,
-                    "INSERT INTO native_newsletter_renewal_events(job_id,club_id,subscriber_id,queued_at) VALUES(?,?,?,UTC_TIMESTAMP())",
-                    [$job, $club, $row["id"]],
+                    "INSERT INTO native_newsletter_renewal_events(club_id,subscriber_id,job_id,queued_at)
+                     VALUES $events",
+                    $values,
                 );
-                $ids[] = $job;
             }
             Db::run(
                 $this->db,

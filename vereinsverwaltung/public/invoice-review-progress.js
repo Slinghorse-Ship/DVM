@@ -32,20 +32,24 @@ window.KulturhusPage.register('invoice-review-progress', pageContext => {
    const paymentSource=form.querySelector('[name=payment_source]')?.value||'none';
    const enabled=form.querySelector('[data-positions-enabled]')?.checked;
    const rows=enabled?[...form.querySelectorAll('[data-position-editor] > fieldset')]:[];
-   const openAccounting=rows.filter(row=>!row.querySelector('[data-field=sphere]')?.value||!row.querySelector('[data-field=account]')?.value).length;
+   const openAccounting=enabled?rows.filter(row=>{
+    const value=key=>row.querySelector('[data-field='+key+']')?.value;
+    return !value('sphere')||!value('account')||value('sphere')==='9'
+     ||(value('tax_rate')!=='0'&&(value('input_tax')==='unknown'||(value('input_tax')==='deductible'&&!value('booking_key'))));
+   }).length:form.querySelector('[data-invoice-classification]')?.dataset.pending==='1';
    const state=JSON.stringify([invalid.map(field=>[fieldId(field),labelOf(field)]),purposeMissing.length,dataMissing.length,paymentMissing.length,paymentSource,rows.length,openAccounting,enabled]);
    if(state===last)return;
    last=state;check.hidden=false;
    const purposeStatus=form.querySelector('[data-review-purpose-status]'),dataStatus=form.querySelector('[data-review-data-status]'),paymentStatus=form.querySelector('[data-review-payment-status]'),saveStatus=form.querySelector('[data-review-save-status]');
    if(purposeStatus)purposeStatus.textContent=purposeMissing.length?t('Noch auswählen'):t('Ausgewählt');
    if(dataStatus)dataStatus.textContent=dataMissing.length?t(dataMissing.length===1?t('{count} Pflichtangabe noch prüfen'):t('{count} Pflichtangaben noch prüfen'),{count:dataMissing.length}):t('Angaben eingetragen');
-   if(paymentStatus)paymentStatus.textContent=paymentMissing.length?t('Noch auswählen'):t(paymentSource==='private_advance'?'Privat bezahlt':paymentSource==='club'?'Vom Verein bezahlt':'Noch nicht bezahlt');
+   if(paymentStatus)paymentStatus.textContent=paymentMissing.length?t('Noch auswählen'):t(paymentSource==='private_advance'?'Privat bezahlt':paymentSource==='club'?'Vom Verein bezahlt':'Noch offen oder teilweise bezahlt');
    if(saveStatus)saveStatus.textContent=invalid.length?t('Vorher Angaben ergänzen'):t('Speichern möglich');
     summary.textContent=invalid.length?t(invalid.length===1?t('{count} Pflichtfeld fehlt'):t('{count} Pflichtfelder fehlen'),{count:invalid.length})+'.':t('Bereit zum Speichern.');
    list.replaceChildren();
    for(const field of invalid){const item=document.createElement('li'),button=document.createElement('button');button.type='button';button.className='invoice-review-jump';button.textContent=labelOf(field);button.addEventListener('click',()=>reveal(field));item.append(button);list.append(item);}
    list.hidden=!invalid.length;
-    form.querySelector('[data-review-accounting-note]').textContent=openAccounting?t('Buchhaltung prüft die Zusatzangaben später.'):rows.length?t('Zusatzangaben automatisch vorgeschlagen.'):t('Gesamtbetrag wird gespeichert.');
+    form.querySelector('[data-review-accounting-note]').textContent=openAccounting?t('Nach dem Speichern finden Sie offene Angaben unter „Steuer · Offene Belegzuordnung“.'):rows.length?t('Jeder Artikel wird mit seiner eigenen Zuordnung gespeichert.'):t('Gesamtbetrag wird gespeichert.');
   }
   const schedule=()=>{if(!queued){queued=true;requestAnimationFrame(render);}};
   form.addEventListener('input',schedule);form.addEventListener('change',schedule);form.addEventListener('invoice-review-update',schedule);form.addEventListener('invalid',schedule,true);

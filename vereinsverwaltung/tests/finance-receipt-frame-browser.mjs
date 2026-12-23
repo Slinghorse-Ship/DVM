@@ -8,7 +8,9 @@ const go=(p,url)=>p.goto(url,{waitUntil:'domcontentloaded'});
 async function login(p,origin,role,locale){
  await go(p,origin+'/login');await p.locator('[name=email]').fill(fixture.accounts[role].email);await p.locator('[name=password]').fill(fixture.password);
  await Promise.all([p.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login'),p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
- await p.waitForFunction(()=>!document.querySelector('form [name=operation][value=login]')&&document.querySelector('main')&&!/^\/login\/?$/.test(location.pathname));
+ await p.waitForURL(url=>url.pathname==='/vereinsverwaltung/');
+ await p.locator('main').first().waitFor({state:'visible'});
+ await p.locator('form [name=operation][value=login]').waitFor({state:'detached'});
  await go(p,origin+'/account?section=language');const form=p.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);
  await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),form.getByRole('button').click()]);
 }
@@ -37,7 +39,7 @@ try{
     check(await summary.locator('dd').first().innerText()==='0','actual original zero counterparty stays visible');
     check((await summary.locator('dt').allTextContents()).slice(0,3).join('|')===t('Empfänger|Rechnungsdatum|Fälligkeit','Recipient|Invoice date|Due date'),'actual metadata uses personal language');
     check((await summary.locator('dd').allTextContents()).slice(1,3).join('|')==='24.10.2026|'+(kind==='expense'?t('Nicht angegeben','Not specified'):'25.10.2026'),'actual original dates and explicit missing due date remain clear');
-    const heading=p.locator('#receipt-overview');check((await heading.locator('h1').innerText()).startsWith(t('Beleg ','Receipt '))&&await heading.locator('.status').innerText()===t('Offen','Open'),'actual receipt heading and fixed payment state use personal language');
+    const heading=p.locator('#receipt-overview');check((await heading.locator('h1').innerText()).startsWith(t('Beleg ','Receipt '))&&await heading.locator('.status').innerText()===(kind==='expense'?t('Zahlungszuordnung offen','Payment not yet matched'):t('Offen','Open')),'actual receipt heading and fixed payment state use personal language');
     const back=heading.getByRole('link',{name:t('Zurück zur Liste','Back to list'),exact:true});const target=new URL(await back.getAttribute('href'),origin);check(['q','page','status'].every(key=>target.searchParams.get(key)===query[key])&&!target.searchParams.has('entry'),'actual accessible list return retains full original filter page and status');
     if(role==='reader'){check(await p.locator('[data-finance-readonly]').innerText()===t('Lesezugriff: Änderungen sind für diese Rolle gesperrt.','Read-only access: changes are disabled for this role.'),'actual read-only notice follows personal language');check(await p.locator('[data-finance-receipt] form[method=post]').count()===0,'actual reader receipt offers no mutation forms');}
     await fit(p,stage+'/'+kind);

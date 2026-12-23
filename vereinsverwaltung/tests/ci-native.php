@@ -391,7 +391,9 @@ $suites[] = 'native-mailings-interface';
 $suites[] = 'native-release-interface';
 $suites[] = 'native-mime-headers';
 $selected = array_slice($argv, 1);
-if ($selected && array_diff($selected, $suites)) {
+// The OCR integration requires an explicitly configured local Docker runtime.
+$optIn = ['native-ocr-container'];
+if ($selected && array_diff($selected, $suites, $optIn)) {
     fwrite(STDERR, "Unbekannte Testsuite.\n");
     exit(1);
 }

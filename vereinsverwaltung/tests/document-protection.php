@@ -22,6 +22,9 @@ denied(fn()=>$limited->file($id),'legacy preview metadata cannot bypass bank-dat
 check($full->document($id)['scopes']===['finance','settings'],'legacy effective scopes reconstructed');
 $without=$limited->generated('Leer.pdf','%PDF-1.4',$meta,$key(),$empty);
 check($limited->file($without)['bytes']==='%PDF-1.4','bank-free preview remains available to settings role');
+$choice=$limited->checkChoicePage('Testvorschau',999);
+check($choice['total']===1&&array_column($choice['rows'],'id')===[$without],'protected original cannot leak through a clamped evidence count or choice');
+check($full->checkChoicePage('Testvorschau',1)['total']===2,'current finance and settings grants allow both previews');
 denied(fn()=>$limited->generated('Bank.pdf','%PDF-1.4',$meta,$key(),$bank),'generation requires rights for snapshot data');
 denied(fn()=>$limited->generated('Unklar.pdf','%PDF-1.4',$meta,$key(),[]),'unknown preview provenance fails closed');
 check(count($limited->listing())===1,'rejected archive writes leave no documents');

@@ -21,6 +21,8 @@ try{
   const page=await c.newPage(),workspace=app==='native'?origin+'/?view=website':origin+'/vereinsverwaltung/?view=website';
   for(const locale of ['en','de']){
    await language(page,origin,locale);const response=await page.goto(workspace,{waitUntil:'networkidle'});check(response.status()===200,'actual '+app+' manager opens in '+locale);
+   const pack=await page.locator('meta[name="manager-interface"]').getAttribute('content');
+   check(locale==='de'?pack==='{}':JSON.parse(pack)['photo:Wiederherstellen']==='Redo','browser messages follow actual language selection');
    if(app==='native'){
     check(await page.locator('.app-header a[href="/account"]').innerText()===(locale==='en'?'My account & security':'Mein Konto & Sicherheit'),'native identity link has the chosen language');
     check(await page.locator('.sidebar a[href="/?view=news"]').innerText()===(locale==='en'?'Articles':'Beiträge'),'native route label has the chosen language');

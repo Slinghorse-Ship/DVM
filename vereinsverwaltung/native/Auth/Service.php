@@ -198,12 +198,12 @@ final class Service
         return array_intersect_key($row,array_flip(['actor_id','club_id','manager_actor_id','manager_club_id','login_name']));
     }
     /** One authenticated read for the native manager page. Never expose account secrets. */
-    public function managerPageSession(PDO $db,#[\SensitiveParameter] string $token,bool $identityOnly=false): array
+    public function managerPageSession(PDO $db,#[\SensitiveParameter] string $token,bool $identityOnly=false,bool $dashboard=false): array
     {
         if ($db!==$this->db || !$db instanceof \Kulturhus\Verein\MySqlDatabaseConnection || !$db->pageRead()) {
             throw new \LogicException('Eigene Sitzungsverbindung erforderlich.');
         }
-        [$sql,$args]=\Kulturhus\Verein\Permissions::managerPageQuery(identityOnly:$identityOnly);
+        [$sql,$args]=\Kulturhus\Verein\Permissions::managerPageQuery(identityOnly:$identityOnly,dashboard:$dashboard);
         $hash=self::token($token);
         $now=$this->now();
         try{

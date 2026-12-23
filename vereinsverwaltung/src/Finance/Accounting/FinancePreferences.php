@@ -75,8 +75,13 @@ final class FinancePreferences
 
     public static function normalize(array $data):array
     {
-        if(array_diff(array_keys($data),['category_spheres','accounts']))throw new DomainException('Unbekannte Finanz-Vorauswahl.');
-        $out=self::defaults();$spheres=$data['category_spheres']??[];$accounts=$data['accounts']??[];
+        if(array_diff(array_keys($data),['category_spheres','accounts','invoice_rules']))throw new DomainException('Unbekannte Finanz-Vorauswahl.');
+        $out=self::defaults();
+        if(array_key_exists('invoice_rules',$data)){
+            $rules=InvoiceLineRules::normalize($data['invoice_rules']);
+            if($rules)$out['invoice_rules']=$rules;
+        }
+        $spheres=$data['category_spheres']??[];$accounts=$data['accounts']??[];
         if(!is_array($spheres)||array_diff(array_keys($spheres),array_keys(Finance::CATEGORIES)))throw new DomainException('Buchungskategorien der Vorauswahl prüfen.');
         foreach($spheres as $category=>$sphere)$out['category_spheres'][$category]=SettingsSchema::choice($sphere,array_merge([''],array_map('strval',array_keys(TaxCatalog::costCenters()))));
         if(!is_array($accounts)||array_diff(array_map('strval',array_keys($accounts)),array_map('strval',TaxCatalog::YEARS)))throw new DomainException('Jahr der Steuerkonten-Auswahl prüfen.');
@@ -96,6 +101,8 @@ final class FinancePreferences
     public static function formValues(array $data,array $saved):array
     {
         $out=self::defaults();$spheres=is_array($data['category_spheres']??null)?$data['category_spheres']:[];$accounts=is_array($data['accounts']??null)?$data['accounts']:[];
+        $rules=$data['invoice_rules']??$saved['invoice_rules']??[];
+        if(is_array($rules)&&$rules)$out['invoice_rules']=array_values($rules);
         foreach($out['category_spheres'] as $category=>$_){
             $value=$spheres[$category]??'';
             // An invalid choice is left open for correction, not silently replaced by the saved choice.
@@ -121,12 +128,30 @@ final class FinancePreferences
     public function validateAccounts(array $data):void
     {
         $finance=new Finance($this->db,$this->actorId);
-        foreach($data['accounts'] as $year=>$row){$catalog=$finance->taxAccounts((int)$year);foreach($row['codes'] as $code)if(!isset($catalog[$code]))throw new DomainException('Steuerkonto '.$code.' ist für '.$year.' nicht im Kontenplan dieses Vereins vorhanden.');}
+        foreach($data['accounts'] as $year=>$row){$catalog=$finance->taxAccounts((int)$year);
+            if((int)$year===TaxCatalog::YEAR)self::checkRuleAccounts($data,$catalog);
+            foreach($row['codes'] as $code)if(!isset($catalog[$code]))throw new DomainException('Steuerkonto '.$code.' ist für '.$year.' nicht im Kontenplan dieses Vereins vorhanden.');}
+    }
+
+    public static function checkRuleAccounts(array $data,array $catalog):void
+    {
+        foreach($data['invoice_rules']??[] as $rule){
+            if(empty($catalog[$rule['account']]['active']))throw new DomainException('Bitte für den Artikel ein aktives Konto aus dem aktuellen Kontenplan auswählen.',422);
+        }
     }
 
     public function data():array
     {
-        return self::normalize((new Settings($this->db,$this->actorId))->section(self::SECTION)['data']);
+        $section=(new Settings($this->db,$this->actorId))->section(self::SECTION);
+        // Only a missing row has version zero. Its defaults were already built
+        // from the verified year catalogues and contain no user input.
+        if($section['version']===0)return $section['data'];
+        if(!$this->db instanceof MySqlDatabaseConnection||!($page=$this->db->pageRead()))return self::normalize($section['data']);
+        // Settings has checked this viewer and pinned the section in the same snapshot.
+        static $preferences;
+        $preferences??=new \WeakMap();
+        $preferences[$page]??=[];
+        return $preferences[$page][$this->actorId]??=self::normalize($section['data']);
     }
 
     public function categorySphere(string $category):string

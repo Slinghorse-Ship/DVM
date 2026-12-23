@@ -67,40 +67,59 @@ if($nativeManagerEnabled??false){
         \Kulturhus\Native\Integration\Navigation::header($db,$nativeAccess,$menuGroups,$menuSearch,$showAccount,
             $managerPageSettings['appearance']??null,$managerPageSettings['clubName']??null);
 }
-if($managerLanguageCatalog){$menuGroups=\Kulturhus\Native\Language\ManagerLabels::groups($menuGroups,$managerLanguageMessages);$menuSearch=\Kulturhus\Native\Language\ManagerLabels::search($menuSearch,$managerLanguageMessages);}
+// The source menu already uses the unmodified German labels.
+if($managerLanguageCatalog && !($managerPack['builtinGerman']??false)){$menuGroups=\Kulturhus\Native\Language\ManagerLabels::groups($menuGroups,$managerLanguageMessages);$menuSearch=\Kulturhus\Native\Language\ManagerLabels::search($menuSearch,$managerLanguageMessages);}
 ?>
 <?php require __DIR__.'/brand-context.php';
 require_once __DIR__.'/../../src/Web/ManagerPageAssets.php';
-$managerAssets=\Kulturhus\Verein\ManagerPageAssets::manifest();
+$managerRegistry=\Kulturhus\Verein\ManagerPageAssets::registry();
+$managerAssets=$managerRegistry['assets'];
 require_once __DIR__.'/../../native/Appearance/Values.php';
 
 $managerAppearanceData=$managerAppearanceState['data']??\Kulturhus\Native\Appearance\Values::fromAccount($settings->section('account')['data']);
 $managerAppearanceAttributes=\Kulturhus\Native\Appearance\Values::attributes($managerAppearanceData);
-$managerNavigation=['protocol'=>1,'identity'=>hash('sha256',(string)$_SESSION['actor'].'|'.(string)$_SESSION['csrf']),'views'=>array_values(array_diff(array_keys($views),['handbook'])),'assets'=>$managerAssets];
-// Single-quoted HTML attribute. Escape delimiters during JSON encoding, including
-// ampersands to prevent character reference expansion when the DOM parses it.
-$jsonFlags=JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP;
-$navigationJson=json_encode($managerNavigation,$jsonFlags);
+$managerIdentity=hash('sha256',(string)$_SESSION['actor'].'|'.(string)$_SESSION['csrf']);
+$managerViews=array_values(array_diff(array_keys($views),['handbook']));
+$navigationJson=\Kulturhus\Verein\ManagerPageAssets::navigationJson($managerIdentity,$managerViews,$managerRegistry);
 // Reuse labels and asset registrations only when both still match this
 // document. Permissions, menu links, notices and workspace are always rebuilt.
 $browserFile=__DIR__.'/../../native/Language/compiled-browser.php';
 $browserPack=($managerPack['builtinGerman']??false) && getenv('VEREIN_MODE')==='production' && is_file($browserFile)
     ? require $browserFile : null;
-$browserMessages=$browserPack['json']??json_encode(\Kulturhus\Native\Language\ManagerMessages::browser($managerLanguageMessages),JSON_THROW_ON_ERROR);
+$browserMessages=$browserPack['json']??\Kulturhus\Native\Language\ManagerMessages::browserJson($managerLanguageMessages);
 $browserVersion=hash('sha256',$navigationJson."\0".$managerLanguageLocale."\0".$browserMessages);
 $keepMessages=($_SERVER['REQUEST_METHOD']??'')==='GET'
     && ($_SERVER['HTTP_X_KULTURHUS_NAVIGATION']??'')==='1'
     && hash_equals($browserVersion,$_SERVER['HTTP_X_KULTURHUS_INTERFACE']??'');
 if($keepMessages){
-    unset($managerNavigation['assets']);
-    $managerNavigation['reuseAssets']=true;
-    $navigationJson=json_encode($managerNavigation,$jsonFlags);
+    $navigationJson=\Kulturhus\Verein\ManagerPageAssets::navigationJson($managerIdentity,$managerViews,null);
 }
 header('Cache-Control: private, no-store');
 header('Content-Type: text/html; charset=utf-8');header('X-Kulturhus-Page: manager-v1');
 ob_start(); ?>
-<?php $managerClubName=$nameForHeader!==''?$nameForHeader:$clubDisplay; ?>
-<!doctype html><html lang="<?= e($managerLanguageLocale) ?>"><head><meta charset="utf-8"><meta name="manager-navigation" content='<?= $navigationJson ?>'><meta name="manager-interface" data-version="<?= $browserVersion ?>" <?php if($keepMessages): ?>data-unchanged="1"<?php else: ?>content="<?= $browserPack['attribute']??e($browserMessages) ?>"<?php endif ?>><script src="manager-interface.js"></script><script src="manager-lifecycle.js"></script><link rel="stylesheet" href="photo-import.css"><script src="photo-import.js?v=2" defer></script><link rel="stylesheet" href="photo-editor.css?v=2"><script src="photo-editor.js?v=2" defer></script><script src="photo-copy.js?v=2" defer></script><script src="photo-library.js?v=2" defer></script><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= e($managerText($views[$view])) ?> · <?= e(\Kulturhus\Native\Shared\Product::TITLE) ?></title><meta name="theme-color" content="#e6bc35"><meta name="application-name" content="DVM"><meta name="apple-mobile-web-app-title" content="DVM"><link rel="manifest" href="push-manifest.webmanifest"><link rel="icon" type="image/svg+xml" sizes="any" href="dvm-icon.svg"><?php if($nativeManagerEnabled??false)echo \Kulturhus\Native\Web\BootstrapAssets::tags('', $managerAssets); ?><link rel="stylesheet" href="style.css?v=14"><link rel="stylesheet" href="admissions.css?v=2"><link rel="stylesheet" href="form-validation.css?v=1"><script defer src="form-validation.js?v=7"></script><meta name="iban-country-lengths" content="<?= e(json_encode(\Kulturhus\Verein\Iban::LENGTHS,JSON_THROW_ON_ERROR)) ?>"><meta name="iban-country-patterns" content="<?= e(json_encode(\Kulturhus\Verein\Iban::PATTERNS,JSON_THROW_ON_ERROR)) ?>"><script defer src="iban-validation.js?v=2"></script><meta name="form-validation-post" content="<?= e(json_encode(['action'=>$mailingInterfaceAction,'fields'=>(\Kulturhus\Verein\FormValidation::fieldError($error)||($calendarFieldError??false)||($memberProfileFieldError??false)||($inventoryLocationFieldError??false)||($inventoryItemFieldError??false)||($inventoryMoveFieldError??false)),'identity'=>scalarFields($_POST,['id','target','doc','section','inbox_doc'])],JSON_THROW_ON_ERROR)) ?>"><link rel="stylesheet" href="dialogs.css?v=1"><script defer src="dialogs.js?v=1"></script><script defer src="app.js?v=15"></script><script defer src="workflows.js?v=7"></script><script defer src="choice-lists.js?v=1"></script><link rel="stylesheet" href="workflows.css?v=2"><link rel="stylesheet" href="navigation.css?v=3"><link rel="stylesheet" href="task-help.css?v=1"><link rel="stylesheet" href="simple-lists.css?v=1"><script defer src="simple-lists.js?v=2"></script><link rel="stylesheet" href="settings.css?v=4"><link rel="stylesheet" href="account-settings.css?v=1"><script defer src="settings.js?v=3"></script><script defer src="tariff-native.js?v=1"></script><link rel="stylesheet" href="inventory.css?v=6"><link rel="stylesheet" href="select-search.css?v=1"><script defer src="select-search.js?v=6"></script><script defer src="inventory.js?v=9"></script><link rel="stylesheet" href="documents.css?v=8"><?php if(!in_array($view,['dashboard','members','members-extra','contacts-extra','finance','donations','documents','inventory','material','chat','help','free','audit','gema'],true)): ?><link rel="stylesheet" href="website.css?v=2"><script defer src="website.js?v=modules1"></script><link rel="stylesheet" href="website-native.css?v=3"><link rel="stylesheet" href="newsletter-builder.css?v=2"><link rel="stylesheet" href="editorial-modules.css?v=1"><script defer src="website-native.js?v=modules1"></script><script defer src="newsletter-builder.js?v=modules1"></script><script defer src="website-navigation.js?v=modules1"></script><script defer src="editorial-design.js?v=1"></script><?php endif ?><script defer src="documents.js?v=6"></script><?php if($view==='finance'&&$tab==='reports'): ?><link rel="stylesheet" href="finance-reports.css?v=1"><script defer src="finance-reports.js?v=1"></script><?php endif ?><?php if($view==='finance'&&in_array($tab,['receipts','inbox'],true)): ?><link rel="stylesheet" href="invoice-approval.css?v=2"><?php endif ?><meta name="live-upload-restore" content="<?= e(json_encode(['action'=>$mailingInterfaceAction,'groupIds'=>arrayInput($_POST,'document_group_ids'),'groupLinks'=>is_array($_POST['document_group_links']??null)?$_POST['document_group_links']??[]:[],'groupFolders'=>is_array($_POST['document_group_folders']??null)?$_POST['document_group_folders']:[],'groupScopes'=>is_array($_POST['document_group_scopes']??null)?$_POST['document_group_scopes']:[],'fileGroups'=>is_array($_POST['document_groups']??null)?$_POST['document_groups']:[],'dates'=>is_array($_POST['document_dates']??null)?$_POST['document_dates']:[],'titles'=>is_array($_POST['document_titles']??null)?$_POST['document_titles']:[],'tokens'=>is_array($_POST['live_uploads']??null)?$_POST['live_uploads']:[],'files'=>array_map(static fn($r)=>['name'=>$r['name'],'key'=>$r['key']],array_filter($_SESSION['live_uploads']??[],static fn($r)=>($r['actor']??'')===($_SESSION['actor']??'')))],JSON_THROW_ON_ERROR)) ?>"><link rel="stylesheet" href="live-uploads.css?v=3"><script defer src="document-upload-groups.js?v=5"></script><script defer src="live-uploads.js?v=10"></script><?php if($view==='handbook'): ?><link rel="stylesheet" href="handbook.css?v=2"><?php endif ?><?php if($view==='finance'&&$tab==='bank'): ?><link rel="stylesheet" href="bank-workflows.css?v=9"><?php endif ?><?php if($view==='members'): ?><?php if($editingProfile??false): ?><link rel="stylesheet" href="member-profile.css?v=5"><?php else: ?><link rel="stylesheet" href="member-list.css?v=3"><?php endif ?><?php endif ?><?php if($view==='settings'&&$tab==='roles'&&!($roleNativeRoute??false)): ?><script defer src="role-editor.js?v=1"></script><?php endif ?><link rel="stylesheet" href="brand.css?v=1"><?php if($nativeManagerEnabled??false)echo \Kulturhus\Native\Integration\Assets::tags($view, $managerAssets); ?><link rel="stylesheet" href="modern.css"><noscript><link rel="stylesheet" href="navigation-no-script.css"></noscript></head><body data-brand="<?= e($designBrand) ?>"<?= $managerAppearanceAttributes ?>>
+<?php $loadModuleTools=$view!=='dashboard';
+$managerClubName=$nameForHeader!==''?$nameForHeader:$clubDisplay; ?>
+<!doctype html><html lang="<?= e($managerLanguageLocale) ?>"><head><meta charset="utf-8"><meta name="manager-navigation" content='<?= $navigationJson ?>'><meta name="manager-interface" data-version="<?= $browserVersion ?>" <?php if($keepMessages): ?>data-unchanged="1"<?php else: ?>content="<?= $browserPack['attribute']??e($browserMessages) ?>"<?php endif ?>><?php $managerMetadataBytes=ob_get_length(); ?><script src="manager-interface.js"></script><script src="manager-lifecycle.js"></script>
+<?php if($loadModuleTools): ?>
+<link rel="stylesheet" href="photo-import.css"><script src="photo-import.js?v=2" defer></script><link rel="stylesheet" href="photo-editor.css?v=2"><script src="photo-editor.js?v=2" defer></script><script src="photo-copy.js?v=2" defer></script><script src="photo-library.js?v=2" defer></script>
+<?php endif ?>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title><?= e($managerText($views[$view])) ?> · <?= e(\Kulturhus\Native\Shared\Product::TITLE) ?></title><meta name="theme-color" content="#e6bc35"><meta name="application-name" content="DVM"><meta name="apple-mobile-web-app-title" content="DVM"><link rel="manifest" href="push-manifest.webmanifest"><link rel="icon" type="image/svg+xml" sizes="any" href="dvm-icon.svg"><?php if($nativeManagerEnabled??false)echo \Kulturhus\Native\Web\BootstrapAssets::tags('', $managerAssets); ?><link rel="stylesheet" href="style.css?v=14"><link rel="stylesheet" href="admissions.css?v=2"><link rel="stylesheet" href="form-validation.css?v=1"><script defer src="form-validation.js?v=7"></script><meta name="iban-country-lengths" content="<?= e(json_encode(\Kulturhus\Verein\Iban::LENGTHS,JSON_THROW_ON_ERROR)) ?>"><meta name="iban-country-patterns" content="<?= e(json_encode(\Kulturhus\Verein\Iban::PATTERNS,JSON_THROW_ON_ERROR)) ?>"><script defer src="iban-validation.js?v=2"></script><meta name="form-validation-post" content="<?= e(json_encode(['action'=>$mailingInterfaceAction,'fields'=>(\Kulturhus\Verein\FormValidation::fieldError($error)||($calendarFieldError??false)||($memberProfileFieldError??false)||($inventoryLocationFieldError??false)||($inventoryItemFieldError??false)||($inventoryMoveFieldError??false)),'identity'=>scalarFields($_POST,['id','target','doc','section','inbox_doc'])],JSON_THROW_ON_ERROR)) ?>"><link rel="stylesheet" href="dialogs.css?v=1"><script defer src="dialogs.js?v=1"></script><script defer src="app.js?v=15"></script><script defer src="workflows.js?v=7"></script><script defer src="choice-lists.js?v=1"></script><link rel="stylesheet" href="workflows.css?v=2"><link rel="stylesheet" href="navigation.css?v=3"><link rel="stylesheet" href="task-help.css?v=1"><link rel="stylesheet" href="simple-lists.css?v=1"><script defer src="simple-lists.js?v=2"></script>
+<?php if($loadModuleTools): ?>
+<link rel="stylesheet" href="settings.css?v=4"><link rel="stylesheet" href="account-settings.css?v=1"><script defer src="settings.js?v=3"></script><script defer src="tariff-native.js?v=1"></script>
+<?php endif ?>
+<link rel="stylesheet" href="inventory.css?v=6"><link rel="stylesheet" href="select-search.css?v=1"><script defer src="select-search.js?v=6"></script>
+<?php if($loadModuleTools): ?>
+<script defer src="inventory.js?v=9"></script><link rel="stylesheet" href="documents.css?v=8">
+<?php endif ?>
+<?php if(!in_array($view,['dashboard','members','members-extra','contacts-extra','finance','donations','documents','inventory','material','chat','help','free','audit','gema'],true)): ?><link rel="stylesheet" href="website.css?v=2"><script defer src="website.js?v=modules1"></script><link rel="stylesheet" href="website-native.css?v=3"><link rel="stylesheet" href="newsletter-builder.css?v=2"><link rel="stylesheet" href="editorial-modules.css?v=1"><script defer src="website-native.js?v=modules1"></script><script defer src="newsletter-builder.js?v=modules1"></script><script defer src="website-navigation.js?v=modules1"></script><script defer src="editorial-design.js?v=1"></script><?php endif ?>
+<?php if($loadModuleTools): ?>
+<script defer src="documents.js?v=6"></script>
+<?php endif ?>
+<?php if($view==='finance'&&$tab==='reports'): ?><link rel="stylesheet" href="finance-reports.css?v=1"><script defer src="finance-reports.js?v=1"></script><?php endif ?><?php if($view==='finance'&&in_array($tab,['receipts','inbox'],true)): ?><link rel="stylesheet" href="invoice-approval.css?v=2"><?php endif ?><meta name="live-upload-restore" content="<?= e(json_encode(['action'=>$mailingInterfaceAction,'groupIds'=>arrayInput($_POST,'document_group_ids'),'groupLinks'=>is_array($_POST['document_group_links']??null)?$_POST['document_group_links']??[]:[],'groupFolders'=>is_array($_POST['document_group_folders']??null)?$_POST['document_group_folders']:[],'groupScopes'=>is_array($_POST['document_group_scopes']??null)?$_POST['document_group_scopes']:[],'fileGroups'=>is_array($_POST['document_groups']??null)?$_POST['document_groups']:[],'dates'=>is_array($_POST['document_dates']??null)?$_POST['document_dates']:[],'titles'=>is_array($_POST['document_titles']??null)?$_POST['document_titles']:[],'tokens'=>is_array($_POST['live_uploads']??null)?$_POST['live_uploads']:[],'files'=>array_map(static fn($r)=>['name'=>$r['name'],'key'=>$r['key']],array_filter($_SESSION['live_uploads']??[],static fn($r)=>($r['actor']??'')===($_SESSION['actor']??'')))],JSON_THROW_ON_ERROR)) ?>">
+<?php if($loadModuleTools): ?>
+<link rel="stylesheet" href="live-uploads.css?v=3"><script defer src="document-upload-groups.js?v=5"></script><script defer src="live-uploads.js?v=10"></script>
+<?php endif ?>
+<?php if($view==='handbook'): ?><link rel="stylesheet" href="handbook.css?v=2"><?php endif ?><?php if($view==='finance'&&$tab==='bank'): ?><link rel="stylesheet" href="bank-workflows.css?v=9"><?php endif ?><?php if($view==='members'): ?><?php if($editingProfile??false): ?><link rel="stylesheet" href="member-profile.css?v=5"><?php else: ?><link rel="stylesheet" href="member-list.css?v=3"><?php endif ?><?php endif ?><?php if($view==='settings'&&$tab==='roles'&&!($roleNativeRoute??false)): ?><script defer src="role-editor.js?v=1"></script><?php endif ?><link rel="stylesheet" href="brand.css?v=1"><?php if($nativeManagerEnabled??false)echo \Kulturhus\Native\Integration\Assets::tags($view, $managerAssets); ?><link rel="stylesheet" href="modern.css"><noscript><link rel="stylesheet" href="navigation-no-script.css"></noscript></head><body data-brand="<?= e($designBrand) ?>"<?= $managerAppearanceAttributes ?>>
 <a class="skip" href="#main"><?= e($managerText('Zum Inhalt')) ?></a><aside class="sidebar" id="navigation" tabindex="-1">
 <button type="button" class="btn btn-outline theme-secondary mobile-nav-close" data-menu-close><?= e($managerText('Menü schließen')) ?></button><noscript><a class="btn btn-outline theme-secondary mobile-nav-close-no-script" href="#main"><?= e($managerText('Menü schließen')) ?></a></noscript>
 <a class="brand" href="?view=dashboard"><span class="brand-mark">D</span><strong>DVM<small>DeinVereinsManager</small></strong></a>
@@ -127,7 +146,47 @@ ob_start(); ?>
 <?php if($portalTabs): ?>
 <nav class="module-tabs section-sub-nav nav" aria-label="<?= e($managerText('Meine Vereinsdaten')) ?>"><a class="nav-link" href="?view=portal&amp;tab=own" <?= !in_array($tab,['documents','bank','changes','card'],true)?'aria-current="page"':'' ?>><?= e($managerText('Mein Profil')) ?></a><a class="nav-link" href="?view=portal&amp;tab=documents" <?= $tab==='documents'?'aria-current="page"':'' ?>><?= e($managerText('Meine Belege')) ?></a><?php if($portalTabs['changes']): ?><a class="nav-link" href="?view=portal&amp;tab=changes" <?= $tab==='changes'?'aria-current="page"':'' ?>><?= e($managerText('Meine Angaben ändern')) ?></a><?php endif ?><?php if($portalTabs['card']): ?><a class="nav-link" href="<?=e(url(['view'=>'portal','tab'=>'card']+(input($_GET,'person')!==''?['person'=>input($_GET,'person')]:[])))?>" <?= $tab==='card'?'aria-current="page"':'' ?>><?=e($managerText('Mitgliederausweis'))?></a><?php endif ?><?php if($portalTabs['bank']): ?><a class="nav-link" href="?view=portal&amp;tab=bank" <?= $tab==='bank'?'aria-current="page"':'' ?>><?= e($managerText('Bankverbindung & SEPA')) ?></a><?php endif ?></nav>
 <?php endif ?>
-<?php if(isset($nativeManagerContent)):echo $nativeManagerContent;elseif($view==='appearance'):require __DIR__.'/../Auth/appearance.php';elseif($view==='help'):require __DIR__.'/../Help/tasks.php';elseif($view==='handbook'):require __DIR__.'/../Help/handbook.php';elseif(in_array($view,['finance','donations'],true)):ob_start();try{require __DIR__.'/../Finance/Accounting/finance.php';}catch(DomainException $ex){ob_clean();echo '<div class="error" role="alert">'.e($ex->getMessage()).'</div>';}echo ob_get_clean();elseif($view==='members'&&$canRead):require __DIR__.'/../People/Members/members.php';elseif($view==='dashboard'):$homeActor=\Kulturhus\Verein\Permissions::actor($db,(string)$_SESSION['actor']);require __DIR__.((isset($dashboardState)?$dashboardState['personal']:($homeActor['members_access']==='none'&&!$canFinance&&!$settings->canManage()))?'/../People/Members/member-home.php':'/dashboard.php');elseif($view==='calendar'&&$canCalendar):require __DIR__.'/../Events/calendar.php';elseif($view==='audit'&&$canWrite): ?>
+<?php if(isset($nativeManagerContent)):echo $nativeManagerContent;elseif($view==='appearance'):require __DIR__.'/../Auth/appearance.php';elseif($view==='help'):require __DIR__.'/../Help/tasks.php';elseif($view==='handbook'):require __DIR__.'/../Help/handbook.php';elseif(in_array($view,['finance','donations'],true)):
+// A failed final check must discard the entire receipt including its forms.
+// Suppress implicit buffer flushes on an interrupted render.
+ob_start(static fn(string $html):string=>'');
+try{
+    if(isset($pendingOriginal))$financialOriginalSource=array_replace($pendingOriginal,['state'=>'ready','row'=>$financeEntry]);
+    require __DIR__.'/../Finance/Accounting/finance.php';
+    if(isset($pendingOriginal)){
+        $financialOriginalSource=$originalReader->read($pendingOriginal);
+        if($financialOriginalSource['state']==='ready' && ($deferReceiptTransfer??false)){
+            // Still buffered. Only prepare payment controls for the same
+            // original, evidence and approval as the visible review.
+            require __DIR__.'/../../src/Web/transfer-page.php';
+            if($error!==''){
+                ob_clean();
+                echo '<div class="error" role="alert">'.e($error).'</div>';
+            }else{
+                require __DIR__.'/../Finance/Accounting/receipt-payments.php';
+            }
+        }
+        if($financialOriginalSource['state']!=='ready'){
+            ob_clean();
+            http_response_code(422);
+            require __DIR__.'/../Finance/Accounting/financial-original-unavailable.php';
+        }
+    }
+}catch(PDOException $failure){
+    if(!isset($pendingOriginal) || !in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw $failure;
+    // A related row (e.g. an existing reimbursement) may already be busy
+    // while preparing the receipt, before the final original check.
+    ob_clean();
+    http_response_code(422);
+    $financialOriginalSource=array_replace($pendingOriginal,['state'=>'unavailable','status'=>503,
+        'message'=>'Die ursprüngliche Finanzquelle wird gerade bearbeitet. Bitte erneut prüfen.']);
+    require __DIR__.'/../Finance/Accounting/financial-original-unavailable.php';
+}catch(DomainException $ex){
+    ob_clean();
+    echo '<div class="error" role="alert">'.e($ex->getMessage()).'</div>';
+}
+echo ob_get_clean();
+elseif($view==='members'&&$canRead):require __DIR__.'/../People/Members/members.php';elseif($view==='dashboard'):$homeActor=\Kulturhus\Verein\Permissions::actor($db,(string)$_SESSION['actor']);require __DIR__.((isset($dashboardState)?$dashboardState['personal']:($homeActor['members_access']==='none'&&!$canFinance&&!$settings->canManage()))?'/../People/Members/member-home.php':'/dashboard.php');elseif($view==='calendar'&&$canCalendar):require __DIR__.'/../Events/calendar.php';elseif($view==='audit'&&$canWrite): ?>
 <div class="page-heading"><div><h1><?= e($managerText('Änderungsverlauf')) ?></h1><p><?= e($managerText('Letzte 100 gespeicherte Vorgänge')) ?></p></div></div><div class="content"><div class="table-scroll"><table class="table"><thead><tr><th><?= e($managerText('Zeitpunkt (Berlin)')) ?></th><th><?= e($managerText('Aktion')) ?></th><th><?= e($managerText('Akteur')) ?></th></tr></thead><tbody><?php $history=\Kulturhus\Verein\ActorNames::rows($db,\Kulturhus\Verein\Permissions::actor($db,(string)$_SESSION['actor'])['club_id'],$history,'actor_id');foreach($history as $h): ?><tr><td><?= e((new DateTimeImmutable($h['happened_at']))->setTimezone(new DateTimeZone('Europe/Berlin'))->format('d.m.Y H:i:s')) ?></td><td><?= e($h['action']) ?></td><td><?= e($h['name']) ?></td></tr><?php endforeach ?></tbody></table></div><p class="muted"><?= e($managerText('Änderungshistorie; kein manipulationssicherer Betriebsnachweis.')) ?></p></div>
 <?php else:require __DIR__.'/module.php';endif ?>
 <?php if($view==='settings'&&!in_array($tab,['status','api','system'],true))require __DIR__.'/../Settings/settings-software.php'; ?>

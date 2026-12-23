@@ -33,7 +33,16 @@ foreach($settingGroups as $index=>[$groupId,$groupTitle,$groupHelp,$groupKeys]):
  <div class="form-grid"><?php foreach($groupKeys as $key){
   $field=$settingFields[$key];
   if($section==='bank'&&$key==='account_id'){$field[1]='select';$field[2]=[''=>'Noch nicht zugeordnet'];foreach($finance->paymentAccounts() as $bankAccount)if($bankAccount['kind']==='offline')$field[2][$bankAccount['id']]=$bankAccount['name'];}
-  if($section==='tax'&&$key==='notice_document_id'){$field[1]='select';$field[2]=[''=>'Steuerbescheid als Finanzdokument auswählen'];foreach((new \Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']))->listing() as $taxDoc){$taxText=mb_strtolower(($taxDoc['title']??'').' '.($taxDoc['notes']??''),'UTF-8');$isNotice=in_array($taxDoc['kind']??'', ['other','record'],true)&&preg_match('/steuer|freistell|bescheid|finanzamt/u',$taxText);if($taxDoc['origin']==='upload'&&$taxDoc['mime']==='application/pdf'&&in_array('finance',$taxDoc['scopes'],true)&&$isNotice)$field[2][$taxDoc['id']]=$taxDoc['title'];}$storedNotice=$sd[$key]??'';if($storedNotice!==''&&!isset($field[2][$storedNotice]))$field[2][$storedNotice]='Bisherige Zuordnung nicht verfügbar · bitte prüfen';}
+  if($section==='tax'&&$key==='notice_document_id'){
+   $field[1]='select';
+   $field[2]=[''=>'Steuerbescheid als Finanzdokument auswählen'];
+   $noticeDocuments=new \Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']);
+   if($noticeDocuments->canScope('finance')){
+    foreach($noticeDocuments->financialEvidenceOptions(taxNoticesOnly:true) as $taxDoc)$field[2][$taxDoc['id']]=$taxDoc['title'];
+   }
+   $storedNotice=$sd[$key]??'';
+   if($storedNotice!==''&&!isset($field[2][$storedNotice]))$field[2][$storedNotice]='Bisherige Zuordnung nicht verfügbar · bitte prüfen';
+  }
   if($section==='tax'&&$groupId==='vat'&&$key==='input_tax_default'&&($sd['input_tax_eligibility']??'')==='no'){
    echo '<p class="muted">Vorsteuerabzug für neue Ausgaben: <strong>Nein</strong> – durch die Vereinseinstellung festgelegt.</p>'.hidden('data[input_tax_default]','none');
    continue;

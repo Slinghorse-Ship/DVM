@@ -59,6 +59,65 @@ $spoof=$create('insurance',['category'=>'office','notes'=>"Zweck: Allgemeine Ver
 $textEvent=$create('artist|website:42',['category'=>'postage','notes'=>'Notiz über Zweck: Gemischte Rechnung, keine Zweck-ID']);check(array_column($suggestions->suggest($doc,'firm','2026-09-08',$request,'postage','artist|website:42'),'sphere')===['3','1'],'free-text mixed marker cannot suppress an exact structured event context');
 $db->prepare('INSERT INTO finance_reversals VALUES(?,?,?,?,?)')->execute(['a',$eventA,'2026-09-08','Synthetic reversed history','admin']);
 check($suggestions->suggest($doc,'firm','2026-09-08',$request,'artist','artist|website:42')===[null,null],'reversed structured accounting history is not reused');
+$guided=['classification_area'=>'asset','classification_asset_kind'=>'equipment','classification_input_tax'=>'none','classification_vat_rate'=>'19','classification_special'=>'none'];
+$paid=array_replace($bill,$guided,['classification_area'=>'club','use_invoice_positions'=>'','payment_source'=>'club','club_paid_on'=>date('Y-m-d'),'club_payment_note'=>'Synthetic card']);
+$original=$upload();$token=$key();
+$save=fn(array $changes=[])=>$inbox->create($original,1,array_replace($paid,$changes),$token,'general','SYNTHETIC-ONLY',$registry);
+$before=count($finance->transactions());
+denied(fn()=>$save(['club_paid_on'=>'2099-01-01']),'future payment refused');
+denied(fn()=>$save(['club_payment_note'=>' ']),'missing payment note refused');
+check(!$inbox->document($original)['entry_links']&&!$db->query("SELECT id FROM finance_entries WHERE request_key='$token'")->fetchColumn(),'invalid payment rolls back both original link and invoice');
+$receipt=$save();$reports=new \Kulturhus\Verein\InvoicePaymentReports($db,'admin');
+check($reports->summary($receipt)['state']==='reported'&&$reports->summary($receipt)['latest']['note']==='Synthetic card'&&$finance->entry($receipt)['remaining_cents']===2400,'club payment saved as report pending actual match');
+check($save()===$receipt&&count($reports->summary($receipt)['history'])===1,'retry creates neither second invoice nor second report');
+denied(fn()=>$save(['payment_source'=>'none']),'retry cannot change payment source');
+$position=$finance->positions('entry',$receipt)[0];
+check($position['account_code']==='68150'&&$position['booking_key']==='','office supply account without deduction needs no VAT key');
+$approvals=new \Kulturhus\Verein\InvoiceApprovals($db,'admin');
+$approvals->approve($receipt,$approvals->state($receipt)['hash'],'',$key(),true);
+check($approvals->state($receipt)['status']==='approved'&&count($finance->transactions())===$before,'report and approval do not move funds');
+$bank=$finance->createAccount('Synthetic checking','offline','100','2026-01-01');
+$tx=$finance->createTransaction(['account'=>$bank,'booked_on'=>'2026-09-10','direction'=>'expense','amount'=>'24.00','description'=>'Synthetic debit'],$key());
+foreach(['4.00'=>2000,'20.00'=>0] as $partial=>$left){
+ $finance->allocate($tx,$finance->transactionDetail($tx)['version'],$receipt,$finance->entry($receipt)['version'],$partial,$key());
+ $status=$reports->summary($receipt);
+ check($status['remaining_cents']===$left&&$status['state']===($left?'reported':'resolved'),'payment match reconciles reported receipt, remaining cents '.$left);
+}
+foreach(['7'=>'8','19'=>'9'] as $rate=>$expected){
+ $office=$create('general',array_replace($guided,['classification_area'=>'club','use_invoice_positions'=>'','classification_input_tax'=>'deductible','classification_vat_rate'=>(string)$rate]));
+ $row=$finance->positions('entry',$office)[0];
+ check($row['account_code']==='68150'&&$row['booking_key']===$expected,'confirmed input VAT saves key '.$expected);
+}
+$asset=$create('general',$guided+['use_invoice_positions'=>'']);
+$actual=$finance->positions('entry',$asset)[0];
+check($actual['sphere']==='3'&&$actual['account_code']==='06300','equipment uses the club inventory sphere on a total-only save');
+$rows=$bill['invoice_positions'];
+foreach(['7','19'] as $i=>$rate){$rows[$i]['tax_rate']=$rate;$rows[$i]['input_tax']='none';}
+$split=array_replace($guided,['classification_vat_rate'=>'','classification_special'=>'mixed','classification_area'=>'uncertain','invoice_positions'=>$rows]);
+$splitEntry=$create('mixed',$split);
+$saved=$finance->positions('entry',$splitEntry);
+check(array_map('intval',array_column($saved,'tax_rate'))===[7,19]&&array_column($saved,'sphere')===['3','1']&&array_column($saved,'account_code')===['06300','68150'],'mixed receipt saves independent rates and assignments without a header rate');
+denied(fn()=>$create('general',array_replace($split,['use_invoice_positions'=>''])),'total alone still needs a rate');
+$pending=$create('general',array_replace($guided,['use_invoice_positions'=>'','classification_area'=>'uncertain']));
+$pendingRow=$finance->positions('entry',$pending)[0];
+check($pendingRow['sphere']===''&&$pendingRow['account_code']==='','not sure never guesses a tax account');
+require_once __DIR__.'/../src/Finance/Tax/TaxReviewQueue.php';
+$queue=(new \Kulturhus\Verein\TaxReviewQueue($db,'admin'))->pendingEntries()['rows'];
+check(in_array($pending,array_column($queue,'id'),true),'uncertain expense appears in the club follow-up queue');
+$historyEntry=$create('general',$guided+['invoice_positions'=>$rows]);
+$lookup=[['description'=>$rows[0]['description'],'tax_rate'=>'7']];
+$previous=fn($context,$request)=>$suggestions->suggest($doc,'firm','2026-09-08',$request,'inventory','general',$context);
+check(($previous('asset_equipment',$lookup)[0]['sphere']??null)==='3','same structured activity can suggest a reviewed non-event line');
+check($previous('asset_consumable',$lookup)===[null]&&$previous('asset_equipment',[array_replace($lookup[0],['tax_rate'=>'19'])])===[null],'different use and different VAT never borrow a non-event booking');
+$db->prepare('INSERT INTO finance_reversals VALUES(?,?,?,?,?)')->execute(['a',$historyEntry,'2026-09-08','Synthetic correction','admin']);
+check($previous('asset_equipment',$lookup)===[null],'reversed non-event history is excluded');
+$defaults=\Kulturhus\Verein\FinancePreferences::defaults();
+$version=InvoiceInbox::rulesVersion(InvoiceInbox::allocationRules($defaults['category_spheres']));
+$defaults['category_spheres']['inventory']='2';
+(new \Kulturhus\Verein\Settings($db,'admin'))->save(\Kulturhus\Verein\FinancePreferences::SECTION,$defaults,0);
+denied(fn()=>$create('general',$guided+['use_invoice_positions'=>'','classification_rules'=>$version]),'preference change requires another review');
+$custom=$create('general',$guided+['use_invoice_positions'=>'']);
+check($finance->positions('entry',$custom)[0]['sphere']==='2','custom inventory sphere is honoured');
 $options=InvoiceInbox::purposeOptions();foreach($options as $type=>$option)check(isset(Finance::CATEGORIES[$option['category']])&&$option['label']!==''&&$option['hint']!==''&&InvoiceInbox::purposeData(in_array($type,['artist','appointment','gema'],true)?$type.'|website:42'.($type==='gema'?'|0':''):$type)['type']===$type,'purpose metadata and valid finance category: '.$type);
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&!(\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db)[0]??false),'isolated database integrity');
 echo "$n purpose/accounting checks passed; no network, live data, mail or payment\n";

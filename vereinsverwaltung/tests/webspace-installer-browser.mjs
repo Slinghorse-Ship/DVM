@@ -144,11 +144,14 @@ try {
   const completed = await (await completedResponse).json();
   assert.equal(completed.scheduler.php, fixture.expected_php, 'resume retains the original private PHP selection');
   assert.equal(completed.scheduler.status, 'not-verified');
-  assert.equal(completed.scheduler.jobs.length, 15);
+  assert.deepEqual(completed.scheduler.jobs.map(job => job.id), [
+    'prepare', 'mail', 'website', 'meta', 'stories', 'stadtlandfunk', 'social', 'inbox',
+    'replies', 'push', 'events', 'press', 'billing', 'bank', 'system', 'status',
+  ]);
   assert(!completed.scheduler_text.includes(token));
   await fs.writeFile(path.join(fixture.root, 'private/browser-scheduler-result.json'), JSON.stringify({scheduler: completed.scheduler, scheduler_text: completed.scheduler_text}));
   const hosting = page.locator('[data-scheduler]'); await hosting.waitFor();
-  assert.equal(await hosting.locator('[data-scheduler-command]').count(), 15);
+  assert.equal(await hosting.locator('[data-scheduler-command]').count(), completed.scheduler.jobs.length);
   for (const job of completed.scheduler.jobs) {
     const command = hosting.locator('[data-scheduler-command="' + job.id + '"]');
     assert.equal(await command.inputValue(), job.cron_command);
@@ -185,7 +188,7 @@ try {
     status: "passed",
     widths: [1440, 820, 390, 320],
     font_views: 16,
-    hosting_jobs: 15,
+    hosting_jobs: completed.scheduler.jobs.length,
     original_php_preserved: true,
     hosting_download_exact: true,
     shell_functions: "disabled",

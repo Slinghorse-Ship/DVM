@@ -28,11 +28,38 @@ $dbDenied(fn()=>$db->exec('DELETE FROM document_history WHERE document_id='.$db-
 $dbDenied(fn()=>$db->prepare('INSERT INTO document_purge_requests(club_id,document_id,document_version,connection_id) VALUES(?,?,?,CONNECTION_ID()+1)')->execute(['a',$intake,1]),'permission cannot target another connection');
 $dbDenied(fn()=>$db->prepare('INSERT INTO document_purge_requests(club_id,document_id,document_version,connection_id) VALUES(?,?,?,CONNECTION_ID())')->execute(['a',$intake,99]),'native permission refuses stale document version');
 $files=MySqlFixture::rows($db,'document_files');$money=MySqlFixture::rows($db,'finance_transactions');
+$db->beginPageRead();
+try{
+    $original=$d->document($intake);
+    $selectCount=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $beforePage=$selectCount();
+    $pageMetadata=$d->documentPage([$intake]);
+    $pageQueries=$selectCount()-$beforePage;
+    check($pageQueries<=4,"document page reads metadata, links and folder paths in bounded queries ($pageQueries)");
+    check($original===$pageMetadata[0]&&$original===$d->document($intake),'page metadata matches the current document');
+    check($d->canEdit($intake)&&$d->receiptDeletionOptions($intake)===['trash'=>true,'purge'=>true],'read-only page shows both actions without locking');
+    $writer=MySqlFixture::existing(MySqlFixture::dsn($db));
+    $writer->exec('START TRANSACTION');
+    try{
+        $lock=$writer->prepare('SELECT version FROM documents WHERE club_id=? AND id=? FOR UPDATE NOWAIT');
+        $lock->execute(['a',$intake]);
+        check((int)$lock->fetchColumn()===1,'a concurrent writer can lock the receipt while the read-only controls are displayed');
+    }finally{$writer->rollBack();}
+    check(!$reader->canEdit($intake)&&$reader->receiptDeletionOptions($intake)===['trash'=>false,'purge'=>false],'receipt controls respect reader rights');
+    denied(fn()=>$other->documentPage([$intake]),'another club cannot reuse a visible page receipt');
+    check(!$other->canEdit($intake)&&!$other->canPurgeReceipt($intake),'foreign controls denied on the same connection');
+}finally{$db->rollBack();}
 check($d->canTrashReceipt($intake),'unassigned receipt can be deleted');
 denied(fn()=>$other->trashReceipt($intake,1),'cross-tenant receipt deletion denied');
 denied(fn()=>$reader->trashReceipt($intake,1),'read-only receipt deletion denied');
 denied(fn()=>$d->trashReceipt($intake,0),'stale receipt deletion denied');
 $d->trashReceipt($intake,1);
+$db->beginPageRead();
+try{
+    check($d->receiptDeletionOptions($intake)===['trash'=>false,'purge'=>true],'next page sees updated trash state');
+    denied(fn()=>$d->documentPage([$intake]),'a trash preview does not allow ordinary access');
+    check(!$d->canEdit($intake),'no editing controls for trashed receipt');
+}finally{$db->rollBack();}
 denied(fn()=>$d->file($intake),'trashed receipt cannot be downloaded');
 denied(fn()=>$d->document($intake),'trashed receipt cannot be opened normally');
 check(!in_array($intake,array_column($d->listing(['state'=>'all']),'id'),true),'all normal document lists omit trash');
@@ -67,6 +94,10 @@ denied(fn()=>$d->trashReceipt($intake,4),'assigned unpaid receipt protected');
 $ref=$d->upload('Referenced.txt','Synthetic ref',['title'=>'Ref','kind'=>'receipt'],$key());
 $db->exec('CREATE TABLE synthetic_document_uses(club_id varchar(128) NOT NULL,document_id varchar(128) NOT NULL,FOREIGN KEY (club_id,document_id) REFERENCES documents(club_id,id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
 $db->prepare('INSERT INTO synthetic_document_uses VALUES(?,?)')->execute(['a',$ref]);
+$db->beginPageRead();
+try{
+    check($d->receiptDeletionOptions($ref)===['trash'=>false,'purge'=>false],'new business reference suppresses both controls');
+}finally{$db->rollBack();}
 denied(fn()=>$d->trashReceipt($ref,1),'additional business foreign key prevents deletion');
 $db->exec('DROP TABLE synthetic_document_uses');
 $db->exec("CREATE TRIGGER deletion_rollback BEFORE INSERT ON audit_events FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test'; END");

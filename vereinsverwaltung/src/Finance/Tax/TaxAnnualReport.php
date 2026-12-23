@@ -13,13 +13,24 @@ final class TaxAnnualReport
 
     public function build(int $year):array
     {
+        return $this->report($year,true);
+    }
+
+    /** Display the same reconciled accounts and issues without retaining a second journal. */
+    public function overview(int $year):array
+    {
+        return $this->report($year,false);
+    }
+
+    private function report(int $year,bool $includeRows):array
+    {
         if(!$this->db->inTransaction()){
-            return Permissions::lockedRead($this->db,$this->actor,fn()=>$this->build($year));
+            return Permissions::lockedRead($this->db,$this->actor,fn()=>$this->report($year,$includeRows));
         }
         $actor=Permissions::actor($this->db,$this->actor);
         if(!in_array($actor['finance_access'],['read','write'],true))throw new DomainException('Finanz-Leserecht für die Jahresauswertung erforderlich.');
         if($year<2000||$year>(int)date('Y'))throw new DomainException('Kalenderjahr zwischen 2000 und dem laufenden Jahr auswählen.');
-        return $this->read($year);
+        return $this->read($year,$includeRows);
     }
 
     private static function group(array $identity):array
@@ -41,17 +52,22 @@ final class TaxAnnualReport
         ++$issues[$code]['count'];
     }
 
-    private function read(int $year):array
+    private function read(int $year,bool $includeRows):array
     {
         $period=['from'=>$year.'-01-01','to'=>$year.'-12-31'];
         $reports=new FinanceReports($this->db,$this->actor);
         // One shared read snapshot preserves both journal rounding and reversal direction.
         [$journal,$detail]=$reports->recordedPayments($period);
-        return self::fromRecordedPayments($year,$journal,$detail);
+        return self::aggregate($year,$journal,$detail,$includeRows);
     }
 
     /** Aggregate already recorded immutable payments; this does not authorize a database read. */
     public static function fromRecordedPayments(int $year,array $journal,array $detail):array
+    {
+        return self::aggregate($year,$journal,$detail,true);
+    }
+
+    private static function aggregate(int $year,array $journal,array $detail,bool $includeRows):array
     {
         $period=['from'=>$year.'-01-01','to'=>$year.'-12-31'];
         $transactions=[];
@@ -61,6 +77,7 @@ final class TaxAnnualReport
         $spheres=[];
         foreach(TaxCatalog::SPHERES as $key=>$label)$spheres[(string)$key]=self::group(['key'=>(string)$key,'label'=>$label]);
         $spheres['unassigned']=self::group(['key'=>'unassigned','label'=>'Noch nicht zugeordnet']);
+        $pending=[];$classifications=[];
         $accounts=[];$rows=[];$issues=[];$totals=self::ZERO;
         $sphereTransactions=[];$accountTransactions=[];$transactionSums=[];$transactionDirections=[];
         foreach($journal['rows'] as $index=>$source){
@@ -82,12 +99,18 @@ final class TaxAnnualReport
             $code=(string)$source[$side.'_account_number'];
             $name=(string)$source[$side.'_account_name'];
             $catalogYear=$source['catalog_year']===null?null:(int)$source['catalog_year'];
-            $row=$source+[
+            $row=($includeRows?$source:[])+[
                 'sphere_key'=>$sphereKey,'account_code'=>$code,'account_name'=>$name,'direction'=>$direction,
                 'income_cents'=>$direction==='income'?$signed:0,
                 'expense_cents'=>$direction==='expense'?-$signed:0,'result_cents'=>$signed,
             ];
-            $rows[]=$row;
+            if($includeRows){
+                $rows[]=$row;
+            }else{
+                if($source['entry_id']===null)$pending[$source['transaction_id']]=true;
+                // Preserve first-seen warning order, including both directions of a mixed payment.
+                $classifications[$direction.':'.$code]??=['account_code'=>$code,'direction'=>$direction];
+            }
             self::add($spheres[$sphereKey],$row,$index);
             $sphereTransactions[$sphereKey][$source['transaction_id']]=true;
             // Never substitute today's account name or relabel a saved catalog as the payment year.
@@ -120,11 +143,14 @@ final class TaxAnnualReport
         unset($account);
         $accounts=array_values($accounts);
         usort($accounts,static fn(array $a,array $b):int=>[$a['sphere'],$a['account_code'],$a['catalog_year'],$a['account_name']]<=>[$b['sphere'],$b['account_code'],$b['catalog_year'],$b['account_name']]);
-        return [
+        $result=[
             'year'=>$year,'basis'=>'recorded_cash_movements','period'=>$period,
             'spheres'=>array_values($spheres),'accounts'=>$accounts,'totals'=>$totals,
             'reconciliation'=>['journal_signed_total_cents'=>$journal['signed_total_cents'],'transaction_totals'=>$detail['totals'],'balanced'=>true],
-            'issues'=>array_values($issues),'rows'=>$rows,
+            'issues'=>array_values($issues),
         ];
+        if($includeRows)return $result+['rows'=>$rows];
+        return $result+['row_count'=>count($journal['rows']),'pending'=>count($pending),
+            'classifications'=>array_values($classifications)];
     }
 }

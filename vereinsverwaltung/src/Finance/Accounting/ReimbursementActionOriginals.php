@@ -29,6 +29,8 @@ final class ReimbursementActionOriginals
     }
     private static function available(PDO $db):void
     {
+        $modules=Permissions::pageModules($db);
+        if(!empty($modules['reimbursement_actions']) && ($modules['schema_version']??0)>=130)return;
         if(!Database::tableExists($db,'finance_reimbursement_actions')||!Database::tableExists($db,'schema_migrations')||(int)$db->query('SELECT COALESCE(MAX(version),0) FROM schema_migrations')->fetchColumn()<130)throw new DomainException('Auftragsnachweise für Erstattungen sind noch nicht eingerichtet. Datenbankaktualisierung durch die Verwaltung erforderlich; nichts wurde erneut gespeichert.',503);
     }
     private static function decode(string $json,string $hash):array
@@ -61,6 +63,22 @@ final class ReimbursementActionOriginals
         $request=self::decode($row['request_json'],$row['request_sha256']);$review=self::decode($row['review_json'],$row['review_sha256']);$result=self::decode($row['result_json'],$row['result_sha256']);self::validate($row,$request,$review,$result);
         return ['id'=>$row['id'],'entry'=>$row['entry_id'],'claim'=>$row['claim_id'],'operation'=>$row['action'],'request_key'=>$row['request_key'],'actor'=>$row['actor_id'],'created_at'=>$row['created_at'],'request'=>$request,'review'=>$review,'result'=>$result];
     }
+    /** The buffered receipt still checks its original before display. For an
+     * empty timeline, avoid taking the payment locks merely to show a zero. */
+    public static function previewHistory(PDO $db,string $actor,string $entry):array
+    {
+        if(!Permissions::verifiedPage($db,$actor))return self::history($db,$actor,$entry);
+        $entry=self::id($entry);
+        $who=self::access($db,$actor);
+        self::available($db);
+        $source=(new Finance($db,$actor))->entry($entry);
+        if($source['id']!==$entry || $source['kind']!=='expense')throw new DomainException('Erstattungen an der ursprünglichen Ausgabe öffnen.',409);
+        $q=$db->prepare('SELECT id FROM finance_reimbursement_actions WHERE club_id=? AND entry_id=? LIMIT 1 FOR SHARE NOWAIT');
+        $q->execute([$who['club_id'],$entry]);
+        if($q->fetchColumn()!==false)return self::history($db,$actor,$entry);
+        return ['rows'=>[],'count'=>0,'page'=>1,'pages'=>1];
+    }
+
     /** Logical claim versions order same-second originals without inventing missing legacy firsts. */
     public static function history(PDO $db,string $actor,string $entry,mixed $page='1'):array
     {

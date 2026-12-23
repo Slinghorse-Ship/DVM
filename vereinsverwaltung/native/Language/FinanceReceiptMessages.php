@@ -4,6 +4,8 @@ namespace Kulturhus\Native\Language;
 final class FinanceReceiptMessages
 {
     public const ENGLISH=[
+        'Zahlungszuordnung offen'=>'Payment not yet matched',
+        'Zahlung teilweise zugeordnet'=>'Payment partly matched',
         'Quelle ohne bisherige Filter erneut prüfen'=>'Recheck source without previous filters',
         'Liste ohne bisherige Filter ausdrücklich öffnen'=>'Deliberately open list without previous filters',
         'Korrigierte Quelle ohne bisherige Filter öffnen'=>'Open corrected source without previous filters',

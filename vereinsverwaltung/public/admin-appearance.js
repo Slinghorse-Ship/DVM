@@ -15,11 +15,12 @@
  const selector='main nav.section-main-nav,main nav.finance-main-nav,main nav.workspace-tabs,main nav.people-nav,main nav.inventory-navigation,main nav.module-tabs,main nav.editorial-hub-nav,main nav.dwf-tabs';
  function enhance(){
   document.querySelectorAll(selector).forEach(nav=>{
-   if(nav.closest('.module-navigation')||nav.closest('#navigation'))return;
+   // Invoice counts are filters on the current list. Keep all three visible.
+   if(nav.matches('[data-invoice-overview-tabs]')||nav.closest('.module-navigation')||nav.closest('#navigation'))return;
    const adjacent=nav.nextElementSibling,finance=adjacent?.matches('details.finance-area-menu')?adjacent:null;
    const hub=nav.parentElement?.matches('.editorial-hub-bar')?nav.parentElement:null;
    const hubChild=hub?.nextElementSibling?.matches('nav.editorial-hub-secondary')?hub.nextElementSibling:null;
-   const child=finance?.querySelector(':scope > nav.finance-sub-nav')||hubChild||(adjacent?.matches('nav.section-sub-nav,nav.finance-sub-nav,nav.module-tabs')?adjacent:null);
+   const child=finance?.querySelector(':scope > nav.finance-sub-nav')||hubChild||(adjacent?.matches('nav.section-sub-nav,nav.finance-sub-nav,nav.module-tabs:not([data-invoice-overview-tabs])')?adjacent:null);
    const isScope=child?.matches('nav.document-scope-nav');
    const current=(!isScope&&child?.querySelector('a[aria-current]'))||nav.querySelector('a[aria-current]')||nav.querySelector('a');if(!current)return;
    const existing=nav.parentElement?.matches('details.communication-area-menu,details.website-area-menu')?nav.parentElement:null;

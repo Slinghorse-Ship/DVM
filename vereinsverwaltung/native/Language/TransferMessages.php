@@ -5,6 +5,15 @@ namespace Kulturhus\Native\Language;
 final class TransferMessages
 {
     public const ENGLISH=[
+        'Eine Abbuchung ist ausgewählt. Vergleichen Sie die Beträge und ordnen Sie die Zahlung direkt am Beleg zu.'=>'A debit is selected. Compare the amounts and match the payment on the receipt.',
+        'Zur ausgewählten Abbuchung'=>'Back to selected debit',
+        'Der Verein hat die Zahlung bereits gemeldet. Bitte nicht erneut überweisen.'=>'The club has reported this payment. Do not pay again.',
+        'Zahlungsmeldung prüfen oder zurücknehmen'=>'Review or withdraw the payment report',
+        'Noch nicht bezahlt? Prüfen Sie Empfänger, Betrag und Bankverbindung. Im nächsten Schritt öffnen Sie den Bankdialog.'=>'Still unpaid? Check the recipient, amount and bank details. The next step opens the bank dialog.',
+        'Bereits bezahlt? Ordnen Sie die vorhandene Zahlung zu. Fehlt sie auch nach der Suche, können Sie die Zahlung von Hand eintragen.'=>'Already paid? Match the existing payment. If you cannot find it, you can enter the payment manually.',
+        'Zahlung im Manager suchen oder eintragen'=>'Find or record a payment in the manager',
+        'Abbuchung oder Barzahlung zuordnen'=>'Match a debit or cash payment',
+        'Noch zuzuordnen'=>'Still to match',
         'Zahlung'=>'Payment',
         'Zahlung mit FinTS'=>'Payment with FinTS',
         'Zahlung neu öffnen.'=>'Open the payment again.',

@@ -17,7 +17,10 @@ final class Registry
     public function calendarNotice(): string { return $this->websiteCalendar?->notice() ?? ''; }
     private function actor(bool $write = false): array
     {
-        $actor=Permissions::actor($this->db,$this->actorId);
+        return self::memberActor(Permissions::actor($this->db,$this->actorId),$write);
+    }
+    private static function memberActor(array $actor,bool $write):array
+    {
         if ($write ? $actor['members_access']!=='write' : ($actor['members_access']==='none'&&$actor['role']!=='member')) {
             throw new DomainException('Keine Berechtigung für diese Mitgliederdaten.');
         }
@@ -66,20 +69,44 @@ final class Registry
         $base=' FROM contacts c WHERE '.$where;$selection=null;
         if($selected!==''){$q=$this->db->prepare('SELECT c.id,c.name,c.version'.$base.' AND c.id=?');$q->execute([...$args,$selected]);$selection=$q->fetch(\PDO::FETCH_ASSOC);if(!$selection)throw new DomainException('Gewählter Kontakt ist nicht mehr verfügbar.');}
         $matched=$base;$matchedArgs=$args;
-        if($query!==''){$matched.=$exact?' AND BINARY LOWER(c.name)=BINARY LOWER(?)':($calendar?' AND instr(lower(c.name),lower(?))>0':' AND (instr(lower(c.name),lower(?))>0 OR instr(lower(c.email),lower(?))>0)');$matchedArgs[]=$query;if(!$calendar&&!$exact)$matchedArgs[]=$query;}
-        $q=$this->db->prepare('SELECT COUNT(*)'.$matched);$q->execute($matchedArgs);$total=(int)$q->fetchColumn();$window=Pagination::window($total,$requested,6);
-        $q=$this->db->prepare('SELECT c.id,c.name,c.version'.$matched.' ORDER BY c.name,c.id LIMIT 6 OFFSET '.$window['offset']);$q->execute($matchedArgs);
-        $rows=$q->fetchAll(\PDO::FETCH_ASSOC);$current=$calendar?$this->calendarWriter():$this->actor();
+        if($query!==''&&$exact){
+            // Use contacts_name (club_id,name) to narrow the candidates. The binary
+            // comparison still distinguishes e.g. Müller and Muller in this collation.
+            $matched.=' AND c.name=? AND BINARY LOWER(c.name)=BINARY LOWER(?)';
+            array_push($matchedArgs,$query,$query);
+        }elseif($query!==''){
+            $matched.=$calendar?' AND instr(lower(c.name),lower(?))>0':' AND (instr(lower(c.name),lower(?))>0 OR instr(lower(c.email),lower(?))>0)';
+            $matchedArgs[]=$query;
+            if(!$calendar)$matchedArgs[]=$query;
+        }
+        // An automatic exact match must see the rows and their multiplicity together.
+        if($exact&&$query!==''&&$requested===1){
+            $rows=PreparedQueries::run($this->db,'SELECT c.id,c.name,c.version,COUNT(*) OVER() AS hits'.$matched.' ORDER BY c.name,c.id LIMIT 6',$matchedArgs)->fetchAll(PDO::FETCH_ASSOC);
+            $total=(int)($rows[0]['hits']??0);
+            $window=Pagination::window($total,1,6);
+            foreach($rows as $i=>$row)unset($rows[$i]['hits']);
+        }else{
+            $window=PreparedQueries::choices($this->db,'c.id,c.name,c.version',$matched,'c.name,c.id',$matchedArgs,$requested);
+            $rows=$window['rows'];$total=$window['total'];
+        }
+        $current=$calendar?$this->calendarWriter():$this->actor();
         if($current['club_id']!==$a['club_id']||$current['id']!==$a['id']||(!$calendar&&($current['role']!==$a['role']||($current['contact_id']??null)!==($a['contact_id']??null))))throw new DomainException('Kontaktauswahl nach geänderten Zugangsrechten erneut öffnen.');
         if($calendar&&in_array($kind,['assembly','board'],true))BoardAccess::require($this->db,$this->actorId);
         return ['rows'=>$rows,'selected'=>$selection,'query'=>$query,'page'=>$window['page'],'pages'=>$window['pages'],'total'=>$total];
     }
 
+    /** Shared by profile reads and joins to the same visible contact (alias c). */
+    public function contactVisibility(): array
+    {
+        $a=$this->actor();
+        return ["c.archived_at IS NULL AND c.club_id=? AND (?='members' OR c.id=?)",
+            [$a['club_id'],$a['role'],$a['contact_id']]];
+    }
     public function contact(string $id): array
     {
-        $a = $this->actor();
-        $q = $this->db->prepare("SELECT * FROM contacts WHERE archived_at IS NULL AND club_id = ? AND id = ? AND (? = 'members' OR id = ?)");
-        $q->execute([$a['club_id'], $id, $a['role'], $a['contact_id']]);
+        [$visible,$args]=$this->contactVisibility();
+        $q=$this->db->prepare("SELECT c.* FROM contacts c WHERE c.id=? AND $visible");
+        $q->execute([$id,...$args]);
         $contact = $q->fetch();
         if (!$contact) throw new DomainException('Profil nicht verfügbar.');
         return $contact;
@@ -229,22 +256,49 @@ final class Registry
     public function contactPage(array $filters = [], int $page = 1, int $size = 25, ?int $duesYear = null): array
     {
         $a=$this->actor();$filters=self::filters($filters);
-        [$base,$params]=$this->contactProjection($a,$filters['as_of']);$where=['1=1'];
-        if($filters['q']!==''){$where[]='(instr(lower(name),lower(?))>0 OR instr(lower(email),lower(?))>0 OR instr(member_number,?)>0 OR instr(lower(legacy_member_number),lower(?))>0)';array_push($params,$filters['q'],$filters['q'],$filters['q'],$filters['q']);}
-        $scope=['current'=>"member_status IN ('aktiv','passiv','mitglied')",'contacts'=>"member_status='kontakt'",'members'=>"member_status!='kontakt'",'all'=>'1=1','birthdays'=>'birthday IS NOT NULL'];
-        $where[]=$scope[$filters['list']];
-        if($filters['status']!==''){$where[]='member_status=?';$params[]=$filters['status'];}
+        $where=['1=1'];
+        $periodJoin='';
+        $contactOrder=$a['role']==='members' && $filters['as_of']==='' && $filters['q']==='' && $filters['status']===''
+            && in_array($filters['list'],['all','current','members'],true)
+            && in_array($filters['sort'],['name','birthday'],true);
+        if($contactOrder){
+            [$base,$params,$periodJoin]=self::catalogueKeys($a['club_id'],$filters['list']);
+            $rankFields='period_id';
+            $periodFields="m.member_number,COALESCE(m.status,'kontakt') AS member_status";
+        }else{
+            $rankFields='member_number,member_status';
+            $periodFields='v.member_number,v.member_status';
+            [$base,$params]=$this->contactProjection($a,$filters['as_of']);
+            if($filters['q']!==''){$where[]='(instr(lower(name),lower(?))>0 OR instr(lower(email),lower(?))>0 OR instr(member_number,?)>0 OR instr(lower(legacy_member_number),lower(?))>0)';array_push($params,$filters['q'],$filters['q'],$filters['q'],$filters['q']);}
+            $scope=['current'=>"member_status IN ('aktiv','passiv','mitglied')",'contacts'=>"member_status='kontakt'",'members'=>"member_status!='kontakt'",'all'=>'1=1','birthdays'=>'birthday IS NOT NULL'];
+            $where[]=$scope[$filters['list']];
+            if($filters['status']!==''){$where[]='member_status=?';$params[]=$filters['status'];}
+        }
         if($filters['kind']!==''){$where[]='kind=?';$params[]=$filters['kind'];}
         $size = max(10, min(100, $size));
         $sort = ['name'=>'name','number'=>'member_number','status'=>'member_status','birthday'=>'SUBSTR(birthday,6)'][$filters['sort']];
         $order = $sort.' '.$filters['direction'].', id';
         $predicate = implode(' AND ', $where);
 
-        // One statement and one snapshot. Rank narrow keys only, then fetch
-        // full contacts for the visible page. Clamp oversized page numbers in
-        // SQL so even the last page needs no second count or fallback query.
-        $ranked = "WITH ranked AS (
-                    SELECT club_id,id,member_number,member_status,
+        if($contactOrder && $page<=1){
+            // Share the unsorted keys between the count and the first page.
+            // The maximal LIMIT stops MySQL from merging this CTE twice.
+            $keyOrder='sort_key '.$filters['direction'].', id';
+            $ranked="WITH matches AS (
+                        SELECT club_id,id,period_id,$sort AS sort_key
+                        FROM ($base) profiles WHERE $predicate LIMIT 18446744073709551615
+                    ), first_page AS (
+                        SELECT * FROM matches ORDER BY $keyOrder LIMIT $size
+                    ), visible AS (
+                        SELECT first_page.*,(SELECT COUNT(*) FROM matches) AS match_count,
+                               ROW_NUMBER() OVER (ORDER BY $keyOrder) AS first_row
+                        FROM first_page
+                    )";
+        }else{
+            // Clamp oversized page numbers in SQL. Keep the count and all
+            // visible contacts in one snapshot, even on the last page.
+            $ranked = "WITH ranked AS (
+                    SELECT club_id,id,$rankFields,
                            ROW_NUMBER() OVER (ORDER BY $order) AS row_num,
                            COUNT(*) OVER () AS match_count
                     FROM ($base) profiles WHERE $predicate
@@ -252,7 +306,8 @@ final class Registry
                     SELECT ranked.*,ROW_NUMBER() OVER (ORDER BY row_num) AS first_row
                     FROM ranked WHERE (row_num-1) DIV $size = LEAST(?, (match_count-1) DIV $size)
                 )";
-        $params[]=max(1,$page)-1;
+            $params[]=max(1,$page)-1;
+        }
         $columns=$joins='';
         $source='visible v JOIN';
         $dues=[];
@@ -263,8 +318,8 @@ final class Registry
             // Preserve a single carrier row for historical payers if no contacts match.
             $source='(SELECT 1) anchor LEFT JOIN visible v ON TRUE LEFT JOIN';
         }
-        $sql="$ranked SELECT c.*,v.member_number,v.member_status,v.match_count AS _match_count $columns
-              FROM $source contacts c ON c.club_id=v.club_id AND c.id=v.id $joins ORDER BY v.row_num";
+        $sql="$ranked SELECT c.*,$periodFields,v.match_count AS _match_count $columns
+              FROM $source contacts c ON c.club_id=v.club_id AND c.id=v.id $periodJoin $joins ORDER BY v.first_row";
         $q=$this->db->prepare($sql);
         $q->execute($params);
         $rows=$q->fetchAll();
@@ -274,6 +329,43 @@ final class Registry
         unset($row, $window['offset']);
         return ['rows'=>$rows] + $window + ['filters'=>$filters] + $dues;
     }
+    private static function latestPeriodJoin():string
+    {
+        return "LEFT JOIN LATERAL (
+                SELECT period.member_number,period.status
+                FROM memberships period FORCE INDEX (membership_contact)
+                WHERE period.club_id=c.club_id AND period.contact_id=c.id
+                ORDER BY period.starts_on DESC,period.id DESC LIMIT 1
+            ) m ON TRUE";
+    }
+
+    /** For a club-wide page ordered by contact data, keep membership text out
+     * of the ranking and read numbers and status only for the visible rows. */
+    private static function catalogueKeys(string $club,string $list):array
+    {
+        if($list==='all'){
+            return ["SELECT c.club_id,c.id,c.name,c.kind,c.birthday,NULL AS period_id
+                     FROM contacts c WHERE c.club_id=? AND c.archived_at IS NULL",
+                [$club],self::latestPeriodJoin()];
+        }
+        // A validated YYYY-MM-DD prefix followed by the ID has the same order
+        // as (starts_on,id). Test the winning key after grouping so that a
+        // later departure can never uncover a previous active membership.
+        $key='CONCAT(p.starts_on,p.id)';
+        $having=$list==='current'
+            ? "HAVING MAX($key)=MAX(IF(p.status IN ('aktiv','passiv','mitglied'),$key,NULL))" : '';
+        $base="SELECT c.club_id,c.id,c.name,c.kind,c.birthday,latest.period_id
+               FROM contacts c JOIN (
+                   SELECT /*+ JOIN_INDEX(p PRIMARY) */ p.club_id,p.contact_id,
+                          SUBSTRING(MAX($key),11) AS period_id
+                   FROM memberships p WHERE p.club_id=?
+                   GROUP BY p.club_id,p.contact_id $having
+               ) latest ON latest.club_id=c.club_id AND latest.contact_id=c.id
+               WHERE c.club_id=? AND c.archived_at IS NULL";
+        return [$base,[$club,$club],
+            'LEFT JOIN memberships m ON m.club_id=c.club_id AND m.contact_id=c.id AND m.id=v.period_id'];
+    }
+
     /** Read membership periods at a date; names and contact details remain the current permitted profile. */
     private function contactProjection(array $actor,string $day):array
     {
@@ -283,12 +375,7 @@ final class Registry
         // indexed period per visible contact, even if start dates coincide.
         if ($day === '') return ["SELECT c.*,m.member_number,COALESCE(m.status,'kontakt') AS member_status
             FROM contacts c
-            LEFT JOIN LATERAL (
-                SELECT period.member_number,period.status
-                FROM memberships period FORCE INDEX (membership_contact)
-                WHERE period.club_id=c.club_id AND period.contact_id=c.id
-                ORDER BY period.starts_on DESC,period.id DESC LIMIT 1
-            ) m ON TRUE
+            ".self::latestPeriodJoin()."
             WHERE ".$access,$params];
         // The old 'ehemalig' value destroyed the previous type. Only a recorded original can restore it.
         $sql="SELECT c.*,m.member_number,CASE
@@ -369,7 +456,11 @@ final class Registry
         $this->audit($a,'contacts.exported',bin2hex(random_bytes(16)),1);return $bytes;
     }
     public function canWriteCalendar():bool{return $this->canWrite()||BoardAccess::allowed($this->db,$this->actorId);}
-    private function calendarWriter():array{return BoardAccess::allowed($this->db,$this->actorId)?BoardAccess::require($this->db,$this->actorId):$this->actor(true);}
+    private function calendarWriter():array
+    {
+        [$actor,$board]=BoardAccess::resolve($this->db,$this->actorId);
+        return $board?$actor:self::memberActor($actor,true);
+    }
     public function calendarContacts(string $kind=''):array{$a=$this->calendarWriter();if(in_array($kind,['assembly','board'],true))return CalendarInvitations::meetingPeople($this->db,$this->actorId,$kind);return DocumentCatalog::query($this->db,'SELECT id,name FROM contacts WHERE archived_at IS NULL AND club_id=? ORDER BY name,id LIMIT 1000',[$a['club_id']])->fetchAll();}
     /** Explicit complete group selection; IDs only, with the same current meeting rules. */
     public function calendarSelectionGroup(string $kind):array
@@ -393,8 +484,10 @@ final class Registry
     }
     private function calendarActor():array
     {
-        if(BoardAccess::allowed($this->db,$this->actorId)){$a=Permissions::actor($this->db,$this->actorId);$a['role']='members';return $a;}
-        return $this->actor();
+        [$actor,$board]=BoardAccess::resolve($this->db,$this->actorId);
+        if(!$board)return self::memberActor($actor,false);
+        $actor['role']='members';
+        return $actor;
     }
     public function appointments(string $from,string $to): array
     {
@@ -451,13 +544,11 @@ final class Registry
             if(!$total)$rows=[];
             foreach($rows as &$entry)unset($entry['match_count'],$entry['any_appointment']);
             unset($entry);
-            foreach($this->websiteCalendar?->choiceIndex($a['club_id'],true,true)??[] as $row){
-                if($row['cancelled'])continue;
-                $exists=true;
-                if($row['starts_at']<$until&&$row['ends_at']>=$now){
-                    ++$total;
-                    $rows[]=array_intersect_key($row,array_flip(['id','title','starts_at','ends_at','location']));
-                }
+            if($this->websiteCalendar!==null){
+                $public=$this->websiteCalendar->dashboard($a['club_id'],[$now,$until],$setup&&!$exists);
+                $exists=$exists||$public['exists'];
+                $total+=$public['total'];
+                array_push($rows,...$public['rows']);
             }
             if($setup){
                 $this->dashboardCalendar??=new \WeakMap();
@@ -476,7 +567,7 @@ final class Registry
             if($known!==null)return ['exists'=>$known];
             $lock=$this->dashboardAppointmentLock($a,$page);
             $q=$this->db->prepare("SELECT e.id FROM appointments e WHERE e.club_id=? AND e.activity_state<>'cancelled' AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?$lock)) ORDER BY e.id LIMIT 1$lock");$q->execute([$a['club_id'],$a['role'],$a['contact_id']]);if($q->fetchColumn())return ['exists'=>true];
-            foreach($this->websiteCalendar?->choiceIndex($a['club_id'],true)??[]as$row)if(!$row['cancelled'])return ['exists'=>true];return ['exists'=>false];
+            return ['exists'=>$this->websiteCalendar?->dashboard($a['club_id'],null,true)['exists']??false];
         })['exists'];
     }
     public function socialEventAppointments(array $query=[],int $pageSize=20): array
@@ -488,12 +579,19 @@ final class Registry
     {
         $actor=$this->calendarActor();$query=$input['query']??'';$number=$input['page']??1;$archive=$input['archive']??false;
         if(!is_string($query)||preg_match('//u',$query)!==1||mb_strlen($query,'UTF-8')>150||preg_match('/[\x00-\x1f\x7f]/',$query)||(!is_string($number)&&!is_int($number))||!preg_match('/\A[1-9][0-9]{0,8}\z/D',(string)$number)||!is_bool($archive))throw new DomainException('Veranstaltungssuche und Seite prüfen.');
-        $rows=DocumentCatalog::query($this->db,"SELECT e.id,e.club_id,e.title,e.starts_at,e.ends_at FROM appointments e WHERE e.club_id=? AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?))",[$actor['club_id'],$actor['role'],$actor['contact_id']])->fetchAll();
-        if($this->websiteCalendar!==null)$rows=array_merge($rows,$this->websiteCalendar->choiceIndex($actor['club_id']));
-        $today=(new \DateTimeImmutable('today',new \DateTimeZone('Europe/Berlin')))->getTimestamp();$search=trim($query);$matches=[];
-        foreach($rows as$row){$time=(new \DateTimeImmutable($row['starts_at'],new \DateTimeZone('UTC')))->getTimestamp();if(($time<$today)!==$archive||($search!==''&&mb_stripos($row['title'],$search,0,'UTF-8')===false))continue;$row['choice_time']=$time;$matches[]=$row;}
-        usort($matches,static fn(array $left,array $right):int=>$archive?[$right['choice_time'],$right['id']]<=>[$left['choice_time'],$left['id']]:[$left['choice_time'],$left['id']]<=>[$right['choice_time'],$right['id']]);
-        $page=Pagination::slice($matches,(int)$number,6);foreach($page['rows']as &$row)unset($row['choice_time']);unset($row);
+        $day=new \DateTimeImmutable('today',new \DateTimeZone('Europe/Berlin'));
+        $page=\Kulturhus\Verein\Events\Calendar\AppointmentListing::choices(
+            $this->db,$actor,$day,$archive,trim($query),(int)$number,$this->websiteCalendar
+        );
+        if($page===null){
+            // The standalone calendar adapter supplies PHP rows, not a MySQL source.
+            $rows=DocumentCatalog::query($this->db,"SELECT e.id,e.club_id,e.title,e.starts_at,e.ends_at FROM appointments e WHERE e.club_id=? AND (?='members' OR EXISTS(SELECT 1 FROM appointment_attendees t WHERE t.club_id=e.club_id AND t.appointment_id=e.id AND t.contact_id=?))",[$actor['club_id'],$actor['role'],$actor['contact_id']])->fetchAll();
+            if($this->websiteCalendar!==null)$rows=array_merge($rows,$this->websiteCalendar->choiceIndex($actor['club_id']));
+            $today=$day->getTimestamp();$search=trim($query);$matches=[];
+            foreach($rows as$row){$time=(new \DateTimeImmutable($row['starts_at'],new \DateTimeZone('UTC')))->getTimestamp();if(($time<$today)!==$archive||($search!==''&&mb_stripos($row['title'],$search,0,'UTF-8')===false))continue;$row['choice_time']=$time;$matches[]=$row;}
+            usort($matches,static fn(array $left,array $right):int=>$archive?[$right['choice_time'],$right['id']]<=>[$left['choice_time'],$left['id']]:[$left['choice_time'],$left['id']]<=>[$right['choice_time'],$right['id']]);
+            $page=Pagination::slice($matches,(int)$number,6);foreach($page['rows']as &$row)unset($row['choice_time']);unset($row);
+        }
         $current=$this->calendarActor();if($current['club_id']!==$actor['club_id']||$current['id']!==$actor['id']||$current['role']!==$actor['role']||($current['contact_id']??null)!==($actor['contact_id']??null))throw new DomainException('Veranstaltungsauswahl nach geänderten Zugangsrechten erneut öffnen.');return $page;
     }
     public function appointment(string $id): array

@@ -44,6 +44,7 @@ final class GeneralRequests
         $input=GeneralInput::capture($section,$input);$normalized=match($section){'numbers'=>NumberingRules::normalize($input['data']),'bank'=>FinanceBankInput::normalize($input['data']),'tax'=>FinanceTaxInput::normalize($input['data']),\Kulturhus\Verein\FinancePreferences::SECTION=>FinancePreferenceInput::normalize($input['data']),default=>GeneralValues::normalize($section,$input['data'])};
         return$this->read(function()use($section,$input,$normalized):array{
             $actor=$this->actor($section,true);$this->available();$current=(new ClubSettings($this->db,$this->actorId))->section($section);
+            if($section===\Kulturhus\Verein\FinancePreferences::SECTION&&!array_key_exists('invoice_rules',$input['data'])&&isset($current['data']['invoice_rules']))$normalized['invoice_rules']=$current['data']['invoice_rules'];
             $review=['section'=>$section,'input'=>$input,'normalized'=>$normalized,'current'=>$current];
             if($section==='bank')$review['bank_context']=FinanceBankContext::read($this->db,$actor['id'],$normalized);
             if($section==='tax')$review['tax_context']=FinanceTaxContext::read($this->db,$actor['id'],$normalized);

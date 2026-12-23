@@ -6,12 +6,51 @@ window.KulturhusPage.register('invoice-supplier', pageContext => {
   const select=box.querySelector('[name=supplier_contact]'),version=box.querySelector('[name=supplier_version]');
   const name=box.closest('form').querySelector('[name=counterparty]'),status=box.querySelector('[data-supplier-status]'),bankStatus=box.querySelector('[data-supplier-bank-status]');
   let proposalRead=0;pageContext.cleanup(()=>{proposalRead++;});
-  const updateBankStatus=()=>{if(!bankStatus)return;const option=select.selectedOptions[0],iban=option?.dataset.iban||'',bic=option?.dataset.bic||'';bankStatus.textContent=select.value?(iban?'IBAN '+iban+(bic?' · BIC '+bic:'')+t(' prüfen.'):t('IBAN fehlt – am Original prüfen.')):t('Firma auswählen. IBAN am Original prüfen.');};
+  const suggestions=document.createElement('div');
+  suggestions.className='invoice-draft-controls';suggestions.dataset.supplierSuggestions='';
+  status.after(suggestions);
+  const ibanKey=value=>String(value||'').replace(/\s/g,'').toUpperCase();
+  function differentBank(iban){
+   const invoice=ibanKey(box._recognitionSupplier?.iban);
+   return Boolean(invoice&&ibanKey(iban)&&invoice!==ibanKey(iban));
+  }
+  const updateBankStatus=()=>{
+   if(!bankStatus)return;
+   const option=select.selectedOptions[0],iban=option?.dataset.iban||'',bic=option?.dataset.bic||'';
+   bankStatus.textContent=!select.value?'':differentBank(iban)
+    ?t('Die IBAN auf der Rechnung und im Kontakt sind verschieden. Klären Sie das vor einer Zahlung direkt mit der Firma.')
+    :iban?'IBAN '+iban+(bic?' · BIC '+bic:'')+t(' prüfen.'):t('IBAN fehlt – am Original prüfen.');
+  };
+  box.addEventListener('invoice-supplier-bank-check',updateBankStatus);
+  box.addEventListener('invoice-supplier-reset',()=>{
+   proposalRead++;suggestions.replaceChildren();delete box.dataset.issuerMatches;
+   if(!select.value)status.textContent='';
+   updateBankStatus();
+  });
+  function choose(company){
+   let option=[...select.options].find(o=>o.value===company.id);
+   if(!option){option=new Option(company.name,company.id);select.append(option);}
+   option.textContent=company.name+(company.address?' · '+company.address:'');
+   option.dataset.name=company.name;option.dataset.version=String(company.version);
+   option.dataset.iban=company.iban||'';option.dataset.bic=company.bic||'';
+   select.value=company.id;select.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  function showCandidates(companies){
+   suggestions.replaceChildren();
+   for(const company of companies){
+    const button=document.createElement('button');
+    button.type='button';button.className='btn btn-outline theme-secondary';
+    const detail=company.address|| (company.iban?t('IBAN endet auf {digits}',{digits:company.iban.slice(-4)}):'');
+    button.textContent=company.name+(detail?' · '+detail:'');
+    button.addEventListener('click',()=>{choose(company);select.focus();});
+    suggestions.append(button);
+   }
+  }
   function clearChangedSelection(message){select.value='';version.value='0';name.value='';name.readOnly=true;select.dispatchEvent(new Event('change',{bubbles:true}));status.textContent=message+t(' Ihre übrigen Eingaben bleiben erhalten.');}
   name.readOnly=true;
   if(select.value&&version.value!==select.selectedOptions[0].dataset.version)clearChangedSelection(t('Die Firma wurde inzwischen geändert. Bitte erneut auswählen.'));
   select.addEventListener('change',()=>{
-   proposalRead++;
+   proposalRead++;suggestions.replaceChildren();
    const option=select.selectedOptions[0];version.value=option?.dataset.version||'0';name.readOnly=true;
    name.value=select.value?option.dataset.name:'';
    status.textContent=select.value?t('Firma ausgewählt.'):t('Firma auswählen.');updateBankStatus();
@@ -32,43 +71,39 @@ window.KulturhusPage.register('invoice-supplier', pageContext => {
       const choice=document.createElement('button');choice.type='button';choice.className='btn btn-outline theme-secondary';
       choice.textContent=company.name;
       choice.addEventListener('click',()=>{
-       stop();let option=[...select.options].find(o=>o.value===company.id);
-       if(!option){option=new Option(company.name,company.id);select.append(option);}
-       option.dataset.name=company.name;option.dataset.version=String(company.version);
-       option.dataset.iban=company.iban||'';option.dataset.bic=company.bic||'';
-       select.value=company.id;select.dispatchEvent(new Event('change',{bubbles:true}));
+       stop();choose(company);
        input.value='';showSelection();select.focus();
       });hits.append(choice);
      }
     }
     function showSelection(){
-     hits.replaceChildren();summary.textContent=select.value?'Ausgewählt · '+select.selectedOptions[0].textContent:'Firmenname eingeben oder unten aus der Liste wählen.';
+     hits.replaceChildren();summary.textContent=select.value?t('Ausgewählt · ')+select.selectedOptions[0].textContent:t('Firmenname eingeben oder unten aus der Liste wählen.');
     }
     async function lookup(number=1){
      stop();const current=sequence,query=input.value.trim();proposalRead++;
      if(!query){showSelection();return;}
      pending=new AbortController();const endpoint=new URL(box.dataset.optionsUrl,location.href);
      endpoint.searchParams.set('q',query);endpoint.searchParams.set('page',String(number));
-     summary.textContent='Suche läuft …';hits.replaceChildren();
+     summary.textContent=t('Suche läuft …');hits.replaceChildren();
      try{
       const response=await fetch(endpoint.href,{credentials:'same-origin',headers:{Accept:'application/json'},signal:pending.signal});
       const result=await response.json();if(sequence!==current)return;
-      if(!response.ok||!Array.isArray(result.suppliers)||!Number.isInteger(result.total))throw Error('lookup');
-      summary.textContent=result.total?result.total+' Treffer · Zum Auswählen auf die Firma tippen.':'Keine Firma gefunden. Schreibweise prüfen oder eine neue Firma anlegen.';
+      if(!response.ok||!Array.isArray(result.suppliers)||!Number.isInteger(result.total)||result.total<0||(result.total<2&&result.suppliers.length!==result.total))throw Error('lookup');
+      summary.textContent=result.total?t('{number} Treffer · Zum Auswählen auf die Firma tippen.',{number:result.total}):t('Keine Firma gefunden. Bitte prüfen Sie die Schreibweise.');
       options(result.suppliers);
-      for(const [label,target] of [['← Zurück',number-1],['Weiter →',number+1]]){
+      for(const [label,target] of [[t('← Zurück'),number-1],[t('Weiter →'),number+1]]){
        if(target<1||target>result.pages)continue;
        const button=document.createElement('button');button.type='button';button.className='btn btn-outline';button.textContent=label;
        button.addEventListener('click',()=>lookup(target));hits.append(button);
       }
      }catch{
       if(current!==sequence)return;
-      summary.textContent='Firmensuche fehlgeschlagen. Die bisherige Auswahl bleibt erhalten. Bitte erneut suchen oder die Firmenliste aktualisieren.';
+      summary.textContent=t('Firmensuche fehlgeschlagen. Die bisherige Auswahl bleibt erhalten. Bitte erneut suchen oder die Firmenliste aktualisieren.');
      }
     }
     if(more)more.hidden=true;if(hint)hint.hidden=true;
-    input.placeholder='Firmenname eingeben';
-    input.addEventListener('input',()=>{stop();proposalRead++;hits.replaceChildren();timer=setTimeout(()=>lookup(),250);});
+    input.placeholder=t('Firmenname eingeben');
+    input.addEventListener('input',()=>{stop();proposalRead++;suggestions.replaceChildren();if(!select.value)status.textContent='';hits.replaceChildren();timer=setTimeout(()=>lookup(),250);});
     input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();lookup();}});
     submit.addEventListener('click',event=>{event.preventDefault();lookup();});
     select.addEventListener('change',()=>{stop();showSelection();});
@@ -78,19 +113,52 @@ window.KulturhusPage.register('invoice-supplier', pageContext => {
   // Refresh submits the complete original form to the read-only server path.
 
   box.addEventListener('invoice-supplier-proposal',async event=>{
+   const fromRecognition=event.detail===box._recognitionSupplier;
+   if(fromRecognition&&(select.value||chooser?.querySelector('input[type=search]')?.value.trim()))return;
    const proposed=String(event.detail?.name||'').trim(),request=++proposalRead;
-   if(!proposed||[...proposed].length>150){status.textContent=t('Den erkannten Firmennamen im vollständigen Bestand suchen und bewusst auswählen.');return;}
-   let matches=[];
+   suggestions.replaceChildren();
+   if(!proposed||[...proposed].length>200){status.textContent=t('Bitte suchen Sie die Firma selbst und vergleichen Sie den Namen mit der Rechnung.');return;}
    try{
-    const url=new URL(box.dataset.optionsUrl,location.href);url.searchParams.set('q',proposed);url.searchParams.set('exact','1');url.searchParams.set('page','1');
-    status.textContent=t('Firma wird im vollständigen Bestand gesucht …');
-    const response=await fetch(url.href,{credentials:'same-origin',headers:{Accept:'application/json'}}),result=await response.json();if(request!==proposalRead)return;
-    if(!response.ok||!Array.isArray(result.suppliers)||!Number.isInteger(result.total))throw Error('lookup');
-    matches=result.suppliers.filter(company=>company.name.trim().toLocaleLowerCase('de')===proposed.toLocaleLowerCase('de'));
-    if(result.total>1){status.textContent=t('Mehrere Firmen passen zum Namen. Bitte die richtige Firma in der Suche auswählen.');return;}
-    if(result.total===1){if(matches.length!==1)throw Error('lookup');const company=matches[0];let option=[...select.options].find(o=>o.value===company.id);if(!option){option=new Option(company.name,company.id);select.append(option);}option.dataset.name=company.name;option.dataset.version=String(company.version);option.dataset.iban=company.iban||'';option.dataset.bic=company.bic||'';select.value=company.id;select.dispatchEvent(new Event('change',{bubbles:true}));status.textContent=t('Passende vorhandene Firma ausgewählt. Bitte am Original prüfen.');return;}
+    let result=box.dataset.issuerMatches?JSON.parse(box.dataset.issuerMatches):null;
+    delete box.dataset.issuerMatches;
+    if(result?.issuer!==proposed){
+     const url=new URL(box.dataset.optionsUrl,location.href);
+     url.searchParams.set('q',proposed);url.searchParams.set('exact','1');url.searchParams.set('page','1');
+     status.textContent=t('Firma wird im vollständigen Bestand gesucht …');
+     const response=await fetch(url.href,{credentials:'same-origin',headers:{Accept:'application/json'}});
+     result=await response.json();if(request!==proposalRead)return;
+     if(!response.ok)throw Error('lookup');
+    }
+    if(!Array.isArray(result.suppliers)||!Number.isInteger(result.total)||result.total<0
+      ||result.suppliers.length!==Math.min(6,result.total)
+      ||result.suppliers.some(c=>!c?.id||!c.name||!Number.isInteger(c.version)))throw Error('lookup');
+    if(result.total>1){
+     status.textContent=t('Mehrere Firmen passen zum Namen. Vergleichen Sie die Anschrift mit der Rechnung und wählen Sie die richtige Firma aus.');
+     showCandidates(result.suppliers);return;
+    }
+    if(result.total===1){
+     const company=result.suppliers[0];
+     if(result.issuer!==proposed&&company.name.trim().toLocaleLowerCase('de')!==proposed.toLocaleLowerCase('de'))throw Error('lookup');
+     if(differentBank(company.iban)){
+      status.textContent=t('Die IBAN weicht vom Firmenkontakt ab. Bitte prüfen Sie die Bankverbindung und wählen Sie die Firma selbst aus.');
+      showCandidates([company]);return;
+     }
+     const postcode=address=>String(address||'').match(/\b(\d{4,5})\s+\p{L}/u)?.[1];
+     const invoiceZip=postcode(box._recognitionSupplier?.address),contactZip=postcode(company.address);
+     if(invoiceZip&&contactZip&&invoiceZip!==contactZip){
+      status.textContent=t('Die Postleitzahlen auf Rechnung und Kontakt unterscheiden sich. Prüfen Sie die Anschrift und wählen Sie die Firma selbst aus.');
+      showCandidates([company]);return;
+     }
+     choose(company);
+     status.textContent=t('Passende vorhandene Firma ausgewählt. Bitte am Original prüfen.');return;
+    }
    }catch{if(request===proposalRead)status.textContent=t('Die vollständige Firmensuche ist gerade nicht verfügbar. Die ursprüngliche Auswahl bleibt erhalten. Bitte erneut suchen.');return;}
    const create=box.querySelector('[data-supplier-create]');if(!create){status.textContent=t('Keine passende Firma gefunden. Bitte die Kontaktverwaltung um Anlage bitten.');return;}
+   if(fromRecognition){
+    status.textContent=t('Keine passende Firma gefunden. Prüfen Sie die Schreibweise oder legen Sie die Firma neu an.');
+    create.textContent=t('Lieferant aus Rechnung anlegen');
+    return;
+   }
    const previous=box._recognitionSupplier||{},sameName=String(previous.name||'').trim().toLocaleLowerCase('de')===proposed.toLocaleLowerCase('de');
    box._recognitionSupplier=sameName?{...previous,name:proposed}:{name:proposed};
    if(!sameName&&box._supplierDialog){box._supplierDialog.close();box._supplierDialog.remove();delete box._supplierDialog;}
@@ -120,7 +188,7 @@ window.KulturhusPage.register('invoice-supplier', pageContext => {
     try{
      const response=await fetch(opener.dataset.createUrl,{method:'POST',body:data,credentials:'same-origin',headers:{Accept:'application/json'}});const result=await response.json();
      if(!response.ok||!result.supplier)throw Error(result.error||t('Firma konnte nicht angelegt werden. Bitte erneut versuchen.'));
-     const company=result.supplier;let option=Array.from(select.options).find(o=>o.value===company.id);if(!option){option=new Option(company.name,company.id);select.append(option);}option.textContent=company.name;option.dataset.name=company.name;option.dataset.version=String(company.version);option.dataset.iban=company.iban||'';option.dataset.bic=company.bic||'';select.value=company.id;select.dispatchEvent(new Event('change',{bubbles:true}));
+     choose(result.supplier);
      status.textContent=t('Firma angelegt und ausgewählt. Ihre übrigen Rechnungsangaben sind erhalten. Erst beim Speichern der Rechnung wird die Firma mit der Ausgabe verknüpft.');
      dialog.close();dialog.remove();delete box._supplierDialog;
     }catch(e){error.textContent=e.message||t('Verbindung unterbrochen. Ihre Rechnungsangaben bleiben erhalten. Bitte erneut versuchen.');}
@@ -141,7 +209,7 @@ window.KulturhusPage.register('invoice-supplier', pageContext => {
      if(!select.value&&!form.querySelector('[name=name]').value&&!edited.has('name'))form.querySelector('[name=name]').value=name.value;
      const seen=new Set(),next=[];for(const candidate of(Array.isArray(proposed.bank_accounts)?proposed.bank_accounts:[]).slice(0,20)){if(!candidate||typeof candidate.iban!=='string'||seen.has(candidate.iban))continue;seen.add(candidate.iban);next.push({iban:candidate.iban,bic:typeof candidate.bic==='string'?candidate.bic:'',bank_name:typeof candidate.bank_name==='string'?candidate.bank_name:''});}
      const signature=JSON.stringify(next);if(signature!==bankSignature){bankSignature=signature;banks=next;choice.replaceChildren(new Option(t('Keine Bank ausgewählt – bitte am Original prüfen'),''));for(const [i,bank]of banks.entries())choice.append(new Option((bank.bank_name?bank.bank_name+' · ':'')+bank.iban+(bank.bic?' · '+bank.bic:''),String(i)));}
-     const separatePayment=/\b(?:Klarna|PayPal)\b/i.test(String(proposed.payment_method||''));
+     const separatePayment=/\b(?:Klarna|PayPal|Kreditkarte|Debitkarte|Lastschrift|Credit card|Debit card)\b/i.test(String(proposed.payment_method||''));
      if(!edited.has('iban')&&!edited.has('bic')){
       // The presence of one footer account is not a payment instruction.
       const explicit=separatePayment?'':String(proposed.iban||'');
@@ -160,7 +228,10 @@ window.KulturhusPage.register('invoice-supplier', pageContext => {
    dialog.showModal();form.querySelector('[name=name]').focus();
   });
 
-  if(box._recognitionSupplier){const proposed=String(box._recognitionSupplier.name||'').trim(),matches=[...select.options].filter(o=>o.value&&o.dataset.name?.trim().toLocaleLowerCase('de')===proposed.toLocaleLowerCase('de'));if(matches.length===1&&!select.value){select.value=matches[0].value;select.dispatchEvent(new Event('change',{bubbles:true}));status.textContent=t('Passende Firma aus der Rechnung ausgewählt. Bitte am Original prüfen.');}else if(matches.length!==1&&proposed&&!select.value)status.textContent=t('Erkannter Lieferant: ')+proposed+t('. Bitte vorhandene Firma auswählen oder als Kontakt übernehmen.');}
+  // The invoice module may have rendered the saved result before this listener was mounted.
+  if(box._recognitionSupplier&&!select.value){
+   box.dispatchEvent(new CustomEvent('invoice-supplier-proposal',{detail:box._recognitionSupplier}));
+  }
   updateBankStatus();
 
  });

@@ -20,12 +20,12 @@ $sourceFields=static fn(string $action,?int $cents=null)=>csrf().hidden('action'
  </section>
  <?php try{
  $finance->checkQuickSource($t);
- $atm=$t['account_kind']==='offline'&&isset($finance->cashBankChoices()[$incoming?'deposit':'withdrawal'][$t['id']]);
+ $atm=$t['account_kind']==='offline'&&isset($finance->cashBankChoices($t['id'])[$incoming?'deposit':'withdrawal'][$t['id']]);
  if($atm): ?>
   <section class="card">
    <h2><?= $incoming?'Bargeld eingezahlt':'Bargeld abgehoben' ?></h2>
    <p>Geld zwischen Bank und Kasse zählt als Umbuchung. Nur die einzelnen Einnahmen oder Ausgaben gehören zum Veranstaltungsergebnis.</p>
-   <a class="btn btn-solid theme-primary" href="<?= e(url(['view'=>'finance','tab'=>'bank','cash_settle'=>1,($incoming?'deposit':'withdrawal')=>$t['id']])) ?>"><?= $incoming?'Als Rückgeld einer Veranstaltung auswählen':'Ausgaben und Rückgeld erfassen' ?></a>
+   <a class="btn btn-solid theme-primary" href="<?= e(url(['view'=>'finance','tab'=>'bank','cash_settle'=>1,($incoming?'deposit':'withdrawal')=>$t['id']])) ?>"><?= $incoming?'Als Rückgeld einer Veranstaltung auswählen':'Abhebung auf mehrere Barbelege aufteilen' ?></a>
    <p>Nur Geld zwischen eigenen Konten bewegt?</p>
    <a class="btn btn-outline theme-secondary" href="<?= e(url($full)) ?>#own-movement">Umbuchung prüfen</a>
   </section>

@@ -9,7 +9,7 @@ $expected=[
  '2 · Vermögensverwaltung'=>'Zum Beispiel Zinsen oder eine längerfristige Vermietung; die konkrete Tätigkeit entscheidet.',
  '3 · Zweckbetrieb'=>'Wirtschaftliche Tätigkeit, die unter den steuerlichen Voraussetzungen unmittelbar dem gemeinnützigen Zweck dient. Eine Kulturveranstaltung ist nicht allein wegen ihres Namens automatisch ein Zweckbetrieb.',
  '4 · Wirtschaftlicher Geschäftsbetrieb'=>'Wirtschaftliche Tätigkeit außerhalb eines Zweckbetriebs, zum Beispiel gesonderte Werbung für einen Sponsor.',
- '9 · Sammelposten'=>'Technische Sammelzuordnung im Kontenplan. Sie ersetzt keine noch ungeklärte Sphäre.',
+ '9 · Sammelposten'=>'Noch zu klärende oder die Gesamtkörperschaft betreffende Positionen. Eine steuerliche Aufteilung muss vor dem endgültigen Abschluss bestätigt werden.',
 ];
 $reference=file_get_contents(__DIR__.'/../views/Finance/Accounting/accounting-help.php');foreach($expected as $label=>$text){$description=$xp->evaluate('string(//dt[text()="'.$label.'"]/following-sibling::dd[1])');check($description===$text,'complete explanation for '.$label);check(str_contains($reference,$text),'same explanation as detailed finance help for '.$label);}
 check(str_contains($html,'Das Steuerkonto ist ein Buchhaltungskonto, keine IBAN.')&&str_contains($html,'Aufwand oder Anlagevermögen'),'existing tax-account meaning and acquisition guidance retained');

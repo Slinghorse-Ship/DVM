@@ -56,12 +56,17 @@ final class ManagerLabels
     private static function key(string $kind,string $id):string{return 'nav_'.$kind.'_'.str_replace([':', '-'], '_',$id);}
     public static function messages(string $locale):array
     {
-        $index=explode('-',$locale,2)[0]==='en'?1:0;$messages=['nav_website_tickets'=>['Tickets verwalten','Manage tickets'][$index]];
+        // Only the two built-in label sets are shared. Custom wording and
+        // access-filtered routes are applied separately for each viewer.
+        static $builtIn=[];
+        $index=explode('-',$locale,2)[0]==='en'?1:0;
+        if(isset($builtIn[$index]))return $builtIn[$index];
+        $messages=['nav_website_tickets'=>['Tickets verwalten','Manage tickets'][$index]];
         foreach(self::GROUPS as $id=>$pair)$messages[self::key('group',$id)]=$pair[$index];
         foreach(self::ITEMS as $id=>$pair)$messages[self::key('item',$id)]=$pair[$index];
         foreach(self::FINANCE as $id=>$pair)$messages[self::key('finance',$id)]=$pair[$index];
         foreach(self::ROUTES as $row)$messages[self::routeKey(['view'=>$row[0],'tab'=>$row[1],'list'=>$row[2]])]=$row[$index+3];
-        return $messages;
+        return $builtIn[$index]=$messages;
     }
     public static function groups(array $groups,array $messages):array
     {

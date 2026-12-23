@@ -2,7 +2,7 @@
 require_once __DIR__.'/../../../src/Finance/Assets/OriginalExceptionalDepreciation.php';
 $exceptionalCode=Kulturhus\Verein\OriginalExceptionalDepreciation::counter($data);
 if($exceptionalCode!==null&&!isset($data['original_leasing'])):
-$exceptionalDocs=array_filter($exceptionalDocs??$valuationDocs??(new Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true)); ?>
+$exceptionalDocs=$exceptionalDocs??$valuationDocs??($assetEvidenceOptions??=(new Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions()); ?>
 <details><summary>Außerplanmäßige Abschreibung / AfaA gesondert bestätigen</summary><fieldset><legend>Originalnachweis zum Jahresende</legend><p>Regelmäßige AfA bleibt eine eigene Buchung. Buch- und Steuerentscheidung unabhängig anhand des Originals prüfen. Hier sind nur gleiche Beträge im Anschaffungsjahr freigegeben; Abgänge und Folgejahre benötigen einen eigenen Nachweis.</p>
 <label>Zusätzliche Jahresentscheidung<select class="form-control" name="exceptional_code"><option value="">Keine AfaA</option><option value="<?= e($exceptionalCode) ?>" <?= input($_POST,'exceptional_code')===$exceptionalCode?'selected':'' ?>><?= e($exceptionalCode) ?> · belegte zusätzliche AfaA</option></select></label>
 <label>Zusätzlicher Buchbetrag in Euro<input class="form-control" name="exceptional_book" value="<?= e(input($_POST,'exceptional_book')) ?>" inputmode="decimal"></label>

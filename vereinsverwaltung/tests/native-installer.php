@@ -9,9 +9,11 @@ if (($argv[1]??'')==='--render') {
     $_GET=$payload['query']??[];$_POST=[];$_COOKIE=[];
     \Kulturhus\Native\Integration\ManagerSession::start();$_SESSION['auth_token']=$payload['token'];session_write_close();
     ob_start();register_shutdown_function(static function():void {
-        $html=ob_get_clean();$doc=new DOMDocument();@$doc->loadHTML($html?:'<html></html>');
+        $last=error_get_last();
+        $html=ob_get_clean();$doc=new DOMDocument();@$doc->loadHTML('<?xml encoding="UTF-8">'.($html?:'<html></html>'));
         $legacy=array_filter(get_included_files(),static fn($f)=>str_contains($f,'/processwire/'));
-        echo json_encode(['status'=>http_response_code()?:200,'legacy'=>count($legacy),'fatal'=>in_array(error_get_last()['type']??0,[E_ERROR,E_PARSE,E_CORE_ERROR,E_COMPILE_ERROR],true),'text'=>$doc->textContent,'sha256'=>hash('sha256',$html),'bytes'=>strlen($html)],JSON_THROW_ON_ERROR);
+        $search=(new DOMXPath($doc))->query('//*[@data-public-search]//input[@type="search" and @name="q"]')->item(0);
+        echo json_encode(['search_label'=>$search?->getAttribute('aria-label'),'status'=>http_response_code()?:200,'legacy'=>count($legacy),'fatal'=>in_array($last['type']??0,[E_ERROR,E_PARSE,E_CORE_ERROR,E_COMPILE_ERROR],true),'text'=>$doc->textContent,'sha256'=>hash('sha256',$html),'bytes'=>strlen($html)],JSON_THROW_ON_ERROR);
     });
     require $target.'/web/index.php';exit;
 }
@@ -38,7 +40,7 @@ try {
     installerCheck($db->query('SHOW TABLES')->fetchAll()===[] && file_get_contents($target.'/existing.txt')==='preserve','existing files and empty schema preserved');
     unlink($target.'/existing.txt');rmdir($target);
     $result=$installer->run($config,$db);
-    installerCheck(($result['scheduler']['php']??'')===PHP_BINARY && count($result['scheduler']['jobs']??[])===15 && ($result['scheduler']['status']??'')==='not-verified' && !str_contains($result['scheduler_text']??'',$fixture['password']), 'fresh CLI installation returns its original PHP selection and fifteen non-secret unverified hosting instructions');
+    installerCheck(($result['scheduler']['php']??'')===PHP_BINARY && ($result['scheduler']['jobs']??[])===\Kulturhus\Native\Installer\ScheduledJobs::plan($target,PHP_BINARY)['jobs'] && ($result['scheduler']['status']??'')==='not-verified' && !str_contains($result['scheduler_text']??'',$fixture['password']), 'fresh CLI installation returns its original PHP selection and all non-secret unverified hosting instructions');
     installerCheck($result['provider']==='native'&&$result['modules']===count(\Kulturhus\Native\Installer\SchemaRegistry::VERSIONS),'fresh native installation initializes every declared module');
     installerCheck((int)$db->query('SELECT COUNT(*) FROM native_schema_versions')->fetchColumn()===count(\Kulturhus\Native\Installer\SchemaRegistry::VERSIONS),'common persistent schema registry complete');
     installerCheck((int)$db->query("SELECT version FROM native_schema_versions WHERE module='status'")->fetchColumn()===1&&(int)$db->query('SELECT COUNT(*) FROM native_status_settings')->fetchColumn()===0&&(int)$db->query('SELECT COUNT(*) FROM native_status_checks')->fetchColumn()===0,'fresh status schema starts private and manual with no invented observations');
@@ -74,10 +76,23 @@ try {
     $cms18OldTables=array_values(array_diff($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN),$newCmsTables));
     $cms18RegistryFilter=static fn(string $table):array=>$table==='native_schema_versions'?[" WHERE module<>'cms'",[]]:['',[]];
     $cms18OriginalHash=ownOriginalDatabaseHash($db,$cms18OldTables,$cms18RegistryFilter);
+    $endIndex=static fn()=>$db->query("SELECT COLUMN_NAME FROM information_schema.statistics
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='khcms_events' AND INDEX_NAME='cms_event_end'
+        ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
+    installerCheck($endIndex()===['club_id','ends_at','starts_at'],'fresh CMS installs the calendar end index');
+    $db->exec('ALTER TABLE khcms_events DROP INDEX cms_event_end');
+    foreach(['missing','already created before interruption'] as $state){
+        $db->exec("UPDATE native_schema_versions SET version=18 WHERE module='cms'");
+        \Kulturhus\Native\Installer\SchemaRegistry::install($db);
+        installerCheck($endIndex()===['club_id','ends_at','starts_at']
+            && (int)$db->query("SELECT version FROM native_schema_versions WHERE module='cms'")->fetchColumn()===19
+            && ownOriginalDatabaseHash($db,$cms18OldTables,$cms18RegistryFilter)===$cms18OriginalHash,
+            'CMS 18 preserves business rows with calendar index '.$state);
+    }
     foreach(array_reverse($newCmsTables) as$table){if((int)$db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()!==0)throw new RuntimeException('CMS 17 fixture requires empty future lifecycle tables.');$db->exec('DROP TABLE '.$table);}
     $db->exec("UPDATE native_schema_versions SET version=17 WHERE module='cms'");
     \Kulturhus\Native\Installer\SchemaRegistry::install($db);
-    installerCheck((int)$db->query("SELECT version FROM native_schema_versions WHERE module='cms'")->fetchColumn()===18,'actual CMS 17 upgrade installs declared lifecycle and template rules');
+    installerCheck((int)$db->query("SELECT version FROM native_schema_versions WHERE module='cms'")->fetchColumn()===\Kulturhus\Native\Installer\SchemaRegistry::VERSIONS['cms'],'actual CMS 17 upgrade installs declared lifecycle and template rules');
     foreach($newCmsTables as$table)installerCheck((int)$db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'CMS 18 upgrade creates no original copy, purge or policy decisions: '.$table);
     installerCheck(ownOriginalDatabaseHash($db,$cms18OldTables,$cms18RegistryFilter)===$cms18OriginalHash,'CMS 18 upgrade preserves every complete earlier business row and key');
     foreach(['khcms_news_approvals','khcms_news_policy_history','khcms_news_policy']as$table){if((int)$db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()!==0)throw new RuntimeException('Upgrade fixture requires empty new tables.');$db->exec('DROP TABLE '.$table);}
@@ -240,7 +255,7 @@ try {
 
     foreach ([
         ['/login',[],'Dein Konto'],['/vereinsverwaltung/?view=dashboard',['view'=>'dashboard'],'Dashboard'],
-        ['/search?q=Kein%20Suchtreffer&seite=999999',['q'=>'Kein Suchtreffer','seite'=>'999999'],'Keine veröffentlichten Inhalte gefunden.'],
+        ['/search?q=Kein%20Suchtreffer&seite=999999',['q'=>'Kein Suchtreffer','seite'=>'999999'],'Keine Treffer für „Kein Suchtreffer“'],
         ['/suche/',['q'=>''],'Website durchsuchen'],
         ['/vereinsverwaltung/?view=website&tab=integrations',['view'=>'website','tab'=>'integrations'],'Freigabe für Beiträge'],
         ['/vereinsverwaltung/?view=website',['view'=>'website'],'Website'],['/vereinsverwaltung/?view=documents',['view'=>'documents'],'Dokumente']
@@ -249,7 +264,7 @@ try {
         $process=proc_open([...\Kulturhus\Native\TestSupport::phpCommand(),__FILE__,'--render'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
         fwrite($pipes[0],json_encode(['target'=>$target,'token'=>$login['session_token'],'path'=>$path,'query'=>$query],JSON_THROW_ON_ERROR));fclose($pipes[0]);
         $out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$exit=proc_close($process);$render=json_decode($out,true);
-        installerCheck($exit===0&&$err===''&&($render['status']??0)===200&&($render['legacy']??-1)===0&&empty($render['fatal'])&&str_contains($render['text']??'',$title),'installed native front controller renders '.$title.' without ProcessWire');
+        installerCheck($exit===0&&$err===''&&($render['status']??0)===200&&($render['legacy']??-1)===0&&empty($render['fatal'])&&($path==='/suche/'?($render['search_label']??null)===$title:str_contains($render['text']??'',$title)),'installed native front controller renders '.$title.' without ProcessWire');
     }
     $keyHash=hash_file('sha256',$target.'/private/auth.key');
     foreach([

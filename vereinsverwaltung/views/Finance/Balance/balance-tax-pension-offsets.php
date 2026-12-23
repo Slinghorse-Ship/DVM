@@ -10,7 +10,7 @@ $pensionRepair=!$editable&&($pensionSourceEditable??false);$pensionText=static f
 $pensionFlags=['exclusive_bank_deposit'=>'Bankguthaben laut Originalvertrag und Kontoauszug; keine andere Vermögensart.','creditor_protected'=>'Dem Zugriff aller übrigen Gläubiger entzogen.','sole_purpose'=>'Ausschließlich zur Erfüllung genau dieser Verpflichtung bestimmt.','netting_reviewed'=>'Verrechnung dieser einzelnen Vereinbarung anhand der Originalnachweise geprüft.'];
 $pensionKinds=['direct_pension'=>'Unmittelbare Pensionszusage','comparable_long_term'=>'Vergleichbare langfristige Verpflichtung'];
 $pensionDocLabels=$pensionFiscal?['book'=>'Originalnachweis der Handelsbilanz','tax'=>'Unabhängiger Nachweis der Steuerwerte']:['book'=>'Originalnachweis der Handelsbilanz'];
-$pensionDocs=array_filter($documents->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$pensionDocs=($balanceEvidenceOptions??=$documents->financialEvidenceOptions());
 $pensionOption=static function(string $name,array $rows,string $selected='')use($bt):void{?><select class="form-control" name="<?= e($name) ?>"><option value=""><?= e($bt('Bitte auswählen')) ?></option><?php foreach($rows as $key=>$row): ?><option value="<?= e($key) ?>" <?= $key===$selected?'selected':'' ?>><?= e(($row['skr_code']?:$key).' · '.$row['name']) ?></option><?php endforeach ?></select><?php };
 $pensionFormat=static fn(?int $n):string=>$n===null?'':number_format($n/100,2,',','');
 ?>

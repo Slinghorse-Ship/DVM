@@ -11,9 +11,15 @@ final class BoardAccess
         try{$a=Permissions::actor($db,$actor);return $a['role']!=='editor'&&(bool)($a['is_superuser']??false);}
         catch(DomainException){return false;}
     }
+    /** @return array{array,bool} Current actor and board eligibility for this check only. */
+    public static function resolve(PDO $db,string $actor):array
+    {
+        $current=Permissions::actor($db,$actor);
+        return [$current,self::eligible($db,$current)];
+    }
     public static function allowed(PDO $db,string $actor): bool
     {
-        try{return self::eligible($db,Permissions::actor($db,$actor));}
+        try{return self::resolve($db,$actor)[1];}
         catch(DomainException){return false;}
     }
     private static function eligible(PDO $db,array $a):bool

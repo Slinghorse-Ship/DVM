@@ -6,6 +6,7 @@ use DomainException;
 /** Review is separate from importing receipts, recording past payments and future bank submission. */
 final class InvoiceApprovals
 {
+ public const APPROVAL_REQUIRED='Zuerst die aktuelle Originalrechnung prüfen und freigeben. Dafür ist eine ausdrückliche Freigabe durch ein bestätigtes Vorstandsamt oder den Superuser erforderlich.';
  public function __construct(private PDO $db,private string $actorId){}
  private bool $currentRead=false;
  private function q(string $sql,array $args=[]):\PDOStatement{if($this->currentRead&&preg_match('/\ASELECT\b/i',ltrim($sql)))$sql.=' FOR SHARE NOWAIT';return DocumentCatalog::query($this->db,$sql,$args);}
@@ -16,40 +17,225 @@ final class InvoiceApprovals
   try{return FinancePaymentAuthority::find($this->db,$actor);}catch(DomainException){return null;}
  }
  public function canApprove():bool{return $this->office($this->actorId)!==null;}
- private function latest(string $club,string $entry):?array{return $this->q('SELECT * FROM invoice_approvals WHERE club_id=? AND entry_id=? ORDER BY id DESC LIMIT 1',[$club,$entry])->fetch()?:null;}
+ private function latest(string $club,string $entry):?array
+ {
+  if(!$this->currentRead && (new Finance($this->db,$this->actorId))->emptyReceiptPanel($entry,'approval'))return null;
+  return $this->q('SELECT * FROM invoice_approvals WHERE club_id=? AND entry_id=? ORDER BY id DESC LIMIT 1',[$club,$entry])->fetch()?:null;
+ }
+ private static ?\WeakMap $pageSnapshots=null;
+
  private function snapshot(string $entry):array{
-  $a=$this->actor();$f=new Finance($this->db,$this->actorId);$r=$this->currentRead?$f->currentEntry($entry):$f->entry($entry);if($r['kind']!=='expense')throw new DomainException('Die Rechnungsfreigabe gilt für Ausgaben.');
-  $filesSql=$this->currentRead?"SELECT d.id,d.version,d.state,d.scopes,d.origin,d.kind,f.mime,f.revision,f.sha256 FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id LEFT JOIN document_files newer ON newer.club_id=f.club_id AND newer.document_id=f.document_id AND newer.revision>f.revision WHERE l.club_id=? AND l.source_type='entry' AND l.source_id=? AND newer.revision IS NULL ORDER BY d.id":"SELECT d.id,d.version,d.state,d.scopes,d.origin,d.kind,f.mime,f.revision,f.sha256 FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id AND f.revision=(SELECT MAX(v.revision) FROM document_files v WHERE v.club_id=d.club_id AND v.document_id=d.id) WHERE l.club_id=? AND l.source_type='entry' AND l.source_id=? ORDER BY d.id";$files=$this->q($filesSql,[$a['club_id'],$entry])->fetchAll();
+  $a=$this->actor();
+  // Rendering the progress, approval history and payment form requests
+  // the same evidence. Never substitute an ordinary read for a locking one.
+  $page=Permissions::verifiedPage($this->db,$this->actorId)?$this->db->pageRead():null;
+  $mode=(int)$this->currentRead;
+  if($page){
+   $saved=self::$pageSnapshots[$page][$mode]??null;
+   if($saved && $saved['key']===[$this->actorId,$a['club_id'],$entry])return $saved['snapshot'];
+  }
+  $f=new Finance($this->db,$this->actorId);$r=$this->currentRead?$f->currentEntry($entry):$f->entry($entry);if($r['kind']!=='expense')throw new DomainException('Die Rechnungsfreigabe gilt für Ausgaben.');
+  // A locking read must also see a first, concurrently added mail link.
+  $mailLock=$this->currentRead?' FOR SHARE NOWAIT':'';
+  $mailField=$page?",EXISTS(SELECT 1 FROM invoice_mail_original_links m
+      WHERE m.club_id=d.club_id AND m.document_id=d.id $mailLock) AS has_mail":'';
+  $fileJoin=$this->currentRead?Documents::LOCKED_FILE_JOIN:Documents::LATEST_FILE_JOIN;
+  $files=$this->q("SELECT d.id,d.version,d.state,d.scopes,d.origin,d.kind,f.mime,f.revision,f.sha256 $mailField
+      FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id
+      $fileJoin
+      WHERE l.club_id=? AND l.source_type='entry' AND l.source_id=? ORDER BY d.id",[$a['club_id'],$entry])->fetchAll();
   $allReadable=true;$documents=new Documents($this->db,$this->actorId);
-  foreach($files as $file){try{$this->currentRead?$documents->currentFinancialDocument($file['id']):$documents->document($file['id']);}catch(DomainException){$allReadable=false;}}
+  $mailLinks=$linked=[];
+  foreach($files as $offset=>$file){
+   if($mailField!==''){
+    $mailLinks[$file['id']]=(bool)$file['has_mail'];
+    unset($files[$offset]['has_mail']);
+    if(!$file['has_mail'])continue;
+   }
+   $linked[$file['id']]=$file;
+  }
+  $grouped=$this->bundleMessages($a['club_id'],$linked);
   $messages=[];
-  foreach($files as $file){foreach($this->q('SELECT l.document_id,l.mailbox_key,l.message_uid,o.sha256,o.created_at FROM invoice_mail_original_links l JOIN invoice_mail_originals o ON o.club_id=l.club_id AND o.mailbox_key=l.mailbox_key AND o.message_uid=l.message_uid WHERE l.club_id=? AND l.document_id=? ORDER BY l.mailbox_key,l.message_uid',[$a['club_id'],$file['id']])->fetchAll() as $message){
-   $message['attachments']=$this->q('SELECT d.id,d.version,d.scopes,d.state FROM invoice_mail_original_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id WHERE l.club_id=? AND l.mailbox_key=? AND l.message_uid=? ORDER BY d.id',[$a['club_id'],$message['mailbox_key'],$message['message_uid']])->fetchAll();
-   foreach($message['attachments'] as $attachment){try{$this->currentRead?$documents->currentFinancialDocument($attachment['id']):$documents->document($attachment['id']);}catch(DomainException){$allReadable=false;}}$messages[]=$message;
-  }}
-  $snapshot=['entry'=>$r,'positions'=>$f->positions('entry',$entry,$this->currentRead),'documents'=>$files,'original_messages'=>$messages,'position_details'=>InvoicePositionReview::details($this->db,$this->actorId,$entry,$this->currentRead)];
-  $issuedCredit=CreditRefundSource::originals($this->db,$this->actorId,$entry);if($issuedCredit)$snapshot['issued_credit']=$issuedCredit['source'];
-  $json=json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+  $ids=array_column($files,'id');
+  foreach($files as $file){
+   foreach($grouped[$file['id']]??[] as $message){
+    $messages[]=$message;
+    foreach($message['attachments'] as $attachment)$ids[]=$attachment['id'];
+   }
+  }
+  $ids=array_values(array_unique($ids));
+  if($page){
+   foreach(array_chunk($ids,100) as $batch){
+    try{
+     if($this->currentRead)$documents->checkInvoiceOriginals($batch);
+     else $documents->checkInvoiceAttachments($batch);
+    }catch(DomainException){$allReadable=false;}
+   }
+  }else{
+   foreach($ids as $id){
+    try{$this->currentRead?$documents->currentFinancialDocument($id):$documents->document($id);}
+    catch(DomainException){$allReadable=false;}
+   }
+  }
+  $positions=$f->positions('entry',$entry,$this->currentRead);
+  $details=InvoicePositionReview::details($this->db,$this->actorId,$entry,$this->currentRead);
+  $issuedCredit=CreditRefundSource::originals($this->db,$this->actorId,$entry);
+  $json=self::encodeSnapshot($r,$positions,$files,$messages,$details,$issuedCredit);
   $originals=count(array_filter($files,fn($file)=>$file['state']==='active'&&$file['origin']==='upload'&&in_array($file['mime'],['application/pdf','application/xml','image/jpeg','image/png','image/heic','image/heif'],true)));
   if($issuedCredit)++$originals;
-  return ['entry'=>$r,'json'=>$json,'hash'=>hash('sha256',$json),'documents_readable'=>$allReadable,'document_count'=>count($files),'original_count'=>$originals,'issued_credit'=>$issuedCredit!==null];
+  $snapshot=['entry'=>$r,'json'=>$json,'hash'=>hash('sha256',$json),'documents_readable'=>$allReadable,'document_count'=>count($files),'original_count'=>$originals,'issued_credit'=>$issuedCredit!==null];
+  if($page && $allReadable){
+   self::$pageSnapshots??=new \WeakMap();
+   self::$pageSnapshots[$page]??=[];
+   self::$pageSnapshots[$page][$mode]=['key'=>[$this->actorId,$a['club_id'],$entry],'snapshot'=>$snapshot,'mail'=>count($mailLinks)<=100?$mailLinks:[]];
+  }
+  return $snapshot;
  }
+ /** Only the ordinary review of this exact expense can supply display facts.
+  * The mail map is keyed by directly linked files, never by mail siblings.
+  * Its size is bounded, so require the actual file count as well. */
+ public static function displayedEvidence(PDO $db,string $actor,string $entry):?array
+ {
+  if(!Permissions::verifiedPage($db,$actor))return null;
+  $saved=self::$pageSnapshots[$db->pageRead()][0]??null;
+  if(!$saved || $saved['key']!==[$actor,Permissions::actor($db,$actor)['club_id'],$entry])return null;
+  $snapshot=$saved['snapshot'];
+  if($snapshot['entry']['id']!==$entry)return null;
+  return ['credit'=>$snapshot['issued_credit'],
+          'only_document'=>$snapshot['document_count']===1?array_key_first($saved['mail']):null];
+ }
+
+ /** Only the fully readable preview knows whether its exact files have mail.
+  * This says nothing about permission to open a message or another attachment. */
+ public static function pageMailLinks(PDO $db,string $actor,array $ids):?array
+ {
+  if(!Permissions::verifiedPage($db,$actor))return null;
+  $saved=self::$pageSnapshots[$db->pageRead()][0]??null;
+  if(!$saved || $saved['key'][0]!==$actor || $saved['key'][1]!==Permissions::actor($db,$actor)['club_id'])return null;
+  $selected=array_fill_keys($ids,true);
+  if(array_diff_key($selected,$saved['mail']))return null;
+  return array_filter(array_intersect_key($saved['mail'],$selected));
+ }
+
  /** Payment-boundary read with current entries, approvals, file revisions, positions and access checks. */
  public function currentState(string $entry):array
  {
   $own=!$this->db->inTransaction();$previous=$this->currentRead;try{if($own)$this->db->exec('START TRANSACTION');$this->currentRead=true;$state=$this->state($entry);if($own)$this->db->commit();return $state;}catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Rechnungsfreigabe oder Original wird gerade bearbeitet. Erneut prüfen.',503,$failure);throw $failure;}finally{$this->currentRead=$previous;}
  }
+ /** Snapshot metadata only. Bytes and access to each other attachment are
+  * checked separately before an original message may be added to the ZIP. */
+ private function bundleMessages(string $club,array $documents):array
+ {
+  $result=[];
+  foreach(array_chunk(array_keys($documents),100) as $ids){
+   $marks=implode(',',array_fill(0,count($ids),'?'));
+   $rows=$this->q("SELECT l.document_id,l.mailbox_key,l.message_uid,o.sha256,o.created_at,
+      d.id,d.version,d.scopes,d.state
+     FROM invoice_mail_original_links l JOIN invoice_mail_originals o
+      ON o.club_id=l.club_id AND o.mailbox_key=l.mailbox_key AND o.message_uid=l.message_uid
+     JOIN invoice_mail_original_links a ON a.club_id=l.club_id AND a.mailbox_key=l.mailbox_key AND a.message_uid=l.message_uid
+     JOIN documents d ON d.club_id=a.club_id AND d.id=a.document_id
+     WHERE l.club_id=? AND l.document_id IN ($marks) ORDER BY l.document_id,l.mailbox_key,l.message_uid,d.id",[$club,...$ids]);
+   foreach($rows as $row){
+    $id=$row['document_id'];
+    $key=[$id,$row['mailbox_key'],$row['message_uid']];
+    if(($previous??null)!==$key){
+     $result[$id][]=array_intersect_key($row,array_flip(['document_id','mailbox_key','message_uid','sha256','created_at']));
+     $index=array_key_last($result[$id]);
+     $previous=$key;
+    }
+    $result[$id][$index]['attachments'][]=array_intersect_key($row,array_flip(['id','version','scopes','state']));
+   }
+  }
+  return $result;
+ }
+
+ /** Display only. Never used to authorise an approval, payment or download.
+  * Compare the same serialised fields, including other mail attachments, as state().
+  * Issued credits still need their complete source checks. */
+ public function bundleReviews(array $entries,array $positions,array $details):array
+ {
+  if(!$this->db->inTransaction()||count($entries)>250)throw new DomainException('Bitte Belegauswahl für das Paket prüfen.');
+  $club=$this->actor()['club_id'];
+  $expenses=[];
+  foreach($entries as $entry){
+   if($entry['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+   if($entry['kind']==='expense')$expenses[$entry['id']]=$entry;
+  }
+  if(!$expenses)return [];
+  $where='club_id=? AND entry_id IN ('.implode(',',array_fill(0,count($expenses),'?')).')';
+  $args=[$club,...array_keys($expenses)];
+  $history=$this->q("SELECT entry_id AS owner_key,a.* FROM invoice_approvals a WHERE $where ORDER BY entry_id,id DESC",$args)
+    ->fetchAll(PDO::FETCH_GROUP|PDO::FETCH_ASSOC);
+  $issued=array_fill_keys($this->q("SELECT entry_id FROM outgoing_invoices WHERE $where",$args)->fetchAll(PDO::FETCH_COLUMN),true);
+  $files=$mail=$offices=$result=[];
+  if($history){
+   $marks=implode(',',array_fill(0,count($history),'?'));
+   $rows=$this->q("SELECT l.source_id,d.id,d.version,d.state,d.scopes,d.origin,d.kind,f.mime,f.revision,f.sha256,
+      EXISTS(SELECT 1 FROM invoice_mail_original_links m WHERE m.club_id=d.club_id AND m.document_id=d.id) has_mail
+     FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id
+     ".Documents::LATEST_FILE_JOIN."
+     WHERE l.club_id=? AND l.source_type='entry' AND l.source_id IN ($marks) ORDER BY l.source_id,d.id",[$club,...array_keys($history)]);
+   foreach($rows as $file){
+    $id=$file['source_id'];
+    if($file['has_mail'])$mail[$file['id']]=true;
+    unset($file['source_id'],$file['has_mail']);
+    $files[$id][]=$file;
+   }
+  }
+  $messages=$this->bundleMessages($club,$mail);
+  $office=function(string $actor)use(&$offices):?array{
+   if(!array_key_exists($actor,$offices))$offices[$actor]=$this->office($actor);
+   return $offices[$actor];
+  };
+  foreach($expenses as $id=>$entry){
+   $last=$history[$id][0]??null;
+   if(isset($issued[$id]))$status=$this->state($id)['status'];
+   else{
+    $originals=[];
+    foreach($files[$id]??[] as $file){
+     foreach($messages[$file['id']]??[] as $message)$originals[]=$message;
+    }
+    $hash=$last?hash('sha256',self::encodeSnapshot($entry,$positions[$id]??[],$files[$id]??[],$originals,$details[$id]??[],null)):'';
+    $status=self::decisionStatus($entry['payment_state'],$last,$hash,$office);
+   }
+   $result[$id]=['status'=>$status,'history'=>$history[$id]??[]];
+  }
+  return $result;
+ }
+
+ private static function encodeSnapshot(array $entry,array $positions,array $files,array $messages,array $details,?array $issuedCredit):string
+ {
+  $snapshot=['entry'=>$entry,'positions'=>$positions,'documents'=>$files,'original_messages'=>$messages,'position_details'=>$details];
+  if($issuedCredit)$snapshot['issued_credit']=$issuedCredit['source'];
+  return json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+ }
+
+ private static function decisionStatus(string $paymentState,?array $last,string $hash,callable $lookup):string
+ {
+  if($paymentState==='paid')return 'paid';
+  if(in_array($paymentState,['cancelled','reversed'],true))return 'closed';
+  if(!$last)return 'pending';
+  if($last['decision']==='withdrawn')return str_starts_with((string)$last['reason'],'[Klärung]')?'clarified':'withdrawn';
+  $office=$lookup($last['actor_id']);
+  return hash_equals($last['snapshot_hash'],$hash)&&$office&&(int)$office['version']===(int)$last['office_version']?'approved':'changed';
+ }
  public function state(string $entry):array{
   $a=$this->actor();$current=$this->snapshot($entry);$last=$this->latest($a['club_id'],$entry);$r=$current['entry'];
-  $status='pending';
-  if($r['payment_state']==='paid')$status='paid';
-  elseif(in_array($r['payment_state'],['cancelled','reversed'],true))$status='closed';
-  elseif($last&&$last['decision']==='withdrawn'&&str_starts_with((string)$last['reason'],'[Klärung]'))$status='clarified';
-  elseif($last&&$last['decision']==='withdrawn')$status='withdrawn';
-  elseif($last){$office=$this->office($last['actor_id']);$status=hash_equals($last['snapshot_hash'],$current['hash'])&&$office&&(int)$office['version']===(int)$last['office_version']?'approved':'changed';}
+  $status=self::decisionStatus($r['payment_state'],$last,$current['hash'],$this->office(...));
   return ['status'=>$status,'hash'=>$current['hash'],'decision_id'=>(string)($last['id']??''),'last'=>$last,'document_count'=>$current['document_count'],'original_count'=>$current['original_count'],'documents_readable'=>$current['documents_readable'],'can_approve'=>$this->canApprove()&&$current['documents_readable']&&$current['original_count']>0&&!in_array($status,['paid','closed'],true),'can_withdraw'=>$this->canApprove()&&!in_array($status,['paid','closed'],true),'payment_state'=>$r['payment_state']];
  }
  public function history(string $entry):array{$a=$this->actor();$this->snapshot($entry);return $this->q('SELECT * FROM invoice_approvals WHERE club_id=? AND entry_id=? ORDER BY id DESC',[$a['club_id'],$entry])->fetchAll();}
+ /** Only the evidence export needs the complete historical snapshots. */
+ public function displayHistory(string $entry):array
+ {
+  $a=$this->actor();
+  $this->snapshot($entry);
+  return $this->q("SELECT id,decision,reason,actor_id,office_evidence,created_at,snapshot_hash,
+      JSON_UNQUOTE(JSON_EXTRACT(snapshot,'$.entry.amount_cents')) AS amount_cents,
+      JSON_LENGTH(snapshot,'$.documents') AS document_count
+    FROM invoice_approvals WHERE club_id=? AND entry_id=? ORDER BY id DESC",[$a['club_id'],$entry])->fetchAll();
+ }
  public function approve(string $entry,string $hash,string $expectedDecision,string $key,bool $reviewed):int{
   if(!$reviewed)throw new DomainException('Rechnung, Betrag, Empfänger und zugeordnete Dateien ausdrücklich prüfen.');
   return $this->decide($entry,$hash,$expectedDecision,$key,'approved','');
@@ -94,6 +280,6 @@ final class InvoiceApprovals
  /** Future payment initiators must call this under their own transaction immediately before submission. */
  public function assertApproved(string $entry,bool $current=false):void{
   $a=$this->actor();if($a['finance_access']!=='write')throw new DomainException('Finanzbearbeitungsrecht erforderlich.');
-  if(($current?$this->currentState($entry):$this->state($entry))['status']!=='approved')throw new DomainException('Zuerst die aktuelle Originalrechnung prüfen und freigeben. Dafür ist eine ausdrückliche Freigabe durch ein bestätigtes Vorstandsamt oder den Superuser erforderlich.');
+  if(($current?$this->currentState($entry):$this->state($entry))['status']!=='approved')throw new DomainException(self::APPROVAL_REQUIRED);
  }
 }

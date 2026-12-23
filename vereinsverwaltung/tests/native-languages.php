@@ -90,7 +90,18 @@ $catalog->select('de');
 languageCheck($catalog->interfacePack()['locale'] === 'de', 'next render sees personal preference change');
 $catalog->select('en');
 languageCheck((new Catalog($db,new Access($db,'editor')))->locale()==='de','admin language preference does not spill to another actor');
-$changed=$settings->state()['config'];$changed['languages'][1]['messages']=['save'=>'Save safely <test>'];$settings->save($changed,1);languageCheck($catalog->text('save')==='Save safely <test>','versioned administrator-reviewed message pack override');
+$templateKey=\Kulturhus\Native\Language\ContentMessages::key('Vorlagen');
+$editorText=$catalog->contentMessages();
+languageCheck($editorText[$templateKey]==='Templates' && !isset($editorText['save']), 'content editor loads only its own English labels');
+$editorText[$templateKey]='Local modification';
+languageCheck($catalog->contentMessages()[$templateKey]==='Templates', 'caller cannot mutate reused content labels');
+$changed=$settings->state()['config'];$changed['languages'][1]['messages']=['save'=>'Save safely <test>', $templateKey=>'Our reviewed templates'];$settings->save($changed,1);languageCheck($catalog->text('save')==='Save safely <test>','versioned administrator-reviewed message pack override');
+languageCheck($catalog->contentMessages()[$templateKey]==='Our reviewed templates', 'current content override replaces the loaded default');
+languageCheck($catalog->contentMessages('en-gb')[$templateKey]==='Templates', 'regional English pack still has its own source labels');
+languageCheck((new Catalog($db,new Access($db,'outsider')))->contentMessages('en')[$templateKey]==='Templates',
+    'other club keeps its English defaults after a template override');
+languageCheck((new Catalog($db,new Access($db,'editor')))->contentMessages()[$templateKey]==='Vorlagen',
+    'editor retains personal German content controls');
 languageDeny(fn()=>$catalog->text('unregistered_code'),'unregistered global translator injection rejected');
 $controller=new Controller($db,$access);$state=$controller->handle('GET',['mode'=>'edit','page'=>$id,'locale'=>'en'],'test-csrf');$html=View::render($state,'test-csrf');
 languageCheck(str_contains($html,'Save safely &lt;test&gt;')&&!str_contains($html,'Save safely <test>'),'language UI escapes pack strings rather than replacing HTML globally');

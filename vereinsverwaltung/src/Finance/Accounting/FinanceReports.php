@@ -120,8 +120,20 @@ final class FinanceReports
     private function daily(array $actor,array $filters):array
     {
         [$where,$params]=$this->condition($actor,$filters);
-        $neutral=Finance::neutralAllocatedSql($this->db);$returned=PaymentFunding::returnedSql($this->db,'t');
-        $sql="SELECT t.booked_on AS day,SUM(CASE WHEN COALESCE(o.cents,t.cents)>0 THEN t.cents-SIGN(t.cents)*$neutral ELSE 0 END-$returned) AS income_cents,SUM(CASE WHEN COALESCE(o.cents,t.cents)<0 THEN -t.cents+SIGN(t.cents)*$neutral ELSE 0 END-$returned) AS expense_cents,SUM(t.cents-SIGN(t.cents)*$neutral) AS result_cents FROM finance_transactions t LEFT JOIN finance_transactions o ON o.club_id=t.club_id AND o.id=t.reversal_of WHERE $where GROUP BY t.booked_on ORDER BY t.booked_on";
+        [$neutral,$returned,$bind]=PaymentFunding::movementAdjustments($this->db,$actor['club_id']);
+        // Compute both adjustments once per payment. The daily totals remain
+        // independent of journal rounding, detail limits and PHP aggregation.
+        $sql="SELECT /*+ NO_MERGE(adjusted) */ booked_on AS day,
+                     SUM(CASE WHEN original_cents>0 THEN net ELSE 0 END-returned) AS income_cents,
+                     SUM(CASE WHEN original_cents<0 THEN -net ELSE 0 END-returned) AS expense_cents,
+                     SUM(net) AS result_cents
+              FROM (SELECT t.booked_on,COALESCE(o.cents,t.cents) AS original_cents,
+                           t.cents-SIGN(t.cents)*$neutral AS net,$returned AS returned
+                    FROM finance_transactions t
+                    LEFT JOIN finance_transactions o ON o.club_id=t.club_id AND o.id=t.reversal_of
+                    WHERE $where) AS adjusted
+              GROUP BY booked_on ORDER BY booked_on";
+        $params=[...$bind,...$params];
         $out=[];foreach($this->query($sql,$params) as $r)$out[$r['day']]=array_map('intval',array_intersect_key($r,self::ZERO));return $out;
     }
     private static function sum(array $daily,?string $from=null,?string $to=null):array
@@ -212,7 +224,14 @@ final class FinanceReports
     private function movements(array $actor,array $f):array
     {
         [$where,$params]=$this->condition($actor,$f);
-        $sql="SELECT t.id,t.account_id,t.booked_on,t.cents,t.counterparty,t.description,t.reversal_of,".Finance::neutralAllocatedSql($this->db)." AS neutral_cents,".PaymentFunding::returnedSql($this->db,'t')." AS returned_cents,a.name AS account_name,a.kind AS account_kind,COALESCE(o.cents,t.cents) AS original_cents FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id LEFT JOIN finance_transactions o ON o.club_id=t.club_id AND o.id=t.reversal_of WHERE $where ORDER BY t.booked_on DESC,t.id DESC LIMIT ".(self::DETAIL_LIMIT+1);
+        [$neutral,$returned,$bind]=PaymentFunding::movementAdjustments($this->db,$actor['club_id']);
+        $sql="SELECT t.id,t.account_id,t.booked_on,t.cents,t.counterparty,t.description,t.reversal_of,
+                     $neutral AS neutral_cents,$returned AS returned_cents,
+                     a.name AS account_name,a.kind AS account_kind,COALESCE(o.cents,t.cents) AS original_cents
+              FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
+              LEFT JOIN finance_transactions o ON o.club_id=t.club_id AND o.id=t.reversal_of
+              WHERE $where ORDER BY t.booked_on DESC,t.id DESC LIMIT ".(self::DETAIL_LIMIT+1);
+        $params=[...$bind,...$params];
         $rows=$this->query($sql,$params)->fetchAll();if(count($rows)>self::DETAIL_LIMIT)throw new DomainException('Mehr als 10.000 Zahlungen. Für die Detailansicht bitte Zeitraum oder Konto eingrenzen.');return $rows;
     }
 
@@ -277,12 +296,19 @@ final class FinanceReports
         while(true){$qa=intdiv($a,$b);$qc=intdiv($c,$d);if($qa!==$qc)return ($qa<=>$qc)*$direction;$a%=$b;$c%=$d;if($a===0||$c===0)return ($a<=>$c)*$direction;[$a,$b]=[$b,$a];[$c,$d]=[$d,$c];$direction=-$direction;}
     }
 
-    private function journalFunding(string $club,array $entries):array
+    // Bind one bounded batch instead of parsing hundreds of placeholders for
+    // positions, funding and instalments. IN preserves set semantics. Match
+    // the indexed entry_id type and collation without casting the table column.
+    private const ENTRY_IDS=<<<'SQL'
+        SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS(
+            id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$' ERROR ON ERROR
+        )) AS selected_entries
+        SQL;
+
+    private function journalFunding(string $club,string $entries):array
     {
-        if(!$entries)return [];
-        $marks=implode(',',array_fill(0,count($entries),'?'));
-        $sql='SELECT f.*,a.id AS actual_id,a.club_id AS actual_club,a.transaction_id AS actual_source,a.entry_id AS actual_entry,a.cents AS actual_cents,a.request_key AS actual_key,a.voided_at AS actual_voided_at,a.void_reason AS actual_void_reason FROM finance_allocation_funding f JOIN finance_allocations a ON a.club_id=f.club_id AND a.id=f.allocation_id WHERE f.club_id=? AND f.entry_id IN('.$marks.') ORDER BY f.allocation_id';$out=[];
-        foreach($this->query($sql,[$club,...$entries])as$row){$actual=['id'=>$row['actual_id'],'club_id'=>$row['actual_club'],'transaction_id'=>$row['actual_source'],'entry_id'=>$row['actual_entry'],'cents'=>(int)$row['actual_cents'],'request_key'=>$row['actual_key'],'voided_at'=>$row['actual_voided_at'],'void_reason'=>$row['actual_void_reason']];$out[$row['allocation_id']]=PaymentFundingOriginals::verify($row,$actual);}
+        $sql='SELECT f.*,a.id AS actual_id,a.club_id AS actual_club,a.transaction_id AS actual_source,a.entry_id AS actual_entry,a.cents AS actual_cents,a.request_key AS actual_key,a.voided_at AS actual_voided_at,a.void_reason AS actual_void_reason FROM finance_allocation_funding f JOIN finance_allocations a ON a.club_id=f.club_id AND a.id=f.allocation_id WHERE f.club_id=? AND f.entry_id IN('.self::ENTRY_IDS.') ORDER BY f.allocation_id';$out=[];
+        foreach($this->query($sql,[$club,$entries])as$row){$actual=['id'=>$row['actual_id'],'club_id'=>$row['actual_club'],'transaction_id'=>$row['actual_source'],'entry_id'=>$row['actual_entry'],'cents'=>(int)$row['actual_cents'],'request_key'=>$row['actual_key'],'voided_at'=>$row['actual_voided_at'],'void_reason'=>$row['actual_void_reason']];$out[$row['allocation_id']]=PaymentFundingOriginals::verify($row,$actual);}
         return $out;
     }
 
@@ -321,13 +347,22 @@ final class FinanceReports
     private function journalRows(array $actor,array $f,array $transactions):array
     {
         $allocations=[];$positions=[];$selected=[];$entries=[];
+        $sourceUses=[];$entryUses=[];
+        foreach($transactions as $t){
+            $source=$t['reversal_of']?:$t['id'];
+            $sourceUses[$source]=($sourceUses[$source]??0)+1;
+        }
         if($transactions){
             [$where,$params]=$this->condition($actor,$f);
             $links=PaymentFunding::movementRows($this->db);
-            // An original and its reversal share the same allocation slices.
-            $sql="WITH selected_payments AS (SELECT t.club_id,t.id,t.reversal_of FROM finance_transactions t WHERE $where),
-                       links AS ($links)
-                  SELECT DISTINCT l.id,l.transaction_id,l.entry_id,l.cents,l.funding_allocation_id,l.refund_id,
+            // Original and reversal share slices. Deduplicate their source IDs
+            // before joining wide receipt rows. Each allocation and refund item
+            // has a unique key within its club.
+            $sql="WITH selected_payments AS (
+                      SELECT DISTINCT t.club_id,COALESCE(t.reversal_of,t.id) AS id,NULL AS reversal_of
+                      FROM finance_transactions t WHERE $where
+                  ), links AS ($links)
+                  SELECT l.id,l.transaction_id,l.entry_id,l.cents,l.funding_allocation_id,l.refund_id,
                          l.refund_item_id,e.amount_cents,e.number,e.display_number,e.description AS entry_description,e.kind,
                          l.refund_id IS NULL AND NOT EXISTS (
                             SELECT 1 FROM finance_allocations other
@@ -338,20 +373,21 @@ final class FinanceReports
                   ORDER BY l.transaction_id,l.id";
             foreach($this->query($sql,$params) as $l){
                 $allocations[$l['transaction_id']][]=$l;
+                $entryUses[$l['entry_id']]=($entryUses[$l['entry_id']]??0)+1;
                 $selected[$l['id']]=true;
                 $entries[$l['entry_id']]=$l['sole_allocation']?$l:null;
             }
         }
         // The sibling check above deliberately ignores date, account and tag filters.
         // An instalment outside this report still affects the original cent distribution.
-        $distribution=[];$positionPaid=[];$funding=[];$refundFirsts=[];
+        $distribution=[];$priorPaid=[];$funding=[];$refundFirsts=[];
         $hasFunding=$entries && PaymentFunding::available($this->db);
         foreach(array_chunk(array_keys($entries),1000) as $batch){
-            $marks=implode(',',array_fill(0,count($batch),'?'));
-            $params=[$actor['club_id'],...$batch];
-            $positionSql="SELECT * FROM accounting_positions WHERE club_id=? AND entry_id IN ($marks) ORDER BY entry_id,ordinal";
+            $ids=json_encode($batch,JSON_THROW_ON_ERROR);
+            $params=[$actor['club_id'],$ids];
+            $positionSql='SELECT * FROM accounting_positions WHERE club_id=? AND entry_id IN ('.self::ENTRY_IDS.') ORDER BY entry_id,ordinal';
             foreach($this->query($positionSql,$params) as $p)$positions[$p['entry_id']][]=$p;
-            $sources=$hasFunding?$this->journalFunding($actor['club_id'],$batch):[];
+            $sources=$hasFunding?$this->journalFunding($actor['club_id'],$ids):[];
             $funding+=$sources;
             $fundedEntries=array_fill_keys(array_column($sources,'entry_id'),true);
             $history=[];
@@ -369,18 +405,16 @@ final class FinanceReports
                 if(empty($positions[$entry]))continue;
                 $parts=self::positionAmounts($amount,$total,$positions[$entry]);
                 $distribution[$only['id']]=$parts;
-                foreach($parts as $i=>$part)$positionPaid[$only['id']][$i]=['before'=>0,'after'=>$part];
             }
             if(!$history)continue;
-            $marks=implode(',',array_fill(0,count($history),'?'));
-            $params=[$actor['club_id'],...$history];
+            $params=[$actor['club_id'],json_encode($history,JSON_THROW_ON_ERROR)];
             $allSql="SELECT whole.id,whole.entry_id,whole.transaction_id,whole.cents,e.amount_cents,
                        EXISTS(SELECT 1 FROM finance_transactions returned
                               WHERE returned.club_id=payment.club_id AND returned.reversal_of=payment.id) AS returned
                      FROM finance_allocations whole
                      JOIN finance_transactions payment ON payment.club_id=whole.club_id AND payment.id=whole.transaction_id
                      JOIN finance_entries e ON e.club_id=whole.club_id AND e.id=whole.entry_id
-                     WHERE whole.club_id=? AND whole.voided_at IS NULL AND whole.entry_id IN ($marks)
+                     WHERE whole.club_id=? AND whole.voided_at IS NULL AND whole.entry_id IN (".self::ENTRY_IDS.")
                      ORDER BY whole.entry_id,payment.booked_on,payment.id,whole.id";
             $cumulative=[];$returnedCumulative=[];
             foreach($this->query($allSql,$params) as $l){
@@ -392,19 +426,31 @@ final class FinanceReports
                 if(!isset($selected[$l['id']])||empty($positions[$entry]))continue;
                 $prior=$before===0?array_fill(0,count($positions[$entry]),0):self::positionAmounts($before,(int)$l['amount_cents'],$positions[$entry]);
                 $next=self::positionAmounts($after,(int)$l['amount_cents'],$positions[$entry]);
-                foreach($next as $i=>$part){$delta=$part-$prior[$i];if($delta<0)throw new DomainException('Positionsverteilung konnte nicht fortgeführt werden.');$distribution[$l['id']][$i]=$delta;$positionPaid[$l['id']][$i]=['before'=>$prior[$i],'after'=>$part];}
+                foreach($next as $i=>$part){$delta=$part-$prior[$i];if($delta<0)throw new DomainException('Positionsverteilung konnte nicht fortgeführt werden.');$distribution[$l['id']][$i]=$delta;$priorPaid[$l['id']][$i]=$prior[$i];}
             }
         }
+        unset($entries,$selected,$sources,$cumulative,$returnedCumulative);
         $rows=[];$signedTotal=0;
         foreach($transactions as $t){
             $used=(int)$t['neutral_cents'];$source=$t['reversal_of']?:$t['id'];
+            $lastUse=--$sourceUses[$source]===0;
             foreach($allocations[$source]??[] as $l){
                 $amount=abs((int)$l['cents']);$used+=$amount;$entryPositions=$positions[$l['entry_id']]??[];
                 $slices=$this->journalFundingSlices($actor['club_id'],$l,$entryPositions,$funding,$refundFirsts);
                 if(!$entryPositions)$rows[]=$this->journalRow($t,$amount,$l,null,'Beleg ohne Kontierungspositionen');
                 elseif($slices!==null){foreach($slices as$slice)foreach($slice['amounts']as$i=>$part)if($part>0)$rows[]=$this->journalRow($t,$part,$l,$entryPositions[$i],$l['refund_id']!==null?'Teilrückzahlung':'',$slice['paid'][$i]);}
-                else foreach($distribution[$l['id']] as $i=>$part)if($part>0)$rows[]=$this->journalRow($t,$part,$l,$entryPositions[$i],'',$positionPaid[$l['id']][$i]);
+                else foreach($distribution[$l['id']] as $i=>$part)if($part>0){
+                    $before=$priorPaid[$l['id']][$i]??0;
+                    $rows[]=$this->journalRow($t,$part,$l,$entryPositions[$i],'',['before'=>$before,'after'=>$before+$part]);
+                }
+                // A reversal can reuse this allocation. Another instalment can
+                // still need the same receipt positions after this source ends.
+                if($lastUse){
+                    unset($distribution[$l['id']],$priorPaid[$l['id']]);
+                    if(--$entryUses[$l['entry_id']]===0)unset($positions[$l['entry_id']]);
+                }
             }
+            if($lastUse)unset($allocations[$source]);
             $rest=abs((int)$t['cents'])-$used;if($rest<0)throw new DomainException('Zahlung ist über ihren Betrag hinaus zugeordnet.');
             if($rest>0)$rows[]=$this->journalRow($t,$rest,null,null,'Nicht zugeordnete Zahlung');
             $signedTotal+=(int)$t['cents']-((int)$t['cents']<0?-1:1)*(int)$t['neutral_cents'];

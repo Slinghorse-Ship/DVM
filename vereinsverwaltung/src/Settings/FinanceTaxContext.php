@@ -3,7 +3,6 @@ namespace Kulturhus\Verein\Settings;
 
 use DomainException;
 use PDO;
-use Kulturhus\Native\Shared\Db;
 use Kulturhus\Verein\{Documents,Permissions};
 
 /** Selecting a notice checks its current original and every actual document scope. */
@@ -26,20 +25,10 @@ final class FinanceTaxContext
     }
     public static function page(PDO $db,string $actor,mixed $query='',mixed $page='1'):array
     {
-        $a=self::actor($db,$actor);
+        self::actor($db,$actor);
         if(!is_string($query)||preg_match('//u',$query)!==1||mb_strlen($query,'UTF-8')>150||preg_match('/[\x00-\x1f\x7f]/',$query))throw new DomainException('Bescheidsuche mit höchstens 150 Zeichen eingeben.',422);
         if((!is_string($page)&&!is_int($page))||!preg_match('/\A[1-9][0-9]{0,8}\z/D',(string)$page))throw new DomainException('Vollständige verfügbare Bescheidseite auswählen.',422);
-        $ids=Db::run($db,"SELECT id FROM documents WHERE club_id=? AND origin='upload' AND state='active' AND JSON_CONTAINS(scopes,'\"finance\"') ORDER BY title,id FOR SHARE NOWAIT",[$a['club_id']])->fetchAll(PDO::FETCH_COLUMN);
-        $rows=[];$documents=new Documents($db,$actor);
-        foreach($ids as$id){
-            try{$source=$documents->taxNotice($id);}
-            catch(DomainException $failure){if(in_array($failure->getCode(),[403,404,422],true))continue;throw $failure;}
-            if($query!==''&&!str_contains(mb_strtolower($source['document']['id'].' '.$source['document']['title'].' '.$source['file']['name'].' '.$source['path'],'UTF-8'),mb_strtolower($query,'UTF-8')))continue;
-            $rows[]=$source;
-        }
-        $total=count($rows);$pages=max(1,(int)ceil($total/6));
-        if((int)$page>$pages)throw new DomainException('Vollständige verfügbare Bescheidseite auswählen.',422);
-        return ['rows'=>array_slice($rows,((int)$page-1)*6,6),'total'=>$total,'pages'=>$pages,'page'=>(int)$page,'page_input'=>(string)$page,'query'=>$query];
+        return (new Documents($db,$actor))->taxNoticePage($query,(int)$page);
     }
     /** File storage and draft selection only. An accepted notice stays unchanged. */
     public static function uploadNotice(PDO $db,string $actor,array $raw,string $name,string $bytes):array

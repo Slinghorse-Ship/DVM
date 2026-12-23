@@ -107,13 +107,27 @@ try {
         }
     }
     $pdfProbe = $root . '/private/check-packaged-pdf.php';
-    file_put_contents($pdfProbe, '<?php require dirname(__DIR__)."/app/vereinsverwaltung/src/autoload.php"; $record=["title"=>"Mitgliedsantrag", "club"=>"Synthetischer Verein", "public_copy"=>true, "reference"=>"Lokale Paketpruefung", "created_at"=>"04.11.2026", "warning"=>"Kein Versand", "sections"=>[["title"=>"Satzung und Datenschutz", "columns"=>["Dokument","Inhalt"], "rows"=>[["Satzung",str_repeat("Vollstaendiger veroeffentlichter Rechtstext. ",400)]]]]]; echo Kulturhus\\Verein\\DocumentPreview::pdf(["record"=>$record]);');
+    file_put_contents($pdfProbe, <<<'PHP'
+        <?php
+        use Kulturhus\Verein\DocumentPreview;
+        require dirname(__DIR__)."/app/vereinsverwaltung/src/autoload.php";
+        $record=["title"=>"Mitgliedsantrag", "club"=>"Synthetischer Verein", "public_copy"=>true,
+            "reference"=>"Lokale Paketpruefung", "created_at"=>"04.11.2026", "warning"=>"Kein Versand",
+            "sections"=>[["title"=>"Satzung und Datenschutz", "columns"=>["Dokument","Inhalt"],
+            "rows"=>[["Satzung",str_repeat("Vollstaendiger veroeffentlichter Rechtstext. ",400)]]]]];
+        $pdf=DocumentPreview::pdf(["record"=>$record]);
+        $protected=DocumentPreview::protectedDonation($pdf);
+        if(!str_contains($protected,'/Encrypt') || DocumentPreview::protectedDonation($protected)!==$protected){
+            throw new RuntimeException('Packaged PDF protection is missing or changes protected copies.');
+        }
+        echo $pdf;
+        PHP);
     $pdfProcess = proc_open([...TestSupport::phpCommand(), $pdfProbe], [0=>['pipe','r'],1=>['pipe','w'],2=>['file',$root.'/private/pdf-check.err','w']], $pdfPipes);
     if (!is_resource($pdfProcess)) throw new RuntimeException('Packaged PDF check could not start');
     fclose($pdfPipes[0]);
     $pdfBytes = stream_get_contents($pdfPipes[1]); fclose($pdfPipes[1]);
     $pdfExit = proc_close($pdfProcess);
-    webCheck($pdfExit === 0 && str_starts_with($pdfBytes, '%PDF-') && strlen($pdfBytes) > 10000, 'physical uploaded application generates complete multi-page legal application PDF with its own renderer');
+    webCheck($pdfExit === 0 && str_starts_with($pdfBytes, '%PDF-') && strlen($pdfBytes) > 10000, 'physical upload protects a complete multi-page application PDF and retains its own renderer');
     webCheck(
         $bundle["files"] > 100 &&
             !is_dir($root . "/app/processwire") &&
@@ -408,7 +422,7 @@ try {
                 ->fetchColumn() === count(\Kulturhus\Native\Installer\SchemaRegistry::VERSIONS),
         "complete real browser-SAPI setup initializes every declared native module",
     );
-    webCheck(($result['scheduler']['php'] ?? '') === PHP_BINARY && ($result['scheduler']['status'] ?? '') === 'not-verified' && count($result['scheduler']['jobs'] ?? []) === 15 && !str_contains($result['scheduler_text'] ?? '', $input['db_password']) && !str_contains($result['scheduler_text'] ?? '', $input['admin_password']), 'actual completed installer returns the original PHP selection and complete non-secret unverified hosting plan');
+    webCheck(($result['scheduler']['php'] ?? '') === PHP_BINARY && ($result['scheduler']['status'] ?? '') === 'not-verified' && ($result['scheduler']['jobs'] ?? []) === \Kulturhus\Native\Installer\ScheduledJobs::plan($root, PHP_BINARY)['jobs'] && !str_contains($result['scheduler_text'] ?? '', $input['db_password']) && !str_contains($result['scheduler_text'] ?? '', $input['admin_password']), 'actual completed installer returns the original PHP selection and complete non-secret unverified hosting plan');
     webCheck(is_file($root . '/app/vereinsverwaltung/bin/native-system-worker.php') && is_file($root . '/app/vereinsverwaltung/native/Installer/ScheduledJobs.php') && is_file($root . '/app/vereinsverwaltung/native/Integration/Jobs/FinTs.php'), 'actual upload includes the system entry point and shared hosting and bank implementations');
     webCheck(
         is_file($root . "/app/vereinsverwaltung/bin/service-status-worker.php") &&

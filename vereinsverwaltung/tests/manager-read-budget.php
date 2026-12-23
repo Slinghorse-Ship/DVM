@@ -19,6 +19,18 @@ $check=static function(bool $ok,string $label):void{
 };
 $count=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
 $finance=new Finance($db,'manager');
+$pageSummary=static function()use($db,$finance,$check):array{
+    $selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $db->beginPageRead();
+    try{
+        Permissions::actor($db,'manager');
+        $before=$selects();
+        $result=$finance->dashboardOverview('2025-01-01','2025-12-31');
+        $check($selects()===$before+2,'one standalone schema check and one page read for monthly totals, funds and six account previews');
+        return $result;
+    }finally{$db->rollBack();}
+};
+$check($pageSummary()===$finance->dashboardOverview('2025-01-01','2025-12-31'),'empty account preview keeps zero totals');
 (new Finance($db,'other'))->createAccount('Other','offline','50','2024-01-01');
 for($i=0;$i<12;$i++)$ids[]=$finance->createAccount('Sample '.sprintf('%02d',$i),'offline','10','2024-01-01');
 $finance->saveAccountSettings($ids[1],0,false,'',false,false);
@@ -31,15 +43,40 @@ foreach($accounts as $row){
 $summary=$finance->dashboardOverview('2025-01-01','2025-12-31');
 $check($summary['overview']===$finance->overview('2025-01-01','2025-12-31')&&$summary['overview']['funds']===11000
     &&$summary['accounts_total']===12&&$summary['accounts']===array_slice($accounts,0,6),'dashboard totals exclude inactive and foreign accounts');
+$check($pageSummary()===$summary,'account preview matches all active totals even without monthly postings');
+$db->beginPageRead();
+try{
+    $selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $visible=$finance->paymentAccounts();
+    $before=$selects();
+    $finance->canRead();
+    $permissionCost=$selects()-$before;
+    $before=$selects();
+    $check($finance->paymentAccounts()===$visible && count($visible)===11 && $selects()-$before===$permissionCost,
+        'repeated reads check permissions and reuse only this page’s account balances');
+    $check(count((new Finance($db,'other'))->paymentAccounts())===1,'account snapshot excludes other clubs');
+}finally{$db->rollBack();}
 // An open account edit must not block either dues list, even with pending deposits.
 $db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,request_key,fingerprint)
  VALUES(?,'a',?,'2025-01-01','Sample Person','Beitrag 2025',4800,'manual',?,?)")
     ->execute([bin2hex(random_bytes(16)),$ids[0],bin2hex(random_bytes(16)),hash('sha256','sample')]);
+$committed=$finance->dashboardOverview('2025-01-01','2025-12-31');
 $other=\Kulturhus\Verein\Tests\MySqlFixture::existing(\Kulturhus\Verein\Tests\MySqlFixture::dsn($db));
 $db->exec('SET SESSION innodb_lock_wait_timeout=1');
 $other->beginTransaction();
 try{
     $other->exec("UPDATE finance_account_settings SET active=1 WHERE club_id='a'");
+    $check($pageSummary()===$committed&&$committed['overview']['funds']===15800,'monthly totals and preview ignore an uncommitted activation');
+    $db->beginPageRead();
+    try{
+        $fresh=$finance->paymentAccounts();
+        $check($fresh!==$visible && array_column($fresh,'balance_cents','id')[$ids[0]]===5800,
+            'a new page sees committed postings without leaking a pending activation');
+        $check($finance->possibleDues($ids[0],'','2025',false)['total']===1 && $db->inTransaction(),
+            'dues preview shares the authorized page while an account edit is still open');
+        try{$finance->possibleDues($ids[1],'','2025',true);throw new RuntimeException('Pending account leaked on this page');}
+        catch(DomainException){$check(true,'the preview refuses an uncommitted activation on this page');}
+    }finally{$db->rollBack();}
     foreach([true,false] as $all){
         $due=$finance->possibleDues($ids[0],'','2025',$all);
         $check($due['total']===1&&!$db->inTransaction(),'dues preview reads committed accounts without a writer lock');
@@ -113,7 +150,7 @@ try{Permissions::actor($db,'manager');throw new RuntimeException('Actor leaked a
 catch(DomainException){$check(true,'dashboard failure never caches a revoked actor');}
 $db->exec("UPDATE actors SET active=1 WHERE id='manager'");
 $assets=\Kulturhus\Native\Integration\Assets::class;
-foreach(['members','dashboard','finance','inventory','documents'] as $route){
+foreach(['members','dashboard','finance','inventory','documents','portal','minutes'] as $route){
     $tags=$assets::tags($route);
     $check(!str_contains($tags,'native-image-studio.js')&&!str_contains($tags,'native-video-studio.js')
         &&!str_contains($tags,'native-typed-fields.js')&&str_contains($tags,'native-chat.js'),'office view keeps chat without editorial studios '.$route);

@@ -32,12 +32,35 @@ if(getenv('VEREIN_AUTO_CATALOG'))$profile=json_decode((string)file_get_contents(
 file_put_contents($catalog,json_encode(['version'=>1,'profiles'=>[M::VERSION=>$profile]],JSON_THROW_ON_ERROR));chmod($catalog,0600);
 $cfg=['version'=>1,'manufacturer_id'=>'12345','library'=>__FILE__,'scratch'=>$dir,'catalog'=>$catalog,'command'=>taxFixturePhpCommand(),'environment'=>taxFixturePhpEnvironment(),'profiles'=>[M::VERSION=>$profile],'production_enabled'=>false,'production_versions'=>[],'test_fixture_only'=>true];
 file_put_contents($runtime,json_encode($cfg,JSON_THROW_ON_ERROR));chmod($runtime,0600);putenv('VEREIN_ERIC_RUNTIME='.$runtime);
+function checkTaxOverview(A $service,array $full,string $label):void
+{
+    $result=$service->returnOverview(2025);
+    $snapshot=$full['bundle']['snapshot'];
+    $expected=['from'=>$snapshot['from'],'totals'=>[],
+        'mapping'=>array_intersect_key($full['mapping'],array_flip(['data_version','counts','fields','origins','issues']))];
+    foreach($snapshot['reports'] as $y=>$r)$expected['totals'][$y]=$r['annual']['totals'];
+    check($result['profile']['scope']===$full['scope'] && $result['preview']===$expected
+        && !isset($result['preparation']) && !isset($result['hash']),$label.' overview matches package figures and issues without approval data');
+}
 $auto=new A($db,'finance');$filings=new TaxFilings($db,'finance');$input=$d['input'];
 check($auto->get(2025)['input']['auto_answers']['tax_number']==='9198011310010','stored canonical tax number reused');
+checkTaxOverview($auto,$auto->preview(2025),'unconfirmed');
+denied(fn()=>(new A($db,'member'))->returnOverview(2025),'member cannot read the tax overview');
 check(!$auto->preview(2025)['mapping']['ready'],'unknown confirmations block, not silently no');
 denied(fn()=>(new A($db,'member'))->get(2025),'member cannot read tax preparation');
 denied(fn()=>(new A($db,'reader'))->save(2025,0,$input,$d['answers'],0),'reader cannot save');
 $auto->save(2025,0,$input,$d['answers'],0);$p=$auto->preview(2025);
+$reads=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$beforeReads=$reads();
+checkTaxOverview($auto,$p,'saved');
+$overviewReads=$reads()-$beforeReads;
+$beforeReads=$reads();
+$auto->preview(2025);
+check($overviewReads<$reads()-$beforeReads,'overview uses fewer SELECTs than full preparation');
+checkTaxOverview(new A($db,'reader'),$p,'read-only');
+$otherOverview=(new A($db,'other'))->returnOverview(2025);
+check($otherOverview['profile']['version']===0 && ($otherOverview['preview']['totals'][2025]['income_cents']??null)===0,
+    'another club cannot inherit the saved profile or income');
 check($p['mapping']['ready'],'stored synthetic source case ready: '.implode('; ',$p['mapping']['issues']));
 check($p['hash']===$auto->preview(2025)['hash'],'read-only recomputation deterministic');
 $package=$auto->savePackage(2025,1,$p['hash']);$saved=(new \Kulturhus\Verein\TaxPreparation($db,'finance'))->saved($package);
@@ -83,6 +106,18 @@ $db->exec("INSERT INTO contacts(id,club_id,kind,name,email,address) VALUES('mara
 $private=$f->createEntry(['kind'=>'expense','amount'=>'119.00','document_date'=>'2025-06-01','due_date'=>'2025-06-01','description'=>'Privat bezahlt von Mara Testdaten','counterparty'=>'Synthetischer Lieferant','category'=>'general'],$key());
 $reimburse=new \Kulturhus\Verein\ExpenseReimbursements($db,'finance');$reimburse->createForEntry($private,'mara','club',$key());
 $p=$auto->preview(2025);check(!$p['mapping']['ready']&&count($p['extra']['claims'])===1,'Mara private advance blocks unknown original payment year');
+checkTaxOverview($auto,$p,'claims and donated goods');
+$otherAuto=new A($db,'other');
+$rangeInput=array_replace($input,['from_year'=>'2023']);
+$otherAuto->save(2025,0,$rangeInput,$d['answers'],0);
+checkTaxOverview($otherAuto,$otherAuto->preview(2025),'three years with no postings');
+$emptyYears=$otherAuto->returnOverview(2025)['preview'];
+check(array_keys($emptyYears['totals'])===[2023,2024,2025]
+    && !str_contains(implode(' ',$emptyYears['mapping']['issues']),'Private Vorleistungen vorhanden')
+    && !str_contains(implode(' ',$emptyYears['mapping']['issues']),'Sachspenden vorhanden'),
+    'three-year projection excludes claims and goods from the other club');
+(new TaxFilings($db,'other'))->saveProfile(2025,array_replace($d['answers'],['accounting'=>'balance']),1);
+check($otherAuto->returnOverview(2025)['preview']===null,'balance sheet profile uses the annual report instead of KSt automation');
 check($p['extra']['claims'][0]['entry_id']===$private,'exact private source invoice available for UI link');
 check(!\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db),'foreign keys consistent');
 $restore=\Kulturhus\Verein\Tests\MySqlFixture::restoreBackup($db);
@@ -94,6 +129,15 @@ function hidden(string $k,mixed $v):string{return '<input type="hidden" name="'.
 function csrf():string{return hidden('csrf','synthetic');}
 function url(array $a):string{return '?'.http_build_query($a);}
 $_SESSION=['actor'=>'finance'];$_GET=['tax_year'=>'2025'];$_POST=[];$_SERVER['REQUEST_METHOD']='GET';
+foreach(['annual','return'] as $mode){
+    $_GET['tax_preview']=$mode;
+    ob_start();require __DIR__.'/../views/Finance/Tax/tax-start.php';$previewHtml=ob_get_clean();
+    check(str_contains($previewHtml,'data-tax-preview="'.$mode.'"')&&!str_contains($previewHtml,'name="action"'),
+        $mode.' year preview remains read only');
+    if($mode==='return')check(str_contains($previewHtml,'Sachspenden vorhanden')&&str_contains($previewHtml,'Private Vorleistungen vorhanden'),
+        'return page retains financial review warnings');
+    unset($_GET['tax_preview']);
+}
 ob_start();require __DIR__.'/../views/Finance/Tax/tax-auto.php';$html=ob_get_clean();
 check(str_contains($html,'1. Vereinsangaben')&&str_contains($html,'3. Ergebnis prüfen'),'guided three step UI rendered');
 check(!str_contains($html,'name="action" value="tax-auto-create"'),'blocked source has no create action');
@@ -107,6 +151,7 @@ $evidenceInput=$input;$evidenceInput['tax_documents']=[$package,str_repeat('e',3
 $oldPackage=(new \Kulturhus\Verein\Documents($db,'finance'))->file($package);
 $auto->save(2025,(int)$auto->get(2025)['version'],$evidenceInput,$d['answers'],(int)$filings->profile(2025)['version']);
 $evidencePreview=$auto->preview(2025);
+checkTaxOverview($auto,$evidencePreview,'stale evidence');
 check(!$evidencePreview['mapping']['ready']&&str_contains(implode(' ',$evidencePreview['mapping']['issues']),'Ausgewählte Nachweise'),'unavailable and ineligible evidence becomes an explicit blocking issue');
 check($evidencePreview['extra']['unavailable_documents']===$evidenceInput['tax_documents'],'exact stale selections retained for user correction');
 check($auto->get(2025)['input']['tax_documents']===$evidenceInput['tax_documents'],'opening preview never silently removes selected evidence');

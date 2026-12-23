@@ -10,31 +10,73 @@ trait Accounting
         return $this->clubAccounts($this->actor()['club_id'],$year);
     }
 
+    /** Invoice forms show the club selection or the common accounts plus custom choices. */
+    public function invoiceAccounts(int $year,bool $lineSuggestions=false):array
+    {
+        $club=$this->actor()['club_id'];
+        if(!TaxCatalog::hasYear($year))return [];
+        $page=$this->db instanceof MySqlDatabaseConnection?$this->db->pageRead():null;
+        static $options;
+        $cacheKey=$year.($lineSuggestions?'/lines':'');
+        if($page&&isset($options[$page][$club][$this->actorId][$cacheKey]))return $options[$page][$club][$this->actorId][$cacheKey];
+
+        $preferences=(new FinancePreferences($this->db,$this->actorId))->data();
+        $config=$preferences['accounts'][$year];
+        $all=$config['mode']==='all';
+        $codes=$config['codes'];
+        if($all)$codes=array_values(array_unique(array_merge($codes,TaxCatalog::commonInvoiceCodes())));
+        // Include the useful line accounts in the starter picker. Preserve a restricted club selection.
+        if($lineSuggestions){
+            $starter=array_map('strval',array_keys(TaxCatalog::commonInvoiceAccounts($year)));
+            $extra=$all||$codes===$starter?InvoiceLineRules::codes($preferences):array_column($preferences['invoice_rules']??[],'account');
+            $codes=array_values(array_unique(array_merge($codes,$extra)));
+        }
+        $rows=array_filter($this->clubAccounts($club,$year,$codes,$all),static fn($row)=>!empty($row['active']));
+        ksort($rows,SORT_STRING);
+        if($page){
+            $options??=new \WeakMap();
+            $options[$page]??=[];
+            $options[$page][$club][$this->actorId][$cacheKey]=$rows;
+        }
+        return $rows;
+    }
+
     /** A position needs only its exact club/year/code keys. The editor still lists all accounts. */
-    private function clubAccounts(string $club,int $year,?array $codes=null):array
+    private function clubAccounts(string $club,int $year,?array $codes=null,bool $includeCustom=false):array
     {
         if(!TaxCatalog::hasYear($year))return [];
-        $rows=$codes===null?TaxCatalog::accounts($year):TaxCatalog::selectedAccounts($year,$codes);
         if($codes===[])return [];
+        if(!$includeCustom)$rows=$codes===null?TaxCatalog::accounts($year):TaxCatalog::selectedAccounts($year,$codes);
         $sql='SELECT * FROM tax_account_settings WHERE club_id=? AND year=?';
         $params=[$club,$year];
         if($codes!==null){
-            $sql.=' AND code IN ('.implode(',',array_fill(0,count($codes),'?')).')';
+            $sql.=' AND (code IN ('.implode(',',array_fill(0,count($codes),'?')).')'.($includeCustom?' OR custom=1':'').')';
             array_push($params,...$codes);
         }
-        $q=$this->db->prepare($sql.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));
+        $lock=$this->db->inTransaction()&&!($this->db instanceof MySqlDatabaseConnection&&$this->db->pageRead());
+        $q=$this->db->prepare($sql.($lock?' FOR SHARE NOWAIT':''));
         try{$q->execute($params);}
         catch(\PDOException $failure){
             if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))
                 throw new DomainException('Steuerkonten werden gerade bearbeitet. Bitte erneut prüfen.',503,$failure);
             throw $failure;
         }
-        foreach($q as $r){
+        $overrides=$q;
+        if($includeCustom){
+            // Check all returned codes against the official edition too, including blocked ranges.
+            $overrides=$q->fetchAll();
+            $rows=TaxCatalog::selectedAccounts($year,array_unique(array_merge($codes,array_column($overrides,'code'))));
+        }
+        // The public edition is already sorted. An override preserves its
+        // position, and only a new club account requires sorting the merge.
+        $added=false;
+        foreach($overrides as $r){
             $code=$r['code'];
+            if(!isset($rows[$code]))$added=true;
             $rows[$code]=array_replace($rows[$code]??[],$r);
             if($rows[$code]['blocked']??false)$rows[$code]['active']=0;
         }
-        if($codes===null)ksort($rows,SORT_STRING);
+        if($codes===null&&$added)ksort($rows,SORT_STRING);
         return $rows;
     }
     public function inputTaxDefault():string
@@ -72,11 +114,23 @@ trait Accounting
         });
     }
     private static function positionColumn(string $type):string{return match($type){'entry'=>'entry_id','goods'=>'goods_id',default=>throw new DomainException('Unbekannte Positionsart.')};}
+    public const POSITION_FIELDS='ordinal,description,gross_cents,tax_rate,tax_cents,sphere,account_code,account_name,account_category,catalog_year,booking_key,booking_key_snapshot,input_tax';
     public function positions(string $type,string $id,bool $current=false):array
     {
         if($current&&!$this->db->inTransaction())throw new DomainException('Aktuelle Rechnungspositionen benötigen einen offenen Speichervorgang.');$a=$this->actor();$column=self::positionColumn($type);if($type==='entry')$current?$this->currentEntry($id):$this->entry($id);elseif(!$current)$this->goodsEntry($id);if($current&&$type==='goods'){$source=$this->db->prepare('SELECT id FROM goods_donations WHERE club_id=? AND id=? FOR SHARE NOWAIT');$source->execute([$a['club_id'],$id]);if(!$source->fetchColumn())throw new DomainException('Sachspende nicht verfügbar.');}
-        $q=$this->db->prepare("SELECT ordinal,description,gross_cents,tax_rate,tax_cents,sphere,account_code,account_name,account_category,catalog_year,booking_key,booking_key_snapshot,input_tax FROM accounting_positions WHERE club_id=? AND $column=? ORDER BY ordinal".($current?' FOR SHARE NOWAIT':''));$q->execute([$a['club_id'],$id]);return $q->fetchAll();
+        $read=function()use($a,$column,$id,$current):array{
+            $q=$this->db->prepare('SELECT '.self::POSITION_FIELDS." FROM accounting_positions WHERE club_id=? AND $column=? ORDER BY ordinal".($current?' FOR SHARE NOWAIT':''));
+            $q->execute([$a['club_id'],$id]);
+            return $q->fetchAll();
+        };
+        return !$current && $type==='entry'?$this->receiptRows('positions',$id,$read):$read();
     }
+    /** Only the same verified receipt can establish that no original label has been replaced. */
+    public function unrevisedReceiptPositions(string $id):?array
+    {
+        return $this->emptyReceiptPanel($id,'revisions')?$this->positions('entry',$id):null;
+    }
+
     /** Read-only manual-form totals from the same normalizer used when saving. */
     public function previewEntryPositions(array $positions,string $kind,string $date):array
     {
@@ -219,6 +273,8 @@ trait Accounting
     }
     public function positionHistory(string $type,string $id):array
     {
-        $a=$this->actor();$this->positions($type,$id);$q=$this->db->prepare('SELECT * FROM accounting_revisions WHERE club_id=? AND object_type=? AND object_id=? ORDER BY version DESC');$q->execute([$a['club_id'],$type,$id]);return $q->fetchAll();
+        $a=$this->actor();$this->positions($type,$id);
+        if($type==='entry' && $this->emptyReceiptPanel($id,'revisions'))return [];
+        $q=$this->db->prepare('SELECT * FROM accounting_revisions WHERE club_id=? AND object_type=? AND object_id=? ORDER BY version DESC');$q->execute([$a['club_id'],$type,$id]);return $q->fetchAll();
     }
 }

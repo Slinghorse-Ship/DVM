@@ -7,6 +7,11 @@ $root=dirname(getenv('KH_NATIVE_TEST_CONFIG')).'/own-credit-refund';mkdir($root,
 foreach(['person','organisation']as$kind){
     $case=($f['make'])($kind,true);$input=($f['inputFor'])($case['creditEntry']);$before=ownOriginalDatabaseHash($db,$tables);$review=$f['native']->prepare($input);$source=$review['source']['preview']['source'];
     $check($source['source_version']===3&&$source['recipient_kind']==='credit-refund'&&$source['total_cents']===2000&&$source['credit_refund']['parent_id']===$case['invoice']&&$source['credit_refund']['id']===$case['credit']&&$source['credit_refund']['paid_cents']===10000&&$source['credit_refund']['credited_cents']===4500,'actual issued '.$kind.' credit binds original100 paid100 both credits45 and only remaining20');
+    $choices=$f['orders']->paymentPreviews($case['creditEntry'],$f['account'],$f['today'],'Credit refund');
+    foreach(['standard','instant'] as $mode){
+        $separate=$f['orders']->preview($case['creditEntry'],$f['account'],$f['today'],'Credit refund',$mode);
+        $check($choices[$mode]===$separate,'paired '.$mode.' refund preserves the exact original '.$kind.' credit and recipient');
+    }
     $check(ownOriginalDatabaseHash($db,$tables)===$before,'whole credit preview changes no earlier table cell or read audit');
     $approval=(new InvoiceApprovals($db,$f['reader']))->state($case['creditEntry']);$check(!str_contains($approval['last']['snapshot'],'OWN-PRIVATE-NOT-FINANCE-'),'real finance-only original approval includes payment identity without unrelated private contact profile fields');
     $first=$f['native']->accept($input,$key(),$review['hash'],true);$order=$first['result']['order']['id'];$after=ownOriginalDatabaseHash($db,$tables);$check($f['native']->accept($input,$first['key'],$review['hash'],true)===$first&&ownOriginalDatabaseHash($db,$tables)===$after,'identical accepted credit preparation returns the exact first without another order');

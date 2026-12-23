@@ -97,6 +97,16 @@ check($current['reconciliation']['balanced']&&$current['reconciliation']['journa
 check((new TaxAnnualReport($db,'reader'))->build(2026)===$current&&(new TaxAnnualReport($db,'admin'))->build(2026)===$current,'finance reader and central admin use identical tenant-limited report');
 $foreign=(new TaxAnnualReport($db,'foreign'))->build(2026);
 check($foreign['totals']['income_cents']===999900&&count($foreign['rows'])===1&&!array_intersect(array_column($foreign['rows'],'transaction_id'),array_column($current['rows'],'transaction_id')),'foreign actor can only report their own club');
+$summary=$report->overview(2026);
+$pending=[];$codes=[];
+foreach($current['rows'] as $row){
+    if($row['entry_id']===null)$pending[$row['transaction_id']]=true;
+    $codes[$row['direction'].':'.$row['account_code']]=['account_code'=>$row['account_code'],'direction'=>$row['direction']];
+}
+check($summary===array_diff_key($current,['rows'=>true])+['row_count'=>count($current['rows']),
+    'pending'=>count($pending),'classifications'=>array_values($codes)],
+    'annual overview keeps reconciled signs, pending transactions, accounts and warnings without detailed rows');
+denied(fn()=>(new TaxAnnualReport($db,'member'))->overview(2026),'member cannot read annual overview');
 check($snapshot()===$readOnlyBefore,'annual report uses native read-only transactions without changing any table or accounting snapshot');
 foreach(['member','editor','missing','inactive','disabled'] as $actor)denied(fn()=>(new TaxAnnualReport($db,$actor))->build(2026),$actor.' cannot obtain annual financial data');
 foreach([1999,(int)date('Y')+1,0,-1,PHP_INT_MAX] as $year)denied(fn()=>$report->build($year),'invalid or future annual period rejected');

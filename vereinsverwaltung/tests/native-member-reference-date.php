@@ -80,6 +80,36 @@ $deny(fn()=>$registry->exportContacts([$active],['member_status'],'csv'),'status
 $deny(fn()=>$registry->endMembership($passiveMembership,1,'2022-12-31'),'stale termination cannot replace the recorded original type');
 $db->exec("INSERT INTO actors(id,club_id,role,contact_id) VALUES('own-dated-self','own-catalog-a','member',".$db->quote($active).")");
 $self=new Registry($db,'own-dated-self');$check($self->contactPage(['as_of'=>'2021-07-01'])['total']===1,'ordinary member sees only its own permitted historical profile');$deny(fn()=>$self->exportContacts([$active],['name'],'csv','2021-07-01'),'ordinary member cannot obtain staff export');
+// Compare the club-wide page with the independent per-profile search.
+// An older active import must never mask a departure, even on a same-day tie.
+$db->beginTransaction();
+try{
+    Db::run($db,"INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on,ends_on) VALUES
+        ('same-day-a','own-catalog-a',?,'TIE-A','aktiv','2025-01-01',NULL),
+        ('same-day-b','own-catalog-a',?,'TIE-B','ehemalig','2025-01-01','2025-02-01')",[$contact,$contact]);
+    Db::run($db,"INSERT INTO contacts(club_id,id,kind,name) VALUES('own-catalog-b',?,'person','Foreign same ID')",[$contact]);
+    Db::run($db,"INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)
+        VALUES('same-day-b','own-catalog-b',?,'FOREIGN-TIE','aktiv','2026-01-01')",[$contact]);
+    for($i=0;$i<12;$i++){
+        Db::run($db,"INSERT INTO contacts(club_id,id,kind,name,birthday)
+            VALUES('own-catalog-a',?,'person','Own identical name','1980-08-01')",['page-'.$i]);
+    }
+    foreach(['all','members','current'] as $list){
+        foreach([['name','ASC',1],['name','DESC',PHP_INT_MAX],['birthday','DESC',2]] as [$sort,$direction,$page]){
+            $criteria=compact('list','sort','direction')+['kind'=>'person'];
+            $actual=$registry->contactPage($criteria,$page,10,2025);
+            $search=$registry->contactPage($criteria+['q'=>'Own'],$page,10,2025);
+            $search['filters']['q']='';
+            $check($actual===$search,'club catalogue matches authorized search including dues '.$list.' '.$sort.' '.$direction);
+        }
+        $rows=array_column($registry->contactPage(['list'=>$list],1,100)['rows'],null,'id');
+        $check($list==='current'?!isset($rows[$contact]):$rows[$contact]['member_number']==='TIE-B' && $rows[$contact]['member_status']==='ehemalig',
+            'same-day tie stays with the latest local period '.$list);
+        $check(array_column($self->contactPage(['list'=>$list])['rows'],'id')===[$active],'personal scope stays on one contact '.$list);
+        $none=$registry->contactPage(['list'=>$list,'kind'=>'organisation'],PHP_INT_MAX,25,2025);
+        $check($none['rows']===[] && $none['total']===0 && $none['dues']['states']===[],'empty page retains the dues result '.$list);
+    }
+}finally{$db->rollBack();}
 if(getenv('DVM_MEMBER_REFERENCE_BROWSER')==='1'){
     for($i=0;$i<30;$i++){$id=$person('Own paged '.str_pad((string)$i,2,'0',STR_PAD_LEFT));$registry->addMembership($id,'PAGE-'.$i,'aktiv','2010-01-01');}
     require __DIR__.'/support/catalog-pricing-browser-fixture.php';$browser=ownCatalogPricingBrowser($db,['active'=>$active,'old'=>$old]);

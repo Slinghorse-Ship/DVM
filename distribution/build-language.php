@@ -16,7 +16,7 @@ if($argv[1]==='interface'||$argv[1]==='de'){
     }
     $labels=$prefix+$manager;
 }elseif($argv[1]==='browser'){
-    $json=json_encode(ManagerMessages::browser(ManagerMessages::build('de')),JSON_THROW_ON_ERROR);
+    $json=ManagerMessages::browserJson(ManagerMessages::build('de'));
     $labels=['json'=>$json,'attribute'=>htmlspecialchars($json,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')];
 }else{
     $labels=ManagerMessages::build($argv[1]);

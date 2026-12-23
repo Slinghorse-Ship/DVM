@@ -85,6 +85,9 @@ $entryKey=$key();$entry=$inbox->create($invoiceDoc,(int)$currentDoc['version'],$
 check(count($inventory->items())===10,'later invoice new_item selections reuse integrated stock');
 check(count(\Kulturhus\Verein\InvoicePositionReview::forEntry($db,'operator',$entry))===3,'one controller and both pooled groups linked to invoice positions');
 check($inbox->create($invoiceDoc,(int)$currentDoc['version'],$bill,$entryKey,'new_item','SYNTHETIC-2019')===$entry,'later booking replay still idempotent');
+$lines=\Kulturhus\Verein\InvoicePositionReview::details($db,'operator',$entry);
+$available=\Kulturhus\Verein\InvoiceInventoryDraft::availablePositions($db,'operator',$entry,$lines,[]);
+check(count($lines)>=2 && !isset($available[1]) && !isset($available[2]),'single and pooled original acquisitions both prevent new drafts');
 $draft=\Kulturhus\Verein\InvoiceInventoryDraft::position($db,'operator',$entry,1);check($draft['existing']===$integrated['items']['controller']&&$draft['integrated_original'],'standalone draft points to already integrated controller');
 denied(fn()=>\Kulturhus\Verein\InvoiceInventoryDraft::position($db,'operator',$entry,2),'standalone pooled position blocks duplicate group creation');
 $data=$draft['defaults']+['source_kind'=>'expense','source_id'=>$entry,'home_location'=>$loc,'home_location_version'=>'1'];denied(fn()=>$inventory->saveItem('',0,$data,$key()),'direct standalone save cannot duplicate integrated original');

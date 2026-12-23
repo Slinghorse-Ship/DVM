@@ -19,19 +19,38 @@ trait PaymentReversals
     {
         return $this->bankCatalogueRead(function()use($id):array{
             $a=$this->actor();$entry=$this->entry($id);$links=$this->reversalFundingLinks($entry);$ids=array_unique(array_column($links,'transaction_id'));$original=count($ids)===1?$this->transactionDetail(reset($ids)):null;$counter=null;
-            if($original){$q=$this->db->prepare('SELECT id FROM finance_transactions WHERE club_id=? AND reversal_of=?');$q->execute([$a['club_id'],$original['id']]);$counterId=$q->fetchColumn();if($counterId)$counter=$this->transactionDetail($counterId);}
-            $issued=false;if(Database::tableExists($this->db,'outgoing_invoices')){$q=$this->db->prepare("SELECT id FROM outgoing_invoices WHERE club_id=? AND entry_id=? AND state IN('issued','cancelled') LIMIT 1");$q->execute([$a['club_id'],$id]);$issued=(bool)$q->fetchColumn();}
-            $eligible=!$issued&&$this->canReverseEntry($id);$review=$eligible&&$original?$this->reversalCounterReview($entry,$original):['hash'=>'','total'=>0];
+            if($original && $original['reversed_by'])$counter=$this->transactionDetail($original['reversed_by']);
+            $issued=false;if(Permissions::pageModules($this->db)['outgoing_invoices']??Database::tableExists($this->db,'outgoing_invoices')){$q=$this->db->prepare("SELECT id FROM outgoing_invoices WHERE club_id=? AND entry_id=? AND state IN('issued','cancelled') LIMIT 1");$q->execute([$a['club_id'],$id]);$issued=(bool)$q->fetchColumn();}
+            $eligible=$original!==null && !$issued && $this->canReverseEntry($id);$review=$eligible&&$original?$this->reversalCounterReview($entry,$original):['hash'=>'','total'=>0];
             return ['entry'=>$entry,'allocations'=>$links,'original'=>$original,'counter'=>$counter,'issued'=>$issued,'eligible'=>$eligible,'counter_review'=>$review['hash'],'reviewed_movements'=>$review['total']];
         });
     }
 
     public function reversalCandidatesPage(string $id,mixed $page=1,mixed $search=''):array
     {
-        return $this->bankCatalogueRead(function()use($id,$page,$search):array{
-            $source=$this->reversalSource($id);if(!$source['eligible']||!$source['original'])throw new DomainException('Zuerst die aktuelle vollständige Zahlungszuordnung dieses Belegs prüfen.',409);
-            $original=$source['original'];return $this->transactionsPage(['account'=>$original['account_id'],'direction'=>$original['cents']>0?'expense':'income','amount'=>self::decimal(abs((int)$original['cents'])),'from'=>$original['booked_on'],'to'=>$this->businessDay(),'assignment'=>'open','available'=>true,'q'=>$search],$page,20);
+        return $this->bankCatalogueRead(fn():array=>$this->reversalCandidatesFor($this->reversalSource($id),$page,$search));
+    }
+
+    /** The receipt and its candidate list must use the same reviewed payment.
+     * A search error leaves the original available for correction. */
+    public function reversalPanel(string $id,bool $searchAllowed,mixed $page,mixed $search):array
+    {
+        return $this->bankCatalogueRead(function()use($id,$searchAllowed,$page,$search):array{
+            $source=$this->reversalSource($id);
+            $candidates=null;
+            $error='';
+            if($searchAllowed && $source['eligible'] && $this->canWrite()){
+                try{$candidates=$this->reversalCandidatesFor($source,$page,$search);}
+                catch(DomainException $failure){$error=$failure->getMessage();}
+            }
+            return compact('source','candidates','error');
         });
+    }
+
+    private function reversalCandidatesFor(array $source,mixed $page,mixed $search):array
+    {
+        if(!$source['eligible']||!$source['original'])throw new DomainException('Zuerst die aktuelle vollständige Zahlungszuordnung dieses Belegs prüfen.',409);
+        $original=$source['original'];return $this->transactionsPage(['account'=>$original['account_id'],'direction'=>$original['cents']>0?'expense':'income','amount'=>self::decimal(abs((int)$original['cents'])),'from'=>$original['booked_on'],'to'=>$this->businessDay(),'assignment'=>'open','available'=>true,'q'=>$search],$page,20);
     }
 
     /** Include assigned/corrected movements and later bank evidence, separately from selectable targets. */

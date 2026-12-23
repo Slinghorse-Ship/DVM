@@ -11,7 +11,14 @@ async function settled(p){await p.waitForLoadState('domcontentloaded');await p.w
 async function login(p,origin,role,locale){await go(p,origin+'/login');await p.locator('[name=email]').fill(f.accounts[role].email);await p.locator('[name=password]').fill(f.password);await Promise.all([p.waitForURL(u=>u.pathname==='/vereinsverwaltung/'),p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);await go(p,origin+'/account?section=language');const form=p.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([p.waitForNavigation(),form.getByRole('button').click()]);return await p.locator('form:has([name=operation][value=select-language]) [name=csrf]').inputValue();}
 async function fit(p,root,label){const saved=await root.evaluateHandle(el=>[el,...el.querySelectorAll('*')].map(el=>({el,size:parseFloat(getComputedStyle(el).fontSize),inline:el.style.fontSize}))),base=await root.evaluate(el=>parseFloat(getComputedStyle(el).fontSize));for(const width of[320,820,1440])for(const scale of[100,200]){await p.setViewportSize({width,height:1000});await p.evaluate(([rows,scale])=>{for(const row of rows)row.el.style.fontSize=row.size*scale/100+'px';},[saved,scale]);fonts++;check(Math.abs(await root.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))-base*scale/100)<.1,'actual invoice guidance text scales '+label+' '+width+' '+scale);const m=await root.evaluate(el=>({fits:el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth+1,small:[...el.querySelectorAll('input:not([type=hidden]),select,a.btn,button,summary')].filter(n=>{if(n.getAttribute('aria-hidden')==='true'||getComputedStyle(n).visibility==='hidden')return false;const clipped=n.closest('.live-upload-native');if(clipped&&getComputedStyle(clipped).clipPath==='inset(50%)')return false;const target=n.matches('[type=checkbox],[type=radio]')?n.closest('label')||n:n;const r=target.getBoundingClientRect();return r.width>0&&r.height>0&&(r.width<43.9||r.height<43.9);}).map(n=>({tag:n.tagName,name:n.getAttribute('name')}))}));if(!m.fits||m.small.length)console.log('ACTUAL INVOICE OVERVIEW LAYOUT '+JSON.stringify(m));check(m.fits&&!m.small.length,'actual whole recovery original fields and forty-four pixel controls fit '+label+' '+width+' '+scale);}await p.evaluate(rows=>{for(const row of rows)row.el.style.fontSize=row.inline;},saved);await saved.dispose();await p.setViewportSize({width:390,height:1000});}
 const variants=[];for(const app of['front','direct'])for(const js of[true,false])for(const locale of['de','en'])variants.push({app,js,locale,tag:app+'-'+(js?'js':'nojs')+'-'+locale});
-async function submit(p,form,operation){await Promise.all([p.waitForNavigation({waitUntil:'load'}),form.locator('[name=invoice_read][value="'+operation+'"]').first().click()]);await settled(p);}
+async function submit(p,form,operation){
+ const section=operation==='refresh'?form.locator('#invoice-review-payment'):form;
+ const button=section.locator('[name=invoice_read][value="'+operation+'"]').first();
+ const closed=button.locator('xpath=ancestor::details[not(@open)]');
+ for(let i=await closed.count();i>0;i--)await closed.first().locator(':scope > summary').click();
+ await Promise.all([p.waitForNavigation({waitUntil:'load'}),button.click()]);
+ await settled(p);
+}
 const pairs=form=>form.evaluate(el=>[...new FormData(el)].filter(([k])=>k!=='csrf'&&k!=='invoice_read'));
 const canonical=rows=>JSON.stringify(rows.map(([k,v])=>[k,v.replace(/\r\n/g,'\n')]).sort((a,b)=>a[0].localeCompare(b[0])||a[1].localeCompare(b[1])));
 const rawPost=async(c,url,rows,csrf,patch={})=>{
@@ -40,18 +47,103 @@ async function apiFifty(p,c,origin,rows,csrf,doc,amount='12,00',includeInventory
  if(!includeInventory){wire.append('use_invoice_positions','1');wire.append('positions_reviewed','1');}
  wire.append('invoice_form_complete',key);return {wire,key,response:await c.request.post(route(origin,{inbox_doc:doc}),{headers:{'content-type':'application/x-www-form-urlencoded'},data:wire.toString()})};
 }
+// Replay a synthetic extraction only. The real form requests the contact
+// through the authenticated manager endpoint, with no contact or invoice write.
+async function checkIssuerLookup(){
+ const origin=f.origins.front,c=await context(origin,true),p=await c.newPage();
+ try{
+  await login(p,origin,'admin','de');
+  await go(p,route(origin,{inbox_doc:data.doc}));
+  const form=p.locator('[data-invoice-review-form]');
+  const issuer=data.company.name.replace(' ','   ').toUpperCase();
+  const extraction={state:'ready',fields:{Rechnungssteller:issuer,Währung:'EUR',Belegart:'Rechnung','Rechnungsbetrag brutto':'22.60'},
+   tax_hint:{rate:'19',mixed:false,check:false},items:[]};
+  await p.route(u=>u.origin===origin&&u.searchParams.get('invoice_recognition')==='1',
+   r=>r.fulfill({json:{result:extraction}}));
+  const [response]=await Promise.all([
+   p.waitForResponse(r=>new URL(r.url()).searchParams.get('invoice_supplier_options')==='1',{timeout:12000}),
+   form.locator('[data-recognition-run]').click()
+  ]);
+  const result=await response.json();
+  check(response.ok()&&result.issuer===issuer&&result.total===1,'authenticated supplier lookup uses the complete normalized issuer');
+  await p.waitForFunction(id=>document.querySelector('[name=supplier_contact]').value===id,data.company.id,{timeout:5000});
+  check(await form.locator('[name=counterparty]').inputValue()===data.company.name
+    &&await form.locator('[name=supplier_version]').inputValue()===String(data.company.version),
+    'mobile recognition selects the original name and current version before saving');
+  const rate=form.locator('[name=classification_vat_rate]'),area=form.locator('[data-classification-area]');
+  check(await rate.inputValue()==='19','read invoice proposes the supported rate');
+  await rate.selectOption('7');
+  await area.selectOption('asset');await form.locator('[data-classification-asset-kind]').selectOption('equipment');
+  check((await form.locator('[data-classification-status]').innerText()).includes('Zweckbetrieb'),'equipment preview honours the same club preference as total-only save');
+  extraction.tax_hint={rate:'',mixed:true,check:false};
+  extraction.items=[{name:'Buch',gross_amount:'10.70',tax_rate:'7'},{name:'Bühnenpodest 2 x 1 m',gross_amount:'11.90',tax_rate:'19'}];
+  await form.locator('[data-recognition-run]').click();
+  await form.locator('[data-tax-hint]').filter({hasText:'Mehrere Steuersätze'}).waitFor();
+  check(await rate.inputValue()==='7','a second extraction preserves the manually chosen header rate');
+  await form.locator('[data-open-lines]').click();
+  await form.locator('[data-position-adopt]').click();
+  const lines=form.locator('[data-position-editor] > fieldset');
+  await lines.nth(0).locator('[data-line-activity]').selectOption('membership');
+  const item=lines.nth(1),offer=item.locator('[data-line-suggestion]');
+  check(await offer.isVisible()&&(await offer.innerText()).includes('06300')&&await offer.locator('[data-line-sphere]').inputValue()==='3'
+    &&await item.locator('[data-field=account]').inputValue()==='','imported equipment shows the club suggestion without assigning the account');
+  await p.setViewportSize({width:320,height:900});
+  check(await offer.evaluate(el=>el.clientWidth>0&&el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth+1),'item suggestion and manual correction fit a narrow screen');
+  await item.locator('[data-accept-line]').click();
+  const snapshot=()=>lines.evaluateAll(elements=>elements.map(row=>['tax_rate','sphere','account','input_tax','booking_key'].map(key=>row.querySelector('[data-field='+key+']').value)));
+  const before=await snapshot();
+  check(before[0].slice(0,3).join('/')==='7/1/66310'&&before[1].slice(0,3).join('/')==='19/3/06300','mixed lines preserve imported rates and separate user choices');
+  await form.locator('[name=payment_source]').selectOption('club');
+  const paidOn=form.locator('[name=club_paid_on]'),note=form.locator('[name=club_payment_note]');
+  check(await paidOn.isVisible()&&await note.isVisible()&&await paidOn.evaluate(e=>e.validity.valueMissing)&&await note.evaluate(e=>e.validity.valueMissing),'full club payment requires a real date and explanation');
+  await paidOn.fill('2025-01-02');await note.fill('Test card');
+  await form.locator('[name=payment_source]').selectOption('none');
+  check(await paidOn.isDisabled()&&await note.isDisabled()&&!await paidOn.isVisible(),'switching to open omits stale payment details');
+  await form.locator('[name=payment_source]').selectOption('club');
+  check(await note.inputValue()==='Test card'&&await paidOn.inputValue()==='2025-01-02','switching back retains entered details');
+  await area.selectOption('uncertain');
+  check(JSON.stringify(before)===JSON.stringify(await snapshot())&&!await rate.evaluate(el=>el.required),'payment and header changes never rewrite line VAT, sphere, account, input tax or booking key');
+  await lines.first().locator('[data-line-activity]').selectOption('uncertain');
+  const after=await snapshot();
+  check(after[0].slice(0,3).join('/')==='7//'&&after[1].join('/')===before[1].join('/'),'deferring one assignment retains its VAT and every other line');
+  const lookup=p.waitForResponse(r=>new URL(r.url()).searchParams.get('invoice_accounting_suggestions')==='1',{timeout:15000});
+  await form.locator('[data-classification-special]').selectOption('none');
+  await area.selectOption('club');
+  const history=await lookup;
+  check(history.ok()&&(await history.json()).suggestions.every(item=>item===null),'authenticated history endpoint returns no unrelated classifications');
+  check(JSON.stringify(await snapshot())===JSON.stringify(after),'reading previous bookings preserves current choices');
+  for(const width of [320,390,1280]){
+   await p.setViewportSize({width,height:900});
+   check(await form.locator('[data-invoice-classification]').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'tax guide fits at width '+width);
+   check(await form.locator('[data-invoice-supplier]').evaluate(el=>el.scrollWidth<=el.clientWidth+1),
+     'supplier chooser fits the invoice at width '+width);
+  }
+ }finally{await c.close();}
+}
 try{
  if(saveMode){
+  await checkIssuerLookup();
   const saved=[];
   for(const app of['front','direct']){
    const origin=f.origins[app],c=await context(origin,false),p=await c.newPage();await login(p,origin,'admin','en');await go(p,route(origin,{inbox_doc:data.save_docs[app]}));let form=p.locator('[data-invoice-review-form]');await form.locator('[name=supplier_contact]').selectOption(data.company.id);await form.locator('[name=amount]').fill('12,00');await form.locator('[name=classification_vat_rate]').selectOption('0');await submit(p,form,'supplier');form=p.locator('[data-invoice-review-form]');
    if(app==='front'){
     await openPositions(p);await submit(p,form,'position_add');await fillNativeRow(p,0);await submit(p,p.locator('[data-invoice-review-form]'),'position_add');await fillNativeRow(p,1);await submit(p,p.locator('[data-invoice-review-form]'),'position_inventory_add:1');form=p.locator('[data-invoice-review-form]');await form.locator('[name="invoice_positions[1][new_item][home_location]"]').selectOption(data.location.id);await form.locator('[name="invoice_positions[1][new_item][name]"]').fill('Rechnung speichern');await submit(p,form,'position_location:1');form=p.locator('[data-invoice-review-form]');await form.locator('[name=payment_source]').selectOption('private_advance');await submit(p,form,'refresh');form=p.locator('[data-invoice-review-form]');await form.locator('[name=reimbursement_contact]').selectOption(data.member);await form.locator('[name=invoice_recipient]').selectOption('club');await form.locator('[name=positions_reviewed]').check();
    }else{
+    await form.locator('[name=payment_source]').selectOption('club');await submit(p,form,'refresh');
+    form=p.locator('[data-invoice-review-form]');
+    await form.locator('[name=club_paid_on]').fill('2025-01-02');
+    await form.locator('[name=club_payment_note]').fill('Test card <&>');
     const rows=await pairs(form),csrf=await form.locator('[name=csrf]').inputValue();const fifty=await apiFifty(p,c,origin,rows,csrf,data.save_docs[app],'12,00',false);check(fifty.response.status()===200,'actual fifty-line save preparation is a readonly native operation');await nativePostPage(p,route(origin,{inbox_doc:data.save_docs[app]}),[...fifty.wire].filter(([k])=>k!=='csrf'),csrf);form=p.locator('[data-invoice-review-form]');check(await form.locator('[data-native-position]').count()===50,'all fifty native no-JS rows are actually rendered before saving');await form.locator('[name=positions_reviewed]').check();
    }
    form=p.locator('[data-invoice-review-form]');const original=await pairs(form),csrf=await form.locator('[name=csrf]').inputValue(),identity=await versionPairs(form),url=p.url();check(identity.key===identity.tail&&identity.version==='1','actual financial save keeps the original source key version and final field '+app);
    await Promise.all([p.waitForURL(u=>u.searchParams.get('tab')==='receipts'&&!!u.searchParams.get('entry')),form.locator('[data-invoice-save]').click({noWaitAfter:true})]);const entry=new URL(p.url()).searchParams.get('entry');check(!!entry,'actual full no-JS native save opens its precise new expense '+app);
+   if(app==='direct'){
+    const report=p.locator('[data-payment-reported]');
+    check(await report.count()===1&&(await report.innerText()).includes('Test card <&>')&&await p.locator('[data-transfer-payment-form]').count()===0,'club payment survives save, displays the note safely and offers no new transfer');
+    const reviewLink=p.locator('a[href*="inbox_doc="][href$="#invoice-payment"]').first();
+    check(new URL(await reviewLink.getAttribute('href'),origin).searchParams.get('inbox_doc')===data.save_docs[app],'payment report leads back to the saved invoice');
+    await reviewLink.click();await p.locator('[data-invoice-payment-entry="'+entry+'"]').waitFor({state:'attached'});
+   }
    const repeat=await rawPost(c,url,original,csrf),state=await projection(p,await repeat.text());check(repeat.status()===200&&state.state==='saved'&&!state.confirmation,'same native no-JS outcome never repeats expense claim or inventory creation '+app);saved.push({app,entry,document:data.save_docs[app],request_key:identity.key,positions:app==='front'?2:50,private_advance:app==='front',new_inventory_items:app==='front'?1:0});await c.close();
   }
   check(!errors.length&&!assets.length&&!external&&!unexpectedPosts,'both actual full native no-JS saves have no unexpected external asset script or business actions');fs.writeFileSync(f.root+'/invoice-entry-save-results.json',JSON.stringify({checks,saved,external_requests:external,unexpected_business_posts:unexpectedPosts,javascript_errors:errors.length,asset_failures:assets.length},null,2)+'\n');

@@ -2,7 +2,7 @@
 use Kulturhus\Verein\{OwnIntangiblePlans,OutgoingInvoices,Documents};
 $ownItems=array_filter($report['asset_schedule']['items']??[],static fn($i)=>($i['method']??null)===OwnIntangiblePlans::METHOD);
 if(!$ownItems)return;
-$ownDocs=array_filter((new Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$ownDocs=($balanceEvidenceOptions??=(new Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions());
 $ownDay=static fn(string$d):string=>preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D',$d)?substr($d,8,2).'.'.substr($d,5,2).'.'.substr($d,0,4):$d;
 $ownKinds=['capitalisation'=>'Aktivierung','amortisation'=>'Planmäßige Abschreibung','impairment'=>'Wertminderung','writeup'=>'Wertaufholung','disposal'=>'Vollständiger Abgang'];
 ?>

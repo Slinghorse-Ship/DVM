@@ -36,8 +36,15 @@ $nativeSelect=static function(string$name,string$selected,array$options,string$e
 <label><?=e($invoiceEntryText('Rundung / abweichender Positionsbetrag laut Original (falls nötig)'))?><input class="form-control" name="<?=e($rowName)?>[calculation_note]" maxlength="300" value="<?=e($row['calculation_note'])?>"></label>
 <label><?=e($invoiceEntryText('Ausgelesene Originalzeile'))?><textarea class="form-control" name="<?=e($rowName)?>[source_hint]" maxlength="1000"><?=e($row['source_hint'])?></textarea></label>
 </div>
-<details class="invoice-native-accounting"><summary><?=e($invoiceEntryText('Steuerliche Zuordnung dieser Position'))?></summary>
-<p><?=e($invoiceEntryText('Eine bekannte Sphäre kann bereits gewählt werden. Ein noch unbekanntes Steuerkonto darf offen bleiben.'))?></p><div class="invoice-native-position-fields">
+<?php $lineHint=\Kulturhus\Verein\InvoiceLineRules::draftHint($row,$guided['document_date'],$guided['classification_special'],$invoiceLineRules,$invoiceTaxAccounts); ?>
+<?php if($lineHint):?>
+<p><strong><?=e($invoiceEntryText($lineHint['kind']==='custom'?'Vorschlag Ihres Vereins':'Passt dieser Vorschlag?'))?></strong>
+<?=e($invoiceAccountingOptions['account'][$lineHint['account']])?> · <?=e($invoiceAccountingOptions['sphere'][$lineHint['sphere']]??$invoiceEntryText('Vereinsbereich auswählen'))?></p>
+<?php if($lineHint['kind']==='equipment'||str_starts_with($lineHint['account'],'0')):?><p><?=e($invoiceEntryText('Nur bei Kauf. Prüfen Sie bei Zubehör, ob es zum Hauptgerät gehört. Inventar und Abschreibung bitte gesondert klären.'))?></p><?php endif?>
+<?php if($lineHint['sphere']!==''):?><button name="invoice_read" value="position_rule:<?=e($index.':'.$lineHint['token'])?>" formnovalidate class="btn btn-outline theme-secondary"><?=e($invoiceEntryText('Vorschlag übernehmen'))?></button><?php endif?>
+<?php endif?>
+<details class="invoice-native-accounting" <?=($row['account']??'')!==''?'open':''?>><summary><?=e($invoiceEntryText('Steuerliche Zuordnung dieser Position'))?></summary>
+<p><?=e($invoiceEntryText('Sie können die Zuordnung offenlassen. Bei einem späteren Aufruf finden Sie den Beleg unter „Steuer · Offene Belegzuordnung“.'))?></p><div class="invoice-native-position-fields">
 <?php foreach(['sphere'=>'Sphäre: Zu welchem Vereinsbereich gehört die Ausgabe?','account'=>'Steuerkonto (SKR42): Was wurde bezahlt?','booking_key'=>'BU-Schlüssel (SKR42): Steuerbehandlung (falls erforderlich)']as$field=>$label):?>
 <label><?=e($invoiceEntryText($label))?><?php $nativeSelect($rowName.'['.$field.']',$row[$field],$invoiceAccountingOptions[$field],$field==='booking_key'?'Ohne gesonderten Schlüssel':'Noch offen');?></label>
 <?php endforeach?>

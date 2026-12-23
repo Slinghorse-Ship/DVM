@@ -105,16 +105,6 @@ final class BalancePeriodExport
     public function zip(string $id):string
     {
         $bundle=$this->build($id);
-        if(!class_exists(\ZipArchive::class))throw new DomainException('ZIP-Laufzeit fehlt.');
-        $path=tempnam(sys_get_temp_dir(),'kh-period-');if($path===false)throw new DomainException('Arbeitsdatei fehlt.');
-        $zip=null;$opened=false;
-        try{
-            if(!chmod($path,0600))throw new DomainException('Arbeitsdatei konnte nicht geschützt werden.');
-            $zip=new \ZipArchive();if($zip->open($path,\ZipArchive::OVERWRITE)!==true)throw new DomainException('ZIP konnte nicht erstellt werden.');
-            $opened=true;
-            foreach($bundle['files'] as $name=>$bytes)if(!$zip->addFromString($name,$bytes))throw new DomainException('Datei konnte nicht gebündelt werden.');
-            if(!$zip->close())throw new DomainException('ZIP konnte nicht abgeschlossen werden.');$opened=false;
-            $bytes=file_get_contents($path);if($bytes===false)throw new DomainException('Export konnte nicht gelesen werden.');return $bytes;
-        }finally{if($opened)$zip->close();if(is_file($path))unlink($path);}
+        return FinanceArchive::consume($bundle['files']);
     }
 }

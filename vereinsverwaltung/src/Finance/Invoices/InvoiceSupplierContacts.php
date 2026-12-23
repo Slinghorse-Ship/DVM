@@ -50,6 +50,46 @@ final class InvoiceSupplierContacts
    $this->db->commit();return $version+1;
   }catch(\Throwable $error){$this->db->rollBack();throw $error;}
  }
+ /** Only typography and spelling of the same legal suffix are equivalent.
+  * Keep umlauts, numbers, word boundaries and different legal forms distinct. */
+ private static function issuerKey(string $name):string
+ {
+  $key=mb_strtolower(trim(preg_replace('/[\p{Z}\s]+/u',' ',$name)),'UTF-8');
+  $key=str_replace(['‐','‑','–'],'-',$key);
+  $key=preg_replace('/ *& */u',' & ',$key);
+  $key=preg_replace('/\bg\. *m\. *b\. *h\.?(?= |$)/u','gmbh',$key);
+  $key=preg_replace('/\b(gmbh|ag|se|ug) (?:&|und) co\.?(?= (?:[\p{L}-]+ ){0,3}(?:kg|ohg|kgaa)$)/u','$1 & co',$key);
+  return preg_replace('/\be\. *(k|v)\.?$/u','e.$1',$key);
+ }
+
+ /** A bounded, club-scoped search independent of the currently displayed page.
+  * Never treat an incomplete result or a substring as a unique supplier. */
+ public function issuerMatches(string $name):array
+ {
+  if(!$this->db->inTransaction())return Permissions::lockedRead($this->db,$this->actor,fn()=>$this->issuerMatches($name));
+  $actor=Permissions::finance($this->db,$this->actor,true);
+  [$visible,$args]=(new Registry($this->db,$this->actor))->contactVisibility();
+  if(!mb_check_encoding($name,'UTF-8')||mb_strlen($name,'UTF-8')>200||preg_match('/[\x00-\x1f\x7f]/',$name))
+   throw new DomainException('Firmennamen prüfen.');
+  $key=self::issuerKey($name);
+  if($key===''||!preg_match('/\p{L}/u',$key))throw new DomainException('Firmennamen prüfen.');
+  // Use the indexed beginning of the name before any variable punctuation.
+  $prefix=preg_split('/[^\p{L}\p{N}]/u',$key,2)[0];
+  if($prefix==='gmbh')$prefix='g';
+  $q=$this->db->prepare("SELECT c.id,c.name,c.version,LEFT(c.address,250) AS address FROM contacts c
+    WHERE $visible AND c.kind='organisation' AND c.name LIKE ? ORDER BY c.name,c.id LIMIT 501");
+  $q->execute([...$args,$prefix.'%']);
+  $matches=[];$seen=0;
+  while($row=$q->fetch(PDO::FETCH_ASSOC)){
+   if(++$seen>500)throw new DomainException('Bitte die Firma in der Suche auswählen.');
+   if(self::issuerKey($row['name'])===$key)$matches[]=$row;
+  }
+  $total=count($matches);
+  $suppliers=$this->withBank($actor['club_id'],array_slice($matches,0,6));
+  foreach($suppliers as $i=>$company)$suppliers[$i]['address']=$matches[$i]['address']??'';
+  return ['issuer'=>$name,'suppliers'=>$suppliers,'total'=>$total,'page'=>1,'pages'=>max(1,(int)ceil($total/6)),'query'=>$name];
+ }
+
  /** Complete six-row company search with an independently retained selected original. */
  public function page(array $input=[]):array
  {
@@ -98,11 +138,29 @@ final class InvoiceSupplierContacts
   $this->db->prepare('INSERT INTO finance_supplier_contacts VALUES(?,?,?,?,?,?,?)')->execute([$e['club_id'],$entry,$id,$version,$c['name'],$this->actor,gmdate('c')]);
   $this->db->prepare('INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,?,?)')->execute([$e['club_id'],$this->actor,'finance.supplier.linked',$entry,1,gmdate('c')]);
  }
- public function forEntry(string $id):?array
+ public function forEntry(string $id,bool $withBank=false):?array
  {
-  $e=(new Finance($this->db,$this->actor))->entry($id);
-  $q=$this->db->prepare('SELECT * FROM finance_supplier_contacts WHERE club_id=? AND entry_id=?');$q->execute([$e['club_id'],$id]);$r=$q->fetch(PDO::FETCH_ASSOC);if(!$r)return null;
-  try{(new Registry($this->db,$this->actor))->contact($r['contact_id']);$r['can_open']=true;}catch(DomainException){$r['can_open']=false;}
+  $finance=new Finance($this->db,$this->actor);
+  $e=$finance->entry($id);
+  if($finance->emptyReceiptPanel($id,'supplier'))return null;
+  // The invoice retains its original supplier name even without profile access.
+  // Join bank details only through a readable, active organisation.
+  try{[$visible,$args]=(new Registry($this->db,$this->actor))->contactVisibility();}
+  catch(DomainException){$visible='FALSE';$args=[];}
+  $fields=$withBank?',b.iban AS _iban,b.bic AS _bic':'';
+  $bank=$withBank?'LEFT JOIN supplier_bank_details b ON b.club_id=c.club_id AND b.contact_id=c.id':'';
+  $q=$this->db->prepare("SELECT s.*,c.id IS NOT NULL AS can_open $fields
+    FROM finance_supplier_contacts s
+    LEFT JOIN contacts c ON c.club_id=s.club_id AND c.id=s.contact_id AND c.kind='organisation' AND $visible
+    $bank WHERE s.club_id=? AND s.entry_id=?");
+  $q->execute([...$args,$e['club_id'],$id]);
+  $r=$q->fetch(PDO::FETCH_ASSOC);
+  if(!$r)return null;
+  $r['can_open']=(bool)$r['can_open'];
+  if($withBank){
+   if($r['can_open'])$r['bank']=['iban'=>$r['_iban']??'','bic'=>$r['_bic']??''];
+   unset($r['_iban'],$r['_bic']);
+  }
   return $r;
  }
 }

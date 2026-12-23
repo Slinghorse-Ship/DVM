@@ -15,9 +15,13 @@ $make=static function(string $kind,string $account,string $label='case',string $
 $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$protected=array_values(array_diff($tables,['finance_transactions','finance_excess_returns','audit_events']));$cases=[];
 foreach(['income','expense','contribution','donation'] as $kind)foreach([$bank,$cash] as $account){
  $case=$make($kind,$account,$kind.' '.($account===$cash?'cash':'bank'));$cases[]=$case;$before=ownOriginalDatabaseHash($db,$tables);$source=$f->excessReturnSource($case['source']);$candidates=$f->excessReturnCandidatesPage($case['source']);$review=$f->excessReturnReview($case['source'],$case['counter']);$history=$f->excessReturnHistory($case['source']);
+ $options=$f->receiptExcessOptions($case['entry']);
+ $check(array_keys($options)===[$case['source']] && $options[$case['source']]['remaining_cents']===500,
+     'the receipt shows the same available original and excess as the detailed review');
  $check($source['eligible']&&isset($source['receipts'][$case['entry']])&&in_array($case['counter'],array_column($candidates['rows'],'id'),true)&&$history['total']===0,'actual paid '.$kind.' '.($account===$cash?'cash':'bank').' exposes its source and recorded return');$check(hash_equals($before,ownOriginalDatabaseHash($db,$tables)),'source candidate review and history reads change no complete original row');
  $original=$db->query('SELECT * FROM finance_transactions ORDER BY club_id,id')->fetchAll();$unchanged=ownOriginalDatabaseHash($db,$protected);$intent=$key();$args=[$case['source'],(int)$source['transaction']['version'],$case['counter'],(int)$review['review']['returned']['version'],'5',str_repeat('ä🙂',249).' 0',$intent,$review['hash'],true];
  $result=$f->linkExcessReturn(...$args);$check($result['active']&&!$result['replayed']&&$f->entry($case['entry'])['payment_state']==='paid'&&(int)$f->entry($case['entry'])['amount_cents']===10000,'actual excess return keeps the full original demand and paid state');$check($f->transactionDetail($case['source'])['remaining_cents']===0&&$f->transactionDetail($case['counter'])['remaining_cents']===0,'both actual money movements become completely assigned without new money');$check(hash_equals($unchanged,ownOriginalDatabaseHash($db,$protected)),'link preserves every whole receipt position document claim source and historical table');
+ $check($f->receiptExcessOptions($case['entry'])===[],'a matched return is no longer offered as an available excess');
  $after=$db->query('SELECT * FROM finance_transactions ORDER BY club_id,id')->fetchAll();foreach($after as &$t)if(in_array($t['id'],[$case['source'],$case['counter']],true))--$t['version'];unset($t);$check($after===$original,'all original money columns remain exact except the two intended versions');
  $accepted=ownOriginalDatabaseHash($db,$tables);$repeat=$f->linkExcessReturn(...$args);$check($repeat['id']===$result['id']&&$repeat['replayed']&&hash_equals($accepted,ownOriginalDatabaseHash($db,$tables)),'accepted identical request reads its first result without any database-cell change');
  $changed=$args;$changed[5].='x';$reject(fn()=>$f->linkExcessReturn(...$changed),'accepted key never changes its original reason');$reject(fn()=>(new Finance($db,'own-excess-writer'))->linkExcessReturn(...$args),'another writer cannot inherit the original human confirmation');$reject(fn()=>(new Finance($db,'own-list-reader'))->linkExcessReturn(...$args),'finance reader cannot write a surplus return');$reject(fn()=>(new Finance($db,'own-list-foreign'))->excessReturnHistory($case['source']),'foreign club cannot read the actual original return');$check(hash_equals($accepted,ownOriginalDatabaseHash($db,$tables)),'rejected changed and foreign confirmations preserve every complete table');
@@ -34,6 +38,36 @@ $db->exec("CREATE TRIGGER own_excess_abort BEFORE INSERT ON finance_excess_retur
 $f->linkExcessReturn(...$args);$linked=$f->excessReturnHistory($pending['source'])['rows'][0];$first=$linked;$f->releaseExcessReturn($linked['id'],1,"Own release original\nGrund 0 ä🙂");$released=ownOriginalDatabaseHash($db,$tables);$f->releaseExcessReturn($linked['id'],1,"Own release original\nGrund 0 ä🙂");$check(hash_equals($released,ownOriginalDatabaseHash($db,$tables)),'identical accepted release repeats without any row change');$row=$f->excessReturnHistory($pending['source'])['rows'][0];$check($row['request_json']===$first['request_json']&&$row['review_json']===$first['review_json']&&$row['reason']===$first['reason']&&$row['voided_at']!==null&&$f->transactionDetail($pending['source'])['remaining_cents']===500&&$f->transactionDetail($pending['counter'])['remaining_cents']===500,'release retains complete original firsts and restores only the two available amounts');$retry=$f->linkExcessReturn(...$args);$check(!$retry['active']&&$retry['replayed']&&hash_equals($released,ownOriginalDatabaseHash($db,$tables)),'retry of a subsequently released first never silently links it again');
 $db->beginTransaction();$db->exec("INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES('own-list-club','own-list-admin','own.caller-work','own-caller',1,'2026-01-01T00:00:00Z')");$reject(fn()=>$f->linkExcessReturn(...$args),'open caller transaction is refused before original caller work changes');$check($db->inTransaction(),'caller transaction remains active after refusal');$db->rollBack();
 require __DIR__.'/support/excess-return-failures.php';ownExcessFailures($db,$f,$make,$check,$reject,$bank,$other,$tables);
+// An excess is only eligible when every receipt sharing that payment is fully paid.
+$splitAccount=$f->createAccount('Own split payment checks','offline','0','2020-01-01');
+$splitEntry=static fn(string $label,string $amount)=>$f->createEntry(['kind'=>'income','category'=>'general','amount'=>$amount,
+    'description'=>$label,'counterparty'=>'Own split party','document_date'=>'2025-11-01','due_date'=>'2025-11-02'],$key());
+$assignPart=static fn(string $source,string $entry)=>$f->allocate($source,(int)$f->transactionDetail($source)['version'],
+    $entry,(int)$f->entry($entry)['version'],'1',$key());
+$selects=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+foreach([2,12] as $parts){
+    $primary=$splitEntry('Own split receipt '.$parts,(string)$parts);
+    for($part=1;$part<=$parts;++$part){
+        $payment=$f->createTransaction(['account'=>$splitAccount,'booked_on'=>'2025-11-'.sprintf('%02d',$part),
+            'amount'=>$part===$parts?'4':'1','direction'=>'income','description'=>'Own split '.$parts.' part '.$part,'counterparty'=>'Own split party'],$key());
+        $assignPart($payment,$primary);
+    }
+    $beforeReads=$selects();
+    $options=$f->receiptExcessOptions($primary);
+    $reads=$selects()-$beforeReads;
+    $check(array_keys($options)===[$payment] && $options[$payment]['remaining_cents']===300,
+        'only the last of '.$parts.' instalments has a surplus');
+    if($parts===2)$smallReads=$reads;
+    else $check($reads<=$smallReads,'twelve instalments need no more display queries than two');
+}
+$reject(fn()=>(new Finance($db,'own-list-foreign'))->receiptExcessOptions($primary),'another club cannot inspect payment options');
+$shared=$splitEntry('Own shared receipt','2');
+$assignPart($payment,$shared);
+$check($f->receiptExcessOptions($primary)===[] && $f->receiptExcessOptions($shared)===[] && !$f->excessReturnSource($payment)['eligible'],
+    'one unpaid receipt hides a shared surplus everywhere');
+$assignPart($payment,$shared);
+$check($f->excessReturnSource($payment)['eligible'] && $f->receiptExcessOptions($primary)[$payment]['remaining_cents']===100
+    && $f->receiptExcessOptions($shared)===$f->receiptExcessOptions($primary),'two allocations of the same movement give a single shared option');
 if($fixture){
  $profiles=[];$browserCases=[];foreach(['front','direct'] as $app)foreach([false,true] as $js)foreach(['de','en'] as $locale){$name=$app.'-'.($js?'js':'nojs').'-'.$locale;$profiles[]=['name'=>$name,'app'=>$app,'js'=>$js,'locale'=>$locale];foreach(['income','expense'] as $kind){$case=$make($kind,$kind==='income'?$bank:$cash,'browser '.$name.' '.$kind);$case['profile']=$name;$case['query']='Own actual browser '.$name.' '.$kind.' return';$browserCases[]=$case;}}
  for($i=0;$i<26;$i++)$f->createTransaction(['account'=>$bank,'booked_on'=>'2026-01-05','direction'=>'expense','amount'=>'5','description'=>'Own newer unrelated return candidate '.$i,'counterparty'=>'Own independent real movement'],$key());

@@ -43,6 +43,18 @@ final class Catalog
     {
         $actor=$this->access->user();
         $settings??=$this->prepared()['settings']??null;
+        if($settings===null&&$locale===null&&!\Kulturhus\Native\Demo\Runtime::active()){
+            // Read the two optional values together, including when one row is absent.
+            try{
+                $settings=Db::run($this->db,'SELECT
+                    (SELECT config_json FROM native_language_settings WHERE club_id=?) AS config_json,
+                    (SELECT locale FROM native_language_preferences WHERE club_id=? AND actor_id=?) AS locale',
+                    [$actor['club_id'],$actor['club_id'],$actor['id']])->fetch(\PDO::FETCH_ASSOC);
+            }catch(\PDOException $error){
+                // During upgrades either table can be missing. Retain the individual fallbacks.
+                if($error->getCode()!=='42S02')throw $error;
+            }
+        }
         $config=$settings===null ? $this->configuration($actor) : self::decodeConfiguration($settings['config_json']);
         $available=array_column(self::choices($config),'code');
         if($locale===null){
@@ -128,14 +140,28 @@ final class Catalog
     {
         [$locale,$config]=$this->language($locale);$languages=array_column($config['languages'],null,'code');$chain=[];$next=$locale;
         while($next!==null){if(isset($chain[$next])||count($chain)>20)throw new \DomainException('Ungültiger Sprachpaketrückfall.');$chain[$next]=true;$next=$languages[$next]['fallback']??null;}
-        $installed=static fn(string $code):array=>ManagerMessages::baseMessages($code)+PhotoMessages::messages($code)+MediaMessages::messages($code)+ContentMessages::messages($code);
-        $messages=$installed('de');
+        // Editors on the same page share only the fixed labels. Resolve the
+        // user's current language and each club's overrides on every call.
+        static $installed=[];
+        $messages=$installed['de']??=self::contentDefaults('de');
         foreach(array_reverse(array_keys($chain))as$code){
-            if(in_array(explode('-',$code,2)[0],['de','en'],true))$messages=array_replace($messages,$installed($code));
-            $messages=array_replace($messages,array_intersect_key($languages[$code]['messages']??[],$messages));
+            $base=explode('-',$code,2)[0];
+            // Installed packs contain identical keys. A built-in fallback
+            // replaces all earlier labels, including any previous overrides.
+            if(in_array($base,['de','en'],true)){
+                $messages=$installed[$base]??=self::contentDefaults($base);
+            }
+            $overrides=$languages[$code]['messages']??[];
+            if($overrides)$messages=array_replace($messages,array_intersect_key($overrides,$messages));
         }
         return $messages;
     }
+    private static function contentDefaults(string $locale):array
+    {
+        return ManagerMessages::baseMessages($locale)+PhotoMessages::messages($locale)
+            +MediaMessages::messages($locale)+ContentMessages::messages($locale);
+    }
+
     public function text(string $id,?string $locale=null):string
     {
         if(!in_array($id,self::keys(),true))throw new \InvalidArgumentException('Unbekannter Oberflächentext.');return $this->messages($locale)[$id];

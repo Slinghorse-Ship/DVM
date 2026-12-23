@@ -64,6 +64,49 @@ $_GET=['template_query'=>'Catalogue preview','template_preview'=>$last['rows'][0
 $html=(new Templates($db,$reader,$root.'/media','own-csrf'))->manager('social');
 templateCheck(str_contains($html,'data-social-template-preview')&&str_contains($html,$last['rows'][0]['title'])&&!str_contains($html,'Foreign original')&&!str_contains($html,'communication-from-template'),'reader can preview an off-page original without editing or exposing foreign data');
 $_GET=[];
+// The production path may reuse only media-free, supplied graphics. It must
+// never bypass access, expose another club's branding or retain draft bytes.
+$mode=getenv('VEREIN_MODE');$private=getenv('VEREIN_PRIVATE_ROOT');
+try{
+    putenv('VEREIN_MODE=production');putenv('VEREIN_PRIVATE_ROOT='.$root);
+    $builtIn=$social->getTemplate('social-story');
+    $cache=new \Kulturhus\Native\Web\Communication\BuiltinPreviewCache('synthetic-a');
+    $otherCache=new \Kulturhus\Native\Web\Communication\BuiltinPreviewCache('synthetic-b');
+    $brand=['name'=>'Synthetic A','origin'=>'https://example.invalid'];
+    $renderCount=0;
+    $render=static function()use(&$renderCount):string{
+        ++$renderCount;
+        $canvas=imagecreatetruecolor(5,5);imagefill($canvas,0,0,$renderCount);
+        ob_start();imagepng($canvas);return ob_get_clean();
+    };
+    $first=$cache->png($builtIn,$brand,270,false,$render);
+    templateCheck($first===$cache->png($builtIn,$brand,270,false,$render)&&$renderCount===1,'same built-in card reuses identical PNG without rendering');
+    templateCheck($first!==$otherCache->png($builtIn,$brand,270,false,$render),'identical inputs in a different club use a separate store');
+    $cache->png($builtIn,$brand,540,false,$render);
+    $cache->png($builtIn,array_replace($brand,['name'=>'Changed']),270,false,$render);
+    $cache->png($builtIn,array_replace($brand,['origin'=>'https://changed.invalid']),270,false,$render);
+    $cache->png(array_replace($builtIn,['title'=>'New original']),$brand,270,false,$render);
+    templateCheck($renderCount===6,'size, club name, destination and template changes render fresh previews');
+    $records=glob($root.'/social-previews/*/*.cache.json');
+    $hashes=array_map(static fn($file)=>hash_file('sha256',$file),$records);
+    foreach([1,2] as $attempt){
+        $cache->png($cards['rows'][0],$brand,270,false,$render);
+        $cache->png($builtIn,$brand,270,true,$render);
+        $cache->png($builtIn,$brand+['logo_id'=>'private'],270,false,$render);
+    }
+    templateCheck($renderCount===12&&count($records)===3&&$records===glob($root.'/social-previews/*/*.cache.json')
+        &&$hashes===array_map(static fn($file)=>hash_file('sha256',$file),$records),'custom draft, picture and logo previews bypass the store entirely');
+    foreach($records as $record)file_put_contents($record,'incomplete');
+    $cache->png(array_replace($builtIn,['title'=>'New original']),$brand,270,false,$render);
+    templateCheck($renderCount===13,'broken cache records are replaced by a fresh render');
+    $unavailable=$root.'/unavailable';mkdir($unavailable,0700);file_put_contents($unavailable.'/social-previews','not a directory');
+    putenv('VEREIN_PRIVATE_ROOT='.$unavailable);
+    (new \Kulturhus\Native\Web\Communication\BuiltinPreviewCache('synthetic-c'))->png($builtIn,$brand,270,false,$render);
+    templateCheck($renderCount===14,'a missing writable store still permits previews');
+}finally{
+    putenv($mode===false?'VEREIN_MODE':'VEREIN_MODE='.$mode);
+    putenv($private===false?'VEREIN_PRIVATE_ROOT':'VEREIN_PRIVATE_ROOT='.$private);
+}
 $w=new Workspace($db,$access,'press');for($i=0;$i<507;$i++)$w->saveTemplate(['name'=>'Own paged template '.str_pad((string)$i,4,'0',STR_PAD_LEFT),'title'=>'Subject','body'=>'Actual original body']);$p=TemplateCatalogue::page($db,$reader,'press',['query'=>'','page'=>1000000]);templateCheck($p['total']===510&&$p['pages']===85&&count($p['rows'])===6,'actual own template originals beyond 500 remain reachable without full-payload catalogue reads');
 require __DIR__.'/support/template-usability.php';
 $race=$w->saveTemplate(['name'=>'Own simultaneous original','title'=>'First','body'=>'First human body']);$w->saveTemplate(['id'=>$race['id'],'name'=>'Own simultaneous edit','title'=>'Second','body'=>'Second human body'],1);

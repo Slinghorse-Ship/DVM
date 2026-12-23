@@ -63,7 +63,7 @@ final class InvoiceDraftRead
             $finance=new Finance($db,$actor);$documents=new Documents($db,$actor);
             if(!$finance->canWrite()||!$documents->canEdit($doc['id'])){$out['state']='blocked';$out['status']=403;$out['message']='Für diesen Rechnungsentwurf fehlen die aktuellen Bearbeitungsrechte.';return$out;}
             if($doc['state']!=='active'||$doc['entry_links']!==[]||(string)$doc['version']!==($post['inbox_version']??null)){$out['state']='stale';$out['status']=409;$out['message']='Die ursprüngliche Rechnung wurde inzwischen geändert, archiviert oder bereits zugeordnet. Der Entwurf und seine alte Dateiversion bleiben erhalten.';return$out;}
-            $known=['action','inbox_guided','inbox_doc','inbox_version','request_key','csrf','invoice_read','supplier_contact','supplier_version','supplier_reference','description','counterparty','amount','document_date','due_date','category','notes','purpose','payment_source','reimbursement_contact','invoice_recipient','classification_area','classification_event_kind','classification_asset_kind','classification_special','classification_input_tax','classification_vat_rate','invoice_positions','item_refs','item_positions','use_invoice_positions','positions_reviewed','positions_rounding_reviewed','positions_tax_total','invoice_form_version','invoice_form_complete','confirm_other_invoice','invoice_choices'];
+            $known=['action','inbox_guided','inbox_doc','inbox_version','request_key','csrf','invoice_read','supplier_contact','supplier_version','supplier_reference','description','counterparty','amount','document_date','due_date','category','notes','purpose','payment_source','club_paid_on','club_payment_note','reimbursement_contact','invoice_recipient','classification_rules','classification_area','classification_event_kind','classification_asset_kind','classification_special','classification_input_tax','classification_vat_rate','invoice_positions','item_refs','item_positions','use_invoice_positions','positions_reviewed','positions_rounding_reviewed','positions_tax_total','invoice_form_version','invoice_form_complete','confirm_other_invoice','invoice_choices'];
             if(array_diff(array_keys($post),$known)!==[])return$out;
             if(array_key_exists('invoice_positions',$post)&&!is_array($post['invoice_positions']))return$out;
             foreach($post['invoice_positions']??[]as$row){
@@ -86,14 +86,19 @@ final class InvoiceDraftRead
             InvoiceEntryChoices::cursors($post);
             if(isset($post['item_refs'])&&(!array_is_list($post['item_refs'])||count($post['item_refs'])>50||count(array_filter($post['item_refs'],'is_string'))!==count($post['item_refs'])))return$out;
             // Keep values that a date/select/text control cannot represent in the original recovery card.
-            foreach(['document_date','due_date']as$field)if(isset($post[$field])&&$post[$field]!==''){
+            foreach(['document_date','due_date','club_paid_on']as$field)if(isset($post[$field])&&$post[$field]!==''){
                 if(!preg_match('/\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/D',$post[$field],$parts)||!checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1]))return$out;
             }
-            $choices=['use_invoice_positions'=>['','0','1'],'positions_reviewed'=>['','0','1'],'positions_rounding_reviewed'=>['','0','1'],'category'=>array_keys(Finance::CATEGORIES),'classification_area'=>['','membership','event','club','asset','rent','sales','uncertain'],'classification_event_kind'=>['','ideell','purpose','business'],'classification_asset_kind'=>['','consumable','equipment'],'classification_special'=>['none','mixed','foreign','credit','longterm','unclear'],'classification_input_tax'=>['','unknown','none','deductible'],'classification_vat_rate'=>['','0','7','19'],'payment_source'=>['none','club','private_advance'],'invoice_recipient'=>['club','member','other','unknown']];
+            $choices=['use_invoice_positions'=>['','0','1'],'positions_reviewed'=>['','0','1'],'positions_rounding_reviewed'=>['','0','1'],'category'=>array_keys(Finance::CATEGORIES),'classification_area'=>['','membership','event','event_cost','club','asset','rent','sales','goods','uncertain'],'classification_event_kind'=>['','ideell','purpose','business'],'classification_asset_kind'=>['','consumable','equipment'],'classification_special'=>['none','mixed','foreign','credit','longterm','unclear'],'classification_input_tax'=>['','unknown','none','deductible'],'classification_vat_rate'=>['','0','7','19'],'payment_source'=>['none','club','private_advance'],'invoice_recipient'=>['club','member','other','unknown']];
             foreach($choices as$field=>$values)if(isset($post[$field])&&!in_array($post[$field],$values,true))return$out;
             foreach(['supplier_reference','counterparty']as$field)if(isset($post[$field])&&preg_match('/[\r\n]/',$post[$field]))return$out;
             if(($post['payment_source']??'')==='private_advance'&&($post['invoice_recipient']??'club')!=='club'&&($post['classification_input_tax']??'')==='deductible')return$out;
-            if($move){$out['post']=InvoiceEntryDraft::move($post,$post['invoice_read'],new \Kulturhus\Verein\Inventory($db,$actor));$post=$out['post'];$out['raw']=$post;unset($out['raw']['csrf']);}
+            if($move){
+                $out['post']=str_starts_with($post['invoice_read'],'position_rule:')
+                    ?\Kulturhus\Verein\InvoiceLineRules::accept($post,$finance,(new \Kulturhus\Verein\FinancePreferences($db,$actor))->data())
+                    :InvoiceEntryDraft::move($post,$post['invoice_read'],new \Kulturhus\Verein\Inventory($db,$actor));
+                $post=$out['post'];$out['raw']=$post;unset($out['raw']['csrf']);
+            }
             if(InvoiceEntryDraft::hasInventoryDraft($post)&&!(new \Kulturhus\Verein\Inventory($db,$actor))->canWrite()){$out['state']='blocked';$out['status']=403;$out['message']='Der ursprüngliche Inventarentwurf bleibt erhalten. Zum Bearbeiten fehlen die aktuellen Inventarrechte. Die Neuanlage kann ausdrücklich zurückgenommen werden.';return$out;}
             $selected=$post['supplier_contact']??'';$version=$post['supplier_version']??'0';
             if(!preg_match('/\A(?:0|[1-9][0-9]{0,9})\z/D',$version)||(int)$version>2147483647)return$out;

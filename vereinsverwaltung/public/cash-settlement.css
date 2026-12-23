@@ -17,3 +17,14 @@
 [data-cash-settlement] .form-control {width:100%;min-width:0}
 [data-cash-settlement] .cash-total {position:sticky;bottom:.5rem;z-index:2;background:#18384b;color:white;padding:1rem;font-weight:600;line-height:1.5}
 [data-cash-settlement] [data-message]:not(:empty) {padding:1rem;background:#fff2cf;color:#502700}
+[data-cash-settlement] :is(form,.card,fieldset,.cash-fields,.cash-fields>*,[data-paper]) {min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+[data-cash-settlement] :is(.btn,legend) {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+[data-cash-settlement] fieldset {scroll-margin-bottom:8rem}
+[data-cash-settlement] :is(input,button,select) {scroll-margin-bottom:8rem}
+[data-cash-settlement] [data-artist],[data-cash-settlement] [data-food] {padding:.75rem;border-left:3px solid currentColor}
+[data-cash-settlement] [data-assignment] {font-size:.95rem}
+@media(max-width:480px){
+ [data-cash-settlement] :is(fieldset,[data-paper],.card) {padding:.65rem}
+ [data-cash-settlement] .cash-fields {gap:.2rem}
+ [data-cash-settlement] .cash-total {font-size:.95rem;bottom:0}
+}

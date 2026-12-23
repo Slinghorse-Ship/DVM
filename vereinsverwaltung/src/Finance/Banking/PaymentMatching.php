@@ -19,10 +19,15 @@ trait PaymentMatching
     private function allocatedSql():string{return PaymentFunding::paidSql($this->db,'e');}
     private function transactionAllocatedSql():string{return PaymentFunding::consumedSql($this->db);}
 
+    private function bankSourcesAvailable():bool
+    {
+        return (bool)(Permissions::pageModules($this->db)['bank_sources']??$this->hasTable('bank_transaction_sources'));
+    }
+
     /** Preserve the stored legacy enum; a bank confirmation is separate, auditable provenance. */
     private function transactionSourceColumns(bool $current=false):string
     {
-        if(!Database::tableExists($this->db,'bank_transaction_sources'))return '';
+        if(!$this->bankSourcesAvailable())return '';
         return ',t.source AS recorded_source';
     }
 
@@ -41,9 +46,11 @@ trait PaymentMatching
     public function historicalCutoff():?string
     {
         $club=$this->actor()['club_id'];
-        $q=$this->db->prepare('SELECT MIN(opened_on) FROM finance_accounts WHERE club_id=?');
-        $q->execute([$club]);
-        return $q->fetchColumn()?:null;
+        return $this->receiptRows('cutoff',$club,function()use($club){
+            $q=$this->db->prepare('SELECT MIN(opened_on) FROM finance_accounts WHERE club_id=?');
+            $q->execute([$club]);
+            return [$q->fetchColumn()?:null];
+        })[0];
     }
 
     public function confirmPastExpense(string $id,int $version,string $proof,bool $undo=false):void
@@ -92,10 +99,15 @@ trait PaymentMatching
     {
         if($current&&!$this->db->inTransaction())throw new DomainException('Aktuelle Zahlungsprüfung benötigt einen gemeinsamen Speichervorgang.');
         $a=$this->actor();
+        if($current)return $this->readTransactionDetail($a,$id,true);
+        return $this->receiptRows('movement',$id,fn()=>$this->readTransactionDetail($a,$id,false));
+    }
+    private function readTransactionDetail(array $a,string $id,bool $current):array
+    {
         $q=$this->db->prepare('SELECT t.*,a.name AS account_name,a.kind AS account_kind,'.($current?'0':$this->transactionAllocatedSql()).' AS allocated_cents,r.id AS reversed_by,r.booked_on AS reversed_on'.$this->transactionSourceColumns(true).' FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE t.club_id=? AND t.id=?'.($current?' FOR SHARE NOWAIT':''));
         $q->execute([$a['club_id'],$id]);$t=$q->fetch();if(!$t)throw new DomainException('Kontotransaktion nicht verfügbar.');
         if(array_key_exists('recorded_source',$t)){$proofs=BankEvidence::proofs($this->db,$a['club_id'],[$id],$current)[$id]??[];$t=array_replace($t,BankEvidence::describe($t,$proofs));}
-        if($current){$q=$this->db->prepare('SELECT cents,voided_at FROM finance_allocations WHERE club_id=? AND transaction_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);foreach($q as$allocation)if($allocation['voided_at']===null)$t['allocated_cents']+=(int)$allocation['cents'];}
+        if($current){$q=$this->db->prepare('SELECT cents,voided_at FROM finance_allocations FORCE INDEX (allocations_transaction) WHERE club_id=? AND transaction_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);foreach($q as$allocation)if($allocation['voided_at']===null)$t['allocated_cents']+=(int)$allocation['cents'];}
         if($current){$q=$this->db->prepare('SELECT cents FROM finance_internal_movements WHERE club_id=? AND (outgoing_id=? OR incoming_id=?) AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id,$id]);foreach($q as $movement)$t['allocated_cents']+=(int)$movement['cents'];}
         if($current&&self::excessReturnsAvailable($this->db)){$q=$this->db->prepare('SELECT cents FROM finance_excess_returns WHERE club_id=? AND (source_id=? OR returned_id=?) AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id,$id]);foreach($q as $movement)$t['allocated_cents']+=(int)$movement['cents'];}
         if($current){$partial=PaymentFundingLedger::counter($this->db,$a['club_id'],$id,true);$t['allocated_cents']+=$partial['cents'];}
@@ -119,7 +131,15 @@ trait PaymentMatching
     {
         if($current&&!$this->db->inTransaction())throw new DomainException('Aktuelle Zahlungsprüfung benötigt einen gemeinsamen Speichervorgang.');
         $a=$this->actor();if($byTransaction)$this->transactionDetail($id,$current);elseif($current)$this->currentEntry($id);else $this->entry($id);
-        $q=$this->db->prepare('SELECT l.*,e.number,e.display_number,e.description AS entry_description,e.kind,e.version AS entry_version,t.booked_on,t.account_id,t.description AS transaction_description,t.version AS transaction_version,t.reversal_of,a.name AS account_name,r.booked_on AS reversed_on FROM finance_allocations l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE l.club_id=? AND l.'.($byTransaction?'transaction_id':'entry_id').'=? ORDER BY t.booked_on,l.id'.($current?' FOR SHARE NOWAIT':''));
+        if($current)return $this->readAllocations($a,$id,$byTransaction,true);
+        if(!$byTransaction && $this->emptyReceiptPanel($id,'allocations'))return [];
+        return $this->receiptRows($byTransaction?'movement_links':'receipt_links',$id,
+            fn()=>$this->readAllocations($a,$id,$byTransaction,false));
+    }
+    private function readAllocations(array $a,string $id,bool $byTransaction,bool $current):array
+    {
+        $index=$byTransaction?'allocations_transaction':'allocations_entry';
+        $q=$this->db->prepare('SELECT l.*,e.number,e.display_number,e.description AS entry_description,e.kind,e.version AS entry_version,t.booked_on,t.account_id,t.description AS transaction_description,t.version AS transaction_version,t.reversal_of,a.name AS account_name,r.booked_on AS reversed_on FROM finance_allocations l FORCE INDEX ('.$index.') STRAIGHT_JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE l.club_id=? AND l.'.($byTransaction?'transaction_id':'entry_id').'=? ORDER BY t.booked_on,l.id'.($current?' FOR SHARE NOWAIT':''));
         $q->execute([$a['club_id'],$id]);return $q->fetchAll();
     }
     private static function requestKey(string $key):void
@@ -372,7 +392,7 @@ trait PaymentMatching
     private function refreshPayment(string $id,bool $current=false):void
     {
         $a=$this->actor();$funded=PaymentFundingLedger::hasBasis($this->db,$a['club_id'],$id,$this->db->inTransaction());if($funded)$current=true;$e=$current?$this->currentEntry($id):$this->entry($id);$paid=$e['remaining_cents']===0;
-        $sql=$current?'SELECT t.account_id,t.booked_on FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id LEFT JOIN finance_transactions returned ON returned.club_id=t.club_id AND returned.reversal_of=t.id WHERE l.club_id=? AND l.entry_id=? AND l.voided_at IS NULL AND returned.id IS NULL ORDER BY t.booked_on DESC,t.id LIMIT 1 FOR SHARE NOWAIT':'SELECT t.account_id,t.booked_on FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id WHERE l.club_id=? AND l.entry_id=? AND l.voided_at IS NULL AND NOT EXISTS(SELECT 1 FROM finance_transactions returned WHERE returned.club_id=t.club_id AND returned.reversal_of=t.id) ORDER BY t.booked_on DESC,t.id LIMIT 1';
+        $sql=$current?'SELECT t.account_id,t.booked_on FROM finance_allocations l FORCE INDEX (allocations_entry) STRAIGHT_JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id LEFT JOIN finance_transactions returned ON returned.club_id=t.club_id AND returned.reversal_of=t.id WHERE l.club_id=? AND l.entry_id=? AND l.voided_at IS NULL AND returned.id IS NULL ORDER BY t.booked_on DESC,t.id LIMIT 1 FOR SHARE NOWAIT':'SELECT t.account_id,t.booked_on FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id WHERE l.club_id=? AND l.entry_id=? AND l.voided_at IS NULL AND NOT EXISTS(SELECT 1 FROM finance_transactions returned WHERE returned.club_id=t.club_id AND returned.reversal_of=t.id) ORDER BY t.booked_on DESC,t.id LIMIT 1';
         if($funded){
             $ledger=PaymentFundingLedger::entry($this->db,$a['club_id'],$id,(int)$e['amount_cents'],true);$last=null;$order=null;
             foreach($ledger['allocations']as$funding)if($funding['remaining_cents']>0){$original=$funding['allocation'];$candidate=[$original['source_booked_on'],$original['transaction_id'],$original['id']];if($order===null||$candidate>$order){$order=$candidate;$last=['account_id'=>$original['source_account_id'],'booked_on'=>$original['source_booked_on']];}}
@@ -424,7 +444,7 @@ trait PaymentMatching
     {
         if($entry['kind']!=='expense'||$entry['payment_state']!=='open'||$entry['allocated_cents']||!$this->canWrite())return null;
         $club=$this->actor(true)['club_id'];
-        if(!$this->hasTable('bank_transaction_sources'))return null;
+        if(!$this->bankSourcesAvailable())return null;
         $sql="SELECT DISTINCT t.id FROM finance_transactions t JOIN bank_transaction_sources s ON s.club_id=t.club_id AND s.transaction_id=t.id
             WHERE t.club_id=? AND t.cents=? AND t.reversal_of IS NULL AND s.kind='imported'
             AND NOT EXISTS(SELECT 1 FROM finance_transactions r WHERE r.club_id=t.club_id AND r.reversal_of=t.id)

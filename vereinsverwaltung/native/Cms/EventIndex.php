@@ -17,8 +17,10 @@ final class EventIndex
             local_year SMALLINT UNSIGNED NULL, status VARCHAR(20) NOT NULL, is_notice TINYINT UNSIGNED NOT NULL DEFAULT 0,
             sequence INT UNSIGNED NOT NULL, published_at DATETIME(6) NOT NULL, changed_at DATETIME(6) NOT NULL,
             PRIMARY KEY(club_id,page_id), UNIQUE KEY cms_event_slug(club_id,slug), KEY cms_event_start(club_id,starts_at,page_id),
+            KEY cms_event_end(club_id,ends_at,starts_at),
             CONSTRAINT cms_event_revision FOREIGN KEY(page_id,revision) REFERENCES khcms_revisions(page_id,revision) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        self::installEndIndex($db);
         // Bounded migration of existing published references, without re-publishing anything.
         $after = "";
         do {
@@ -37,6 +39,19 @@ final class EventIndex
                 $after = $row["id"];
             }
         } while (count($rows) === 200);
+    }
+
+    /** Maintenance only. Undated ends use the start, including for past events. */
+    public static function installEndIndex(PDO $db):void
+    {
+        $columns=Db::run($db,"SELECT COLUMN_NAME FROM information_schema.statistics
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='khcms_events' AND INDEX_NAME='cms_event_end'
+            ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
+        if(!$columns){
+            $db->exec('ALTER TABLE khcms_events ADD INDEX cms_event_end(club_id,ends_at,starts_at), ALGORITHM=INPLACE, LOCK=NONE');
+        }elseif($columns!==['club_id','ends_at','starts_at']){
+            throw new \DomainException('Abweichender Kalenderindex cms_event_end. Bitte die Datenbankstruktur prüfen.');
+        }
     }
 
     public static function publish(

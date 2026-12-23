@@ -1,7 +1,10 @@
 <?php declare(strict_types=1);
 require __DIR__.'/../src/bootstrap.php';require __DIR__.'/../src/Web/View.php';
 use Kulturhus\Verein\{Database,InvoiceMailbox,InvoiceMailOnly,InvoiceMailView,Finance,Settings};
-$db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');Database::migrate($db);Database::migrate($db);$db->exec("INSERT INTO clubs VALUES('a','Synthetic'),('b','Other');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin','a','members',1),('reader','a','members',0),('none','a','member',0),('foreign','b','members',1)");
+$db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');
+\Kulturhus\Native\Installer\SchemaRegistry::install($db);
+Database::migrate($db);
+$db->exec("INSERT INTO clubs VALUES('a','Synthetic'),('b','Other');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin','a','members',1),('reader','a','members',0),('none','a','member',0),('foreign','b','members',1)");
 $role=(new Settings($db,'admin'))->saveRole('',0,['name'=>'Finance reader','description'=>'Synthetic','members_access'=>'none','finance_access'=>'read','settings_access'=>false]);(new Settings($db,'admin'))->assignRole('reader',$role,0);
 $key=random_bytes(32);$box=new InvoiceMailbox($db,'admin',$key);$config=array_replace(InvoiceMailbox::defaults(),['enabled'=>true,'email'=>'inbox@example.invalid','imap_host'=>'imap.example.invalid','imap_user'=>'inbox','imap_password'=>'Synthetic-only']);$box->save($config,0);
 foreach(['APP_URL'=>'https://example.invalid','VEREIN_MODE'=>'production','APP_ENV'=>'production','KULTURHUS_DISABLE_MAIL'=>'0','KULTURHUS_LOCAL_DEMO'=>'0'] as $k=>$v)putenv($k.'='.$v);
@@ -20,7 +23,14 @@ denied(fn()=>(new InvoiceMailOnly($db,'none'))->listing(),'Member cannot read fi
 $svc->archive($id,1,true,'Reviewed synthetic message');check(!$svc->listing()&&count($svc->listing('archived'))===1&&$svc->original($id)===$raw,'Archive hides active row and retains original');
 denied(fn()=>$svc->archive($id,1,false,'Stale'),'Stale archive version denied');$svc->archive($id,2,false,'Needed again');check(count($svc->listing())===1&&$svc->item($id)['version']===3,'Restore retains identity and increments version');
 check((int)$db->query("SELECT COUNT(*) FROM audit_events WHERE action IN ('invoice-mail.archived','invoice-mail.restored')")->fetchColumn()===2,'Archive and restore have durable audit');
-$mail['uid']=2;unset($mail['original']);denied(fn()=>$box->fetch(fn()=>['uidvalidity'=>41,'messages'=>[$mail]]),'Missing original fails for retry');check((int)$db->query('SELECT last_uid FROM invoice_mailboxes')->fetchColumn()===1,'Failed original storage does not advance cursor');
+$mail['uid']=2;unset($mail['original']);
+$failed=$box->fetch(fn()=>['uidvalidity'=>41,'messages'=>[$mail]]);
+check($failed['failed']===1&&$failed['mail_only']===0&&count($svc->listing())===1
+    &&str_contains($box->problems()[0]['detail'],'Originalmail fehlt'),'missing source is reported without storing a partial message');
+check((int)$db->query('SELECT last_uid FROM invoice_mailboxes')->fetchColumn()===2,'a malformed message cannot permanently block later mail');
+denied(fn()=>$box->fetch(static fn()=>throw new RuntimeException('Synthetic outage')),'transport failure aborts the batch');
+check((int)$db->query('SELECT last_uid FROM invoice_mailboxes')->fetchColumn()===2,'failed transport keeps the cursor for retry');
+$mail['uid']=3;
 $mail['original']="From: synthetic@example.invalid\r\nContent-Type: text/html\r\n\r\n<script>alert(1)</script><p>Hello <img src=https://example.invalid/pixel>world</p>";$r=$box->fetch(fn()=>['uidvalidity'=>41,'messages'=>[$mail]]);$second=array_values(array_filter($svc->listing(),fn($row)=>$row['id']!==$id))[0]['id'];$text=InvoiceMailView::text($svc->original($second));check(!str_contains($text['body'],'script')&&!str_contains($text['body'],'https://')&&str_contains($text['body'],'Hello'),'HTML correspondence shown AS CHAR without active resource URL');
 $_SESSION=['actor'=>'admin','csrf'=>'synthetic'];$_GET=['view'=>'finance','tab'=>'inbox','mail_only'=>$id];$_POST=[];$finance=new Finance($db,'admin');ob_start();require __DIR__.'/../views/Finance/Invoices/invoice-inbox-mail-only.php';$html=ob_get_clean();check(str_contains($html,'Original-E-Mail herunterladen')&&str_contains($html,'invoice-mail-only-archive')&&str_contains($html,'name="version" value="3"'),'Correspondence UI offers original and versioned reversible action');
 $document=(new \Kulturhus\Verein\Documents($db,'admin'))->upload('synthetic.xml','<Invoice/>',['title'=>'Synthetic later invoice','kind'=>'receipt','scope'=>'finance','links'=>[]],bin2hex(random_bytes(16)));$original=$svc->item($id);$db->prepare('INSERT INTO invoice_mail_original_links VALUES(?,?,?,?)')->execute(['a',$document,$original['mailbox_key'],$original['message_uid']]);check(!array_filter($svc->listing(),fn($r)=>$r['id']===$id),'Later document association removes duplicate correspondence row');

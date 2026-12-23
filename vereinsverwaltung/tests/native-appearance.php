@@ -156,6 +156,54 @@ try {
         appearanceCheck($blocker->inTransaction()&&!$manager->inTransaction(),'independent list changes do not queue behind another writer');
     }finally{$blocker->rollBack();}
     $club=$fixture['club'];
+    $viewer=static fn()=>\Kulturhus\Verein\Permissions::dashboardViewer($manager,$owner['actor']);
+    $second=$fixture['accounts']['member']['actor'];
+    Db::run($manager,"UPDATE actors SET contact_id=? WHERE club_id=? AND id=?",[$person,$club,$owner['actor']]);
+    Db::run($manager,"INSERT INTO admission_board VALUES(?,?,'1. Vorstand',1,1)",[$club,$owner['actor']]);
+    try{
+        ManagerBridge::fromNativeSession($manager,$guarded,$owner['token'])->personalAccess();
+        $before=$selects();
+        $binding=ManagerBridge::bindPage($manager,$guarded,$owner['token'],dashboard:true);
+        appearanceCheck($binding!==null,'the dashboard verifies the current projection');
+        [,,,,$releaseDashboard]=$binding;
+        try{
+            appearanceCheck($viewer()===[['id'=>$person,'name'=>'Synthetic Catalogue'],true] && $selects()===$before+1,
+                'profile and sole active chair come from one verified session read');
+            $before=$selects();
+            (new \Kulturhus\Verein\Finance($manager,$owner['actor']))->dashboardOverview('2025-01-01','2025-12-31');
+            appearanceCheck($selects()===$before+1,'monthly figures and account preview share one page read');
+            $blocker->exec('START TRANSACTION');
+            try{
+                try{
+                    Db::run($blocker,'SELECT id FROM contacts WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$club,$person]);
+                    throw new RuntimeException('Dashboard profile was not locked');
+                }catch(PDOException $e){
+                    appearanceCheck((int)$e->errorInfo[1]===3572,'profile stays locked until this page is released');
+                }
+            }finally{$blocker->rollBack();}
+        }finally{$releaseDashboard();}
+        appearanceCheck($viewer()===null,'dashboard facts expire at the end of the read');
+        Db::run($manager,"INSERT INTO admission_board VALUES(?,?,'1. Vorstand',1,1)",[$club,$second]);
+        $binding=ManagerBridge::bindPage($manager,$guarded,$owner['token'],dashboard:true);
+        appearanceCheck($binding!==null,'the dashboard verifies the current projection');
+        [,,,,$releaseDashboard]=$binding;
+        try{
+            appearanceCheck($viewer()[1]===false,'two active chairs grant no review access');
+            $blocker->exec('START TRANSACTION');
+            try{
+                try{
+                    Db::run($blocker,'SELECT actor_id FROM admission_board WHERE club_id=? AND actor_id=? FOR UPDATE NOWAIT',[$club,$second]);
+                    throw new RuntimeException('Competing chair was not locked');
+                }catch(PDOException $e){
+                    appearanceCheck((int)$e->errorInfo[1]===3572,'other chair candidates are locked inside the subquery');
+                }
+            }finally{$blocker->rollBack();}
+        }finally{$releaseDashboard();}
+    }finally{
+        Db::run($manager,'DELETE FROM admission_board WHERE club_id=? AND actor_id IN (?,?)',[$club,$owner['actor'],$second]);
+        Db::run($manager,'UPDATE actors SET contact_id=NULL WHERE club_id=? AND id=?',[$club,$owner['actor']]);
+        ManagerBridge::fromNativeSession($manager,$guarded,$owner['token'])->personalAccess();
+    }
     $before=$selects();
     [,,,$commandAccess,$releaseCommand]=ManagerBridge::bindPage($manager,$guarded,$owner['token'],identityOnly:true);
     try {
@@ -172,6 +220,7 @@ try {
     $before=$selects();
     [,,,$normalAccess,$endNormal]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
     try{
+        appearanceCheck($viewer()===null,'unlocked menu hints cannot be used as dashboard authorization');
         $normal=ManagerPageSettings::load($manager,$normalAccess,['view'=>'members']);
         $normalPage=$registry->contactPage(['list'=>'current'],1,25,2025);
         appearanceCheck($selects()-$before===2 && $normalPage['total']===1 && !$normal['approvals'] && !$normal['lists'],
@@ -180,6 +229,12 @@ try {
         appearanceCheck($picker->participants()===$expectedPeople && $selects()-$before===2,
             'workflow names and document rights match per-account checks with two bulk reads');
         $modules=\Kulturhus\Verein\Permissions::pageModules($manager);
+        $before=$selects();
+        appearanceCheck($modules['bank_sources'] && $modules['excess_returns'] && $modules['reimbursement_actions']
+            && $modules['outgoing_invoices'] && $modules['schema_version']===\Kulturhus\Verein\Database::SCHEMA_VERSION
+            && \Kulturhus\Verein\BankEvidence::groupsAvailable($manager)
+            && \Kulturhus\Verein\Finance::excessReturnsAvailable($manager) && $selects()===$before,
+            'bank source and refund capabilities share the authenticated page without a schema query');
         appearanceCheck($modules['inspections'] && $modules['workflows'] && (int)$modules['funding_tables']===3,
             'installed modules are detected during the normal page read');
     }finally{$endNormal();}
@@ -194,12 +249,77 @@ try {
                 'missing optional table disables only the affected module on a verified page');
         }finally{$releaseIncomplete();}
     }finally{$db->exec('RENAME TABLE own_missing_inspection_versions TO dwf_inspection_versions');}
+    $db->exec('RENAME TABLE bank_transaction_sources TO own_missing_sources, finance_excess_returns TO own_missing_excess, bank_payment_group_links TO own_missing_group_links');
+    try{
+        [,,,,$releaseBank]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+        try{
+            $partial=\Kulturhus\Verein\Permissions::pageModules($manager);
+            $before=$selects();
+            appearanceCheck(!$partial['bank_sources'] && !$partial['excess_returns'] && $partial['inspections']
+                && !\Kulturhus\Verein\BankEvidence::groupsAvailable($manager)
+                && !\Kulturhus\Verein\Finance::excessReturnsAvailable($manager) && $selects()===$before,
+                'missing banking tables preserve other modules and the negative result for this page');
+        }finally{$releaseBank();}
+    }finally{$db->exec('RENAME TABLE own_missing_sources TO bank_transaction_sources, own_missing_excess TO finance_excess_returns, own_missing_group_links TO bank_payment_group_links');}
     [,,,,$releaseRestored]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
     try{
         appearanceCheck(\Kulturhus\Verein\Permissions::pageModules($manager)===$modules,
             'restored module is visible on the next page without restarting PHP');
     }finally{$releaseRestored();}
+    $taxAccess=new \Kulturhus\Verein\WorkspaceAccess($manager,$owner['actor'],$club);
+    $bookValues=['view'=>'finance','tab'=>'book-values'];
+    [,,,,$endTax]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $before=$selects();
+        appearanceCheck(!$taxAccess->allows($bookValues) && !$taxAccess->depreciationEnabled() && $selects()===$before,
+            'book values are off without tax settings and require no additional read');
+    }finally{$endTax();}
+    Db::run($manager,"INSERT INTO club_settings VALUES(?, 'tax', ?, 1, ?)",
+        [$club,json_encode(['accounting_basis'=>'balance']),gmdate('c')]);
+    try{
+        [,,,,$endTax]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+        try{
+            $before=$selects();
+            appearanceCheck($taxAccess->allows($bookValues) && $taxAccess->depreciationEnabled() && $selects()===$before,
+                'the next finance page uses its own balance setting from the verified viewer');
+        }finally{$endTax();}
+    }finally{Db::run($manager,"DELETE FROM club_settings WHERE club_id=? AND section='tax'",[$club]);}
+    appearanceCheck(!$taxAccess->depreciationEnabled(),'closing the page drops the depreciation hint');
     Db::run($manager,'INSERT INTO finance_accounts VALUES(?,?,?,?,?,?)',['budget-bank',$club,'Synthetic notice','offline',0,'2026-01-01']);
+    $filters=new \Kulturhus\Verein\Finance($manager,$owner['actor']);
+    [,,,,$endOptions]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $before=$selects();
+        $options=$filters->paymentAccountOptions();
+        appearanceCheck($options===$filters->paymentAccountOptions() && $selects()===$before+1
+            && array_column($options,null,'id')['budget-bank']===['id'=>'budget-bank','name'=>'Synthetic notice','kind'=>'offline'],
+            'account filters share one projection without balances for the current page');
+        $accounts=array_column($filters->paymentAccounts(),null,'id');
+        appearanceCheck($accounts['budget-bank']['balance_cents']===0 && $filters->paymentAccountOptions()===$options,
+            'the bank overview still receives the full ledger balance');
+        $before=$selects();
+        appearanceCheck($filters->accountSettings('budget-bank')===['fints_read'=>1,'fints_write'=>0,'active'=>1,'tax_account'=>'','version'=>0]
+            && $selects()-$before===1,'the payment page reads default switches without taking a write lock');
+        appearanceDeny(fn()=>$filters->accountSettings('unavailable-bank'),'the read path cannot invent an unavailable account');
+    }finally{$endOptions();}
+    Db::run($manager,'INSERT INTO finance_account_settings(club_id,account_id,active) VALUES(?,?,0)',[$club,'budget-bank']);
+    try{
+        [,,,,$endOptions]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+        try{
+            appearanceCheck(!in_array('budget-bank',array_column($filters->paymentAccountOptions(),'id'),true),
+                'a disabled bank disappears from the next authorized page');
+            appearanceDeny(fn()=>$filters->requireActiveAccount('budget-bank'),'the locked payment read still rejects a disabled bank');
+            $blocker->exec('START TRANSACTION');
+            try{
+                try{
+                    Db::run($blocker,'SELECT active FROM finance_account_settings WHERE club_id=? AND account_id=? FOR UPDATE NOWAIT',[$club,'budget-bank']);
+                    throw new RuntimeException('A payment page lost its bank setting lock');
+                }catch(PDOException $failure){
+                    appearanceCheck((int)$failure->errorInfo[1]===3572,'a concurrent writer cannot change the account during payment review');
+                }
+            }finally{$blocker->rollBack();}
+        }finally{$endOptions();}
+    }finally{Db::run($manager,'DELETE FROM finance_account_settings WHERE club_id=? AND account_id=?',[$club,'budget-bank']);}
     Db::run($manager,'INSERT INTO bank_account_mappings VALUES(?,?,?,?,?,?,?,?,?)',
         [$club,'budget-map','fints','PRODUCTION',hash('sha256','local-fixture'),'budget-bank','Synthetic notice',$owner['actor'],gmdate('c')]);
     Db::run($manager,'INSERT INTO fints_sync_runs(club_id,id,mapping_id,window_key,state,started_at) VALUES(?,?,?,?,?,?)',
@@ -214,6 +334,9 @@ try {
         $before=$selects();
         $standalone=\Kulturhus\Verein\Permissions::navigationRead(static fn()=>$menu($workspace->forMenu()));
         appearanceCheck($standalone===$expected && $selects()-$before===1,'one viewer read for matching menu and search '.$name);
+        $facts=\Kulturhus\Verein\NavigationFacts::load($manager,['club_id'=>$club,'id'=>$account['actor']]);
+        appearanceCheck($facts!==null,'standalone viewer resolves in this club '.$name);
+        $expectedName=trim((string)$facts['login_name'])!==''?$facts['login_name']:$facts['fallback_name'];
         $referenceAccess=ManagerBridge::fromNativeSession($manager,$guarded,$account['token'])->personalAccess();
         $expectedIdentity=\Kulturhus\Native\Shared\Identity::forClub($manager,$referenceAccess->club());
         $expectedAppearance=(new Preferences($manager,$referenceAccess))->state();
@@ -221,7 +344,7 @@ try {
         $expectedLanguage=(new \Kulturhus\Native\Language\Catalog($manager,$referenceAccess))->interfacePack();
         if($name==='admin'){
             $compiledBrowser=require dirname(__DIR__).'/native/Language/compiled-browser.php';
-            $json=json_encode(\Kulturhus\Native\Language\ManagerMessages::browser($expectedLanguage['messages']),JSON_THROW_ON_ERROR);
+            $json=\Kulturhus\Native\Language\ManagerMessages::browserJson($expectedLanguage['messages']);
             appearanceCheck(($expectedLanguage['builtinGerman']??false)
                 &&$compiledBrowser===['json'=>$json,'attribute'=>htmlspecialchars($json,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')],
                 'built-in browser messages and safe HTML match the default catalogue');
@@ -231,6 +354,9 @@ try {
         appearanceCheck($binding!==null && $selects()-$before===1,'combined session, grants and role '.$name);
         [,,,$catalogueAccess,$endCatalogue]=$binding;
         try {
+            $bound=\Kulturhus\Verein\Permissions::boundPageActor($manager,$account['actor']);
+            appearanceCheck($bound['_name']===$expectedName && $bound['club_id']===$club && $selects()-$before===1,
+                'locked session and standalone menu resolve the same viewer without another lookup '.$name);
             $expectedReads=$name==='admin'?2:1;
             $display=ManagerPageSettings::load($manager,$catalogueAccess,['view'=>'members','show_lists'=>'1']);
             $labels=new \Kulturhus\Native\Language\Catalog($manager,$catalogueAccess);
@@ -332,6 +458,10 @@ try {
         $person=$registry->saveContact(null,0,'person','Synthetic '.$i,'','',['birthday'=>$birthday]);
         if($i!==3)$registry->addMembership($person,'DASH-'.$i,$i%2?'aktiv':'passiv','2020-02-29');
     }
+    foreach(array_merge(['Österreich','Zeller','zeller'],array_fill(0,14,'Berger')) as $i=>$name){
+        $person=$registry->saveContact(null,0,'person',$name,'','',['birthday'=>'1992-02-29']);
+        $registry->addMembership($person,'INTAKE-'.$i,'aktiv','2020-02-29');
+    }
     $registry->saveAnniversaryRules([['name'=>'Leap anniversary','months'=>60],['name'=>'Month end','months'=>61]],0);
     $part=static fn(string $name,callable $read)=>$read();
     foreach(['2025-02-28','2025-03-01','2028-02-29'] as $today){
@@ -341,12 +471,479 @@ try {
             $figures=$registry->dashboardFigures($today,'2025-02-01','2025-04-01',$part);
             $count=$selects()-$before;
         }finally{$releaseFigures();}
+        [,,,,$releaseFigures]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+        try{
+            $boundedPart=static function(string $name,callable $read)use($registry,$today){
+                if($name==='birthdays'){
+                    appearanceCheck(count($registry->birthdayAgenda($today))<=6,
+                        'a shared intake date cannot load the entire birthday cohort');
+                }
+                return $read();
+            };
+            $before=$selects();
+            $snapshot=$registry->dashboardFigures($today,'2025-02-01','2025-04-01',$boundedPart,true);
+            appearanceCheck($snapshot===$figures && $selects()-$before===1,
+                'fresh dashboard matches the locked overview in one read '.$today);
+        }finally{$releaseFigures();}
         appearanceCheck($count===2 && $figures['members']===$registry->memberOverview($today)
             && !$figures['default_anniversaries']
             && $figures['birthdays']===array_slice($registry->birthdayAgenda($today),0,3)
             && $figures['anniversaries']===array_slice($registry->anniversaries('2025-02-01','2025-04-01'),0,3),
             'bounded dashboard matches full private lists including ties and leap dates '.$today);
     }
+    $finance=new \Kulturhus\Verein\Finance($manager,$owner['actor']);
+    $expense=['kind'=>'expense','description'=>'Synthetic original','amount'=>'10','category'=>'general',
+        'document_date'=>'2026-10-24','due_date'=>'2026-10-25','counterparty'=>'Synthetic supplier'];
+    $receipt=$finance->createEntry($expense,bin2hex(random_bytes(16)));
+    $otherReceipt=$finance->createEntry(array_replace($expense,['description'=>'Other original','kind'=>'income']),bin2hex(random_bytes(16)));
+    $documents=new \Kulturhus\Verein\Documents($manager,$owner['actor']);
+    $doc=$documents->upload('proof.txt','Synthetic evidence',['title'=>'Receipt','kind'=>'other',
+        'document_date'=>'2026-10-24','links'=>['entry:'.$receipt]],bin2hex(random_bytes(16)));
+    $source=new \Kulturhus\Verein\Web\FinancialOriginalSource($manager,$owner['actor']);
+    $query=$source::request('finance',['entry'=>$receipt]);
+    $selection=['source_type'=>'entry','source_id'=>$receipt];
+    $expected=$documents->listing($selection);
+    $receiptSource=$documents->source('entry',$receipt);
+    $approvals=new \Kulturhus\Verein\InvoiceApprovals($manager,$owner['actor']);
+    $decision=$approvals->currentState($receipt);
+    $independentFile=$documents->currentFinancialDocument($doc);
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $original=$source->read($query);
+        $another=new \Kulturhus\Verein\Finance($manager,$owner['actor']);
+        $before=$selects();
+        appearanceCheck($original['state']==='ready' && $another->entry($receipt)===$original['row']
+            && $another->currentEntry($receipt)===$original['row'] && $selects()===$before,
+            'receipt panels share one locked original on this verified page');
+        appearanceCheck($another->entry($otherReceipt)['id']===$otherReceipt,'another receipt requires its own original');
+        appearanceCheck($approvals->state($receipt)===$decision && $approvals->currentState($receipt)===$decision,
+            'approval, document and payment hashes match the independent locked review');
+        $before=$selects();
+        $transferDocs=new \Kulturhus\Verein\Documents($manager,$owner['actor']);
+        appearanceCheck($transferDocs->currentFinancialDocument($doc)===$independentFile && $selects()===$before,
+            'the payment form sees the same complete locked file, path and scope as an independent read');
+        appearanceCheck($approvals->currentState($receipt)===$decision && $selects()-$before===1,
+            'repeated payment review still reads the latest decision');
+        $before=$selects();
+        appearanceCheck($transferDocs->documentPage([$doc])===$expected && $selects()===$before,
+            'the attachment panel reuses the ordinary review metadata, keeping locked originals separate');
+        $items=\Kulturhus\Verein\InvoicePositionReview::class;
+        appearanceCheck($items::details($manager,$owner['actor'],$receipt)===[] && $selects()===$before,
+            'even empty invoice item details are shared with the display review');
+        appearanceCheck($items::details($manager,$owner['actor'],$receipt,true)===[] && $selects()>$before,
+            'payment still checks the current item details under lock');
+        $before=$selects();
+        $transferDocs->checkInvoiceOriginals([$doc]);
+        appearanceCheck(count($independentFile['folders'])>1 && $selects()-$before===2,
+            'one locking read for document and latest file, one for the known folder path');
+        $positions=$finance->positions('entry',$receipt);
+        $before=$selects();
+        appearanceCheck($positions!==[] && $another->positions('entry',$receipt)===$positions && $selects()===$before,
+            'accounting and approval panels share ordinary positions');
+        appearanceCheck($another->positions('entry',$receipt,true)===$positions && $selects()>$before,
+            'a financial decision still locks positions after a display read');
+        $before=$selects();
+        appearanceCheck(array_column($expected,'id')===[$doc] && $documents->listing($selection)===$expected
+            && $documents->source('entry',$receipt)===$receiptSource && $selects()===$before,
+            'first attachment panel reuses the reviewed single link and the full source path');
+        $expenseClaims=new \Kulturhus\Verein\ExpenseReimbursements($manager,$owner['actor']);
+        appearanceCheck(!$expenseClaims->previewIsCredit($receipt) && $selects()===$before,
+            'advance display reuses the checked credit status of this exact invoice');
+        appearanceCheck(!$expenseClaims->isCredit($receipt) && $selects()>$before,
+            'a direct credit check still reads the locked original');
+        appearanceCheck($approvals::displayedEvidence($manager,$second,$receipt)===null
+            && $approvals::displayedEvidence($manager,$owner['actor'],$otherReceipt)===null,
+            'review evidence does not cross actors or expenses');
+        $before=$selects();
+        appearanceCheck($documents->listing($selection)===$expected && $selects()===$before,
+            'a second panel reuses the receipt links on this page');
+        $blocker->exec('START TRANSACTION');
+        try{
+            appearanceCheck(Db::run($blocker,'SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE NOWAIT',
+                [$club,$otherReceipt])->fetchColumn()===$otherReceipt,'another receipt remains independently editable');
+            try{
+                Db::run($blocker,'SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$club,$receipt]);
+                throw new RuntimeException('The verified receipt lost its original lock');
+            }catch(PDOException $e){appearanceCheck((int)$e->errorInfo[1]===3572,'only the selected receipt is protected');}
+        }finally{$blocker->rollBack();}
+    }finally{$releaseReceipt();}
+    // The directory can move between the ordinary review and the payment check.
+    $oldRoot=$independentFile['folders'][0]['id'];
+    $newRoot=bin2hex(random_bytes(16));
+    $unrelatedRoot=bin2hex(random_bytes(16));
+    Db::run($blocker,"INSERT INTO document_folders(club_id,id,name,scope) VALUES(?,?,'New receipt root','finance'),
+        (?,?,'Unrelated receipt root','finance')",[$club,$newRoot,$club,$unrelatedRoot]);
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $documents->checkInvoiceAttachments([$doc]);
+        Db::run($blocker,'UPDATE document_folders SET parent_id=? WHERE club_id=? AND id=?',[$newRoot,$club,$oldRoot]);
+        $documents->checkInvoiceOriginals([$doc]);
+        $moved=$documents->currentFinancialDocument($doc);
+        appearanceCheck($moved['folders'][0]['id']===$newRoot && $moved['path']==='/New receipt root'.$independentFile['path'],
+            'the locked path follows a new parent absent from the display snapshot');
+        $blocker->exec('START TRANSACTION');
+        try{
+            appearanceCheck(Db::run($blocker,'SELECT id FROM document_folders WHERE club_id=? AND id=? FOR UPDATE NOWAIT',
+                [$club,$unrelatedRoot])->fetchColumn()===$unrelatedRoot,'another folder in the same club remains independently editable');
+            Db::run($blocker,'SELECT id FROM document_folders WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$club,$newRoot]);
+            throw new RuntimeException('Moved parent was not protected');
+        }catch(PDOException $e){
+            appearanceCheck((int)$e->errorInfo[1]===3572,'a newly discovered ancestor is locked before payment');
+        }finally{$blocker->rollBack();}
+    }finally{
+        $releaseReceipt();
+        Db::run($blocker,'UPDATE document_folders SET parent_id=NULL WHERE club_id=? AND id=?',[$club,$oldRoot]);
+        Db::run($blocker,'DELETE FROM document_folders WHERE club_id=? AND id IN (?,?)',[$club,$newRoot,$unrelatedRoot]);
+    }
+    $documents->newVersion($doc,1,'proof.txt','New evidence','Synthetic correction');
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        appearanceCheck($source->read($query)['state']==='ready' && $documents->listing($selection)[0]['revision']===2
+            && $approvals->currentState($receipt)['hash']!==$decision['hash'],'the next page reads the corrected attachment and approval hash');
+        $blocker->exec('START TRANSACTION');
+        try{
+            $lockFile='SELECT revision FROM document_files WHERE club_id=? AND document_id=? AND revision=? FOR UPDATE NOWAIT';
+            appearanceCheck((int)Db::run($blocker,$lockFile,[$club,$doc,1])->fetchColumn()===1,
+                'payment review leaves the superseded file version unlocked');
+            try{
+                Db::run($blocker,$lockFile,[$club,$doc,2]);
+                throw new RuntimeException('Latest file was not protected');
+            }catch(PDOException $e){
+                appearanceCheck((int)$e->errorInfo[1]===3572,'the latest revision stays locked until payment review ends');
+            }
+        }finally{$blocker->rollBack();}
+    }finally{$releaseReceipt();}
+    $transfers=new \Kulturhus\Verein\Finance\Banking\NativeTransfer\TransferRequests($manager,$owner['actor']);
+    $emptyHistory=\Kulturhus\Verein\ReimbursementActionOriginals::history($manager,$owner['actor'],$receipt);
+    appearanceCheck($finance->receiptPreview($receipt,true)===null,'an expense preview requires a verified manager page');
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $displayed=$finance->receiptPreview($receipt,true);
+        $review=$approvals->state($receipt);
+        $mailView=new \Kulturhus\Verein\InvoiceMailView($manager,$owner['actor']);
+        $before=$selects();
+        appearanceCheck($mailView->withMail([$doc])===[] && $selects()===$before,
+            'a readable upload without original mail needs no additional mail query');
+        $knownDocs=$documents->listing($selection);
+        $before=$selects();
+        appearanceCheck((new \Kulturhus\Verein\Documents($manager,$owner['actor']))->listing($selection)===$knownDocs
+            && $knownDocs[0]['id']===$doc && $selects()===$before,
+            'inventory and invoice panels reuse one authorised receipt listing');
+        appearanceCheck((new \Kulturhus\Verein\InvoiceSupplierContacts($manager,$owner['actor']))->forEntry($receipt)===null
+            && (new \Kulturhus\Verein\InvoiceInbox($manager,$owner['actor']))->eventAssignment($receipt)===null
+            && $items::forEntry($manager,$owner['actor'],$receipt)===[]
+            && (new \Kulturhus\Verein\Inventory($manager,$owner['actor']))->linkedItemsPage('expense',$receipt)['count']===0
+            && $approvals->state($receipt)===$review && $selects()===$before,
+            'empty expense panels and an absent approval require no further display queries');
+        $claims=new \Kulturhus\Verein\ExpenseReimbursements($manager,$owner['actor']);
+        appearanceCheck($claims->previewForEntry($receipt)===null,'a receipt without private advances needs no contact or payment row');
+        $before=$selects();
+        appearanceCheck($displayed['kind']==='expense' && $displayed['id']===$receipt
+            && \Kulturhus\Verein\ReimbursementActionOriginals::previewHistory($manager,$owner['actor'],$receipt)===$emptyHistory
+            && $selects()-$before===1,'an empty reimbursement timeline needs one read and no payment locks');
+        appearanceDeny(fn()=>\Kulturhus\Verein\ReimbursementActionOriginals::previewHistory($manager,$owner['actor'],$otherReceipt),
+            'the short history check still rejects income');
+        $blocker->exec('START TRANSACTION');
+        try{
+            appearanceCheck(Db::run($blocker,'SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE NOWAIT',
+                [$club,$receipt])->fetchColumn()===$receipt,'another user can edit the expense while the ordinary review renders');
+            $busy=$source->read($query);
+            appearanceCheck($busy['state']==='unavailable' && $busy['status']===503 && $busy['row']===null,
+                'a locked expense cannot be passed to the payment form');
+        }finally{$blocker->rollBack();}
+        (new \Kulturhus\Verein\Documents($blocker,$owner['actor']))->newVersion($doc,2,'proof.txt','Updated evidence','Concurrent file correction');
+        appearanceCheck($source->read($query)['state']==='ready','a file revision alone does not change the expense amount');
+        try{
+            $transfers->paymentSection($receipt,'',$review);
+            throw new RuntimeException('The payment form accepted a superseded document');
+        }catch(DomainException $changed){
+            appearanceCheck($changed->getCode()===409,'the payment review detects a concurrent file correction before opening a form');
+        }
+    }finally{$releaseReceipt();}
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $finance->receiptPreview($receipt,true);
+        $updatedReview=$approvals->state($receipt);
+        appearanceCheck($source->read($query)['state']==='ready' && $updatedReview['hash']!==$review['hash']
+            && $transfers->reviewedEntry($receipt,$updatedReview)===$transfers->entry($receipt),
+            'a new expense page opens with exactly the current transfer evidence');
+        foreach(['decision_id'=>'unexpected','documents_readable'=>false,'status'=>'approved'] as $field=>$difference){
+            appearanceDeny(fn()=>$transfers->reviewedEntry($receipt,array_replace($updatedReview,[$field=>$difference])),
+                'a stale expense review cannot start a payment with altered '.$field);
+        }
+    }finally{$releaseReceipt();}
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        appearanceCheck($finance->incomingPreview($receipt)===null,'an expense needs its locked original before the transfer form');
+        $earlier=$finance->incomingPreview($otherReceipt);
+        appearanceCheck($earlier!==null && $finance->entry($otherReceipt)===$earlier
+            && $finance->allocationFundingHistory($otherReceipt)===[],
+            'incoming receipt and allocation history can render before the final check');
+        Db::run($blocker,'UPDATE finance_entries SET version=version+1 WHERE club_id=? AND id=?',[$club,$otherReceipt]);
+        $changed=$source->read($source::request('finance',['entry'=>$otherReceipt]));
+        appearanceCheck($changed['state']==='unavailable' && $changed['status']===409 && $changed['row']===null
+            && $finance->currentEntry($otherReceipt)['version']===$earlier['version']+1,
+            'a concurrent correction cannot mix two original versions or populate the page cache');
+    }finally{$releaseReceipt();}
+    $mailBytes="From: sender@example.invalid\r\nSubject: Synthetic evidence\r\n\r\nUnsent local test";
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $finance->receiptPreview($receipt,true);
+        $beforeMail=$approvals->state($receipt);
+        Db::run($blocker,'INSERT INTO invoice_mail_originals(club_id,mailbox_key,message_uid,sha256,bytes,created_at) VALUES(?,?,?,?,?,?)',
+            [$club,'synthetic','17',hash('sha256',$mailBytes),$mailBytes,gmdate('c')]);
+        Db::run($blocker,'INSERT INTO invoice_mail_original_links VALUES(?,?,?,?)',[$club,$doc,'synthetic','17']);
+        appearanceCheck($mailView->withMail([$doc])===[] && $source->read($query)['state']==='ready',
+            'the earlier display keeps its original mail snapshot');
+        try{
+            $transfers->paymentSection($receipt,'',$beforeMail);
+            throw new RuntimeException('A concurrent original mail was missed');
+        }catch(DomainException $changed){
+            appearanceCheck($changed->getCode()===409,'a new mail invalidates the prepared payment review');
+        }
+    }finally{$releaseReceipt();}
+    $withMail=$approvals->state($receipt);
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $finance->receiptPreview($receipt,true);
+        appearanceCheck($approvals->state($receipt)===$withMail && $withMail['hash']!==$beforeMail['hash']
+            && $mailView->withMail([$doc])===[$doc=>true] && $mailView->listing($doc)[0]['available']
+            && $mailView->original($doc,'synthetic','17')===$mailBytes,
+            'the new display agrees with the independent mail hash and checks the original bytes');
+        $clarified=(new \Kulturhus\Verein\InvoiceApprovals($blocker,$owner['actor']))->clarify(
+            $receipt,$withMail['hash'],'','Synthetic clarification',bin2hex(random_bytes(16)));
+        appearanceCheck($approvals->state($receipt)===$withMail && $approvals->currentState($receipt)['decision_id']===(string)$clarified,
+            'a concurrent first decision is visible to the locking read even when the display had no approval');
+    }finally{$releaseReceipt();}
+    $independentEntry=$finance->entry($otherReceipt);
+    $independentSource=$documents->source('entry',$otherReceipt);
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $before=$selects();
+        appearanceCheck($finance->incomingPreview($otherReceipt)===$independentEntry
+            && $finance->allocations($otherReceipt)===[]
+            && $another->excessReturnsForEntry($otherReceipt)['total']===0
+            && $selects()===$before+1,'an empty payment history is known from the receipt alone');
+        $finance->positions('entry',$otherReceipt);
+        $before=$selects();
+        appearanceCheck($another->positionHistory('entry',$otherReceipt)===[] && $selects()===$before,
+            'no additional read for absent accounting revisions');
+        appearanceCheck($documents->receiptWithoutLinks($otherReceipt)
+            && $documents->source('entry',$otherReceipt)===$independentSource
+            && $documents->listing(['source_type'=>'entry','source_id'=>$otherReceipt])===[]
+            && $selects()===$before+2,'a checked receipt source and its path suffice when no documents are linked');
+        appearanceCheck(!$documents->receiptWithoutLinks($receipt) && $documents->listing($selection)[0]['id']===$doc,
+            'empty document information never crosses receipt boundaries');
+        (new \Kulturhus\Verein\Finance($blocker,$owner['actor']))->recordPayment(
+            $otherReceipt,(int)$independentEntry['version'],'budget-bank','2026-10-26','4.00');
+        $newLinks=$another->allocations($otherReceipt,false,true);
+        appearanceCheck(count($newLinks)===1 && $newLinks[0]['cents']==400,
+            'a locking payment read sees a concurrent first allocation even on an empty display');
+        $conflict=$source->read($source::request('finance',['entry'=>$otherReceipt]));
+        appearanceCheck($conflict['state']==='unavailable' && $conflict['status']===409,
+            'a new payment invalidates the prepared empty receipt');
+    }finally{$releaseReceipt();}
+    $link=$newLinks[0];
+    $finance->releaseAllocation($link['id'],(int)$link['transaction_version'],(int)$link['entry_version'],'Synthetic release');
+    $position=$finance->positions('entry',$otherReceipt)[0];
+    $finance->updatePositions('entry',$otherReceipt,(int)$finance->entry($otherReceipt)['version'],[[
+        'description'=>'Corrected synthetic item','amount'=>'10.00','sphere'=>$position['sphere'],'account'=>$position['account_code'],
+        'tax_rate'=>(string)$position['tax_rate'],'booking_key'=>$position['booking_key'],'input_tax'=>$position['input_tax'],
+    ]],'Synthetic revision');
+    $linked=$documents->upload('added.txt','New evidence',['title'=>'New receipt evidence','kind'=>'other',
+        'document_date'=>'2026-10-26','links'=>['entry:'.$otherReceipt]],bin2hex(random_bytes(16)));
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        appearanceCheck($finance->incomingPreview($otherReceipt)['allocated_cents']===0
+            && $finance->allocations($otherReceipt)[0]['void_reason']==='Synthetic release'
+            && $another->positionHistory('entry',$otherReceipt)[0]['reason']==='Synthetic revision',
+            'released payments and corrected positions remain visible at zero net payment');
+        appearanceCheck(!$documents->receiptWithoutLinks($otherReceipt)
+            && $documents->listing(['source_type'=>'entry','source_id'=>$otherReceipt])[0]['id']===$linked,
+            'the same connection sees a new document on the next page');
+    }finally{$releaseReceipt();}
+    $xmlReceipt=$finance->createEntry($expense,bin2hex(random_bytes(16)));
+    $xmlSelection=['source_type'=>'entry','source_id'=>$xmlReceipt];
+    $validator=new \Kulturhus\Verein\EInvoiceValidator($manager,$owner['actor']);
+    $xmlFiles=[];
+    $template='<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><cbc:ID>%s</cbc:ID></Invoice>';
+    for($i=0;$i<4;$i++){
+        $xml=sprintf($template,'Test-'.$i);
+        $xmlFiles[]=$documents->upload('invoice.xml',$xml,['title'=>'Test XML '.$i,'kind'=>'receipt',
+            'document_date'=>'2026-10-2'.$i,'links'=>['entry:'.$xmlReceipt]],bin2hex(random_bytes(16)));
+    }
+    $report=static function(string $file,string $state,string $body)use($manager,$owner,$club,$documents){
+        $data=$documents->file($file);
+        Db::run($manager,'INSERT INTO einvoice_validations(club_id,document_id,revision,sha256,actor_id,validator_sha256,configuration_sha256,state,scenario,report,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+            [$club,$file,$data['revision'],$data['sha256'],$owner['actor'],hash('sha256','local'),hash('sha256','test'),$state,'UBL',$body,gmdate('c')]);
+    };
+    $report($xmlFiles[0],'invalid','First check');
+    $report($xmlFiles[0],'valid','Latest check');
+    $report($xmlFiles[2],'valid','Previous revision');
+    $documents->newVersion($xmlFiles[2],1,'invoice.xml',sprintf($template,'Updated'),'Synthetic correction');
+    $independent=[];
+    foreach($documents->listing($xmlSelection) as $xmlRow){
+        $id=$xmlRow['id'];
+        $independent[$id]=['inspection'=>\Kulturhus\Verein\EInvoiceInspection::document($documents,$id),
+            'validation'=>$validator->latest($id)];
+    }
+    $lockedFiles=array_map($documents->currentFinancialDocument(...),$xmlFiles);
+    appearanceCheck(iterator_to_array($validator->receiptPreviews($xmlReceipt))===[],
+        'XML batch requires a verified page even with known identifiers');
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $finance->receiptPreview($xmlReceipt,true);
+        $approvals->state($xmlReceipt);
+        $attached=$documents->listing($xmlSelection);
+        appearanceCheck(array_column($attached,'id')===array_reverse($xmlFiles),
+            'multiple files retain the full document date order after review');
+        $before=$selects();
+        $previews=iterator_to_array($validator->receiptPreviews($xmlReceipt));
+        appearanceCheck($selects()===$before+1 && array_keys($previews)===array_keys($independent),
+            'one query supplies all small XML files and their latest reports in panel order');
+        foreach($previews as $id=>$preview){
+            $expectedReport=$independent[$id]['validation'];
+            $actualReport=$preview['validation'];
+            if($expectedReport!==null){
+                $expectedReport=array_intersect_key($expectedReport,array_flip(['id','revision','sha256','state','scenario','created_at','report','current']));
+                ksort($expectedReport);
+            }
+            if($actualReport!==null)ksort($actualReport);
+            appearanceCheck($preview['inspection']===$independent[$id]['inspection'] && $actualReport===$expectedReport,
+                'batched XML and validation fields match the independent read');
+        }
+        appearanceCheck($previews[$xmlFiles[0]]['validation']['report']==='Latest check'
+            && $previews[$xmlFiles[0]]['validation']['current'] && $previews[$xmlFiles[1]]['validation']===null
+            && !$previews[$xmlFiles[2]]['validation']['current']
+            && $previews[$xmlFiles[2]]['inspection']['fields']['Rechnungsnummer']==='Updated',
+            'current, missing and superseded reports remain distinct');
+        // Simulate an approval whose last batch no longer contains all direct links.
+        $documents->checkInvoiceOriginals([$xmlFiles[3]]);
+        $before=$selects();
+        appearanceCheck($documents->reviewedInvoiceOriginals($xmlFiles)===$lockedFiles && $selects()===$before+2,
+            'the transfer view locks earlier originals and ancestors together in the requested order');
+        $before=$selects();
+        appearanceCheck($documents->reviewedInvoiceOriginals([$xmlFiles[3]])===[$lockedFiles[3]] && $selects()===$before,
+            'the final approval batch remains reusable without a second locked read');
+        $different=new \Kulturhus\Verein\EInvoiceValidator($manager,$second);
+        appearanceCheck(iterator_to_array($different->receiptPreviews($xmlReceipt))===[],
+            'another actor cannot reuse the authorised XML rows');
+        $paused=$validator->receiptPreviews($xmlReceipt);
+        $paused->rewind();
+    }finally{$releaseReceipt();}
+    appearanceDeny(fn()=>$paused->next(),'a paused XML display cannot continue after its verified page closes');
+    $largeReport=str_repeat('R',65537);
+    $report($xmlFiles[1],'invalid',$largeReport);
+    $documents->newVersion($xmlFiles[3],1,'invoice.xml',sprintf($template,'Large').str_repeat(' ',1048576),'Large XML');
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $documents->listing($xmlSelection);
+        $before=$selects();
+        $previews=iterator_to_array($validator->receiptPreviews($xmlReceipt));
+        appearanceCheck($selects()===$before+3 && $previews[$xmlFiles[1]]['validation']['report']===$largeReport
+            && $previews[$xmlFiles[3]]['inspection']['fields']['Rechnungsnummer']==='Large',
+            'large XML and long report are read separately without truncating either one');
+    }finally{$releaseReceipt();}
+    $separate=$finance->createEntry($expense,bin2hex(random_bytes(16)));
+    $separateSource=$documents->source('entry',$separate);
+    $separateDoc=$documents->upload('separate.txt','Independent source path',[
+        'title'=>'Other folder','kind'=>'other','document_date'=>'2026-10-24',
+        'folder'=>$documents->saveFolder('',0,'Independent folder','','finance'),
+        'links'=>['entry:'.$separate]],bin2hex(random_bytes(16)));
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $finance->receiptPreview($separate,true);
+        $approvals->state($separate);
+        $before=$selects();
+        $rows=$documents->listing(['source_type'=>'entry','source_id'=>$separate]);
+        appearanceCheck($rows[0]['id']===$separateDoc && $rows[0]['folder_id']!==$separateSource['folder_id']
+            && $documents->source('entry',$separate)===$separateSource && $selects()>$before,
+            'the document folder never substitutes for a different expense folder');
+    }finally{$releaseReceipt();}
+    $partial=$finance->createEntry(array_replace($expense,['kind'=>'donation','description'=>'Partial receipt']),bin2hex(random_bytes(16)));
+    $finance->recordPayment($partial,1,'budget-bank','2026-10-24','3.00');
+    $expectedLinks=$finance->allocations($partial);
+    $movement=$expectedLinks[0]['transaction_id'];
+    $expectedMovement=$finance->transactionDetail($movement);
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        appearanceCheck($finance->incomingPreview($partial)['remaining_cents']===700 && $finance->allocations($partial)===$expectedLinks
+            && $finance->transactionDetail($movement)===$expectedMovement,'partial receipt matches independent allocation and bank reads');
+        $before=$selects();
+        appearanceCheck($another->allocations($partial)===$expectedLinks && $another->transactionDetail($movement)===$expectedMovement
+            && $selects()===$before,'the same receipt and bank movement need no repeated display queries');
+        appearanceCheck($another->allocations($receipt)===[] && $selects()>$before,'another receipt cannot reuse the payment links');
+        $before=$selects();
+        appearanceCheck($another->transactionDetail($movement,true)['id']===$movement && $selects()>$before,
+            'current bank proofs never reuse an ordinary read');
+        $before=$selects();
+        appearanceCheck($another->allocations($partial,false,true)===$expectedLinks && $selects()>$before,
+            'current allocations still take physical locks');
+    }finally{$releaseReceipt();}
+    $finance->recordPayment($partial,(int)$finance->entry($partial)['version'],'budget-bank','2026-10-25','7.00');
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        appearanceCheck($finance->incomingPreview($partial)['remaining_cents']===0 && count($another->allocations($partial))===2,
+            'new page on the same connection sees the second payment');
+        $before=$selects();
+        appearanceCheck($another->currentEntry($partial)['allocated_cents']===1000 && $selects()===$before+1,
+            'one current read covers both allocations and checks for stored funding');
+        $blocker->exec('START TRANSACTION');
+        try{
+            appearanceCheck(Db::run($blocker,'SELECT id FROM finance_allocations WHERE club_id=? AND id=? FOR UPDATE NOWAIT',
+                [$club,$link['id']])->fetchColumn()===$link['id'],'a separate receipt in this club stays editable');
+            foreach($finance->allocations($partial) as $part){
+                try{
+                    Db::run($blocker,'SELECT id FROM finance_allocations WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$club,$part['id']]);
+                    throw new RuntimeException('Missing payment lock');
+                }catch(PDOException $busy){
+                    appearanceCheck(($busy->errorInfo[1]??0)===3572,'each original allocation stays locked during the decision');
+                }
+            }
+        }finally{$blocker->rollBack();}
+    }finally{$releaseReceipt();}
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $finance->incomingPreview($partial);
+        $blocker->exec('START TRANSACTION');
+        try{
+            Db::run($blocker,'SELECT id FROM finance_allocations WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$club,$part['id']]);
+            $busy=$source->read($source::request('finance',['entry'=>$partial]));
+            appearanceCheck($busy['state']==='unavailable' && $busy['status']===503 && $busy['row']===null,
+                'a busy allocation prevents approval even after a complete display');
+        }finally{$blocker->rollBack();}
+    }finally{$releaseReceipt();}
+    $manager->beginTransaction();
+    try{
+        $ledger=\Kulturhus\Verein\PaymentFundingLedger::entry($manager,$club,$partial,1000,true);
+        $stored=\Kulturhus\Verein\PaymentFundingLedger::storeBaselines($manager,$ledger,$owner['actor'],'2026-10-26T12:00:00.000000+00:00');
+        appearanceCheck(count($stored)===2,'two synthetic original amounts saved for the funded receipt');
+        $manager->commit();
+    }finally{if($manager->inTransaction())$manager->rollBack();}
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $finance->incomingPreview($partial);
+        $blocker->exec('START TRANSACTION');
+        try{
+            Db::run($blocker,'SELECT id FROM finance_allocations WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$club,$link['id']]);
+            $request=$source::request('finance',['entry'=>$partial]);
+            $checked=$source->read($request);
+            appearanceCheck($checked['state']==='ready' && $checked['row']['allocated_cents']===1000,
+                'full funding verification tolerates a write lock on another receipt');
+        }finally{$blocker->rollBack();}
+    }finally{$releaseReceipt();}
+    [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
+    try{
+        $finance->incomingPreview($partial);
+        $blocker->exec('START TRANSACTION');
+        try{
+            Db::run($blocker,'SELECT allocation_id FROM finance_allocation_funding WHERE club_id=? AND allocation_id=? FOR UPDATE NOWAIT',
+                [$club,$part['id']]);
+            $busy=$source->read($request);
+            appearanceCheck($busy['state']==='unavailable' && $busy['status']===503 && $busy['row']===null,
+                'an unavailable original cent record prevents a payment decision');
+        }finally{$blocker->rollBack();}
+    }finally{$releaseReceipt();}
     $before=$selects();
     $dayBinding=ManagerBridge::bindPage($manager,$guarded,$day);
     appearanceCheck($dayBinding!==null && $selects()===$before+1,'sliding session validates with one locked query');

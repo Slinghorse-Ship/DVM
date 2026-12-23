@@ -42,7 +42,14 @@ $check($txChosen['data']['notice_document_id']===$txNotices[1]&&$txChosen['data'
 $txCleared=FinanceTaxContext::select($db,'own-list-admin',$txChosen,'clear');
 $check($txCleared['data']['notice_document_id']===''&&$txCleared['data']['office']===$txPrivate['data']['office']&&$txCleared['data']['fiscal_start']==='0','private notice clearing changes only the consciously requested link');
 $db->beginTransaction();try{
+ $noticeSelects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+ $initialSelects=$noticeSelects();
  $page=FinanceTaxContext::page($db,'own-list-admin','Own tax','1');$check(count($page['rows'])===6&&$page['total']===8&&$page['pages']===2,'actual readable PDF tax notices use six-row pages without loading original PDF bytes');
+ $check($noticeSelects()-$initialSelects<20,'current notice page reads files and ancestors in batches');
+ foreach($page['rows'] as $source){
+     $check($source===$txDocuments->taxNotice($source['document']['id']), 'batch metadata equals the explicit original including current file hashes and folders');
+ }
+
  $txDeny(fn()=>FinanceTaxContext::page($db,'own-list-admin','','999999'),422,'whole unavailable notice page chooses no replacement');
  $txDeny(fn()=>FinanceTaxContext::page($db,'own-list-admin',str_repeat('🙂',151),'1'),422,'whole overlong Unicode notice query cannot become a shortened search');
 }finally{$db->rollBack();}

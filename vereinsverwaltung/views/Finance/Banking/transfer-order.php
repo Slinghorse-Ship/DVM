@@ -78,11 +78,11 @@ $transferStates = [
     'submitted' => 'Bei der Bank eingereicht',
     'cancelled' => 'Verworfen',
 ];
-$showTransferCard = $transferOrder || $transferError !== '' || isset($_GET['transfer_new']) || $transferOrders || !$paymentOpen || ($approvalReady && $paymentOpen);
+$showTransferCard = $paymentReported || $transferOrder || $transferError !== '' || isset($_GET['transfer_new']) || $transferOrders || !$paymentOpen || ($approvalReady && $paymentOpen);
 ?>
 <?php if ($showTransferCard): ?>
 <section class="card" id="invoice-transfer">
-    <h2><?= $paymentOpen ? 'Bezahlen' : 'Zahlungsstatus' ?></h2>
+    <h2><?= $paymentOpen && !$paymentReported ? 'Überweisung vorbereiten' : 'Zahlungsstatus' ?></h2>
     <?php if ($paymentOpen && !$approvalReady): ?><p class="notice"><strong>Rechnung zuerst prüfen und freigeben.</strong> <a href="#invoice-approval">Zum Prüfen</a></p><?php endif ?>
     <?php if ($paymentReported): ?><p class="notice" role="status"><strong>Bereits als bezahlt gemeldet.</strong> Keine zweite Zahlung.</p><?php endif ?>
     <?php if ($transferError !== ''): ?><p class="error" role="alert"><?= e($transferError) ?></p><?php endif ?>

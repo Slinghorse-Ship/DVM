@@ -7,7 +7,9 @@ const go=(p,url)=>p.goto(url,{waitUntil:'domcontentloaded'});
 async function login(p,origin,role,locale){
  await go(p,origin+'/login');await p.locator('[name=email]').fill(f.accounts[role].email);await p.locator('[name=password]').fill(f.password);
  await Promise.all([p.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login'),p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
- await p.waitForFunction(()=>!document.querySelector('form [name=operation][value=login]')&&document.querySelector('main')&&!/^\/login\/?$/.test(location.pathname));
+ await p.waitForURL(url=>url.pathname==='/vereinsverwaltung/');
+ await p.locator('main').first().waitFor({state:'visible'});
+ await p.locator('form [name=operation][value=login]').waitFor({state:'detached'});
  await go(p,origin+'/account?section=language');const form=p.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);
  await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),form.getByRole('button').click()]);
 }
@@ -26,7 +28,20 @@ try{
   index++;const origin=f.origins[profile.app],t=(de,en)=>profile.locale==='en'?en:de;console.log('Receipt documents '+profile.tag);
   for(const[role,offset]of[['admin',0],['reader',16],['foreign',32]]){
    stage=profile.tag+'/'+role;const context=await browser.newContext({javaScriptEnabled:profile.js,viewport:{width:390,height:1000},hasTouch:true,serviceWorkers:'block',extraHTTPHeaders:{'X-Owned-Finance-Help-Client':String(index+offset)}});
-   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(external++,route.abort()));context.on('request',r=>{if(r.method()==='POST'){posts++;if(new URL(r.url()).pathname.startsWith('/vereinsverwaltung/'))financialPosts++;}});
+   await context.route('**/*',route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.origin!==origin){external++;return route.abort();}
+    if(req.method()==='POST'){
+     posts++;
+     if(url.pathname.startsWith('/vereinsverwaltung/')){
+      const form=new URLSearchParams(req.postData()||'');
+      const language=url.searchParams.get('view')==='settings'&&url.searchParams.get('tab')==='account'
+       &&url.searchParams.get('account_native')==='1'&&form.get('action')==='account-native'&&form.get('operation')==='select-language';
+      if(!language){financialPosts++;return route.abort();}
+     }
+    }
+    return route.continue();
+   });
    const p=await context.newPage();p.on('pageerror',e=>errors.push(e.message));await login(p,origin,role,profile.locale);
    for(const[state,entry]of Object.entries(f.data.entries)){
     if(role==='foreign'&&!['issued','donation'].includes(state))continue;stage=profile.tag+'/'+role+'/'+state;
@@ -64,5 +79,6 @@ try{
   }
   results.push(profile.tag);
  }
+ if(external||errors.length||financialPosts)console.error({external,errors:errors.slice(0,2),financialPosts});
  check(results.length>0&&external===0&&errors.length===0&&financialPosts===0,'actual UI and original downloads require no external requests scripts or financial POSTs');fs.writeFileSync(f.root+'/receipt-documents-results.json',JSON.stringify(results));console.log(JSON.stringify({suite:'receipt-documents-browser',checks,views,profiles:results.length,posts,financial_posts:financialPosts,external_requests:external,javascript_errors:errors}));
 }catch(error){console.error('Receipt documents stage '+stage);for(const c of browser.contexts())for(const p of c.pages()){fs.writeFileSync('/workspace/kulturhus-gen76-browser-failure.html',await p.content(),{mode:0o600});await p.screenshot({path:'/workspace/kulturhus-gen76-browser-failure.png',fullPage:false}).catch(()=>{});}throw error;}finally{await browser.close();}

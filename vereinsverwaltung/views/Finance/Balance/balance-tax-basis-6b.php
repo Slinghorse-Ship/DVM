@@ -2,7 +2,7 @@
 $sixItems=$report['asset_schedule']['items']??[];if(!$sixItems)return;
 $sixStored=$b['review']['basis_reduction_6b']??[];$sixPost=$submitted&&input($_POST,'action')==='tax-filing-balance-basis-6b'&&is_array($_POST['basis_6b']??null)?$_POST['basis_6b']:[];
 $sixValue=static fn(string $key,string $default=''):string=>is_string($sixPost[$key]??null)?$sixPost[$key]:$default;
-$sixDocs=array_filter($documents->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$sixDocs=($balanceEvidenceOptions??=$documents->financialEvidenceOptions());
 $sixAccounts=['reduction_account'=>'Kürzungskonto 62490','regular_account'=>'Reguläres Abschreibungskonto 62210','reserve_account'=>'Rücklagenkonto 29810','release_account'=>'Auflösungskonto 49270'];
 $sixKinds=['land'=>'Grund und Boden','building'=>'Gebäude'];
 $sixDates=['held_since'=>'Ununterbrochenes inländisches Anlagevermögen seit','sold_on'=>'Ursprüngliche Veräußerung am','building_completed_on'=>'Ersatzgebäude ursprünglich fertiggestellt am'];

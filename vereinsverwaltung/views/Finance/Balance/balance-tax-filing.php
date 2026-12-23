@@ -1,4 +1,5 @@
 <?php declare(strict_types=1);
+$balanceEvidenceOptions=null; // Shared only by the forms in this render.
 
 $balanceFilingMessages=$annualTaxMessages??[];
 $bt=static fn(string $source):string=>\Kulturhus\Native\Language\BalanceFilingMessages::text($source,$balanceFilingMessages);

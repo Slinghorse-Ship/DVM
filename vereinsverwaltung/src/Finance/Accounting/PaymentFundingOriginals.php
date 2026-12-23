@@ -44,14 +44,14 @@ final class PaymentFundingOriginals
     public static function allocations(PDO $db,string $club,string $entry,bool $current=false):array
     {
         $lock=self::current($db,$current);
-        $q=$db->prepare('SELECT l.*,t.account_id AS source_account_id,t.booked_on AS source_booked_on,t.cents AS source_cents,t.source AS source_kind,t.reversal_of,returned.id AS returned_id FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id LEFT JOIN finance_transactions returned ON returned.club_id=t.club_id AND returned.reversal_of=t.id WHERE l.club_id=? AND l.entry_id=? ORDER BY t.booked_on,t.id,l.id'.$lock);$q->execute([$club,$entry]);return $q->fetchAll();
+        $q=$db->prepare('SELECT l.*,t.account_id AS source_account_id,t.booked_on AS source_booked_on,t.cents AS source_cents,t.source AS source_kind,t.reversal_of,returned.id AS returned_id FROM finance_allocations l FORCE INDEX (allocations_entry) STRAIGHT_JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id LEFT JOIN finance_transactions returned ON returned.club_id=t.club_id AND returned.reversal_of=t.id WHERE l.club_id=? AND l.entry_id=? ORDER BY t.booked_on,t.id,l.id'.$lock);$q->execute([$club,$entry]);return $q->fetchAll();
     }
 
     /** Plan the existing canonical contiguous funding without creating any baseline on preview. */
     public static function baseline(PDO $db,string $club,string $entry,int $face,bool $current=false):array
     {
         $lock=self::current($db,$current);$allocations=self::allocations($db,$club,$entry,$current);$stored=[];
-        if(PaymentFunding::available($db)){$q=$db->prepare('SELECT * FROM finance_allocation_funding WHERE club_id=? AND entry_id=? ORDER BY allocation_id'.$lock);$q->execute([$club,$entry]);foreach($q as$row)$stored[$row['allocation_id']]=$row;}
+        if(PaymentFunding::available($db)){$q=$db->prepare('SELECT * FROM finance_allocation_funding FORCE INDEX (funding_entry) WHERE club_id=? AND entry_id=? ORDER BY allocation_id'.$lock);$q->execute([$club,$entry]);foreach($q as$row)$stored[$row['allocation_id']]=$row;}
         $hasBasis=(bool)$stored;$next=0;$proposals=[];
         foreach($allocations as$allocation){
             if($allocation['voided_at']!==null||$allocation['reversal_of']!==null||$allocation['returned_id']!==null)continue;

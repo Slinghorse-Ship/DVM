@@ -37,6 +37,18 @@ $catalogue=new \Kulturhus\Verein\Registry($db,'test-admin');
 $empty=$catalogue->contactPage(['q'=>'No matching profile'],1,25,2025);
 $expect(!$empty['rows'] && count($empty['dues']['former'])===1 && $empty['dues']['former'][0]['payment_state']==='paid',
     'Empty page preserves the confirmed former payer and payment without inventing a contact');
+foreach(['all','current','members'] as $list){
+    $page=$catalogue->contactPage(['list'=>$list],1,25,2025);
+    $expect($page['dues']===$empty['dues'],'Confirmed former payment stays visible exactly once on '.$list);
+    if($list==='all'){
+        $expect($page['total']===1 && $page['rows'][0]['name']==='Synthetic Past'
+            && $page['rows'][0]['member_status']==='kontakt' && $page['rows'][0]['member_number']===null,
+            'Exit year alone creates one contact without inventing a membership');
+    }else{
+        $expect($page['total']===0 && $page['rows']===[],'Exit year alone does not create a member on '.$list);
+    }
+}
+
 $deny(fn()=>$f->matchPastDues($t,1,$form,$key()));
 $t=$make();
 $deny(fn()=>$f->matchPastDues($t,1,$form,$key()));
@@ -77,6 +89,64 @@ foreach(['2025'=>1000,'2023'=>0] as $year=>$count){
     $expect($queries<100,'Unbounded queries');
     printf("%d results, %d queries, %.3f seconds\n",$count,$queries,microtime(true)-$start);
 }
+// Review only the visible suggestions. The payment form still needs every
+// candidate, including ties, the family payer and unrelated alternatives.
+$db->beginTransaction();
+try{
+    foreach(['Ada Muster','Bert Muster','Clara Muster','Doris Muster','Erik Muster','Zita Muster',
+        'Nora Winter','Rene Sommer','Greta Frost'] as $i=>$label){
+        $c->execute(['hint-'.$i,$label]);
+        $m->execute([$key(),'hint-'.$i,'HINT-'.$i,'aktiv',null]);
+    }
+    $db->exec("INSERT INTO member_families(club_id,id,name,payer_contact_id) VALUES('history-test','winter','Winter','hint-6');
+        INSERT INTO member_family_people(club_id,contact_id,family_id) VALUES('history-test','hint-6','winter'),('history-test','hint-7','winter')");
+    $single=(int)array_values(array_filter($f->duesPayers(),fn($p)=>$p['id']==='hint-8'))[0]['amount_cents'];
+    $insert=$db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,request_key,fingerprint)
+        VALUES(?,'history-test',?,'2025-04-01',?,'Pruefgruppe 2025',?,'manual',?,?)");
+    foreach(['Zita Muster','Muster','Rene Sommer','Greta Frost','Greta Frost','Unbekannt'] as $i=>$name){
+        $insert->execute(['case-'.$i,$account,$name,in_array($i,[1,3],true)?$single:137,$key(),hash('sha256',$key())]);
+    }
+    $db->prepare("INSERT INTO finance_allocations(id,club_id,transaction_id,entry_id,cents,request_key)
+        VALUES(?,'history-test','case-4',?,10,?)")->execute([$key(),$copy,$key()]);
+    foreach([true,false] as $all){
+        $complete=$f->possibleDues($account,'Pruefgruppe','2025',$all);
+        $compact=$f->possibleDues($account,'Pruefgruppe','2025',$all,1,true);
+        $expected=$all?['case-0','case-1','case-2','case-3','case-4','case-5']:['case-0','case-1','case-2','case-3'];
+        $expect(array_column($complete['rows'],'id')===$expected && array_column($compact['rows'],'id')===$expected,
+            'A late strong name and a relative qualify but partial and unmatched amounts require all deposits');
+        $expect($complete['counts']===$compact['counts'] && count($complete['states'][2025])>500
+            && count($compact['states'][2025])<=6,'Only visible payer states are read in the overview');
+        foreach($complete['rows'] as $i=>$row){
+            $row['hints']['names']=array_slice($row['hints']['names'],0,3,true);
+            $expect($row===$compact['rows'][$i],'The visible matches, balances, order and certainty remain identical');
+        }
+        $expect(count($complete['rows'][0]['hints']['names'])===6 && !$compact['rows'][0]['certain']
+            && !$compact['rows'][1]['certain'] && $compact['rows'][3]['certain'],'Common names stay ambiguous and one exact full payment stays certain');
+        $familyKey=array_key_first($compact['rows'][2]['hints']['names']);
+        $expect($complete['choices'][$familyKey]['id']==='hint-6','A relative still suggests the responsible family payer');
+    }
+}finally{$db->rollBack();}
+// Unrelated deposits before the first eligible row must not shift the
+// selected payments. Exercise both the bounded preview and a larger shift.
+$db->beginTransaction();
+try{
+    $selects=fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $before=$selects();
+    $first=$f->possibleDues($account,'','2025',false,1);
+    $regular=$selects()-$before;
+    $last=$f->possibleDues($account,'','2025',false,99999);
+    $otherDeposit=$db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,request_key,fingerprint)
+        VALUES(?,'history-test',?,'2025-05-01','Unrelated','Spende 2025',137,'manual',?,?)");
+    foreach([2,23] as $extra){
+        for($i=0;$i<$extra;$i++)$otherDeposit->execute([$key(),$account,$key(),hash('sha256',$key())]);
+        $before=$selects();
+        $shifted=$f->possibleDues($account,'','2025',false,1);
+        $reads=$selects()-$before;
+        $expect($shifted===$first,'Exclusions leave the first twenty actual payments and reasons unchanged');
+        $expect($reads===$regular+($extra===2?0:1),'Only a large shift needs one extra selection');
+        $expect($f->possibleDues($account,'','2025',false,99999)===$last,'Oversized pages retain every last payment after exclusions');
+    }
+}finally{$db->rollBack();}
 $multi=$f->createTransaction(['account'=>$account,'booked_on'=>'2026-01-03','direction'=>'income','amount'=>'78','counterparty'=>'Fixture','description'=>'Mitgliedsbeitrag 2025 und 2026'],$key());
 foreach(['2025','2026','2024'] as $y){
     $r=$f->possibleDues($account,$multi,$y,false);

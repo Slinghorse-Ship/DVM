@@ -4,7 +4,13 @@ use Kulturhus\Verein\{WorkspaceAccess,Registry};
 $oldHelpManagerMode=getenv('KH_NATIVE_MANAGER');putenv('KH_NATIVE_MANAGER=1');
 $settingsAccess=new WorkspaceAccess($db,'own-help-settings');
 $check($settingsAccess->allows(['view'=>'settings'])&&!$settingsAccess->allows(['view'=>'settings','tab'=>'cache'])&&!$settingsAccess->allows(['view'=>'settings','tab'=>'extensions']),'delegated settings remain available without exposing inaccessible technical destinations');
-$expected=['own-list-admin'=>24,'own-list-reader'=>12,'own-report-general'=>6,'own-help-editor'=>6,'own-help-settings'=>10];
+$editorAccess=new WorkspaceAccess($db,'own-help-editor');
+foreach([[],['help_topic'=>'website'],['help_topic'=>'api-access']] as $editorQuery){
+    $restricted=TaskHelp::prepare($editorAccess,false,false,$editorQuery);
+    $check($restricted['status']===403 && $restricted['state']==='blocked' && $restricted['topics']===[] && $restricted['selected']===null,
+        'editor-only accounts have no help index or article through direct URLs');
+}
+$expected=['own-list-admin'=>24,'own-list-reader'=>12,'own-report-general'=>6,'own-help-settings'=>10];
 foreach($expected as$actor=>$count){$access=new WorkspaceAccess($db,$actor);$r=new Registry($db,$actor);$f=new \Kulturhus\Verein\Finance($db,$actor);$index=TaskHelp::prepare($access,$r->canWrite(),$f->canWrite(),[]);$check($index['state']==='index'&&count($index['topics'])===$count,'current rights select exactly the available original help topics '.$actor.' '.json_encode(array_keys($index['topics'])));$check($access->allows(['view'=>'help'])&&!$access->allows(['view'=>'handbook']),'current task help is available while obsolete handbook stays denied '.$actor);foreach($index['topics']as$topic)foreach($topic['links']as$link)$check($access->allows($link[1])&&(!($link[3]??false)||$r->canWrite()),'help uses only currently authorized read destinations');$selected=TaskHelp::prepare($access,$r->canWrite(),$f->canWrite(),['help_topic'=>'bank']);$check($selected['state']===(in_array($actor,['own-list-admin','own-list-reader'],true)?'selected':'blocked')&&(in_array($actor,['own-list-admin','own-list-reader'],true)||$selected['selected']===null),'explicit finance topic cannot be replaced by another available article '.$actor);}
 $access=new WorkspaceAccess($db,'own-list-reader');$read=TaskHelp::prepare($access,false,false,['help_topic'=>'members']);$check(!$read['selected']['can_edit']&&count($read['selected']['links'])===1&&$read['selected']['links'][0][1]===['view'=>'members','list'=>'members'],'member reader has a clear editing limit and no Excel mutation/export shortcut');
 foreach(['', '0','bank-suffix',str_repeat('🙂',151),['bank','0'],null,1]as$raw){$state=TaskHelp::prepare($access,false,false,['help_topic'=>$raw]);$check($state['state']==='invalid'&&$state['status']===422&&$state['raw']===$raw&&$state['selected']===null,'unsupported complete topic remains visible without a replacement article');}

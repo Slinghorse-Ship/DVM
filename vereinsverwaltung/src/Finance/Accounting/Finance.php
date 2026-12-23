@@ -79,10 +79,15 @@ final class Finance
         if(!mb_check_encoding($v,'UTF-8')||mb_strlen($v,'UTF-8')>$max||($required&&$v===''))throw new DomainException('Bitte '.$key.' ausfüllen und die Feldlänge beachten.');
         return $v;
     }
-    private function transaction(callable $fn):mixed
+    private function transaction(callable $fn,bool $plainReceipt=false):mixed
     {
-        $this->actor(true);
-        $this->db->beginTransaction();
+        if($plainReceipt&&$this->db instanceof MySqlDatabaseConnection){
+            // createEntryLocked checks the current writer inside this transaction.
+            $this->db->beginReceiptTransaction();
+        }else{
+            $this->actor(true);
+            $this->db->beginTransaction();
+        }
         try{$result=$fn();$this->db->commit();return $result;}catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
     }
     private function audit(array $a,string $action,string $id,int $version):void
@@ -163,12 +168,30 @@ final class Finance
     public function paymentAccounts():array{return array_values(array_filter($this->accounts(),fn($a)=>$a['active']));}
     public function accountSettings(string $id):array
     {
-        $a=$this->actor();$this->account($id);
+        $a=$this->actor();
+        $page=Permissions::verifiedPage($this->db,$this->actorId);
+        if($page){
+            // A verified GET runs in START TRANSACTION READ ONLY. Read current
+            // switches together with the account, never a stale menu option.
+            try{
+                $q=$this->db->prepare('SELECT COALESCE(s.fints_read,1) fints_read,COALESCE(s.fints_write,0) fints_write,
+                    COALESCE(s.active,1) active,COALESCE(s.tax_account,\'\') tax_account,COALESCE(s.version,0) version
+                    FROM finance_accounts a LEFT JOIN finance_account_settings s
+                      ON s.club_id=a.club_id AND s.account_id=a.id
+                    WHERE a.club_id=? AND a.id=? FOR SHARE NOWAIT');
+                $q->execute([$a['club_id'],$id]);
+                return $q->fetch()?:throw new DomainException('Konto nicht verfügbar.');
+            }catch(\PDOException $failure){
+                if(!in_array((int)($failure->errorInfo[1]??0),[1054,1146],true))throw $failure;
+            }
+        }
+        $this->account($id);
         // Older isolated callers can inspect historical accounts before the additive migration.
         if(!Database::tableExists($this->db,'finance_account_settings'))return ['active'=>1,'tax_account'=>'','fints_read'=>1,'fints_write'=>0,'version'=>0];
         $columns=Database::columns($this->db,'finance_account_settings');
         $select='active,tax_account,version'.(in_array('fints_read',$columns,true)?',fints_read':'').(in_array('fints_write',$columns,true)?',fints_write':'');
-        $q=$this->db->prepare('SELECT '.$select.' FROM finance_account_settings WHERE club_id=? AND account_id=?'.($this->db->inTransaction()?' FOR UPDATE':''));$q->execute([$a['club_id'],$id]);$row=$q->fetch()?:['active'=>1,'tax_account'=>'','version'=>0];return array_replace(['fints_read'=>1,'fints_write'=>0],$row);
+        $lock=$page?' FOR SHARE NOWAIT':($this->db->inTransaction()?' FOR UPDATE':'');
+        $q=$this->db->prepare('SELECT '.$select.' FROM finance_account_settings WHERE club_id=? AND account_id=?'.$lock);$q->execute([$a['club_id'],$id]);$row=$q->fetch()?:['active'=>1,'tax_account'=>'','version'=>0];return array_replace(['fints_read'=>1,'fints_write'=>0],$row);
     }
     public function requireActiveAccount(string $id):array
     {
@@ -262,29 +285,80 @@ final class Finance
         return $this->accountRows($this->actor(),false);
     }
 
+    // Aggregate the club's ledger once even when the optimizer would scan
+    // all its postings for each account in a correlated balance subquery.
+    private const ACCOUNT_BALANCE='a.opening_cents+COALESCE(t.posted,0) AS balance_cents';
+    private const ACCOUNT_POSTINGS='FROM finance_accounts a LEFT JOIN (
+        SELECT /*+ JOIN_INDEX(ft PRIMARY) */ club_id,account_id,SUM(cents) AS posted FROM finance_transactions ft
+        WHERE club_id=? GROUP BY club_id,account_id
+    ) t ON t.club_id=a.club_id AND t.account_id=a.id';
+    private const PAGE_ACCOUNTS="SELECT a.*,".self::ACCOUNT_BALANCE.",COALESCE(s.active,1) AS active,COALESCE(s.tax_account,'') AS tax_account,
+        COALESCE(s.version,0) AS version,COALESCE(s.fints_read,1) AS fints_read,COALESCE(s.fints_write,0) AS fints_write
+        ".self::ACCOUNT_POSTINGS." LEFT JOIN finance_account_settings s ON s.club_id=a.club_id AND s.account_id=a.id
+        WHERE a.club_id=?";
+
+    private ?\WeakMap $pageAccounts=null;
+
+    private ?\WeakMap $pageAccountOptions=null;
+
+    /** Filters need the active account names, never a sum of all postings. */
+    public function paymentAccountOptions():array
+    {
+        return $this->activeAccountOptions($this->actor(),false);
+    }
+
+    private function activeAccountOptions(array $actor,bool $snapshot):array
+    {
+        $club=$actor['club_id'];
+        if($this->db instanceof MySqlDatabaseConnection && ($page=$this->db->pageRead())!==null){
+            $this->pageAccountOptions??=new \WeakMap();
+            if(isset($this->pageAccountOptions[$page][$club]))return $this->pageAccountOptions[$page][$club];
+            if(!isset($this->pageAccounts[$page][$club])){
+                try{
+                    $q=$this->db->prepare('SELECT a.id,a.name,a.kind FROM finance_accounts a
+                        LEFT JOIN finance_account_settings s ON s.club_id=a.club_id AND s.account_id=a.id
+                        WHERE a.club_id=? AND COALESCE(s.active,1)<>0 ORDER BY a.name');
+                    $q->execute([$club]);
+                    $rows=$q->fetchAll();
+                    $this->pageAccountOptions[$page]=[$club=>$rows];
+                    return $rows;
+                }catch(\PDOException $failure){
+                    if(!in_array((int)($failure->errorInfo[1]??0),[1054,1146],true))throw $failure;
+                }
+            }
+        }
+        // Keep the existing locking and upgrade fallback outside a verified page.
+        $rows=[];
+        foreach($this->accountRows($actor,$snapshot) as $a){
+            if($a['active'])$rows[]=['id'=>$a['id'],'name'=>$a['name'],'kind'=>$a['kind']];
+        }
+        return $rows;
+    }
+
     /** Fetch settings once per club. Read-only previews use the transaction snapshot. */
     private function accountRows(array $actor,bool $snapshot):array
     {
         $club=$actor['club_id'];
-        $balance='a.opening_cents+COALESCE((SELECT SUM(t.cents) FROM finance_transactions t WHERE t.club_id=a.club_id AND t.account_id=a.id),0) AS balance_cents';
-        if($this->db instanceof MySqlDatabaseConnection && $this->db->pageRead()!==null){
+        if($this->db instanceof MySqlDatabaseConnection && ($page=$this->db->pageRead())!==null){
+            // The account selector and the review share one read-only snapshot.
+            // Every caller still resolves the actor and checks its own permission.
+            $this->pageAccounts??=new \WeakMap();
+            if(isset($this->pageAccounts[$page][$club]))return $this->pageAccounts[$page][$club];
             try{
-                $q=$this->db->prepare("SELECT a.*,$balance,COALESCE(s.active,1) AS active,COALESCE(s.tax_account,'') AS tax_account,
-                    COALESCE(s.version,0) AS version,COALESCE(s.fints_read,1) AS fints_read,COALESCE(s.fints_write,0) AS fints_write
-                    FROM finance_accounts a LEFT JOIN finance_account_settings s ON s.club_id=a.club_id AND s.account_id=a.id
-                    WHERE a.club_id=? ORDER BY a.name");
-                $q->execute([$club]);
+                $q=$this->db->prepare(self::PAGE_ACCOUNTS." ORDER BY a.name");
+                $q->execute([$club,$club]);
                 $rows=$q->fetchAll();
                 foreach($rows as &$row)$row['balance_cents']=(int)$row['balance_cents'];
                 unset($row);
+                $this->pageAccounts[$page]=[$club=>$rows];
                 return $rows;
             }catch(\PDOException $failure){
                 // Optional account columns may not exist during a package upgrade.
                 if(!in_array((int)($failure->errorInfo[1]??0),[1054,1146],true))throw $failure;
             }
         }
-        $q=$this->db->prepare("SELECT a.*,$balance FROM finance_accounts a WHERE a.club_id=? ORDER BY name");
-        $q->execute([$club]);$rows=$q->fetchAll();
+        $q=$this->db->prepare("SELECT a.*,".self::ACCOUNT_BALANCE." ".self::ACCOUNT_POSTINGS." WHERE a.club_id=? ORDER BY name");
+        $q->execute([$club,$club]);$rows=$q->fetchAll();
         if(!$rows)return [];
         $settings=[];$defaults=['active'=>1,'tax_account'=>'','version'=>0,'fints_read'=>1,'fints_write'=>0];
         if($this->hasTable('finance_account_settings')){
@@ -309,14 +383,124 @@ final class Finance
         unset($row);
         return $rows;
     }
+    /** Preserve field order for the JSON stored with an invoice approval. */
+    private function entryFields():string
+    {
+        return 'e.*,'.self::pastSettledSql().' past_settled,r.reversed_on,r.reason,'.$this->allocatedSql().' AS allocated_cents';
+    }
+    /** One original per authenticated read-only page. Other services on the
+     * same connection still check their actor and their own operation. */
+    private static ?\WeakMap $pageOriginals=null;
+
+    public function incomingPreview(string $id):?array
+    {
+        return $this->receiptPreview($id,false);
+    }
+
+    /** Display only. Never satisfies currentEntry(). An expense must be
+     * checked by originalEntry() before even preparing the payment form. */
+    public function receiptPreview(string $id,bool $includeExpenses):?array
+    {
+        if(!Permissions::verifiedPage($this->db,$this->actorId))return null;
+        $row=$this->pageOriginal($id);
+        $first=$row===null;
+        if($first){
+            try{$row=$this->readEntry($id,true);}catch(DomainException){return null;}
+            $empty=[];
+            foreach(['allocations','revisions','supplier','event','items','inventory','approval'] as $panel){
+                $field='_has_'.$panel;
+                if($row[$field]!==null)$empty[$panel]=!$row[$field];
+                unset($row[$field]);
+            }
+        }
+        if($row['id']!==$id)return null;
+        if(!in_array($row['kind'],['income','donation','contribution'],true)
+            && !($includeExpenses && $row['kind']==='expense'))return null;
+        if($first)$this->rememberOriginal($row,false,$empty);
+        return $row;
+    }
+
+    private function rememberOriginal(array $row,bool $locked,array $empty=[]):void
+    {
+        self::$pageOriginals??=new \WeakMap();
+        $page=$this->db->pageRead();
+        $previous=self::$pageOriginals[$page][$this->actorId]??null;
+        if($locked && ($previous['row']??null)===$row)$empty=$previous['empty'];
+        self::$pageOriginals[$page]=[$this->actorId=>compact('row','locked','empty')];
+    }
+
+    /** Only for ordinary reads on this exact page. Locked reads must always query the ledger. */
+    public function emptyReceiptPanel(string $id,string $panel):bool
+    {
+        return $this->pageOriginal($id)!==null && (self::$pageOriginals[$this->db->pageRead()][$this->actorId]['empty'][$panel]??false);
+    }
+
+    public function originalEntry(string $id):array
+    {
+        $row=$this->currentEntry($id);
+        if(!Permissions::verifiedPage($this->db,$this->actorId))return $row;
+        // A concurrent change between the first consistent read and the
+        // locking read must not mix two versions in one approval form.
+        if($row['id']!==$id || $row!==$this->entry($id)){
+            throw new DomainException('Beleg wurde zwischenzeitlich geändert. Bitte erneut öffnen.',409);
+        }
+        $this->rememberOriginal($row,true);
+        return $row;
+    }
+
+    private function pageOriginal(string $id,bool $requireLock=false):?array
+    {
+        if(self::$pageOriginals===null || !$this->db instanceof MySqlDatabaseConnection || !($page=$this->db->pageRead()))return null;
+        $saved=self::$pageOriginals[$page][$this->actorId]??null;
+        if(!$saved || ($requireLock && !$saved['locked']))return null;
+        $row=$saved['row'];
+        if(!$row || $row['id']!==$id || $row['club_id']!==$this->actor()['club_id'])return null;
+        return $row;
+    }
+
+    /** Ordinary, repeatable reads of one receipt. Retain just the most
+     * recent result of each panel, never a cursor, file body or lock decision. */
+    private function receiptRows(string $panel,string $id,callable $read):array
+    {
+        if(self::$pageOriginals===null || !Permissions::verifiedPage($this->db,$this->actorId))return $read();
+        $page=$this->db->pageRead();
+        $original=self::$pageOriginals[$page][$this->actorId]['row']??null;
+        if(!$original || $original['club_id']!==$this->actor()['club_id'])return $read();
+        $last=self::$pageOriginals[$page][$this->actorId]['panels'][$panel]??null;
+        if($last && $last[0]===$id)return $last[1];
+        $rows=$read();
+        if(count($rows)<=100)self::$pageOriginals[$page][$this->actorId]['panels'][$panel]=[$id,$rows];
+        return $rows;
+    }
+
     public function entry(string $id):array
     {
-        $a=$this->actor();$q=$this->db->prepare('SELECT e.*,'.self::pastSettledSql().' past_settled,r.reversed_on,r.reason,'.$this->allocatedSql().' AS allocated_cents FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.club_id=? AND e.id=?');$q->execute([$a['club_id'],$id]);$row=$q->fetch();if(!$row)throw new DomainException('Beleg nicht verfügbar.');return $this->paymentState($row);
+        return $this->pageOriginal($id)??$this->readEntry($id,false);
+    }
+
+    private function readEntry(string $id,bool $display):array
+    {
+        $a=$this->actor();
+        // Include released and reversed allocations. They still carry history even when net paid is zero.
+        $extra=$display?",
+            EXISTS(SELECT 1 FROM finance_allocations l WHERE l.club_id=e.club_id AND l.entry_id=e.id) AS _has_allocations,
+            EXISTS(SELECT 1 FROM accounting_revisions h WHERE h.club_id=e.club_id AND h.object_type='entry' AND h.object_id=e.id) AS _has_revisions,
+            IF(e.kind='expense',EXISTS(SELECT 1 FROM finance_supplier_contacts s WHERE s.club_id=e.club_id AND s.entry_id=e.id),NULL) AS _has_supplier,
+            IF(e.kind='expense',EXISTS(SELECT 1 FROM finance_event_assignments v WHERE v.club_id=e.club_id AND v.entry_id=e.id),NULL) AS _has_event,
+            IF(e.kind='expense',EXISTS(SELECT 1 FROM invoice_position_items i WHERE i.club_id=e.club_id AND i.entry_id=e.id),NULL) AS _has_items,
+            IF(e.kind='expense',EXISTS(SELECT 1 FROM inventory_items t WHERE t.club_id=e.club_id AND t.source_entry=e.id AND t.deleted_at IS NULL),NULL) AS _has_inventory,
+            IF(e.kind='expense',EXISTS(SELECT 1 FROM invoice_approvals p WHERE p.club_id=e.club_id AND p.entry_id=e.id),NULL) AS _has_approval":'';
+        $q=$this->db->prepare('SELECT '.$this->entryFields().$extra.' FROM finance_entries e
+            LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.club_id=? AND e.id=?');
+        $q->execute([$a['club_id'],$id]);
+        $row=$q->fetch();
+        if(!$row)throw new DomainException('Beleg nicht verfügbar.');
+        return $this->paymentState($row);
     }
     /** Current source for a financial decision, including a caller with an older read view. */
     public function currentEntry(string $id):array
     {
-        return $this->currentEntries([$id])[0];
+        return $this->pageOriginal($id,true)??$this->currentEntries([$id])[0];
     }
 
     /** Keep the physical row locks of currentEntry, including on an older snapshot.
@@ -329,6 +513,9 @@ final class Finance
         try{
             if($own)$this->db->exec('START TRANSACTION');
             $club=$this->actor()['club_id'];
+            if(!$own && count($ids)===1 && is_string($ids[0]??null) && Permissions::verifiedPage($this->db,$this->actorId)){
+                return [$this->lockedPageEntry($club,$ids[0])];
+            }
             $marks=implode(',',array_fill(0,count($ids),'?'));
             $args=[$club,...$ids];
             $q=$this->db->prepare('SELECT e.*,'.self::pastSettledSql(true).' past_settled,r.reversed_on,r.reason
@@ -339,7 +526,7 @@ final class Finance
             if(count($entries)!==count($ids))throw new DomainException('Beleg nicht verfügbar.');
             $paid=$basis=[];
             $q=$this->db->prepare('SELECT l.entry_id,l.id,l.cents,l.voided_at,returned.id AS return_id
-                FROM finance_allocations l LEFT JOIN finance_transactions returned
+                FROM finance_allocations l FORCE INDEX (allocations_entry) LEFT JOIN finance_transactions returned
                     ON returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id
                 WHERE l.club_id=? AND l.entry_id IN ('.$marks.') ORDER BY l.entry_id,l.id,returned.id FOR SHARE NOWAIT');
             $q->execute($args);
@@ -349,7 +536,7 @@ final class Finance
                 $paid[$id]=($paid[$id]??0)+(int)$allocation['cents'];
             }
             if(PaymentFunding::available($this->db)){
-                $q=$this->db->prepare('SELECT entry_id FROM finance_allocation_funding
+                $q=$this->db->prepare('SELECT entry_id FROM finance_allocation_funding FORCE INDEX (funding_entry)
                     WHERE club_id=? AND entry_id IN ('.$marks.') ORDER BY entry_id FOR SHARE NOWAIT');
                 $q->execute($args);
                 $basis=array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN),true);
@@ -366,6 +553,29 @@ final class Finance
             return $result;
         }catch(\Throwable$failure){if($own&&$this->db->inTransaction())$this->db->rollBack();if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Beleg oder Zahlung wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw $failure;}
     }
+
+    /** Lock the actual rows in each query block, including released allocations.
+     * A club-wide primary key scan would also lock unrelated receipts. */
+    private function lockedPageEntry(string $club,string $id):array
+    {
+        $funded=PaymentFunding::available($this->db)?'(SELECT COUNT(*) FROM finance_allocation_funding b FORCE INDEX (funding_entry)
+            WHERE b.club_id=e.club_id AND b.entry_id=e.id FOR SHARE NOWAIT)':'0';
+        $q=$this->db->prepare('SELECT e.*,'.self::pastSettledSql(true).' past_settled,r.reversed_on,r.reason,
+            (SELECT COALESCE(SUM(CASE WHEN l.voided_at IS NULL AND returned.id IS NULL THEN l.cents ELSE 0 END),0)
+                FROM finance_allocations l FORCE INDEX (allocations_entry)
+                LEFT JOIN finance_transactions returned ON returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id
+                WHERE l.club_id=e.club_id AND l.entry_id=e.id FOR SHARE NOWAIT) AS allocated_cents,
+            '.$funded.' AS _funded FROM finance_entries e
+            LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
+            WHERE e.club_id=? AND e.id=? FOR SHARE NOWAIT');
+        $q->execute([$club,$id]);
+        $row=$q->fetch();
+        if(!$row || $row['id']!==$id)throw new DomainException('Beleg nicht verfügbar.');
+        if($row['_funded'])$row['allocated_cents']=PaymentFundingLedger::entry($this->db,$club,$id,(int)$row['amount_cents'],true)['paid_cents'];
+        unset($row['_funded']);
+        return $this->paymentState($row);
+    }
+
     private function entryWhere(array $filter):array
     {
         foreach(['direction','kind','status','from','to','account','q']as$key)if(isset($filter[$key])&&!is_string($filter[$key]))throw new DomainException('Belegfilter prüfen.');
@@ -387,15 +597,19 @@ final class Finance
         if(($filter['q']??'')!==''){$term=self::field($filter,'q',150);$where[]='(instr(lower(e.description),lower(?))>0 OR instr(lower(e.counterparty),lower(?))>0 OR instr(lower(COALESCE(e.notes,\'\')),lower(?))>0 OR instr(lower(COALESCE(e.display_number,\'\')),lower(?))>0)';array_push($params,$term,$term,$term,$term);}
         return [implode(' AND ',$where),$params];
     }
+    private static function entryAccountName():string
+    {
+        return "(SELECT GROUP_CONCAT(DISTINCT a.name) FROM finance_allocations l
+             JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
+             JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
+             WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL) AS account_name";
+    }
     private function entrySelect(?string $allocated=null,string $pageJoin=''):string
     {
         $settled=self::pastSettledSql();
         $allocated??=$this->allocatedSql();
         return "SELECT e.*,$settled past_settled,$allocated AS allocated_cents,
-            (SELECT GROUP_CONCAT(DISTINCT a.name) FROM finance_allocations l
-             JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
-             JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
-             WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL) AS account_name,
+            ".self::entryAccountName().",
             r.reversed_on,r.reason FROM finance_entries e $pageJoin
             LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE ";
     }
@@ -411,7 +625,7 @@ final class Finance
             $created=false;$id=$this->createEntryLocked($data,$key,null,$created);
             if(!$created&&$onReplay!==null){$onReplay($id);return$id;}
             if($afterCreate)$afterCreate($id);return$id;
-        });
+        },plainReceipt:$afterCreate===null&&$onReplay===null);
     }
     /** Read pending private advances for one visible receipt page, without contact details beyond the name. */
     public function receiptAdvances(array $rows):array
@@ -554,15 +768,12 @@ final class Finance
                 ? [['ordinal'=>1,'description'=>$description,'gross_cents'=>self::cents(self::field($data,'amount',30,true)),'tax_rate'=>0,'tax_cents'=>0,'sphere'=>'','account_code'=>'','account_name'=>'','account_category'=>'','catalog_year'=>null,'booking_key'=>'','booking_key_snapshot'=>'']]
                 : $this->normalizePositions($data['positions']??[['description'=>$description,'amount'=>self::field($data,'amount',30,true),'tax_rate'=>'0']],$kind,$date,[],$data['tax_rounding']??null,lockedClub:$a['club_id']);
             $amount=(int)array_sum(array_column($positions,'gross_cents'));
-            // MAX with a locking read can visit the adjacent club's last
-            // number. Seek inside the unique (club_id,number) index instead.
-            $q=$this->db->prepare('SELECT number FROM finance_entries WHERE club_id=? ORDER BY number DESC LIMIT 1 FOR SHARE NOWAIT');
-            $q->execute([$a['club_id']]);
-            $number=(int)$q->fetchColumn()+1;
+            [$number,$existing]=Numbering::reserveEntry($this->db,$a['club_id'],$key);
+            if($existing!==null)return $existing;
             $id=bin2hex(random_bytes(16));
-            $this->db->prepare("INSERT INTO finance_entries (id,club_id,number,kind,description,counterparty,amount_cents,document_date,due_date,status,category,notes,request_key) VALUES (?,?,?,?,?,?,?,?,?,'open',?,?,?)")->execute([$id,$a['club_id'],$number,$kind,$description,$counterparty,$amount,$date,$due,$category,$notes,$key]);
             $display=Numbering::allocate($this->db,$a['club_id'],$kind==='expense'?'expense':'invoice',$date,$id,$number);
-            $this->db->prepare('UPDATE finance_entries SET display_number=? WHERE club_id=? AND id=?')->execute([$display,$a['club_id'],$id]);
+            $this->db->prepare("INSERT INTO finance_entries (id,club_id,number,kind,description,counterparty,amount_cents,document_date,due_date,status,category,notes,request_key,display_number) VALUES (?,?,?,?,?,?,?,?,?,'open',?,?,?,?)")
+                ->execute([$id,$a['club_id'],$number,$kind,$description,$counterparty,$amount,$date,$due,$category,$notes,$key,$display]);
             $this->insertPositions($a,'entry',$id,$positions,true);$this->audit($a,'finance.entry.created',$id,1);$wasCreated=true;return $id;
     }
     public function createAnnualContribution(string $contactId,int $year,string $expectedFamily,?string $invoiceDate=null):string
@@ -695,15 +906,23 @@ final class Finance
         $a=$this->actor();self::date($from);self::date($to);if($from>$to)throw new DomainException('Auswertungszeitraum prüfen.');
         // Aggregate before transfer. Separate donation movements from cashflow:
         // a single payment can cover multiple documents, including reversals.
-        $internal=self::INTERNAL_ALLOCATED;
         $remaining='e.amount_cents-'.$this->allocatedSql();
         $settled=self::pastSettledSql();
         $sql=<<<SQL
-            WITH cash AS (
-                SELECT SUBSTR(t.booked_on,1,7) AS month,t.cents-SIGN(t.cents)*$internal AS cents,
+            WITH movements AS (
+                SELECT club_id,transaction_id,SUM(cents) AS cents FROM (
+                    SELECT club_id,outgoing_id AS transaction_id,cents FROM finance_internal_movements
+                    WHERE club_id=? AND voided_at IS NULL
+                    UNION ALL
+                    SELECT club_id,incoming_id,cents FROM finance_internal_movements
+                    WHERE club_id=? AND voided_at IS NULL AND outgoing_id<>incoming_id
+                ) sides GROUP BY club_id,transaction_id
+            ), cash AS (
+                SELECT SUBSTR(t.booked_on,1,7) AS month,t.cents-SIGN(t.cents)*COALESCE(x.cents,0) AS cents,
                     COALESCE(o.cents,t.cents)>0 AS is_income
                 FROM finance_transactions t
                 LEFT JOIN finance_transactions o ON o.club_id=t.club_id AND o.id=t.reversal_of
+                LEFT JOIN movements x ON x.club_id=t.club_id AND x.transaction_id=t.id
                 WHERE t.club_id=? AND t.booked_on BETWEEN ? AND ?
             ), donations AS (
                 SELECT SUBSTR(t.booked_on,1,7) AS month,l.cents
@@ -725,24 +944,63 @@ final class Finance
                     SUM(IF(e.kind='expense',$remaining,0)) AS payables
                 FROM finance_entries e WHERE e.club_id=? AND e.status='open' AND NOT $settled
             )
-            SELECT m.month,m.income,m.expense,d.donations,o.receivables,o.payables
-            FROM outstanding o LEFT JOIN monthly m ON TRUE
-            LEFT JOIN (SELECT month,SUM(cents) AS donations FROM donations GROUP BY month) d ON d.month=m.month
-            ORDER BY m.month
             SQL;
         $range=[$a['club_id'],$from,$to];
-        $q=$this->db->prepare($sql);
-        $q->execute([...$range,...$range,...$range,$a['club_id']]);
-        $months=[];
+        $params=[$a['club_id'],$a['club_id'],...$range,...$range,...$range,$a['club_id']];
+        $combined=$dashboard && $this->db instanceof MySqlDatabaseConnection && $this->db->pageRead()!==null;
+        $results="SELECT m.month,m.income,m.expense,d.donations,o.receivables,o.payables";
+        $donations="LEFT JOIN (SELECT month,SUM(cents) AS donations FROM donations GROUP BY month) d ON d.month=m.month";
+        if($combined){
+            // Two disjoint row types keep each monthly total and each account
+            // exactly once. Window totals include accounts beyond the preview.
+            $accountsSql=self::PAGE_ACCOUNTS;
+            $pageSql=<<<SQL
+                $sql, balances AS (
+                    $accountsSql
+                ), preview AS (
+                    SELECT b.*,COUNT(*) OVER() AS accounts_total,
+                        SUM(IF(active,balance_cents,0)) OVER() AS funds
+                    FROM balances b ORDER BY b.name LIMIT 6
+                )
+                $results,p.* FROM outstanding o
+                CROSS JOIN (SELECT 0 AS line UNION ALL SELECT 1) k
+                LEFT JOIN monthly m ON k.line=0
+                $donations
+                LEFT JOIN preview p ON k.line=1
+                ORDER BY k.line,m.month,p.name
+                SQL;
+            try{
+                $q=$this->db->prepare($pageSql);
+                $q->execute([...$params,$a['club_id'],$a['club_id']]);
+            }catch(\PDOException $failure){
+                // During upgrades the optional account settings may be incomplete.
+                if(!in_array((int)($failure->errorInfo[1]??0),[1054,1146],true))throw $failure;
+                $combined=false;
+            }
+        }
+        if(!$combined){
+            $q=$this->db->prepare("$sql $results FROM outstanding o LEFT JOIN monthly m ON TRUE $donations ORDER BY m.month");
+            $q->execute($params);
+        }
+        $months=[];$accounts=[];$total=0;$funds=0;
         foreach($q as $row){
             $open=['receivables'=>(int)$row['receivables'],'payables'=>(int)$row['payables']];
             if($row['month']!==null)$months[]=['month'=>$row['month'],'income'=>(int)$row['income'],
                 'expense'=>(int)$row['expense'],'donations'=>(int)$row['donations']];
+            if(isset($row['id'])){
+                $total=(int)$row['accounts_total'];$funds=(int)$row['funds'];
+                $row['balance_cents']=(int)$row['balance_cents'];
+                unset($row['month'],$row['income'],$row['expense'],$row['donations'],$row['receivables'],$row['payables'],$row['accounts_total'],$row['funds']);
+                $accounts[]=$row;
+            }
         }
-        $accounts=$this->accountRows($a,$dashboard);
-        $funds=(int)array_sum(array_column(array_filter($accounts,static fn($r)=>$r['active']),'balance_cents'));
+        if(!$combined){
+            $accounts=$this->accountRows($a,$dashboard);
+            $total=count($accounts);
+            $funds=(int)array_sum(array_column(array_filter($accounts,static fn($r)=>$r['active']),'balance_cents'));
+        }
         $overview=['funds'=>$funds,'projected'=>$funds+(int)$open['receivables']-(int)$open['payables'],'months'=>$months,'income'=>array_sum(array_column($months,'income')),'expense'=>array_sum(array_column($months,'expense')),'donations'=>array_sum(array_column($months,'donations'))]+$open;
-        return ['overview'=>$overview,'accounts'=>array_slice($accounts,0,6),'accounts_total'=>count($accounts)];
+        return ['overview'=>$overview,'accounts'=>array_slice($accounts,0,6),'accounts_total'=>$total];
     }
     public function createGoods(array $data,string $key):string
     {
@@ -953,7 +1211,31 @@ final class Finance
     }
     public function export(array $filter):string
     {
-        $a=$this->actor();$rows=$this->exportEntries($filter);$f=fopen('php://temp','r+');fwrite($f,"\xEF\xBB\xBF");fputcsv($f,['Nummer','Art','Beschreibung','Name','Belegdatum','Zahlungsdatum','Betrag EUR','Status','Konto','Korrekturdatum','Korrekturgrund','Zugeordnet EUR','Offen EUR'],';','"','');
+        return $this->entryCsv($this->actor(),$this->exportEntries($filter));
+    }
+
+    /** The CSV and the manifest must describe exactly the same limited selection. */
+    public function bundleSelection(array $filter):array
+    {
+        if(!$this->db->inTransaction())throw new DomainException('Belegpaket benötigt einen gemeinsamen Lesestand.');
+        $actor=$this->actor();
+        [$where,$params]=$this->entryWhere($filter);
+        $q=$this->db->prepare('SELECT '.$this->entryFields().','.self::entryAccountName().'
+            FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
+            WHERE '.$where.' ORDER BY e.document_date DESC,e.number DESC LIMIT 251');
+        $q->execute($params);
+        $entries=$q->fetchAll();
+        if(count($entries)>250)throw new DomainException('Belegpaket auf höchstens 250 Belege eingrenzen.');
+        $entries=array_map($this->paymentState(...),$entries);
+        $csv=$this->entryCsv($actor,$entries);
+        foreach($entries as &$entry)unset($entry['account_name']);
+        unset($entry);
+        return [$entries,$csv];
+    }
+
+    private function entryCsv(array $a,iterable $rows):string
+    {
+        $f=fopen('php://temp','r+');fwrite($f,"\xEF\xBB\xBF");fputcsv($f,['Nummer','Art','Beschreibung','Name','Belegdatum','Zahlungsdatum','Betrag EUR','Status','Konto','Korrekturdatum','Korrekturgrund','Zugeordnet EUR','Offen EUR'],';','"','');
         foreach($rows as $r){$cells=[($r['display_number']??sprintf('KH-%05d',$r['number'])),self::KINDS[$r['kind']],$r['description'],$r['counterparty'],$r['document_date'],$r['paid_on']??'',intdiv($r['amount_cents'],100).','.str_pad((string)($r['amount_cents']%100),2,'0',STR_PAD_LEFT),$r['payment_state'],$r['account_name']??'',$r['reversed_on']??'',$r['reason']??'',self::decimal($r['allocated_cents']),self::decimal($r['remaining_cents'])];$cells=array_map(fn($v)=>preg_match('/^[\s]*[=+@-]/u',(string)$v)?"'".$v:$v,$cells);fputcsv($f,$cells,';','"','');}
         rewind($f);$csv=stream_get_contents($f);fclose($f);if($this->actor()['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.');$this->audit($a,'finance.csv.exported','selection',1);return $csv;
     }

@@ -47,8 +47,11 @@ final class Settings
         if($page && isset(self::$pageSections[$page][$a['club_id']][$a['id']][$key])){
             return self::$pageSections[$page][$a['club_id']][$a['id']][$key];
         }
-        $defaults=SettingsSchema::defaults($section);$q=$this->db->prepare('SELECT * FROM club_settings WHERE club_id=? AND section=?'.($this->db->inTransaction()?($lock?((\Kulturhus\Verein\Settings\TextInput::supports($section)||in_array($section,['bank','tax','paper',FinancePreferences::SECTION],true))?' FOR UPDATE NOWAIT':' FOR UPDATE'):($general?' FOR SHARE NOWAIT':'')):''));$q->execute([$a['club_id'],$this->key($section)]);$r=$q->fetch();
-        $data=$r?json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR):$defaults;
+        // Loading the finance defaults reads the verified catalogues for every year.
+        // A saved selection will already verify them when it is normalised.
+        $defaults=$section===FinancePreferences::SECTION?null:SettingsSchema::defaults($section);
+        $q=$this->db->prepare('SELECT * FROM club_settings WHERE club_id=? AND section=?'.($this->db->inTransaction()?($lock?((\Kulturhus\Verein\Settings\TextInput::supports($section)||in_array($section,['bank','tax','paper',FinancePreferences::SECTION],true))?' FOR UPDATE NOWAIT':' FOR UPDATE'):($general?' FOR SHARE NOWAIT':'')):''));$q->execute([$a['club_id'],$this->key($section)]);$r=$q->fetch();
+        $data=$r?json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR):($defaults??SettingsSchema::defaults($section));
         if (!$r && in_array($section,['paper','mail'],true)) {
             $clubName=$this->section('club')['data']['name'];
             $data['sender_name']=$clubName;
@@ -58,7 +61,7 @@ final class Settings
         // from the public settings shape while leaving old revisions untouched.
         if($section==='club')unset($data['cash_enabled']);
         if($section==='paper'&&!array_key_exists('sender_source',$data))$data['sender_source']=self::paperSenderSource($data);
-        if($section==='numbers'){$q=$this->db->prepare('SELECT * FROM number_counters WHERE club_id=?'.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));$q->execute([$a['club_id']]);foreach($q as $counter)$data[$counter['kind']]['next']=max($data[$counter['kind']]['next'],(int)$counter['next_number']);}
+        if($section==='numbers'){$q=$this->db->prepare('SELECT * FROM number_counters WHERE club_id=? AND kind<>\'entry\''.($this->db->inTransaction()?' FOR SHARE NOWAIT':''));$q->execute([$a['club_id']]);foreach($q as $counter)$data[$counter['kind']]['next']=max($data[$counter['kind']]['next'],(int)$counter['next_number']);}
         $result=['data'=>$data,'version'=>(int)($r['version']??0),'updated_at'=>$r['updated_at']??''];
         if($page){
             self::$pageSections??=new \WeakMap();
@@ -106,6 +109,8 @@ final class Settings
             // Old profile forms preserve the separately selected appearance, without a backfill on read.
             if($section==='account')foreach(['admin_view','admin_color','admin_density']as$key)if(!array_key_exists($key,$data)&&array_key_exists($key,$old['data']))$data[$key]=$old['data'][$key];
             if($section==='paper'&&!array_key_exists('sender_source',$data))$data['sender_source']=$old['version']>0?$old['data']['sender_source']:self::paperSenderSource($data);
+            // Earlier forms never posted article rules. Only a submitted empty list may clear them.
+            if($section===FinancePreferences::SECTION&&!array_key_exists('invoice_rules',$data)&&isset($old['data']['invoice_rules']))$data['invoice_rules']=$old['data']['invoice_rules'];
             $data=SettingsSchema::normalize($section,$data);
             if($section===FinancePreferences::SECTION)(new FinancePreferences($this->db,$this->actorId))->validateAccounts($data);
             if($section==='tax')\Kulturhus\Verein\Settings\FinanceTaxContext::read($this->db,$this->actorId,$data);

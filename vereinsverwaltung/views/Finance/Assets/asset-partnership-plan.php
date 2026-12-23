@@ -6,7 +6,7 @@ $holdingDraft=$holdingPosted?$_POST:array_replace($draft,$partnership?[
  'partnership_relationship'=>$data['partnership_relationship']['kind'],
  'partnership_relationship_document_id'=>$data['partnership_relationship']['document']['document_id'],
  'partnership_relationship_reason'=>$data['partnership_relationship']['reason']]:[]);
-$holdingDocs=array_filter((new Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$holdingDocs=($assetEvidenceOptions??=(new Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions());
 ?>
 <details class="card fw-workflow" <?= $partnership||$holdingPosted?'open':'' ?>><summary>Beteiligung an einer Personengesellschaft erfassen</summary>
 <p>Die Anschaffung und die handelsrechtliche Bewertung anhand der Originalbelege bestätigen. Steuerliche Kapital-, Ergänzungs- und Sonderbilanzwerte werden später gesondert geprüft.</p>

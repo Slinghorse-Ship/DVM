@@ -156,6 +156,13 @@ final class MemberBankVault
    return ['contact_id'=>$contact,'version'=>(int)$row['version'],'bank'=>self::canonicalPayload('save',$value['bank'])];
   },'Bankdaten oder Zahlungsberechtigungen werden gerade bearbeitet. Erneut prüfen.');
  }
+ /** The authenticated preview needs a current, stable version but runs
+  * inside READ ONLY. Actual payment operations keep their exclusive lock. */
+ private function paymentBankRecord(string $club,string $contact):array|false
+ {
+  $lock=Permissions::verifiedPage($this->db,$this->actor)?' FOR SHARE NOWAIT':' FOR UPDATE NOWAIT';
+  return $this->q('SELECT * FROM member_bank_records WHERE club_id=? AND contact_id=?'.$lock,[$club,$contact])->fetch();
+ }
  /** An approved private debt survives membership expiry; this read stays bound to that invoice. */
  public function currentBankForInvoiceReimbursement(string $entry,string $contact):array
  {
@@ -167,7 +174,7 @@ final class MemberBankVault
    $current=(new Finance($this->db,$this->actor))->currentEntry($entry);
    if($current['id']!==$entry||$current['reversed_on']||!in_array($current['payment_state'],['open','partial'],true)||(int)$current['remaining_cents']<=0||(int)$claim['amount_cents']!==(int)$current['amount_cents']||(new ExpenseReimbursements($this->db,$this->actor))->isCredit($entry))throw new DomainException('Die freigegebene private Erstattung und den aktuellen offenen Rechnungsbetrag prüfen.',409);
    (new InvoiceApprovals($this->db,$this->actor))->assertApproved($entry,true);
-   $row=$this->q('SELECT * FROM member_bank_records WHERE club_id=? AND contact_id=? FOR UPDATE NOWAIT',[$a['club_id'],$contact])->fetch();
+   $row=$this->paymentBankRecord($a['club_id'],$contact);
    if(!$row)throw new DomainException('Gespeicherte Bankverbindung des ursprünglichen Erstattungsempfängers fehlt.',409);
    $value=$this->decrypt($row);if(empty($value['bank']))throw new DomainException('Gespeicherte Bankverbindung des ursprünglichen Erstattungsempfängers fehlt.',409);
    return ['contact_id'=>$contact,'version'=>(int)$row['version'],'bank'=>self::canonicalPayload('save',$value['bank'])];
@@ -180,7 +187,7 @@ final class MemberBankVault
    $a=$this->collectionActor();
    $source=$this->collectionQuery("SELECT c.id FROM outgoing_invoices c JOIN outgoing_invoices p ON p.club_id=c.club_id AND p.id=c.parent_id JOIN finance_entries e ON e.club_id=c.club_id AND e.id=c.entry_id JOIN contacts b ON b.club_id=c.club_id AND b.id=? AND b.kind='person' AND b.archived_at IS NULL WHERE c.club_id=? AND c.entry_id=? AND c.kind='credit' AND c.state='issued' AND p.kind='invoice' AND p.state='issued' AND e.kind='expense' AND e.status<>'cancelled' AND JSON_UNQUOTE(JSON_EXTRACT(c.payload,'$.contact_id'))=b.id AND JSON_UNQUOTE(JSON_EXTRACT(p.payload,'$.contact_id'))=b.id",[$contact,$a['club_id'],$entry])->fetchColumn();
    if(!$source)throw new DomainException('Gespeicherte Bankdaten nur für den ursprünglichen Empfänger einer ausgegebenen Gutschrift lesen.',403);
-   $row=$this->q('SELECT * FROM member_bank_records WHERE club_id=? AND contact_id=? FOR UPDATE NOWAIT',[$a['club_id'],$contact])->fetch();
+   $row=$this->paymentBankRecord($a['club_id'],$contact);
    if(!$row)throw new DomainException('Gespeicherte Bankverbindung des ursprünglichen Rechnungsempfängers fehlt.',409);
    $value=$this->decrypt($row);if(empty($value['bank']))throw new DomainException('Gespeicherte Bankverbindung des ursprünglichen Rechnungsempfängers fehlt.',409);
    return ['contact_id'=>$contact,'version'=>(int)$row['version'],'bank'=>self::canonicalPayload('save',$value['bank'])];

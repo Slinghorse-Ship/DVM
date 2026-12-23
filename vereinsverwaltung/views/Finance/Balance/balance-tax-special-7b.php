@@ -4,7 +4,7 @@ $specialItems=$report['asset_schedule']['items']??[];if(!$specialItems)return;
 $specialPost=$submitted&&input($_POST,'action')==='tax-filing-balance-special-7b'&&is_array($_POST['special_7b']??null)?$_POST['special_7b']:[];
 $specialValue=static fn(string $k,string $default=''):string=>is_string($specialPost[$k]??null)?$specialPost[$k]:$default;
 $specialMoney=static fn(?int $v):string=>$v===null?'':number_format($v/100,2,',','');
-$specialDocs=array_filter($documents->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$specialDocs=($balanceEvidenceOptions??=$documents->financialEvidenceOptions());
 $specialAccounts=['regular_account'=>'Bereits gebuchte reguläre Abschreibung','special_account'=>'Im Buchjournal unbenutztes Steuerkonto 62450'];
 $specialDates=['application_on'=>'Datum des ursprünglichen Bauantrags / der Bauanzeige','completed_on'=>'Datum der Fertigstellung'];
 $specialAmounts=['special'=>'Gesondert gewählte Sonderabschreibung · EUR','area'=>'Ausschließlich begünstigte Originalfläche · m²','aid_value'=>'Unabhängig ermittelter Beihilfewert dieser Wahl · EUR','other_aid'=>'Andere De-minimis-Beihilfen des einzigen Unternehmens im maßgeblichen Zeitraum · EUR'];

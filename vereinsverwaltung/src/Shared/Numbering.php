@@ -8,6 +8,44 @@ final class Numbering
     {
         return $rule['prefix'].match($rule['date']){'year'=>substr($date,0,4).'-','month'=>str_replace('-','',substr($date,0,7)).'-',default=>''}.str_pad((string)$n,$rule['width'],'0',STR_PAD_LEFT).$rule['suffix'];
     }
+    /**
+     * All receipt producers share one transactional sequence per club, including
+     * dues, invoice imports and manual entries. Display numbers remain separate.
+     * @return array{int,?string} Internal number, or the winning entry on replay.
+     */
+    public static function reserveEntry(PDO $db,string $club,string $key):array
+    {
+        if(!$db->inTransaction())throw new DomainException('Belegnummer benötigt eine laufende Buchung.');
+        // Concurrent first writers converge on the same unique row. The lock
+        // belongs to the caller's transaction and rolls back with the receipt.
+        $db->prepare("INSERT INTO number_counters(club_id,kind,next_number) VALUES(?,'entry',1)
+            ON DUPLICATE KEY UPDATE next_number=next_number")->execute([$club]);
+        // A request with the same key may have committed while we waited.
+        // An import may have added a higher number. Inspect just the last index
+        // key without taking a lock on an unrelated receipt being edited.
+        $q=$db->prepare("SELECT n.next_number,e.id,
+                (SELECT f.number FROM finance_entries f WHERE f.club_id=n.club_id
+                 ORDER BY f.number DESC LIMIT 1) AS latest
+            FROM number_counters n
+            LEFT JOIN finance_entries e ON e.club_id=n.club_id AND e.request_key=?
+            WHERE n.club_id=? AND n.kind='entry' FOR SHARE");
+        $q->execute([$key,$club]);
+        [$number,$existing,$latest]=$q->fetch(PDO::FETCH_NUM);
+        if($existing!==null)return [0,$existing];
+        $number=(int)$number;
+        if($number===1){
+            // Lazy initialization on existing installations. A current, indexed
+            // read also works inside an older repeatable-read transaction.
+            $q=$db->prepare('SELECT number FROM finance_entries WHERE club_id=? ORDER BY number DESC LIMIT 1 FOR SHARE NOWAIT');
+            $q->execute([$club]);
+            $number=(int)$q->fetchColumn()+1;
+        }
+        $number=max($number,(int)$latest+1);
+        if($number<1||$number>=2147483647)throw new DomainException('Interner Belegnummernkreis ausgeschöpft.');
+        $db->prepare("UPDATE number_counters SET next_number=? WHERE club_id=? AND kind='entry'")->execute([$number+1,$club]);
+        return [$number,null];
+    }
+
     public static function allocate(PDO $db,string $club,string $kind,string $date,string $object,int $fallback=0):string
     {
         if(!$db->inTransaction()||!in_array($kind,['invoice','expense','member'],true))throw new DomainException('Nummernvergabe benötigt einen eigenen laufenden Fachvorgang.');

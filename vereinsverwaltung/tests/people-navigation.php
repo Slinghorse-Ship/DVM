@@ -1,5 +1,5 @@
 <?php declare(strict_types=1);
-require __DIR__.'/../src/Web/PeopleNavigation.php';
+require_once __DIR__.'/../src/autoload.php';
 use Kulturhus\Verein\PeopleNavigation;
 $n=0;function check(bool $ok,string $label):void{global $n;if(!$ok)throw new RuntimeException($label);++$n;echo "PASS $label\n";}
 foreach(['members','contacts','occasions'] as $group){foreach(PeopleNavigation::tabs($group) as $i=>$item){check(PeopleNavigation::groupFor($item['route'])===$group,'alias '.$item['label']);check(PeopleNavigation::activeIndex($item['route'])===$i,'active '.$item['label']);}}

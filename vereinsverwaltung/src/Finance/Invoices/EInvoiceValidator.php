@@ -15,6 +15,68 @@ final class EInvoiceValidator
         $r=$q->fetch(PDO::FETCH_ASSOC);if(!$r)return null;
         $r['current']=(int)$r['revision']===(int)$doc['revision']&&hash_equals($r['sha256'],$doc['sha256']);return $r;
     }
+    /** Only the canonical receipt listing supplies file ids and revisions.
+     * The generator releases each preview after rendering, including its items. */
+    public function receiptPreviews(string $entry):\Generator
+    {
+        if(!Permissions::verifiedPage($this->db,$this->actor))return;
+        $page=$this->db->pageRead();
+        $documents=new Documents($this->db,$this->actor);
+        $rows=$documents->listing(['source_type'=>'entry','source_id'=>$entry]);
+        $batch=[];$size=0;
+        foreach($rows as $row){
+            if($row['mime']!=='application/xml')continue;
+            if($batch && (count($batch)>=32 || $size+$row['size']>1048576)){
+                yield from $this->previewBatch($batch,$page);
+                $batch=[];$size=0;
+            }
+            $batch[$row['id']]=$row;
+            $size+=$row['size'];
+        }
+        if($batch)yield from $this->previewBatch($batch,$page);
+    }
+
+    private function previewBatch(array $batch,object $page):\Generator
+    {
+        $club=Permissions::finance($this->db,$this->actor,false)['club_id'];
+        $args=[$club];
+        foreach($batch as $doc)array_push($args,$doc['id'],$doc['revision']);
+        $marks=implode(',',array_fill(0,count($batch),'(?,?)'));
+        // A report can be 8 MiB. Read unusually large reports individually
+        // when their panel opens instead of buffering them for every file.
+        $q=$this->db->prepare("SELECT f.document_id,f.bytes,v.id,v.revision,v.sha256,v.state,v.scenario,v.created_at,
+                IF(LENGTH(v.report)<=65536,v.report,NULL) AS report
+            FROM document_files f FORCE INDEX (PRIMARY)
+            LEFT JOIN einvoice_validations v ON v.club_id=f.club_id AND v.document_id=f.document_id
+                AND v.id=(SELECT h.id FROM einvoice_validations h
+                    WHERE h.club_id=f.club_id AND h.document_id=f.document_id
+                    ORDER BY h.club_id DESC,h.document_id DESC,h.id DESC LIMIT 1)
+            WHERE f.club_id=? AND (f.document_id,f.revision) IN ($marks)");
+        $q->execute($args);
+        $files=$q->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        foreach($batch as $id=>$doc){
+            $row=$files[$id]??throw new DomainException('Dokumentversion nicht verfügbar.');
+            unset($files[$id]);
+            $inspection=EInvoiceInspection::inspectBytes((string)$row['bytes'],$doc['id'],(int)$doc['revision']);
+            unset($row['bytes']);
+            if($row['id']===null)$row=null;
+            else{
+                if($row['report']===null){
+                    $report=$this->db->prepare('SELECT report FROM einvoice_validations WHERE club_id=? AND document_id=? AND id=?');
+                    $report->execute([$club,$doc['id'],$row['id']]);
+                    $row['report']=$report->fetchColumn();
+                    $report->closeCursor();
+                }
+                $row['current']=(int)$row['revision']===(int)$doc['revision'] && hash_equals($row['sha256'],$doc['sha256']);
+            }
+            yield $id=>['inspection'=>$inspection,'validation'=>$row];
+            unset($inspection,$row);
+            // A paused generator must not resume with a different page's rights.
+            if($this->db->pageRead()!==$page)throw new DomainException('Beleg bitte erneut öffnen.',409);
+        }
+    }
+
     public function validate(string $id,int $revision,string $sha):array
     {
         if(!$this->canRun())throw new DomainException('Für die E-Rechnungsprüfung ist das Finanzschreibrecht erforderlich.');

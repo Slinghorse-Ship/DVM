@@ -6,6 +6,31 @@ $db->exec("INSERT INTO clubs VALUES('a','Test'),('b','Fremd');INSERT INTO actors
 $n=0;function ok(bool $v,string $label):void{global $n;if(!$v)throw new RuntimeException($label);++$n;echo "PASS $label\n";}
 function denied(callable $f,string $label):void{try{$f();}catch(DomainException){ok(true,$label);return;}throw new RuntimeException($label);}
 $r=new Registry($db,'s');$event=$r->saveAppointment(null,0,['title'=>'Testtermin','start'=>'2026-10-09T20:00','end'=>'2026-10-09T22:00','location'=>'Kulturhus','category'=>'verein'],[]);
+// An attendee may see only their own appointments, including the total and later pages.
+$db->beginTransaction();
+try{
+    $db->exec("INSERT INTO actors(id,club_id,role,contact_id) VALUES('attendee','a','member','one')");
+    $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Berlin'));
+    $insert=$db->prepare("INSERT INTO appointments(club_id,id,title,starts_at,ends_at,category) VALUES(?,?,?,?,?,'verein')");
+    $invite=$db->prepare("INSERT INTO appointment_attendees(club_id,appointment_id,contact_id) VALUES('a',?,'one')");
+    foreach(range(-1,8) as $i){
+        $utc=$today->modify("$i minutes")->setTimezone(new DateTimeZone('UTC'));
+        $start=$utc->format('Y-m-d\TH:i:s\Z');
+        $end=$utc->modify('+1 hour')->format('Y-m-d\TH:i:s\Z');
+        $insert->execute(['a',"local$i",'Picker Test',$start,$end]);
+        $insert->execute(['b',"foreign$i",'Picker Test',$start,$end]);
+        if($i!==1)$invite->execute(["local$i"]);
+    }
+    $member=new Registry($db,'attendee');
+    $filter=['query'=>'Picker Test'];
+    $first=$member->appointmentChoicePage($filter);
+    $last=$member->appointmentChoicePage($filter+['page'=>2]);
+    $archive=$member->appointmentChoicePage($filter+['archive'=>true]);
+    ok($first['total']===8&&$last['total']===8&&array_column([...$first['rows'],...$last['rows']],'id')===
+        ['local0','local2','local3','local4','local5','local6','local7','local8'],'attendee count and both pages omit uninvited and foreign appointments');
+    ok($archive['total']===1&&$archive['rows'][0]['id']==='local-1','Berlin midnight starts the current selection even when the previous appointment is still running');
+    ok($r->appointmentChoicePage($filter)['total']===9,'manager sees all current events from their own club only');
+}finally{$db->rollBack();}
 $inv=new CalendarInvitations($db,'s',$r);$key=fn()=>bin2hex(random_bytes(16));$p=$inv->preview($event,['members','all'],[],'Einladung','Hallo');
 ok(count($p['recipients'])===2&&$p['duplicates']===1&&$p['missing']===1,'overlapping groups and shared emails deduplicate');
 ok(str_contains($p['body'],'09.10.2026 20:00')&&str_contains($p['body'],'Ort: Kulturhus'),'saved event time and location appended');

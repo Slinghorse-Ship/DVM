@@ -1,6 +1,14 @@
 <?php declare(strict_types=1);
 $receiptReturnRoute=$invoiceReceiptReturn['back']??\Kulturhus\Verein\Web\InvoiceReceiptReturn::without($base);$receiptReturnLabel=match($invoiceReceiptReturn['state']??'none'){'valid'=>'Zur Ausgangsrechnung','invalid'=>'Belegliste öffnen',default=>'Zurück zur Liste'}; ?>
-<div class="page-heading finance-receipt-heading" id="receipt-overview"><a class="icon-button" data-invoice-receipt-back href="<?= e(url($receiptReturnRoute)) ?>" aria-label="<?=e($financeFrameText($receiptReturnLabel))?>"><?= icon('arrow') ?></a><h1><?=e($financeFrameText('Beleg'))?> <?= e(($r['display_number']??sprintf('KH-%05d',$r['number']))) ?></h1><span class="status <?= $r['status']==='paid'?'aktiv':'' ?>"><?= e(!empty($receiptAdvance)?$reimbursementText($reimbursementStatus):$financeFrameText(!empty($r['past_settled'])?'Vor Beginn der Kontoführung bezahlt':paymentLabel($r['payment_state']))) ?></span></div><div class="content" data-finance-receipt><?php if(!empty($receiptAdvance)): ?>
+<?php
+$receiptPaymentLabel=match(true){
+ !empty($r['past_settled'])=>'Vor Beginn der Kontoführung bezahlt',
+ $r['kind']==='expense'&&$r['payment_state']==='open'=>'Zahlungszuordnung offen',
+ $r['kind']==='expense'&&$r['payment_state']==='partial'=>'Zahlung teilweise zugeordnet',
+ default=>paymentLabel($r['payment_state']),
+};
+?>
+<div class="page-heading finance-receipt-heading" id="receipt-overview"><a class="icon-button" data-invoice-receipt-back href="<?= e(url($receiptReturnRoute)) ?>" aria-label="<?=e($financeFrameText($receiptReturnLabel))?>"><?= icon('arrow') ?></a><h1><?=e($financeFrameText('Beleg'))?> <?= e(($r['display_number']??sprintf('KH-%05d',$r['number']))) ?></h1><span class="status <?= $r['status']==='paid'?'aktiv':'' ?>"><?= e(!empty($receiptAdvance)?$reimbursementText($reimbursementStatus):$financeFrameText($receiptPaymentLabel)) ?></span></div><div class="content" data-finance-receipt><?php if(!empty($receiptAdvance)): ?>
 <p class="notice" data-receipt-advance><strong><?=e($financeFrameText('Privat bezahlt von'))?> <?=e($receiptAdvance['contact_name'])?></strong><br>
 <?=e($financeFrameText('Privat bezahlt. Bitte nicht erneut an den Lieferanten zahlen.'))?>
 <a class="btn btn-outline" href="#reimbursement"><?=e($financeFrameText('Auslage öffnen'))?></a></p>

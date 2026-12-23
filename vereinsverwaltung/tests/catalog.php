@@ -16,6 +16,13 @@ $db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');Database::migrate(
 foreach(['01430','47340','47370','01600','01601'] as $code)denied(fn()=>$f->saveTaxAccount($code,'Test',true,0),'source restriction cannot be bypassed '.$code);
 denied(fn()=>$f->saveTaxAccount('40400','Overwrite',true,0,true),'create account cannot overwrite builtin');
 $f->saveTaxAccount('44000','Test label',false,0);check($f->taxAccounts()['44000']['function']==='AM','override keeps account function metadata');
+$db->exec("INSERT INTO clubs VALUES('b','B');INSERT INTO actors(id,club_id,role) VALUES('other','b','treasurer')");
+$other=new Finance($db,'other');
+for($code=40001;$code<49999;++$code)if(!isset($catalog[$code])&&!TaxCatalog::reserved((string)$code))break;
+$f->saveTaxAccount((string)$code,'Club A account',true,0,true);
+$merged=$f->taxAccounts();$ordered=array_keys($merged);sort($ordered,SORT_STRING);
+check(array_keys($merged)===$ordered&&$merged[$code]['name']==='Club A account'&&$merged['44000']['name']==='Test label','custom account and override keep the original string order');
+check($other->taxAccounts()===$catalog && TaxCatalog::accounts()===$catalog,'a second club and the shared source remain unmodified');
 $data=['kind'=>'expense','description'=>'BU Test','counterparty'=>'Test','category'=>'general','document_date'=>'2026-09-01','due_date'=>'2026-09-01'];$pos=['description'=>'Bürobedarf','amount'=>'119','sphere'=>'4','account'=>'68150','tax_rate'=>'19','booking_key'=>'401'];
 $id=$f->createEntry($data+['positions'=>[$pos]],$key());$p=$f->positions('entry',$id)[0];check($p['booking_key']==='401'&&$p['tax_cents']===1900,'key and domestic tax stored');check(json_decode($p['booking_key_snapshot'],true)['local_rate']===19,'key meaning stored as versioned snapshot');
 $f->updatePositions('entry',$id,1,[array_replace($pos,['booking_key'=>'9'])],'Legacy alias checked');check($f->positions('entry',$id)[0]['booking_key']==='9'&&json_decode($f->positionHistory('entry',$id)[0]['previous_positions'],true)[0]['booking_key']==='401','key edits preserve prior snapshot');

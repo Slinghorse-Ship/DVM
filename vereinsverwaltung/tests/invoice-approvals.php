@@ -39,19 +39,51 @@ $db->prepare('UPDATE finance_entries SET amount_cents=amount_cents+1,version=ver
 $row=$docs->document($doc);$docs->update($doc,(int)$row['version'],array_replace($row,['folder'=>$row['folder_id'],'links'=>['entry:'.$entry],'reason'=>'Synthetic relink']));$s=$a->state($entry);$a->approve($entry,$s['hash'],$s['decision_id'],$key(),true);$board->grant('cash',1,'Kassenwart',false,true);check($a->state($entry)['status']==='changed','revoked office invalidates current approval');denied(fn()=>$a->assertApproved($entry),'revoked approver blocks future initiation');
 $board->grant('cash',2,'Kassenwart',true,true);check($a->state($entry)['status']==='changed','reactivating office does not revive former approval');$s=$a->state($entry);$a->approve($entry,$s['hash'],$s['decision_id'],$key(),true);
 $s=$a->state($entry);$withdraw=$a->withdraw($entry,$s['hash'],$s['decision_id'],'Invoice requires clarification',$key());check($a->state($entry)['status']==='withdrawn'&&$a->history($entry)[0]['reason']==='Invoice requires clarification','withdrawal adds durable reason and visible state');
+$history=$a->history($entry);$display=$a->displayHistory($entry);
+check(array_column($display,'id')===array_column($history,'id'),'display keeps all decisions newest first');
+foreach($display as $i=>$row){
+ $snapshot=json_decode($history[$i]['snapshot'],true,512,JSON_THROW_ON_ERROR);
+ check(!isset($row['snapshot']) && (int)$row['amount_cents']===(int)$snapshot['entry']['amount_cents']
+  && (int)$row['document_count']===count($snapshot['documents']) && $row['snapshot_hash']===$history[$i]['snapshot_hash'],
+  'compact history matches the immutable export for decision '.$row['id']);
+}
 foreach(['UPDATE invoice_approvals SET reason=\'changed\'','DELETE FROM invoice_approvals'] as $sql){try{$db->exec($sql);throw new RuntimeException('History mutation allowed');}catch(PDOException){check(true,'direct history modification blocked');}}
 $s=$a->state($entry);$a->approve($entry,$s['hash'],$s['decision_id'],$key(),true);$account=$f->createAccount('Synthetic bank','offline','0','2026-01-01');$f->recordPayment($entry,$f->entry($entry)['version'],$account,'2026-09-01');check($a->state($entry)['status']==='paid'&&!$a->state($entry)['can_approve'],'past recorded payment stays paid, no new payment approval offered');denied(fn()=>$a->assertApproved($entry),'already paid cannot pass future payment guard');
-$past=$f->createEntry($bill,$key());$f->recordPayment($past,1,$account,'2026-09-01');check($a->state($past)['status']==='paid'&&$a->history($past)===[],'historical payment recording does not create implicit approval');
+$past=$f->createEntry($bill,$key());denied(fn()=>$f->recordPayment($past,1,$account,'2026-09-01'),'duplicate same-day payment stays blocked');$f->recordPayment($past,1,$account,'2026-09-02');check($a->state($past)['status']==='paid'&&$a->history($past)===[],'historical payment recording does not create implicit approval');
 $without=$f->createEntry($bill,$key());$s=$a->state($without);check(!$s['can_approve'],'missing original hides approval action');denied(fn()=>$a->approve($without,$s['hash'],'',$key(),true),'missing original also blocks direct submit');
 $note=$docs->upload('note.txt','Internal note',['title'=>'Note','kind'=>'other','scope'=>'finance','links'=>['entry:'.$without]],$key());$s=$a->state($without);denied(fn()=>$a->approve($without,$s['hash'],'',$key(),true),'internal text note is not original invoice evidence');
 $archived=$docs->upload('scan.png',$png,['title'=>'Scan','kind'=>'invoice','scope'=>'finance','links'=>['entry:'.$without]],$key());$row=$docs->document($archived);$docs->update($archived,1,array_replace($row,['folder'=>$row['folder_id'],'links'=>['entry:'.$without],'state'=>'archived','reason'=>'Synthetic archive']));$s=$a->state($without);denied(fn()=>$a->approve($without,$s['hash'],'',$key(),true),'archived original alone cannot authorize payment');
 $db->exec("INSERT INTO actors(id,club_id,role) VALUES('unchecked','a','treasurer');INSERT INTO admission_board VALUES('a','unchecked','Kassenwart',1,1)");check(!(new InvoiceApprovals($db,'unchecked'))->canApprove(),'unconfirmed old office is not approval authority');
 $person=(new \Kulturhus\Verein\Registry($db,'admin'))->saveContact(null,0,'person','Synthetic private contact','','');$row=$docs->document($doc);$docs->update($doc,(int)$row['version'],array_replace($row,['folder'=>$row['folder_id'],'links'=>['entry:'.$entry,'contact:'.$person],'reason'=>'Restrict reviewed file']));
 $mailExpense=$f->createEntry($bill,$key());$safeAttachment=$docs->upload('safe.png',$png,['title'=>'Finance-visible attachment','kind'=>'invoice','scope'=>'finance','links'=>['entry:'.$mailExpense]],$key());$db->prepare('INSERT INTO invoice_mail_original_links VALUES(?,?,?,?)')->execute(['a',$safeAttachment,'synthetic-box','100:1']);
+$mailView=new \Kulturhus\Verein\InvoiceMailView($db,'cash');
+check($mailView->withMail([$note,$safeAttachment])===[$safeAttachment=>true],
+    'mail panel selects linked originals without mixing in ordinary uploads');
+denied(fn()=>$mailView->withMail([$safeAttachment,$doc]),'batch mail lookup checks every attachment before returning identifiers');
+denied(fn()=>(new \Kulturhus\Verein\InvoiceMailView($db,'foreign'))->withMail([$safeAttachment]),
+    'batch mail lookup refuses attachments from another club');
+check($a->currentState($mailExpense)===$a->state($mailExpense),'both review modes include the restricted attachment on the same message');
 check(!$a->state($mailExpense)['can_approve'],'related confidential attachment prevents implicit review of entire original email');
 $restricted=(new FinanceBundle($db,'cash'))->build([]);check($restricted['historical_missing']>=2,'protected historical files explicitly flagged instead of bypassing rights');
 $tmp=tempnam(sys_get_temp_dir(),'approval-');file_put_contents($tmp,$restricted['bytes']);$zip=new ZipArchive();$zip->open($tmp);$manifest=json_decode($zip->getFromName('zuordnung.json'),true);check(count($manifest['unavailable_approval_files'])>=2&&str_contains($zip->getFromName('LIESMICH.txt'),'unvollständig'),'incomplete review package is explicit in manifest and instructions');check($zip->getFromName('VERFAHREN.md')===file_get_contents(__DIR__.'/../resources/invoice-procedure.md'),'procedure description is included verbatim');$safeExport=array_column($manifest['entries'],null,'id')[$mailExpense];$mailRef=$safeExport['documents'][0]['mail_origin']['original_messages'][0];check($mailRef['state']==='unavailable'&&$restricted['mail_missing']===1&&$zip->locateName('emails/'.$mailRef['sha256'].'.eml')===false,'finance-visible attachment does not expose a restricted sibling through original EML');$zip->close();unlink($tmp);
 $superEntry=$f->createEntry(array_replace($bill,['description'=>'Superuser invoice']),$key());$superDoc=$docs->upload('superuser-invoice.png',$png,['title'=>'Superuser invoice','kind'=>'invoice','scope'=>'finance','links'=>['entry:'.$superEntry]],$key());$superApproval=new InvoiceApprovals($db,'admin');$superState=$superApproval->state($superEntry);check($superState['can_approve'],'superuser approval form is available');$superApproval->approve($superEntry,$superState['hash'],$superState['decision_id'],$key(),true);check($superApproval->state($superEntry)['status']==='approved','superuser approval persists');
 $boardEntry=$f->createEntry(array_replace($bill,['description'=>'Board office invoice']),$key());$boardDoc=$docs->upload('board-invoice.png',$png,['title'=>'Board office invoice','kind'=>'invoice','scope'=>'finance','links'=>['entry:'.$boardEntry]],$key());$boardApproval=new InvoiceApprovals($db,'wrong-office');$boardState=$boardApproval->state($boardEntry);check($boardState['can_approve'],'confirmed board approval form is available');$boardApproval->approve($boardEntry,$boardState['hash'],$boardState['decision_id'],$key(),true);check($boardApproval->state($boardEntry)['status']==='approved','confirmed board approval persists');
+$exportStatus=static function()use($db):array{
+    $bytes=(new FinanceBundle($db,'admin'))->build([])['bytes'];
+    $tmp=tempnam(sys_get_temp_dir(),'approval-');
+    try{
+        file_put_contents($tmp,$bytes);
+        $zip=new ZipArchive();$zip->open($tmp);
+        $manifest=json_decode($zip->getFromName('zuordnung.json'),true,512,JSON_THROW_ON_ERROR);
+        $zip->close();
+        return array_column($manifest['entries'],'approval_status','id');
+    }finally{unlink($tmp);}
+};
+$statuses=$exportStatus();
+check($statuses[$entry]==='paid'&&$statuses[$past]==='paid'&&$statuses[$without]==='pending','paid and pending exports match the review with or without a decision');
+check($statuses[$superEntry]==='approved'&&$statuses[$boardEntry]==='approved','bundle distinguishes board and superuser approval evidence');
+$board->grant('wrong-office',1,'2. Vorstand',false,true);
+$statuses=$exportStatus();
+check($statuses[$boardEntry]==='changed'&&$statuses[$superEntry]==='approved','revocation is visible on the next export without affecting the other approver');
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&!\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db),'approval workflow preserves integrity');
 echo "$n invoice approval checks passed\n";

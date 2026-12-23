@@ -35,6 +35,8 @@ nicht umgeschrieben. Neue Installationen erhalten neue eigene Inhalte.
 Der HTTP-Einstieg lädt Fachklassen bei Bedarf über `src/autoload.php`.
 Bei einer verschobenen Klasse oder mehreren Klassennamen in einer Datei
 muss `src/module-files.json` jeden öffentlichen Namen auflösen können.
+Der Paketbau prüft die Pfade und erzeugt daraus `src/compiled-module-files.php`.
+In Produktion kann OPcache diese Zuordnung für mehrere Anfragen vorhalten.
 Bestehende CLI-Einstiege können weiterhin `src/bootstrap.php` verwenden.
 
 Die Sitzung bestimmt den Akteur. Der Manager ermittelt dessen Verein und
@@ -62,6 +64,9 @@ Daten anderer Vereine dürfen weder über eine mitgeschickte Kennung noch
 - `ManagerBridge::bindPage()` prüft Sitzung, Konto, Rolle, Verein, Amt
   und Schemaversion. Derselbe SELECT liefert die Kontoeinstellungen mit
   Versionsstand, beide Quellen für Vereinsangaben und die Sprachwahl.
+  Die Buchwertansicht nutzt die bereits gelesene Steuereinstellung nur
+  innerhalb der geprüften Seite. Fehlt sie in der Abfrage, etwa bei reiner
+  Identitätsprüfung, liest der Manager sie für den aktuellen Verein separat.
   `ManagerPageSettings::projection()` liefert höchstens eine Zeile pro
   Sitzung. Die Lesesperren für die Identität beziehen sich auf die
   äußere Abfrage. Eine Liste mit mehreren Einträgen vervielfacht die
@@ -75,10 +80,14 @@ Daten anderer Vereine dürfen weder über eine mitgeschickte Kennung noch
   auch dabei vollständig geprüft. Der nächste Seitenaufruf erkennt
   eine inzwischen abgeschlossene Installation.
 - Beim Aufbau der Seite verwenden die Bootstrap- und Modulvorlagen
-  dieselben Dateiversionen wie die Navigation. Die Produktionsversion
-  liest die Prüfsummen aus dem mitgelieferten Verzeichnis
-  `src/Web/asset-versions.json`. Eigenständige Aufrufe ohne Verzeichnis
-  berechnen die Prüfsummen weiterhin aus den Dateien.
+  dieselben Dateiversionen wie die Navigation. Der Paketbau erzeugt aus
+  den freigegebenen Dateinamen und `src/Web/asset-versions.json` das
+  Verzeichnis `src/Web/compiled-manager-assets.php`. Es enthält die
+  öffentlichen Dateieinträge und deren JSON für den nativen Manager.
+  Identität, erlaubte Ansichten und Menüziele ermittelt jede Anfrage selbst.
+  Bei unveränderten deutschen Standardtexten entfallen die Übersetzungen
+  der Menü- und Suchtexte. Andere Sprachen und eigene Beschriftungen
+  werden weiterhin auf die zugelassenen Ziele angewendet.
 - `ManagerPage::directory()` erkennt unterstützte Anfragen für Chat,
   Kontoeinstellungen und Rollenverwaltung. In derselben Lesetransaktion
   vergleicht `verifiedDirectory()` die nativen Konten und Rechte mit den
@@ -135,11 +144,29 @@ Manager die Seite in einer gemeinsamen Transaktion.
 
 1. `ManagerBridge::bindPage()` prüft die Identität und liefert Rechte und
    Anzeigeeinstellungen. Menü und Untermenüs verwenden die im Code
-   definierten Einträge und diese Rechte ohne eigene Abfrage.
+   definierten Einträge und diese Rechte ohne eigene Abfrage. Die Navigation
+   übernimmt dabei den aktiven Akteur und den Anmeldenamen aus den bereits
+   gesperrten Zeilen der Sitzung. Ohne gebundene Sitzung ermittelt sie den
+   Akteur und die Kontozuordnung weiterhin für den angegebenen Verein.
 2. `Registry::contactPage()` ermittelt die Trefferzahl und die gewünschte
    Seite zum Stichtag. Bei entsprechender Berechtigung enthält das Ergebnis
    auch die Beitragsdaten der sichtbaren Personen für das gewählte Jahr.
    Historische Zuordnungen bleiben bei einem Wiedereintritt erhalten.
+
+Bei vereinsweiter Sortierung nach Name oder Geburtstag ohne Suche,
+Statusfilter oder Stichtag ermittelt MySQL für „Aktuelle Mitglieder“ und
+„Alle Mitglieder“ den letzten Zeitraum je Person in einem Durchgang.
+Bei gleichem Eintrittsdatum entscheidet die größere Kennung. Der Status
+des letzten Zeitraums bestimmt, ob die Person aktuell Mitglied ist.
+Bei „Alle Kontakte“ genügt die Auswahl der sichtbaren Kontakte, bevor
+MySQL deren Mitgliedszeiträume liest.
+
+Die erste Seite verwendet dieselben Schlüssel für die Trefferzahl und
+die sortierte Auswahl. Nur die sichtbaren Personen benötigen vollständige
+Profile und Beitragsdaten. Weitere Seiten behalten die Begrenzung auf
+die letzte verfügbare Seite. Bei einer leeren Seite bleiben die bestätigten
+Beiträge ehemaliger Mitglieder für das gewählte Jahr abrufbar. Für
+persönliche Zugänge gilt weiterhin die eigene Kontaktkennung.
 
 Bei angeforderten gespeicherten Listen mit Schreibrecht oder einem Hinweis
 auf offene FinTS-Freigaben mit Finanzschreibrecht lädt der Manager die
@@ -156,11 +183,191 @@ können weitere Prüfungen und Abfragen auslösen.
 
 #### Datenumfang je Ansicht
 
-- Das Dashboard ermittelt Mitgliederzahlen und die Kandidaten für die
-  nächsten Geburtstage und Jubiläen gemeinsam. Bei gleichem Datum
-  entscheidet die bisherige Sortierung in PHP. Die Terminabfrage lädt
-  höchstens vier interne Termine und die Gesamtzahl vor dem Zusammenführen
-  mit dem Website-Kalender. Wer alle Vereinstermine sehen darf, liest auf
+- Die Startseite, die normale Mitgliederliste, der Rechnungseingang, die
+  Beleglisten und die Beitragsprüfung laden bei bestätigten GET- und
+  HEAD-Aufrufen nur die benötigten Teile der Anfrageverarbeitung.
+  Im Rechnungseingang bleiben die Prüfung von Dokument und E-Mail sowie
+  die Fehlerseiten für fehlende oder unzulässige Quellen aktiv.
+  Die Anwendung prüft Sitzung, Verein und Zugriffsrechte bei jedem Aufruf.
+  Nach Übernahme des einmaligen Hinweises und Prüfung der gewählten Ansicht
+  gibt sie die PHP-Sitzungsdatei vor dem Laden der Übersichten frei. Andere
+  Tabs können die Sitzung dann öffnen. Die Lesetransaktion für die Rechte
+  bleibt davon unabhängig. Schreibvorgänge, Downloads, gespeicherte Listen und
+  Geburtstagslisten durchlaufen weiterhin ihre bisherigen Prüfungen.
+- Beim Öffnen eines einzelnen Belegs aus der Beleg- oder Beitragsliste
+  bleibt die PHP-Sitzung für Zahlungsformulare verfügbar. Auch nach dem
+  Speichern nutzt der Manager diese Ansicht und zeigt die übersetzte
+  Bestätigung einmal an. Nur bei einem ausgewählten Kontoumsatz öffnet
+  er direkt die Zuordnung mit Umsatzkennung und Konto.
+  Bei Einnahmen, Spenden und Beiträgen bereitet der Manager die Ansicht
+  aus dem Lesestand der Seite vor. Vor der Ausgabe liest er das Original
+  samt Zahlungen mit einer Lesesperre. Bei einer Abweichung oder einer
+  konkurrierenden Sperre verwirft er die vorbereiteten Inhalte und bietet
+  eine erneute Prüfung an.
+  Die Vorschau ermittelt je Beleg, ob Zahlungszuordnungen,
+  Positionsänderungen oder Dokumentverknüpfungen existieren. Nur innerhalb
+  derselben geprüften Lesetransaktion kann sie leere Bereiche überspringen.
+  Auch gelöste Zuordnungen zählen zur Historie. Der Dokumentzugriff prüft
+  weiterhin Quelle, Pfad und Berechtigung.
+  Bei Ausgaben prüft dieselbe Abfrage über Verein und Beleg, ob es einen
+  Lieferantenkontakt, eine Veranstaltung, Inventarverknüpfungen oder eine
+  Freigabeentscheidung gibt. Die Belegansicht und die Inventarvorschläge
+  teilen sich die geprüfte Dokumentliste für denselben Nutzer und Verein.
+  Die Vorschau prüft je Datei, ob eine Originalmail vorliegt. Nur wenn alle
+  zugehörigen Dokumente lesbar sind, kann sie diese Information für die
+  Mailanzeige nutzen. Der Abruf einer Mail prüft weiterhin ihre Prüfsumme
+  und alle Anhänge. Die Zahlungsprüfung liest die Mailzuordnungen und die
+  jüngste Entscheidung erneut unter Sperre.
+  Bei der abschließenden Prüfung eines einzelnen Belegs liest der Manager
+  Original, Gegenbuchungen, Zahlungen und das Vorliegen von Centnachweisen
+  gemeinsam. Jede Teilabfrage setzt ihre eigene Lesesperre mit NOWAIT.
+  Die Indizes für Verein und Beleg begrenzen den Zugriff auf die zugehörigen
+  Zahlungen. Liegen Centnachweise vor, prüft der Manager zusätzlich alle
+  ursprünglichen Zuordnungen und Teilrückzahlungen im Detail.
+  Bei Ausgaben aus der Belegliste baut der Manager zunächst die Anzeige
+  samt Positionsdaten und Dokumenten auf. Die Anzeige liest die geprüften
+  Artikeldetails einmal pro Beleg. Vor der Zahlung prüft der Manager die
+  Details erneut unter Sperre. Bekannte Ordnerkennungen dienen allein der
+  gebündelten Abfrage über den Primärschlüssel aus Verein und Ordner.
+  Die aktuellen gesperrten Zeilen bestimmen den Pfad
+  und die Rechte. Neue übergeordnete Ordner lädt und sperrt er nach.
+  Gibt es keine private Vorleistung,
+  prüft er den Anspruch und dessen Verlauf über die jeweiligen Schlüssel.
+  Bestehende Ansprüche behalten die Prüfung von Mitglied und Original unter
+  Sperre. Vor dem Zahlungsformular liest der Manager das gesperrte Original
+  und vergleicht die aktuelle Freigabe einschließlich Nachweisen, Dateistand
+  und Leseberechtigung mit der angezeigten Prüfung. Bei Abweichung verwirft
+  er die Anzeige. Ein neuer Abruf lädt den aktuellen Stand. Manuell geöffnete
+  Überweisungen, gespeicherte Aufträge und Schreibvorgänge behalten ihre
+  eigenen Prüfungen.
+- Die Rechnungsansicht prüft die Links zur Inventaranlage für bis zu
+  50 Positionen gemeinsam. Nur bei unveränderter Kontierung ohne vorherige
+  Revision dürfen die aktuellen Positionsbezeichnungen als Original dienen.
+  Je 100 zugängliche Originale vergleicht der Manager die Prüfsummen der
+  exakten Dateiversionen und liest belegte Positionen einschließlich
+  Sammelzuordnungen. Bereits verwendete Anfrageschlüssel schließen weitere
+  Neuanlagen aus. Beim Öffnen und Speichern des Inventarentwurfs prüft
+  der Manager die gewählte Position, Rechte und Originale erneut.
+- Bei Teilzahlungen prüft die Belegansicht die Banknachweise für bis zu
+  200 verschiedene Umsätze gemeinsam. Für vollständig bezahlte Belege
+  ermittelt sie den noch verfügbaren Betrag je Umsatz. Nur bei einem
+  Überschuss prüft sie auch die weiteren zugeordneten Belege über den
+  Index aus Verein und Umsatz. Ein einziger offener Beleg schließt eine
+  Rückzahlung des Überschusses aus. Die Liste möglicher Gegenbuchungen
+  verwendet die bereits geprüfte Zahlung aus derselben Ansicht.
+  Beim Speichern prüft der Manager die Originale erneut unter Sperre.
+- Die Zahlungsansicht prüft das Konto und die aktuellen FinTS-Rechte mit
+  einer gemeinsamen Lesesperre. Diese Abfrage ist auch in der schreibgeschützten
+  Seitentransaktion zulässig. Eine Kontosperre verhindert die Vorbereitung.
+  Die Änderung der Kontoeinstellungen behält ihre exklusive Sperre.
+- Für die jüngste Dateifassung liest MySQL den Primärschlüssel aus Verein,
+  Dokument und Revision rückwärts bis zum ersten Treffer. Die vollständige
+  Sortierung vermeidet bei einer korrelierten Unterabfrage die Sortierung
+  der gesamten Versionsgeschichte. Die Suche bleibt auf den Verein und das
+  ausgewählte Dokument begrenzt. Die Anzeige verwendet den Lesestand der
+  Seite. Bei der Freigabe, bei Bankgebühren, gemeinsamen Gegenbuchungen und
+  der Prüfung von Steuerbescheiden sperrt auch die Unterabfrage die aktuelle
+  Fassung. Eine zwischenzeitliche Korrektur macht die frühere Freigabe
+  ungültig. Dokument und Dateidaten werden gemeinsam gelesen, die Prüfung
+  der übergeordneten Ordner bleibt separat. Beim Speichern einer PDF-Rechnung
+  prüft der Dublettenschutz unter Sperre, ob eine identische Datei die jüngste
+  Fassung eines anderen Belegs ist. Frühere Fassungen blockieren die Erfassung
+  nicht.
+- Die Ansicht lädt aktive Anhänge über `documents_link_source` in Gruppen
+  von höchstens 100 Dokumenten. Sie prüft die Ordnerrechte sowie Papierkorb,
+  Vorschau und zugeordnete E-Mails. Die Freigabe berücksichtigt auch
+  geschützte Anhänge derselben E-Mail. Gesperrte Originale und gewöhnliche
+  Leseergebnisse bleiben getrennt. Wiederverwendbar sind sie nur für
+  denselben Verein und Benutzer innerhalb der bestätigten Lesetransaktion.
+  Schreibvorgänge prüfen die Originale und Berechtigungen erneut.
+  Hat die Freigabe genau einen direkt verknüpften, lesbaren Anhang geprüft,
+  kann die Belegseite dessen Zuordnung und Pfad wiederverwenden. Dafür
+  müssen Beleg und Datei denselben Ordner und dieselben Zugriffsregeln
+  haben. Weitere Dateien derselben E-Mail zählen dabei nicht als direkte
+  Zuordnung. Bei mehreren Anhängen bleibt die Sortierung in MySQL.
+  Die Anzeige einer privaten Auslage übernimmt die Gutschriftprüfung
+  aus der Vorschau. Das Speichern prüft die Gutschrift erneut unter Sperre.
+  Die Zahlungsvorschau übernimmt bereits gesperrte Originale der aktuellen
+  Prüfung. Fehlende Originale und ihre Ordner prüft sie in Gruppen von
+  höchstens 100 Dokumenten erneut unter Sperre. Für eingeschränkte
+  Freigaben bleibt die Einzelprüfung mit Zählung unzugänglicher Dateien
+  erhalten.
+- Der Freigabeverlauf der Belegseite liest Betrag und Anzahl der
+  Dateifassungen aus dem jeweiligen gespeicherten Prüfstand in MySQL.
+  Das Belegpaket enthält weiterhin alle vollständigen Prüfstände.
+  Für die Zahlungsprüfung ermittelt die Seite unter Lesesperre, welche
+  Dokumente eine Originalmail haben. Nur dafür lädt sie die Nachrichten
+  samt zugehörigen Anhängen und prüft deren Berechtigungen.
+- Bei einer neuen Zahlung für heute prüfen Standard- und Echtzeitvorschau
+  gemeinsam die Rechnungsfreigabe, das Vereinskonto, den Empfänger und
+  bereits laufende Aufträge. Die Abfrage verknüpft Lieferant, aktiven
+  Firmenkontakt und Bankverbindung über Verein und Kontakt. Beide
+  Zahlungsarten behalten ihre eigenen Prüfsummen. Die Bestätigung prüft
+  die ausgewählte Zahlungsart erneut mit den aktuellen Daten unter Sperre.
+- Die XML-Vorschau der Belegseite liest die zugänglichen Dateifassungen
+  zusammen mit dem neuesten Prüfbericht je Dokument. Die Abfrage verwendet
+  Verein, Dokument und Revision aus der geprüften Zuordnung. Die Ansicht
+  markiert einen früheren Bericht anhand von Revision und Prüfsumme.
+  Eine Gruppe umfasst höchstens 32 XML-Dateien und insgesamt bis zu
+  1 MiB Dateidaten. Größere Einzeldateien verarbeitet der Manager separat.
+  Prüfberichte über 64 KiB lädt er einzeln über die genaue Berichtskennung.
+  Die Vorschau gibt die Ergebnisse in der Reihenfolge der Anhänge aus.
+- Bei einer einzelnen Belegansicht verwenden die Abschnitte dieselben
+  bereits geprüften Buchungspositionen, Zahlungszuordnungen und Banknachweise
+  für die Anzeige. Jede Auswahl behält höchstens ein Ergebnis mit bis zu
+  100 Zeilen. Aktuelle Finanzentscheidungen lesen ihre Daten weiterhin mit
+  Sperren. Fehlt die Freigabe, unterbleibt die Vorschau eines neuen
+  Zahlungsauftrags. Bereits vorbereitete Aufträge bleiben erreichbar.
+- Beim ersten Öffnen eines Ausgabenbelegs liest die Auswahl für private
+  Auslagen bis zu 21 Mitglieder in Namensreihenfolge. Sie zeigt 20 an
+  und nutzt den weiteren Treffer für den Link zur nächsten Seite.
+  Bei höchstens 20 Treffern steht die Gesamtzahl bereits fest. In größeren
+  Vereinen kann der Nutzer die Gesamtzahl aufrufen. Eine ausdrückliche
+  Suche, die Seitenauswahl und die Berichtigung eines bestehenden Falls
+  liefern weiterhin die genaue Trefferzahl. Die Mitgliedersuche und die
+  Suche nach passenden Zahlungen bleiben beim Lesen des jeweiligen Belegs
+  in derselben geschützten Seitenansicht. Die Formulare prüfen Suchbegriff
+  und Seitenzahl. Speichervorgänge laufen weiterhin separat.
+- Die Belegansicht liest die gespeicherte Lieferantenbezeichnung zusammen
+  mit dem aktuellen Firmenkontakt und seinen Bankdaten. Die Verknüpfung
+  prüft Verein, Profilzugriff und Archivstatus. Ohne Zugriff bleibt die
+  Bezeichnung aus dem Beleg sichtbar. Die Ansicht erhält keine Bankdaten.
+- Die einfache Zahlungsansicht liest die Rechnung und die laufenden
+  Aufträge in einer Transaktion. Der gesperrte Prüfstand muss mit der
+  angezeigten Freigabe übereinstimmen. Nur wenn kein Auftrag offen ist,
+  kann die Ansicht neue Zahlungsarten anbieten. Beim Bestätigen prüft der
+  Manager Rechte, Quellen, Freigabe und laufende Aufträge erneut.
+  Der Manager erkennt optionale Tabellen für Sammelzahlungen, Erstattungen
+  und Ausgangsrechnungen zusammen mit den anderen Modulen beim Seitenaufruf.
+- Beim ausdrücklichen Aufruf von `view=dashboard` liest die Anmeldung
+  das eigene Profil und die aktiven Kandidaten für den ersten Vorsitz
+  mit Lesesperren in den jeweiligen SQL-Unterabfragen. Nur die bestätigte
+  Sitzung darf diese Angaben bis zum Ende ihrer Lesetransaktion verwenden.
+  Gewöhnliche Menühinweise erteilen keine Freigaberechte. Bei mehrdeutigem
+  Vorsitz bleibt die Liste der zu prüfenden Berichte gesperrt.
+  MySQL liefert die Gesamtzahl, die Zahl der Suchtreffer und höchstens
+  fünf Berichte für die Kurzansicht oder 25 für die erweiterte Liste.
+- Das Dashboard ermittelt Mitgliederzahlen, Geburtstage und Jubiläen gemeinsam.
+  Bei Wiedereintritten zählt der erste Eintritt für das Jubiläum und der
+  letzte Zeitraum für den Mitgliedsstatus. Bei nur einem Zeitraum liefert
+  die Gruppierung bereits Nummer, Status, Eintrittsgenauigkeit und Ende.
+  Nur bei mehreren Zeiträumen liest MySQL die erste und letzte Zeile über
+  deren Schlüssel nach. Bei gleichem Eintrittsdatum entscheidet die Kennung.
+  Die Abfrage fasst aktive Anmeldungen
+  je Verein und Kontakt zusammen, damit mehrere Zugänge einer Person nur
+  einmal zählen. In der persönlichen Ansicht bleiben beide Teilabfragen
+  auf den eigenen Kontakt beschränkt. Auf einer frisch autorisierten
+  Seite liefert MySQL höchstens drei Profile je Liste, auch wenn ein ganzer
+  Jahrgang am selben Tag eingetreten ist. Bei gleichem Datum vergleichen
+  MySQL und die vollständigen PHP-Listen die Namen als Text in Bytefolge.
+  Derselbe SELECT liest die Jubiläumsregeln des Vereins. Gesperrte oder
+  beschädigte Regeln betreffen nur die Jubiläen. Mitgliederzahlen und
+  Geburtstage bleiben mit einer gesonderten Abfrage verfügbar.
+- Interner Kalender und integrierter Website-Kalender liefern jeweils
+  höchstens vier kommende oder laufende Termine und ihre Trefferzahl.
+  Die Startseite zeigt die ersten vier aus beiden Quellen zusammen.
+  Absagen und zurückgezogene Veröffentlichungen zählen nicht mit.
+  Wer alle Vereinstermine sehen darf, liest auf
   der schreibgeschützten Managerseite die zuletzt bestätigten Termine.
   Laufende Änderungen an einem Termin blockieren diese Übersicht nicht.
   Beim Zugriff über eine persönliche Einladung prüft die Anwendung die
@@ -168,6 +375,15 @@ können weitere Prüfungen und Abfragen auslösen.
   der Gutscheinverwaltung liest bestätigte Daten. Das Öffnen einer Veranstaltung
   prüft den aktuellen Termin und mögliche Absagen erneut unter Sperre.
 - Die Finanzübersicht summiert Beträge in Cent bereits in MySQL.
+  Auf der schreibgeschützten Startseite liefert eine Abfrage Monatswerte,
+  offene Beträge und maximal sechs Konten. Der Bestand berücksichtigt
+  alle aktiven Konten des Vereins, auch außerhalb dieser Auswahl. Getrennte
+  Ergebniszeilen verhindern eine Vervielfachung der Monatsbeträge je Konto.
+  Für die Kontenstände gruppiert die Datenbank die Buchungen des Vereins
+  einmal nach Konto. Interne Bewegungen werden je Buchung zusammengefasst.
+  Damit zählen beide Seiten einer Umbuchung weiterhin zum Kontostand.
+  In der Einnahmen- und Ausgabenübersicht bleibt nur der externe Anteil,
+  beispielsweise die Bankgebühr. Aufgehobene Zuordnungen bleiben unberücksichtigt.
   SEPA-Prüfungen laden Originale in Gruppen und prüfen weiterhin jede
   Zuordnung. Für Buchungen bleiben Sperren und Versionsprüfungen aktiv.
 - Für die Jahresauswertung lesen Buchungsjournal und Zahlungsdetails die
@@ -177,6 +393,21 @@ können weitere Prüfungen und Abfragen auslösen.
   gemeinsam. Für die Zugriffsprüfung werden nur die benötigten Ordner und
   ihre übergeordneten Ordner geladen. Die Regeln für gemischte Bereiche und
   Aufnahmeanträge gelten auch für die Belegübersicht.
+- In der Jahresvorschau bleiben die Abstimmung je Zahlung, die Zuordnung
+  von Gegenbuchungen, die Kontensummen und die offenen Prüfungen erhalten.
+  Die Ansicht speichert keine zweite Kopie der Journalzeilen. Die Vorschau
+  zur Körperschaftsteuer 2025 liest Jahresprofil, Verein, Einstellungen und
+  Entwurf zusammen. Bei einer EÜR ohne ausgewählte Anlagen berechnet sie
+  nur die angezeigten Werte und prüft auf Sachspenden und Auslagen. Die
+  Vorschau liefert keine Freigabe und keinen Hash zum Speichern. Bei
+  Anlagen, im Assistenten und vor dem Speichern bleiben die vollständigen
+  Prüfungen der Originale und des Pakets aktiv.
+- Bei Änderungsanträgen liefert MySQL zwölf Listeneinträge pro Seite und die
+  Trefferzahl im selben Lesestand. Nur die Einzelansicht lädt den verschlüsselten
+  Antrag. Die Suche prüft jeden sichtbaren Namen pro Kontakt einmal. Ein offener
+  eigener Antrag verhindert auch bei aktivem Filter eine zweite Einreichung.
+  Das aktuelle Mitgliedsprofil wird nur während des schreibgeschützten
+  Seitenaufrufs wiederverwendet.
 - Der Kalender prüft Kontakte in Gruppen von bis zu 500 Personen. Er ändert
   nach der Versionsprüfung nur hinzugekommene und entfernte Einladungen.
   Bereits eingegangene Antworten bleiben erhalten.
@@ -236,10 +467,22 @@ können weitere Prüfungen und Abfragen auslösen.
 - Für mehrteilige Schreibvorgänge über `beginTransaction()` und
   `Transactions::run` enthält der MySQL-Sperrschlüssel Datenbank und Verein.
   Die Verbindung nutzt für diesen Vorgang `READ COMMITTED`, damit freie
-  Indexbereiche zwischen Vereinen unabhängig bleiben. Die nächste interne
-  Belegnummer wird über den letzten Eintrag des vereinseigenen Nummernkreises
-  ermittelt. Der eindeutige Schlüssel aus Verein und Nummer bleibt bestehen.
-  Im selben Verein warten solche Vorgänge aufeinander.
+  Indexbereiche zwischen Vereinen unabhängig bleiben. Im selben Verein
+  warten solche Vorgänge aufeinander.
+- Ein einfacher Beleg ohne weitere Aktionen verwendet bei bestätigter
+  Vereinsbindung `beginReceiptTransaction()`. Er teilt die Wartungssperre
+  mit anderen Anfragen und prüft das Finanzrecht in der Transaktion.
+  Belege mit Dateianhang, Zuordnung oder weiteren Aktionen behalten die
+  gemeinsame Schreibsperre. Beide Wege verwenden denselben internen Zähler.
+- Die Zeile `number_counters` mit `kind='entry'` gehört genau einem Verein.
+  Sie entsteht beim ersten neuen Beleg in derselben Transaktion. Der Manager
+  berücksichtigt die höchste vorhandene Nummer über den eindeutigen Index
+  aus Verein und Nummer. Bereits gespeicherte Belege bleiben unverändert.
+  Nach dem Sperren prüft er den Formularschlüssel erneut. Bei einem Abbruch
+  werden Zähler, sichtbare Nummer, Beleg und Zubehör gemeinsam zurückgesetzt.
+  Die Einstellungen zeigen weiterhin nur die konfigurierbaren Nummernkreise.
+  Ältere Versionen, die jede Zählerzeile als konfigurierbar behandeln, müssen
+  bei einem Rückwechsel den internen Zähler ebenfalls ausblenden.
 - Bereits angelegte Profile sperren beim Bearbeiten die Kontaktzeile und
   prüfen die Profilversion sowie die Definition der individuellen Felder.
   Eine unabhängige Rechnung desselben Vereins kann dabei gespeichert werden.
@@ -259,6 +502,35 @@ können weitere Prüfungen und Abfragen auslösen.
   Vorgänge ohne externe Nebenwirkungen geeignet.
 
 ### Beitragsprüfung und Rechnungslauf
+
+Unter „Beiträge prüfen“ in Bank und Kasse verwendet der Manager für die
+Kontoauswahl und den Zahlungsabgleich dieselbe Liste aktiver Konten
+innerhalb der bestätigten Lesetransaktion. Wie bei den Filtern für Belege
+und Beiträge genügen Kennung, Name und Kontoart. Erst die Kontoübersicht
+summiert die Buchungen. Wer nur Finanzleserechte besitzt, gelangt bei
+Aufruf der Beitragsprüfung wie bisher zur regulären Bankansicht.
+Diese lädt weiterhin die erforderlichen Einstellungen für Zahlungsdienste.
+Die Liste kann bis zu 20 zusätzliche Eingänge für den Fall vorhalten,
+dass einzelne Treffer nach dem Namens- und Tarifvergleich entfallen.
+Bei größeren Verschiebungen liest sie die angezeigten Positionen aus
+demselben Datenstand erneut. Die Auswahl eines früheren Beitragszahlers
+oder einer Familie bleibt ein Vorschlag. Erst die bestätigte Zuordnung
+prüft die Zahlung und die Berechtigungen erneut und schreibt die Buchung.
+
+Die angemeldete Seite prüft die Verfügbarkeit der Tabellen für Bankquellen
+und Rückzahlungen von Überbeträgen zusammen mit den übrigen Modulen.
+Die Information gilt nur in der laufenden Lesetransaktion. Die nächste
+Seite prüft erneut, auch nach einem Update. Ohne diesen Seitenkontext
+prüfen die Finanzfunktionen die Tabellen wie bisher separat.
+
+Die Übersicht ermittelt vor dem Blättern nur, ob ein Eingang zum Filter
+passt. Bei einem abweichenden Betrag ohne Beitragstext reicht ein ähnlicher
+Name dafür nicht aus. Eine bereits teilweise zugeordnete Zahlung bleibt
+unter „Alle offenen Eingänge“ auffindbar. Erst für die sichtbaren
+Zahlungen bewertet der Manager alle passenden Namen. Er zeigt bis zu
+drei Vorschläge je Eingang und liest deren Zahlungsstände je Beitragsjahr
+gemeinsam. Bei mehreren Treffern bleibt die Auswahl mehrdeutig.
+Das Öffnen einer Zuordnung lädt die vollständige Personenauswahl.
 
 Die Jahresprüfung liest je Verein bis zu 250 Beitragszahler pro Gruppe.
 Mitgliedschaften der Familienangehörigen fließen auch dann in die Prüfung
@@ -348,6 +620,62 @@ den Index für Verein und Umsatz. Auch bei veralteten Statistiken nach einem
 Import soll die Datenbank beide Schlüsselspalten verwenden. Alle Teilschritte
 lesen denselben Datenstand.
 
+### Jahresunterlagen und Nachweise
+
+Die Jahresübersicht lädt die Bilanzberechnung erst beim Aufbau des Berichts.
+Bei gespeicherten Jahresunterlagen bestimmt die erste Dateiversion, um welche
+Art von Export es sich handelt. Für die Anzeige gelten die aktuelle Version,
+die heutigen Leserechte und der letzte Papierkorbstatus.
+
+Die PDF-Auswahl prüft die Rechte bis zum obersten Ordner, bevor sie Treffer
+zählt und auf Seiten zu je sechs Nachweisen verteilt. Die Suche vergleicht
+Titel, Datum und Kennung wie bisher mit der UTF-8-Kleinschreibung von PHP.
+Dateiinhalte bleiben außerhalb der Liste. Für die sichtbaren Zeilen liest
+die Anwendung Dateimetadaten und Verknüpfungen gebündelt. Bei einem
+gespeicherten Entwurf prüft sie gezielt die ausgewählten Dokumentkennungen.
+
+Die Paketwartung ergänzt den nicht eindeutigen Index
+`history_club_document_sequence` auf `document_history`. Die ersten
+128 Zeichen von Verein und Dokument entsprechen der maximalen Länge
+der Kennungen in `documents`. Die Abfrage vergleicht beide Kennungen
+vollständig und wertet die Reihenfolge der Historie aus. Der erneute
+Wartungslauf prüft den vorhandenen Index und erhält alle Historieneinträge.
+
+### Dokumentenablage und Rechnungseingang
+
+Die Ablage bildet die beiden Zähler für aktive und noch nicht zugeordnete
+Dokumente und die normale Liste aus einer gemeinsamen Auswahl pro Aufruf.
+Für Suche, Ordner, Fachbereich und Archiv erhält die Seite eine eigene
+gefilterte Auswahl. Die Zähler beziehen sich weiterhin auf alle zugänglichen
+aktiven Dokumente. Die Gefährdungsbeurteilungen zählen zur Gesamtzahl und
+bleiben mit ihrer jeweiligen Quelle verknüpft.
+
+Für höchstens 100 angezeigte Dokumente lädt der Manager die aktuelle
+Dateifassung, den Papierkorbstatus, die übergeordneten Ordner und die
+Verknüpfungen in Gruppen. Er prüft für jede Zeile erneut sämtliche Rechte
+einschließlich der Schutzbereiche erzeugter Vorschauen. Ein inzwischen
+unzugängliches Original bricht den Abruf der Seite ab.
+
+Der Rechnungseingang zählt die zugänglichen Belege nach Jahr und Status
+gemeinsam. Eine Wortsuche ermittelt die Trefferzahl innerhalb der gewählten
+Gruppe. Nur für die angezeigten sechs Rechnungen sind außerdem die
+Herkunftsdaten aus dem E-Mail-Import nötig.
+
+Bei der Prüfung verknüpfter Anschaffungen berechnet MySQL den SHA-256-Wert
+der aktuellen Originaldatei. Die Inventaransicht liest zu den verknüpften
+Gegenständen nur Kennung, Bezeichnung, Inventarnummer, Status und Version.
+Vor dem Speichern prüft sie die Versionen unter gemeinsamen Zeilensperren
+in der laufenden Buchungstransaktion. Positionsdetails und Zuordnungen
+werden gemeinsam mit dem Beleg gespeichert.
+
+Die Paketwartung ergänzt zwei nicht eindeutige Indizes für die Suche nach
+demselben Original. `files_club_digest` umfasst Verein und die ersten 64
+Zeichen des SHA-256-Werts in `document_files`. Die Abfrage vergleicht den
+gesamten Wert. `acquisitions_club_digest` umfasst Verein, SHA-256-Wert,
+Positionsnummer und Gegenstandskennung in `inventory_acquisition_sources`.
+Die Wartung überprüft vorhandene Indizes, erhält frühere Fassungen und
+kann nach einer Unterbrechung erneut ausgeführt werden.
+
 ### Zahlungsberichte und Kassenabschluss
 
 Die Zahlungsberichte wählen zuerst die Kontobewegungen des Vereins im Zeitraum aus.
@@ -356,11 +684,27 @@ die Originalbewegung bei einer Stornierung. Die explizite Datenbankmigration erg
 den Index `transactions_club_day` auf `(club_id, booked_on, id)`. Die Jahresauswertung
 verwendet Tageswerte für die betroffenen Zeiträume gemeinsam. Für den bezahlten
 Betrag eines Belegs zählen auch frühere Zahlungen außerhalb des Berichtszeitraums.
+Bei den Tageswerten und Zahlungsdetails prüft MySQL innerhalb derselben
+Abfrage, ob Umbuchungen, Überzahlungen und Teilrückzahlungen für diesen
+Verein vorliegen. Leere Bereiche erfordern keine Suche pro Zahlung.
+Die Tageswerte berücksichtigen jede Korrektur einmal pro Zahlung und
+bleiben eine eigenständige Gegenprüfung zum Journal.
+
+Liegen Zahlung und Storno im Zeitraum, liest das Journal die Zuordnungen
+zur ursprünglichen Zahlung einmal. Beide Bewegungen behalten ihre
+jeweilige Richtung und ihr Datum. Die Belegkennungen einer Gruppe werden
+als ein JSON-Parameter übergeben. MySQL vergleicht sie über `JSON_TABLE`
+mit dem Index auf Verein und Belegkennung.
+
 Für jeweils bis zu 1.000 Belege prüft das Journal, ob weitere aktive
 Zuordnungen oder separate Zahlungsnachweise existieren. Nur wenn beides fehlt,
 beginnt die Verteilung direkt bei null. Bei vollständiger Zahlung übernimmt das
 Journal nach der Summenprüfung die gespeicherten Positionsbeträge. Teilzahlungen
 verwenden weiter die kumulierte Verteilung der Centbeträge.
+Das Journal behält eine Zuordnung bis zur letzten zugehörigen Bewegung
+und die Belegpositionen bis zur letzten Zuordnung im Bericht. Danach
+gibt es die Zwischendaten frei. So kann auch ein später verarbeitetes
+Storno noch auf die Originalpositionen zugreifen.
 
 Die Nacharbeitsliste der Steuerkonten verarbeitet einen Beleg nach dem anderen.
 Die Datenbank liefert nach Datum und Belegnummer sortierte Zeilen. PHP ordnet
@@ -449,6 +793,19 @@ aktuellen Seiteninhalt sowie das Menü des Kontos. Die Versionskennung umfasst
 die Sitzungsidentität, die Sprache, die Browsertexte und das Verzeichnis
 der Skripte und Stylesheets. Bei gleicher Kennung verwendet das Dokument
 die bereits geladenen Texte und das Verzeichnis weiter.
+Die Vorlage markiert die Länge der Metadaten in Bytes vor dem ersten
+Skript. Die Versionsprüfung überspringt diesen bereits kodierten Abschnitt.
+Auf der Startseite entfallen unter anderem Fotoeditor, Dateiübertragung
+und Texteditor. Beim Wechsel in ein anderes Modul lädt die Teilnavigation
+dessen Skripte und Stylesheets vor dem Anzeigen der neuen Seite. Bei der
+Rückkehr zur Startseite entfernt sie nicht mehr benötigte Stylesheets.
+Im Mitgliederportal und bei Protokollen lädt die Seite die Werkzeuge für
+Bild-, Video- und Websitebearbeitung erst beim Wechsel in die Redaktion.
+Das vollständige Verzeichnis bleibt für die Teilnavigation verfügbar.
+Die eingebauten deutschen und englischen Menütexte werden pro Anfrage
+einmal zusammengestellt. Änderungen des Vereins und die Berechtigungen
+werden weiterhin für das jeweilige Konto berücksichtigt.
+
 Bei einem geänderten Skript- oder Stylesheet-Verzeichnis öffnet der Browser
 ein neues Dokument. Nach Zeitüberschreitung, HTTP 429 oder Serverfehlern
 bleibt die bisherige Ansicht erhalten. Der Browser schickt den Aufruf
@@ -479,6 +836,14 @@ begrenzen den Vorgang; nach Abschluss ist der Assistent gesperrt.
 Normale Anfragen führen keine Schemamigration aus. Bestehende Installationen
 verwenden den [Paketupgrade-Assistenten](PAKET-UPGRADE.md). Private Schlüssel,
 Geschäftsdaten und freigegebene Originale bleiben geschützt.
+
+Beim Wechsel von CMS 18 auf 19 ergänzt die Wartung den Index
+`cms_event_end (club_id, ends_at, starts_at)` auf `khcms_events`.
+Termine ohne Endzeit werden über ihren Beginn eingegrenzt. Die Migration
+ändert keine Veröffentlichungen. Nach einer Unterbrechung prüft sie
+die Spaltenfolge eines bereits angelegten Index vor der Freigabe der
+Modulversion. Eine abweichende Definition stoppt die Aktualisierung.
+
 [Webspace-Installation](WEBSPACE-INSTALLATION.md),
 [Sicherung und Wiederherstellung](NATIVE-SICHERUNG-WIEDERHERSTELLUNG.md).
 

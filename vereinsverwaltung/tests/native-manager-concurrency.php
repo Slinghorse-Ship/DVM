@@ -9,6 +9,15 @@ if($c['label']!=='native-manager-concurrency'||$c['owner']!=='isolated-native-ci
 $connect=static fn()=>Database::connect("mysql:host=127.0.0.1;port=13371;dbname=".$c['database'].";charset=utf8mb4",$c['username'],$c['password']);
 $db=$connect();
 const WORKERS=8;
+$invoice=['kind'=>'expense','amount'=>'12.00','document_date'=>'2025-03-01','due_date'=>'2025-03-01',
+    'description'=>'Synthetic invoice','counterparty'=>'Fixture','category'=>'general'];
+if(($argv[1]??'')==='--receipts'){
+    $db->bindManagerClub('c');
+    $finance=new \Kulturhus\Verein\Finance($db,'finance-c');
+    $finance->createEntry($invoice,$argv[2]);
+    $finance->createEntry($invoice,bin2hex(random_bytes(16)));
+    exit;
+}
 if(($argv[1]??'')==='--responses'){
     $offset=(int)$argv[3];
     for($i=1+$offset;$i<=1000;$i+=WORKERS){
@@ -19,11 +28,11 @@ if(($argv[1]??'')==='--responses'){
 SchemaRegistry::install($db);
 // Maintenance may be repeated after an interrupted deployment. Requests never run DDL.
 $indexShape=static fn()=>$db->query("SELECT TABLE_NAME,INDEX_NAME,COLUMN_NAME,SUB_PART FROM information_schema.statistics
-    WHERE table_schema=DATABASE() AND INDEX_NAME IN ('entries_club_day_number','transactions_club_day','audit_club_object_sequence','dues_club_year_entry','deliveries_club_year_day')
+    WHERE table_schema=DATABASE() AND INDEX_NAME IN ('entries_club_day_number','transactions_club_day','audit_club_object_sequence','dues_club_year_entry','deliveries_club_year_day','history_club_document_sequence','files_club_digest','acquisitions_club_digest')
     ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX")->fetchAll();
 $firstShape=$indexShape();
 Database::migrate($db);
-if(count($firstShape)!==16||$firstShape!==$indexShape())throw new RuntimeException('Unexpected reporting access paths');
+if(count($firstShape)!==25||$firstShape!==$indexShape())throw new RuntimeException('Unexpected reporting access paths');
 
 $db->exec("INSERT INTO clubs VALUES('a','Sample'),('b','Other');
     INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin-a','a','members',1),('admin-b','b','members',1),('finance-a','a','treasurer',0);
@@ -140,8 +149,6 @@ $editor->bindManagerClub('a');
 foreach([$clubA,$clubB,$editor] as $connection)$connection->exec('SET SESSION innodb_lock_wait_timeout=2');
 $deny(fn()=>$editor->bindManagerClub('b'),'a request cannot switch to another club');
 $deny(fn()=>(new Registry($editor,'admin-b'))->contact('foreign'),'a foreign actor cannot use the bound request');
-$invoice=['kind'=>'expense','amount'=>'12.00','document_date'=>'2025-03-01','due_date'=>'2025-03-01',
-    'description'=>'Synthetic invoice','counterparty'=>'Fixture','category'=>'general'];
 $financeA=new \Kulturhus\Verein\Finance($clubA,'finance-a');
 $financeB=new \Kulturhus\Verein\Finance($clubB,'admin-b');
 $profiles=new Registry($editor,'admin-a');
@@ -157,6 +164,8 @@ $entryA=$financeA->createEntry($invoice,$keyA,function(string $pending)use($club
 });
 $check($entryA!==$entryB && $financeA->entry($entryA)['number']==1 && $financeB->entry($entryB)['number']==1,
     'each club owns its numbering and invoice');
+$ruleData=(new \Kulturhus\Verein\Settings($clubA,'admin-a'))->section('numbers')['data'];
+$check(!array_key_exists('entry',$ruleData),'internal sequence is absent from editable display rules');
 $deny(fn()=>$financeA->entry($entryB),'another club invoice is unavailable');
 $deny(fn()=>$profiles->saveContact('p1',1,'person','Stale','',''),'a stale profile cannot overwrite another editor');
 $check($profiles->contact('p1')['name']==='Changed during invoice','the earlier profile survives a conflict');
@@ -165,6 +174,14 @@ try{
     // A non-contribution in progress cannot block the debit candidate list.
     $lock=$clubA->prepare('SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE');
     $lock->execute(['a',$entryA]);
+    $parallel=new \Kulturhus\Verein\Finance($editor,'finance-a');
+    $newKey=bin2hex(random_bytes(16));
+    $newId=$parallel->createEntry($invoice,$newKey);
+    $check($clubA->inTransaction()&&!$editor->inTransaction()&&$parallel->entry($newId)['number']==2,
+        'a new receipt commits beside the club writer and a locked previous receipt');
+    $check($parallel->createEntry($invoice,$newKey)===$newId,'receipt replay returns the first committed record');
+    $deny(fn()=>(new \Kulturhus\Verein\Finance($editor,'actor-p1'))->createEntry($invoice,$newKey),
+        'replay still requires current finance write access');
     $editor->beginPageRead();
     try {
         $debits=new \Kulturhus\Verein\Finance\Banking\NativeSepa\SepaRequests($editor,'admin-a');
@@ -326,4 +343,35 @@ try{
     if(is_file($private.'/key'))unlink($private.'/key');
     rmdir($private);
 }
+// Race a shared first request and independent receipts on separate connections.
+$db->exec("INSERT INTO clubs VALUES('c','Concurrent receipts');
+    INSERT INTO actors(id,club_id,role) VALUES('finance-c','c','treasurer')");
+$sharedKey=bin2hex(random_bytes(16));
+$workers=[];
+try{
+    for($i=0;$i<WORKERS;$i++){
+        $worker=proc_open([PHP_BINARY,__FILE__,'--receipts',$sharedKey],[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes);
+        if(!is_resource($worker))throw new RuntimeException('Cannot start receipt worker');
+        $workers[]=$worker;
+    }
+}finally{$codes=array_map('proc_close',$workers);}
+$check(array_unique($codes)===[0],'all receipt writers completed, including concurrent replays');
+$numbers=$db->query("SELECT number FROM finance_entries WHERE club_id='c' ORDER BY number")->fetchAll(PDO::FETCH_COLUMN);
+$check($numbers===range(1,WORKERS+1),'one shared receipt and all individual numbers are consecutive');
+$check((int)$db->query("SELECT COUNT(*) FROM finance_entries e
+    JOIN assigned_numbers n ON n.club_id=e.club_id AND n.namespace='receipt' AND n.object_id=e.id AND n.value=e.display_number
+    JOIN document_sources d ON d.club_id=e.club_id AND d.source_type='entry' AND d.source_id=e.id
+    JOIN audit_events h ON h.club_id=e.club_id AND h.action='finance.entry.created' AND h.object_id=e.id
+    WHERE e.club_id='c'")->fetchColumn()===WORKERS+1,'every receipt has its display number, document source and one audit event');
+$writer=$connect();
+$writer->bindManagerClub('c');
+$finance=new \Kulturhus\Verein\Finance($writer,'finance-c');
+$retry=bin2hex(random_bytes(16));
+$deny(fn()=>$finance->createEntry($invoice,$retry,static function(){throw new DomainException('Synthetic attachment failed');}),
+    'a failed combined operation rolls back the receipt');
+$accepted=$finance->createEntry($invoice,$retry);
+$check($finance->entry($accepted)['number']===WORKERS+2,'rollback releases both the request key and the next receipt number');
+$db->exec("UPDATE finance_entries SET number=72 WHERE club_id='c' AND id='$accepted'");
+$next=$finance->createEntry($invoice,bin2hex(random_bytes(16)));
+$check($finance->entry($next)['number']===73,'existing numbers above the sequence survive a data import');
 echo json_encode(['suite'=>'native-manager-concurrency','checks'=>$checks,'external_actions'=>0]),PHP_EOL;

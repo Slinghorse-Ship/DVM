@@ -5,21 +5,100 @@ use PDO;use DomainException;
 /** A saved, reviewed invoice position opens an editable inventory draft, never a booking. */
 final class InvoiceInventoryDraft
 {
+ private static function key(string $club,string $entry,int $ordinal):string
+ {
+  return substr(hash('sha256','inventory-invoice-position|'.$club.'|'.$entry.'|'.$ordinal),0,32);
+ }
+ private static function matches(array $detail,int $gross):bool
+ {
+  return !empty($detail['reviewed']) && isset($detail['gross_cents']) && (int)$detail['gross_cents']===$gross;
+ }
+
+ /** Display hints only. Opening and saving the draft still require position() with fresh originals. */
+ public static function availablePositions(PDO $db,string $actor,string $entry,array $details,array $linked):array
+ {
+  if(!$details)return [];
+  if(!$db->inTransaction())return Permissions::lockedRead($db,$actor,fn()=>self::availablePositions($db,$actor,$entry,$details,$linked));
+  $finance=new Finance($db,$actor);
+  if(!$finance->canWrite()||!(new Inventory($db,$actor))->canWrite())return [];
+  $e=$finance->entry($entry);
+  if($e['kind']!=='expense'||in_array($e['payment_state'],['cancelled','reversed'],true))return [];
+  $club=$e['club_id'];
+  $amounts=array_column($finance->positions('entry',$entry),'gross_cents','ordinal');
+  $keys=[];
+  foreach($details as $record){
+   $ordinal=$record['ordinal'];
+   if(isset($linked[$ordinal])||!isset($amounts[$ordinal])||!self::matches($record['details'],(int)$amounts[$ordinal]))continue;
+   $keys[self::key($club,$entry,$ordinal)]=$ordinal;
+  }
+  if(!$keys)return [];
+  $docs=(new Documents($db,$actor))->listing(['source_type'=>'entry','source_id'=>$entry]);
+  $originals=[];
+  foreach($docs as $doc){
+   if($doc['state']==='active' && in_array($doc['kind'],['receipt','invoice'],true))$originals[$doc['id']]=$doc;
+  }
+  if(!$originals)return [];
+  $available=array_fill_keys(array_values($keys),true);
+  foreach(array_chunk($originals,100,true) as $batch){
+   // Only read the exact authorised revisions. Verify each file once, independently of the number of items.
+   $pairs=implode(',',array_fill(0,count($batch),'(?,?)'));
+   $args=[$club];
+   foreach($batch as $doc)array_push($args,$doc['id'],$doc['revision']);
+   $q=$db->prepare("SELECT f.document_id,SHA2(f.bytes,256) AS digest,
+       EXISTS(SELECT 1 FROM inventory_acquisition_sources s WHERE s.club_id=f.club_id AND s.sha256=f.sha256) AS acquired
+       FROM document_files f WHERE f.club_id=? AND (f.document_id,f.revision) IN ($pairs)");
+   $q->execute($args);
+   $files=$q->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+   $hashes=[];
+   foreach($batch as $id=>$doc){
+    if(!isset($files[$id])||!hash_equals($doc['sha256'],$files[$id]['digest']))return [];
+    if($files[$id]['acquired'])$hashes[]=$files[$id]['digest'];
+   }
+   if(!$hashes)continue;
+   // Even an archived item or a conflicting original blocks a second creation.
+   $marks=implode(',',array_fill(0,count($hashes),'?'));
+   $q=$db->prepare("SELECT DISTINCT source_ordinal FROM inventory_acquisition_sources WHERE club_id=? AND sha256 IN ($marks)");
+   $q->execute([$club,...array_values($hashes)]);
+   foreach($q as $row)unset($available[(int)$row['source_ordinal']]);
+  }
+  if(!$available)return [];
+  $marks=implode(',',array_fill(0,count($keys),'?'));
+  $q=$db->prepare("SELECT request_key FROM inventory_events WHERE club_id=? AND action='item' AND request_key IN ($marks)");
+  $q->execute([$club,...array_keys($keys)]);
+  foreach($q as $row){
+   $key=strtolower(rtrim($row['request_key']));
+   if(!isset($keys[$key]))return [];
+   unset($available[$keys[$key]]);
+  }
+  return $available;
+ }
+
  public static function position(PDO $db,string $actor,string $entry,int $ordinal):array
  {
+  if(!$db->inTransaction())return Permissions::lockedRead($db,$actor,fn()=>self::position($db,$actor,$entry,$ordinal));
   $finance=new Finance($db,$actor);$inventory=new Inventory($db,$actor);
   if(!$finance->canWrite()||!$inventory->canWrite())throw new DomainException('Finanz- und Inventar-Schreibrecht erforderlich.');
   $e=$finance->entry($entry);if($e['kind']!=='expense'||in_array($e['payment_state'],['cancelled','reversed'],true))throw new DomainException('Eine gültige Ausgabenrechnung auswählen.');
   $q=$db->prepare('SELECT p.description,p.gross_cents,d.details_json FROM accounting_positions p JOIN invoice_position_details d ON d.club_id=p.club_id AND d.entry_id=p.entry_id AND d.ordinal=p.ordinal WHERE p.club_id=? AND p.entry_id=? AND p.ordinal=?');$q->execute([$e['club_id'],$entry,$ordinal]);$row=$q->fetch(PDO::FETCH_ASSOC);
   if(!$row)throw new DomainException('Zuerst die Rechnungspositionen prüfen und zusammen mit der Rechnung speichern.');
-  $detail=json_decode((string)$row['details_json'],true,64);if(!is_array($detail))throw new DomainException('Die gespeicherten Positionsdetails sind unvollständig. Bitte die Position am Original erneut prüfen und speichern.');if(empty($detail['reviewed'])||(int)$detail['gross_cents']!==(int)$row['gross_cents'])throw new DomainException('Die Rechnungsposition wurde geändert. Bitte erst die Positionsangaben erneut prüfen.');
+  $detail=json_decode((string)$row['details_json'],true,64);if(!is_array($detail))throw new DomainException('Die gespeicherten Positionsdetails sind unvollständig. Bitte die Position am Original erneut prüfen und speichern.');if(!self::matches($detail,(int)$row['gross_cents']))throw new DomainException('Die Rechnungsposition wurde geändert. Bitte erst die Positionsangaben erneut prüfen.');
   $documents=new Documents($db,$actor);$documents->source('entry',$entry);$docs=[];
   $q=$db->prepare("SELECT document_id FROM document_links WHERE club_id=? AND source_type='entry' AND source_id=?");$q->execute([$e['club_id'],$entry]);
   foreach($q->fetchAll(PDO::FETCH_COLUMN) as $documentId){try{$doc=$documents->document($documentId);if($doc['state']==='active'&&in_array($doc['kind'],['receipt','invoice'],true))$docs[]=$doc;}catch(DomainException){}}
   if(!$docs)throw new DomainException('Der Originalbeleg ist nicht verfügbar. Bitte zuerst im Rechnungseingang zuordnen.');
-  $key=substr(hash('sha256','inventory-invoice-position|'.$e['club_id'].'|'.$entry.'|'.$ordinal),0,32);
+  $key=self::key($e['club_id'],$entry,$ordinal);
   $q=$db->prepare('SELECT object_id FROM inventory_events WHERE club_id=? AND request_key=? AND action=?');$q->execute([$e['club_id'],$key,'item']);$existing=(string)($q->fetchColumn()?:'');
-  $integrated=[];foreach($docs as $doc)foreach(InvoiceAcquisitionLinks::rows($db,$actor,$doc['id']) as $source){if((int)$source['source_ordinal']!==$ordinal)continue;if((int)$source['original_gross_cents']!==(int)$row['gross_cents'])throw new DomainException('Originalposition und vorhandene Inventarzuordnung widersprechen sich.');$item=$inventory->item($source['item_id']);if(!$item['active'])throw new DomainException('Der bereits zugeordnete Gegenstand ist archiviert. Keine doppelte Neuanlage.');$integrated[$item['id']]=true;}
+  $integrated=[];
+  foreach($docs as $doc)foreach(InvoiceAcquisitionLinks::rows($db,$actor,$doc['id']) as $source){
+   if((int)$source['source_ordinal']!==$ordinal)continue;
+   if((int)$source['original_gross_cents']!==(int)$row['gross_cents'])throw new DomainException('Originalposition und vorhandene Inventarzuordnung widersprechen sich.');
+   $integrated[$source['item_id']]=true;
+  }
+  $items=$inventory->invoiceItems(array_keys($integrated));
+  foreach($integrated as $id=>$_){
+   if(!isset($items[$id]))throw new DomainException('Eintrag nicht verfügbar.');
+   if(!$items[$id]['active'])throw new DomainException('Der bereits zugeordnete Gegenstand ist archiviert. Keine doppelte Neuanlage.');
+  }
   if(count($integrated)>1)throw new DomainException('Diese Paketposition ist bereits mehreren Gegenständen zugeordnet. Vorhandene Gegenstände im Rechnungseingang öffnen; keine neue Anlage.');
   if($integrated){$linked=(string)array_key_first($integrated);if($existing!==''&&$existing!==$linked)throw new DomainException('Widersprüchliche bestehende Inventarzuordnungen.');$existing=$linked;}
   $quantity=preg_match('/^\d+(?:\.0+)?$/D',(string)$detail['quantity'])?(int)$detail['quantity']:null;if($quantity!==null&&($quantity<1||$quantity>1000000))$quantity=null;

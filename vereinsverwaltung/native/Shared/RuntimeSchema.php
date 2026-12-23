@@ -54,6 +54,23 @@ final class RuntimeSchema
                     " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
             );
         }
+        // A club worker must be able to stop at its LIMIT in timestamp and id order.
+        $indexes = Db::run($db, "SELECT INDEX_NAME,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)
+            FROM information_schema.statistics
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='native_delivery_jobs'
+            GROUP BY INDEX_NAME")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $add = [];
+        foreach ([
+            'delivery_club_due' => 'club_id,status,due_at,id,kind',
+            'delivery_club_started' => 'club_id,status,started_at,id,kind',
+        ] as $name => $columns) {
+            if (!isset($indexes[$name])) {
+                $add[] = "ADD INDEX $name ($columns)";
+            } elseif ($indexes[$name] !== $columns) {
+                throw new \DomainException("Abweichender Index für Versandaufträge: $name");
+            }
+        }
+        if ($add) $db->exec('ALTER TABLE native_delivery_jobs ' . implode(', ', $add));
         \Kulturhus\Native\Events\Schema::install($db);
         $db->exec("CREATE TABLE IF NOT EXISTS native_social_human_sends (
             club_id VARCHAR(64) NOT NULL,request_key CHAR(32) NOT NULL,

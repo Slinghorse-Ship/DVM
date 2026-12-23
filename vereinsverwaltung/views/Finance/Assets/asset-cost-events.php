@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 use Kulturhus\Verein\Documents;
-$valuationDocs=$valuationDocs??array_filter((new Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$valuationDocs=$valuationDocs??($assetEvidenceOptions??=(new Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions());
 $valuationDraft=$valuationDraft??(is_array($_POST['valuation']??null)?$_POST['valuation']:[]);
 $valuationDraft=array_values(array_filter($valuationDraft,'is_array'));
 $rows=max(3,min(20,count($valuationDraft)));

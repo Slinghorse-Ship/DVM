@@ -14,6 +14,7 @@ final class Events
 {
     private const FROM = " FROM khcms_events i JOIN khcms_pages p ON p.id=i.page_id AND p.club_id=i.club_id JOIN khcms_revisions r ON r.page_id=i.page_id AND r.club_id=i.club_id AND r.revision=i.revision LEFT JOIN khcms_archives a ON a.page_id=p.id AND a.club_id=p.club_id LEFT JOIN native_event_sources s ON s.page_id=p.id AND s.club_id=p.club_id ";
     private const PUBLIC = "i.club_id=? AND r.action='publish' AND a.page_id IS NULL AND ((i.is_notice=0 AND p.published_revision=i.revision AND p.published_slug=i.slug) OR (i.is_notice=1 AND p.published_revision IS NULL AND s.state='cancelled'))";
+    private const LOCATION = ",TRIM(CONCAT(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.event_location')),''),' ',COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.event_address')),''))) AS location";
     private const SELECT = "SELECT i.*,r.payload_json,s.source,s.external_id,CASE WHEN s.state='cancelled' THEN 'cancelled' ELSE i.status END AS current_status";
 
     /** Access is mandatory for editor/UI callers; trusted workers bind their already checked club. */
@@ -337,13 +338,71 @@ final class Events
         return array_map($this->present(...), $rows);
     }
 
+    /** Parameterised public projection for the combined manager calendar picker.
+     * Only the saved cancellation status is relevant here. Automatic transitions
+     * only move between scheduled, started and ended. */
+    public function publishedChoiceSource(string $from,string $until):array
+    {
+        $this->authorize();
+        [$where,$args]=$this->publicWhere();
+        $cancelled="(CASE WHEN s.state='cancelled' THEN 1 WHEN i.status='cancelled' THEN 1 ELSE 0 END)";
+        $title="CONCAT(IF($cancelled,'Abgesagt: ',''),JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.title')))";
+        $source=self::FROM." WHERE $where AND i.starts_at>=? AND i.starts_at<?";
+        return [
+            'columns'=>"CONCAT('website:',i.page_id) AS id,$title AS title,
+                DATE_FORMAT(i.starts_at,'%Y-%m-%dT%H:%i:%sZ') AS starts_at,
+                DATE_FORMAT(COALESCE(i.ends_at,i.starts_at),'%Y-%m-%dT%H:%i:%sZ') AS ends_at,
+                $cancelled AS cancelled",
+            'cancelled'=>$cancelled,'title'=>$title,'time'=>'i.starts_at','id'=>'i.page_id','source'=>$source,'args'=>[...$args,$from,$until],
+        ];
+    }
+
+    /** A null window asks only whether setup already has a public event.
+     * With a window, preserve ongoing events and count all matches, but only
+     * return the four rows that could reach the combined dashboard. */
+    public function dashboard(?array $window,bool $checkSetup):array
+    {
+        $zone=new DateTimeZone('Europe/Berlin');
+        $utc=new DateTimeZone('UTC');
+        $boundary=static fn(string $day)=>(new DateTimeImmutable($day,$zone))->setTimezone($utc)->format('Y-m-d H:i:s');
+        $source=$this->publishedChoiceSource($boundary('1900-01-01'),$boundary('2200-01-01'));
+        $active=$source['source'].' AND '.$source['cancelled'].'=0';
+        $lock=$this->db->inTransaction()?' FOR SHARE NOWAIT':'';
+        $any="EXISTS(SELECT 1 $active LIMIT 1$lock)";
+        if($window===null){
+            $exists=Db::run($this->db,"SELECT $any",$source['args'])->fetchColumn();
+            return ['rows'=>[],'total'=>0,'exists'=>(bool)$exists];
+        }
+        [$now,$until]=$window;
+        $params=[...$source['args'],$boundary($until),$boundary($now),$boundary($now)];
+        $sql='SELECT /*+ INDEX(i cms_event_end) */ '.$source['columns'].self::LOCATION.",COUNT(*) OVER () AS match_count
+            $active AND i.starts_at<? AND (i.ends_at>=? OR (i.ends_at IS NULL AND i.starts_at>=?))
+            ORDER BY i.starts_at,i.page_id LIMIT 4$lock";
+        if($checkSetup){
+            $sql="WITH upcoming AS ($sql)
+                SELECT u.*,IF(u.id IS NOT NULL,1,$any) AS any_appointment
+                FROM (SELECT 1) anchor LEFT JOIN upcoming u ON TRUE";
+            array_push($params,...$source['args']);
+        }
+        $rows=Db::run($this->db,$sql,$params)->fetchAll(PDO::FETCH_ASSOC);
+        $total=(int)($rows[0]['match_count']??0);
+        $exists=$total>0||!empty($rows[0]['any_appointment']);
+        if(!$total)$rows=[];
+        foreach($rows as &$row){
+            if(!is_string($row['title']))throw new \DomainException('Veranstaltungsmetadaten prüfen.');
+            unset($row['match_count'],$row['cancelled'],$row['any_appointment']);
+        }
+        unset($row);
+        return ['rows'=>$rows,'total'=>$total,'exists'=>$exists];
+    }
+
     /** Published title/date metadata only, using the same current publication policy. */
     public function choiceIndex(string $from,string $until,bool $current=false,bool $includeLocation=false):array
     {
         $this->authorize();$zone=new DateTimeZone('Europe/Berlin');$start=new DateTimeImmutable($from,$zone);$end=new DateTimeImmutable($until,$zone);
         if($end<=$start)throw new InvalidArgumentException('Ungültiger Terminzeitraum.');
         [$where,$parameters]=$this->publicWhere();
-        $location=$includeLocation?",TRIM(CONCAT(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.event_location')),''),' ',COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.event_address')),''))) AS location":'';
+        $location=$includeLocation?self::LOCATION:'';
         $rows=Db::run($this->db,"SELECT i.page_id AS id,JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.title')) AS title,JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.event_status_mode')) AS status_mode,JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.event_timezone')) AS timezone,i.starts_at,i.ends_at,CASE WHEN s.state='cancelled' THEN 'cancelled' ELSE i.status END AS status".$location.self::FROM.' WHERE '.$where.' AND i.starts_at>=? AND i.starts_at<? ORDER BY i.starts_at,i.page_id'.($current&&$this->db->inTransaction()?' FOR SHARE NOWAIT':''),[...$parameters,$start->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),$end->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s')])->fetchAll();
         foreach($rows as &$row){if(!is_string($row['title']))throw new \DomainException('Veranstaltungsmetadaten prüfen.');$statusPage=['event_start'=>$row['starts_at'],'event_start_utc'=>$row['starts_at'].'Z','event_end'=>$row['ends_at']!==null?$row['ends_at'].'Z':'','event_timezone'=>$row['timezone']?:'Europe/Berlin','event_status'=>$row['status']];if(in_array($row['status_mode'],['automatic','manual'],true))$statusPage['event_status_mode']=$row['status_mode'];$row['status']=EventDetails::status($statusPage);unset($row['status_mode'],$row['timezone']);$row['starts_at']=(new DateTimeImmutable($row['starts_at'],new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s\Z');$row['ends_at']=$row['ends_at']===null?$row['starts_at']:(new DateTimeImmutable($row['ends_at'],new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s\Z');}unset($row);
         return $rows;

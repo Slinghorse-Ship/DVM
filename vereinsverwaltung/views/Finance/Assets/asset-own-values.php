@@ -4,7 +4,7 @@ $ownSource=OwnIntangiblePlans::original($data);$ownOriginal=OwnIntangibleOrigina
 foreach($plan['years'] as $row){$value=OwnIntangiblePlans::snapshot(json_decode($row['snapshot'],true,512,JSON_THROW_ON_ERROR));if((int)$row['year']===$year)$ownSelected=$value;if((int)$row['year']===$year-1)$ownPrevious=$value;}
 $ownYearPosted=input($_POST,'action')==='asset-book-year';$ownForm=$ownYearPosted?$_POST:[];
 if(!$ownYearPosted&&$ownPrevious)foreach(['cost'=>'cost','amort'=>'amort','impairment'=>'impairment'] as $key=>$field)$ownForm['own_opening_'.$key]=OutgoingInvoices::amount($ownPrevious['hgb'][$field.'_closing_cents']);
-$ownDocs=array_filter((new Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$ownDocs=($assetEvidenceOptions??=(new Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions());
 ?>
 <h3>Originales HGB-Entwicklungsregister</h3>
 <p>Kostenjahr <?= e(substr($ownSource['period']['start'],0,4)) ?> · <?= e($ownSource['account']) ?> · <?= $ownSource['stage']==='development'?'Noch in Entwicklung':'Betriebsbereit seit '.e($ownSource['ready_on']) ?>. Steuerliche Ansätze benötigen eine separate Prüfung.</p>

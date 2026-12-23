@@ -1,10 +1,20 @@
 <?php declare(strict_types=1);
 require_once __DIR__.'/../../../src/Finance/Invoices/InvoicePositionReview.php';
 if(!isset($invoiceOriginalText)){$invoiceOriginalMessages=isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[];$invoiceOriginalText=static fn(string$s,array$v=[]):string=>\Kulturhus\Native\Language\InvoiceOriginalMessages::text($s,$invoiceOriginalMessages,$v);}
-$positionDetails=\Kulturhus\Verein\InvoicePositionReview::details($db,(string)$_SESSION['actor'],$supplierEntryId);$positionItemLinks=\Kulturhus\Verein\InvoicePositionReview::forEntry($db,(string)$_SESSION['actor'],$supplierEntryId);$positionLabels=$positionDetails?\Kulturhus\Verein\InvoicePositionReview::originalDescriptions($db,(string)$_SESSION['actor'],$supplierEntryId):[];$canCreateFromPosition=(new \Kulturhus\Verein\Inventory($db,(string)$_SESSION['actor']))->canWrite()&&$finance->canWrite();
+$positionActor=(string)$_SESSION['actor'];
+$positionDetails=\Kulturhus\Verein\InvoicePositionReview::details($db,$positionActor,$supplierEntryId);
+$positionItemLinks=\Kulturhus\Verein\InvoicePositionReview::forEntry($db,$positionActor,$supplierEntryId);
+$positionLabels=$positionDetails?\Kulturhus\Verein\InvoicePositionReview::originalDescriptions($db,$positionActor,$supplierEntryId):[];
+$linksByOrdinal=[];
+foreach($positionItemLinks as $link)$linksByOrdinal[(int)$link['ordinal']][]=$link;
+try{
+ $draftOrdinals=\Kulturhus\Verein\InvoiceInventoryDraft::availablePositions($db,$positionActor,$supplierEntryId,$positionDetails,$linksByOrdinal);
+}catch(DomainException){$draftOrdinals=[];}
 ?>
 <?php if($positionDetails):?><details class="invoice-saved-positions" data-invoice-original-items><summary><?=e($invoiceOriginalText('Rechnungsartikel und zugeordnete Gegenstände'))?></summary><p><?=e($invoiceOriginalText('Hier stehen die ursprünglich geprüften Artikelangaben. Die aktuelle Kontierung steht gesondert unter den zusätzlichen Buchhaltungsangaben.'))?></p>
-<?php foreach($positionDetails as$positionRecord):$pd=$positionRecord['details'];$unitGross=$pd['unit_price_cents']===null?null:($pd['price_basis']==='gross'?$pd['unit_price_cents']:(int)round($pd['unit_price_cents']*(100+$pd['tax_rate'])/100));$unitNet=$pd['unit_price_cents']===null?null:($pd['price_basis']==='net'?$pd['unit_price_cents']:(int)round($pd['unit_price_cents']*100/(100+$pd['tax_rate'])));$linkedToPosition=array_values(array_filter($positionItemLinks,static fn($link):bool=>(int)$link['ordinal']===(int)$positionRecord['ordinal']));$originalLabel=$positionLabels[$positionRecord['ordinal']]??null;$positionDraftAvailable=false;if($canCreateFromPosition&&!$linkedToPosition){try{$positionDraft=\Kulturhus\Verein\InvoiceInventoryDraft::position($db,(string)$_SESSION['actor'],$supplierEntryId,(int)$positionRecord['ordinal']);$positionDraftAvailable=$positionDraft['existing']===''&&!$positionDraft['integrated_original'];}catch(DomainException){}}
+<?php foreach($positionDetails as$positionRecord):$pd=$positionRecord['details'];$unitGross=$pd['unit_price_cents']===null?null:($pd['price_basis']==='gross'?$pd['unit_price_cents']:(int)round($pd['unit_price_cents']*(100+$pd['tax_rate'])/100));$unitNet=$pd['unit_price_cents']===null?null:($pd['price_basis']==='net'?$pd['unit_price_cents']:(int)round($pd['unit_price_cents']*100/(100+$pd['tax_rate'])));$linkedToPosition=$linksByOrdinal[$positionRecord['ordinal']]??[];
+$originalLabel=$positionLabels[$positionRecord['ordinal']]??null;
+$positionDraftAvailable=isset($draftOrdinals[$positionRecord['ordinal']]);
 ?>
 <section data-invoice-original-item><h4><?=e($invoiceOriginalText('Artikel {ordinal}',['ordinal'=>$positionRecord['ordinal']]))?><?php if($originalLabel!==null&&$originalLabel!==''):?> · <span data-invoice-original-description><?=e($originalLabel)?></span><?php endif?></h4>
 <?php if($originalLabel===null||$originalLabel===''):?><p class="muted"><?=e($invoiceOriginalText('Ursprünglicher Artikeltext nicht gesondert gespeichert. Mit dem Original vergleichen.'))?></p><?php endif?>

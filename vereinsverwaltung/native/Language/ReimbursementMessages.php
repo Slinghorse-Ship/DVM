@@ -188,6 +188,8 @@ final class ReimbursementMessages
         'Mitglied suchen'=>'Find member',
         'Suchen'=>'Search',
         '{count} Mitglieder · Seite {page} von {pages}'=>'{count} members · Page {page} of {pages}',
+        'Erste 20 Mitglieder'=>'First 20 members',
+        'Gesamtzahl anzeigen'=>'Show total',
         'Mitgliederseiten'=>'Member pages',
         'Vorherige'=>'Previous',
         'Nächste'=>'Next',

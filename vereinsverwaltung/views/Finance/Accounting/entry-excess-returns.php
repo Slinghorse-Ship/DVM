@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 use Kulturhus\Native\Language\ManagerLabels;
-$excessText=static fn(string $key):string=>ManagerLabels::financeText('excess_'.$key,$managerLanguageMessages??[]);$excessEntryHistory=$finance->excessReturnsForEntry($r['id'],$_GET['excess_entry_page']??1);$excessEntrySources=[];
-foreach($allocationRows as $link){if($link['voided_at']!==null||isset($excessEntrySources[$link['transaction_id']]))continue;$source=$finance->excessReturnSource($link['transaction_id']);if($source['eligible'])$excessEntrySources[$link['transaction_id']]=$source['transaction'];}
+$excessText=static fn(string $key):string=>ManagerLabels::financeText('excess_'.$key,$managerLanguageMessages??[]);$excessEntryHistory=$finance->excessReturnsForEntry($r['id'],$_GET['excess_entry_page']??1);
+$excessEntrySources=$finance->receiptExcessOptions($r['id']);
 if(!$excessEntrySources&&!$excessEntryHistory['total'])return;
 ?>
 <link rel="stylesheet" href="excess-returns.css?v=1">

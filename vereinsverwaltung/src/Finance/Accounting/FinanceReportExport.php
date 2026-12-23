@@ -1,5 +1,6 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
+require_once __DIR__.'/FinanceArchive.php';
 
 use DomainException;
 use ZipArchive;
@@ -38,14 +39,7 @@ final class FinanceReportExport
             'docProps/core.xml'=>self::xml().'<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>'.self::escape($title.' · '.$period).'</dc:title><dc:creator>DeinVereinsManager</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">'.gmdate('Y-m-d\TH:i:s\Z').'</dcterms:created></cp:coreProperties>',
             'docProps/app.xml'=>self::xml().'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>DeinVereinsManager</Application></Properties>',
         ];
-        $path=tempnam(sys_get_temp_dir(),'khxlsx-');if($path===false)throw new DomainException('Temporäre Excel-Datei konnte nicht angelegt werden.');
-        $zip=new ZipArchive();$opened=false;
-        try{
-            if($zip->open($path,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true)throw new DomainException('Excel-Datei konnte nicht geöffnet werden.');$opened=true;
-            foreach($files as $name=>$bytes)if(!$zip->addFromString($name,$bytes))throw new DomainException('Excel-Inhalt konnte nicht geschrieben werden.');
-            if(!$zip->close())throw new DomainException('Excel-Datei konnte nicht abgeschlossen werden.');$opened=false;
-            $bytes=file_get_contents($path);if($bytes===false)throw new DomainException('Excel-Datei konnte nicht gelesen werden.');return $bytes;
-        }finally{if($opened)$zip->close();if(is_file($path))unlink($path);}
+        return FinanceArchive::consume($files);
     }
 
     private static function income(array $report):array

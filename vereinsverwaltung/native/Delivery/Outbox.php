@@ -98,6 +98,60 @@ final class Outbox
             )->fetchColumn();
         });
     }
+
+    /**
+     * The caller owns the locked request and subscriber selection. Replays return the
+     * request's saved ids before reaching here. A duplicate here must abort the batch.
+     * @return list<string> Job ids in selection order.
+     */
+    public function enqueueRenewals(
+        string $club,
+        Access $actor,
+        string $request,
+        array $recipients,
+        array $brand,
+    ): array {
+        if (!$this->db->inTransaction()) {
+            throw new \LogicException("Bestätigungsauftrag benötigt eine Transaktion.");
+        }
+        $user = $actor->require(JobPurpose::module("renewal"), "manage");
+        if ($user["club_id"] !== $club) {
+            throw new \DomainException("Falscher Verein.");
+        }
+        $authority = $actor instanceof ManagerAccess ? "manager" : "native";
+        $due = gmdate("Y-m-d H:i:s");
+        $ids = $slots = $values = [];
+        $bytes = 0;
+        $flush = function () use (&$slots, &$values, &$bytes): void {
+            if (!$values) return;
+            $rows = implode(",", $slots);
+            Db::run($this->db, "INSERT INTO native_delivery_jobs
+                (id,club_id,dedupe,kind,actor_id,authority,capability,due_at,status,ciphertext)
+                VALUES $rows", $values);
+            $slots = $values = [];
+            $bytes = 0;
+        };
+        foreach ($recipients as $row) {
+            if ($row["club_id"] !== $club) throw new \DomainException("Falscher Verein.");
+            $id = bin2hex(random_bytes(16));
+            $cipher = $this->box->seal("job:$club:$id", [
+                "subscriber" => $row["id"],
+                "to" => $row["email"],
+                "renewal_snapshot" => $row["snapshot"],
+                "renewal_brand" => $brand,
+            ]);
+            // An embedded logo can be much larger than the recipient data.
+            if ($bytes + strlen($cipher) > 512 * 1024 || count($slots) >= 100) $flush();
+            $slots[] = "(?,?,?,'renewal',?,?,'manage',?,'pending',?)";
+            $hash = hash("sha256", "renewal:" . $request . ":" . $row["id"]);
+            array_push($values, $id, $club, $hash, $user["id"], $authority, $due, $cipher);
+            $bytes += strlen($cipher);
+            $ids[] = $id;
+        }
+        $flush();
+        return $ids;
+    }
+
     public function run(
         callable $transport,
         int $limit = 50,
@@ -135,10 +189,29 @@ final class Outbox
         $mailKinds=array_values(array_intersect($kinds,['press','campaign','test','confirm','reminder','renewal']));
         if($mailKinds){
             // SMTP is bounded to seconds. An old durable claim remains uncertain, never pending again.
-            Db::atomic($this->db,function()use($club,$mailKinds):void{
-                $placeholders=implode(',',array_fill(0,count($mailKinds),'?'));
-                $rows=Db::run($this->db,"SELECT id,kind FROM native_delivery_jobs WHERE kind IN ($placeholders) AND status='processing' AND started_at<=UTC_TIMESTAMP()-INTERVAL 10 MINUTE".($club!==null?' AND club_id=?':'')." ORDER BY started_at,id LIMIT 200 FOR UPDATE SKIP LOCKED",$club!==null?[...$mailKinds,$club]:$mailKinds)->fetchAll(PDO::FETCH_ASSOC);
-                foreach($rows as$row)Db::run($this->db,"UPDATE native_delivery_jobs SET status='uncertain',reason=?,completed_at=UTC_TIMESTAMP() WHERE id=? AND status='processing'",[$row['kind']==='press'?'press_interrupted_review':'newsletter_interrupted_review',$row['id']]);
+            Db::rowLocked($this->db, function () use ($club, $mailKinds): void {
+                $kinds = implode(',', array_fill(0, count($mailKinds), '?'));
+                $scope = $club !== null ? ' AND club_id=?' : '';
+                $ids = Db::run(
+                    $this->db,
+                    "SELECT id FROM native_delivery_jobs
+                     WHERE kind IN ($kinds) AND status='processing'
+                       AND started_at<=UTC_TIMESTAMP()-INTERVAL 10 MINUTE$scope
+                     ORDER BY started_at,id LIMIT 200 FOR UPDATE SKIP LOCKED",
+                    $club !== null ? [...$mailKinds, $club] : $mailKinds,
+                )->fetchAll(PDO::FETCH_COLUMN);
+                if (!$ids) return;
+
+                // Only update rows locked above, never a skipped job owned by another worker.
+                $jobs = implode(',', array_fill(0, count($ids), '?'));
+                Db::run(
+                    $this->db,
+                    "UPDATE native_delivery_jobs FORCE INDEX (PRIMARY)
+                     SET status='uncertain', completed_at=UTC_TIMESTAMP(),
+                         reason=IF(kind='press','press_interrupted_review','newsletter_interrupted_review')
+                     WHERE id IN ($jobs) AND status='processing'$scope",
+                    $club !== null ? [...$ids, $club] : $ids,
+                );
             });
         }
         $renewals = 0;
@@ -146,7 +219,7 @@ final class Outbox
             $activeKinds = $renewals < 20 ? $kinds : array_values(array_diff($kinds, ['renewal']));
             if (!$activeKinds) break;
             $kindSql = implode(",", array_fill(0, count($activeKinds), "?"));
-            $job = Db::atomic($this->db, function () use ($activeKinds, $kindSql, $club, $onlyJobs) {
+            $job = Db::rowLocked($this->db, function () use ($activeKinds, $kindSql, $club, $onlyJobs) {
                 $args=$club!==null?array_merge($activeKinds,[$club]):$activeKinds;
                 $selection='';
                 if($onlyJobs!==null){$selection=' AND id IN ('.implode(',',array_fill(0,count($onlyJobs),'?')).')';$args=array_merge($args,$onlyJobs);}

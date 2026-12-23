@@ -28,4 +28,29 @@ ok(str_contains($html,'data-receipt-advance')&&str_contains($html,'#reimbursemen
 $tx=$finance->createTransaction(['account'=>'bank','booked_on'=>'2026-09-10','direction'=>'expense','amount'=>'119.00','counterparty'=>'Mitglied Beispiel','description'=>'Erstattung Bühnenteil'],bin2hex(random_bytes(16)));$finance->allocate($tx,1,$entry,1,'119.00',bin2hex(random_bytes(16)));$db->exec("UPDATE finance_reimbursement_claims SET state='approved' WHERE id='$claim'");$txDetail=$finance->transactionDetail($tx);$service->linkPaid($claim,1,$tx,(int)$txDetail['version'],bin2hex(random_bytes(16)));$row=$service->forEntry($entry);ok($row['state']==='paid'&&$row['paid_transaction_id']===$tx,'assigned reimbursement transaction closes the claim');
 try{$service->createForEntry($entry,$contact,'club',bin2hex(random_bytes(16)));throw new RuntimeException('conflicting claim accepted');}catch(DomainException){ok(true,'conflicting reimbursement claim is rejected');}
 ok(!$finance->receiptAdvances($finance->entriesPage(['kind'=>'expense'])['rows']),'settled claim leaves the pending list');
+$picker=new \Kulturhus\Verein\ReimbursementCommands($db,'treasurer');
+$one=$picker->members();
+ok($one===$picker->members('',1,true),'a short member preview retains the exact count');
+ok(count($one['rows'])===1 && array_keys($one['rows'][0])===['id','name','version']
+    && $one===$picker->members('BEISPIEL') && $one===$picker->members($contact),'member selection keeps the exact row and supports name or id');
+$none=['rows'=>[],'count'=>0,'page'=>1,'pages'=>1];
+ok($picker->members('missing')===$none && $picker->members('missing',20)===$none,'empty member selection retains page one');
+for($i=2;$i<=23;$i++){
+    if($i===21)ok($picker->members('',1,true)===$picker->members(),'twenty members still fit on one complete page');
+    $id=bin2hex(random_bytes(16));
+    $db->prepare("INSERT INTO contacts(id,club_id,kind,name,email,address) VALUES(?,?,?,?,?,?)")
+        ->execute([$id,'club','person',sprintf('Test %02d',$i),'','']);
+    $db->prepare("INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on) VALUES(?,?,?,?,?,?)")
+        ->execute([bin2hex(random_bytes(16)),'club',$id,'M-'.$i,'aktiv','2026-01-01']);
+}
+$first=$picker->members('Test');
+$last=$picker->members('Test',99);
+ok($first['count']===22 && $first['pages']===2 && count($first['rows'])===20 && $last['page']===2
+    && array_column($last['rows'],'name')===['Test 22','Test 23']
+    && $picker->members()['count']===23,'first page totals and clamped last member page agree');
+$preview=$picker->members('',1,true);
+ok($preview['rows']===$picker->members()['rows']&&$preview['count']===null&&$preview['pages']===null,
+ 'the unfiltered receipt offers the same first twenty without a full count');
+ok($first===$picker->members('Test',1,true)&&$last===$picker->members('Test',99,true),
+ 'search and explicit page selection retain totals and page boundaries');
 echo "$ok reimbursement checks passed\n";

@@ -37,18 +37,34 @@ final class TaxFilings
 
     /** The year selector needs the accounting default and saved profile together.
      * Never infer a saved confirmation from a club default. */
-    public function yearSettings(int $year):array
+    public function yearSettings(int $year,bool $withPreparation=false):array
     {
-        $a=$this->access();
-        $row=$this->query("SELECT p.version,p.answers,s.payload FROM (SELECT 1) c
+        $club=$this->access()['club_id'];
+        $fields=$joins='';
+        $params=[$club,$year,$club];
+        if($withPreparation){
+            $fields=',org.payload AS club_data,d.input_data';
+            $joins=" LEFT JOIN club_settings org ON org.club_id=? AND org.section='club'
+                     LEFT JOIN tax_auto_cases d ON d.club_id=? AND d.tax_year=?";
+            array_push($params,$club,$club,$year);
+        }
+        $row=$this->query("SELECT p.version,p.answers,s.payload$fields FROM (SELECT 1) c
             LEFT JOIN tax_filing_profiles p ON p.club_id=? AND p.tax_year=?
-            LEFT JOIN club_settings s ON s.club_id=? AND s.section='tax'",[$a['club_id'],$year,$a['club_id']])->fetch();
+            LEFT JOIN club_settings s ON s.club_id=? AND s.section='tax'$joins",$params)->fetch();
         $tax=$row['payload']===null?[]:self::decode($row['payload']);
         $defaults=TaxClubData::profile($tax,$year);
         $profile=['version'=>(int)$row['version'],
             'scope'=>TaxFilingScope::build($year,$row['answers']===null?$defaults:self::decode($row['answers'])),
             'settings_defaults'=>$defaults];
-        return ['profile'=>$profile,'tax'=>$row['payload']===null?SettingsSchema::defaults('tax'):$tax];
+        $settings=['profile'=>$profile,'tax'=>$row['payload']===null?SettingsSchema::defaults('tax'):$tax];
+        if($withPreparation){
+            $settings['preparation']=[
+                'club_id'=>$club,'settings_present'=>$row['payload']!==null && $row['club_data']!==null,
+                'club_data'=>$row['club_data']===null?null:self::decode($row['club_data']),
+                'input'=>$row['input_data']===null?null:self::decode($row['input_data']),
+            ];
+        }
+        return $settings;
     }
     public function saveProfile(int $year,array $answers,int $version):void
     {

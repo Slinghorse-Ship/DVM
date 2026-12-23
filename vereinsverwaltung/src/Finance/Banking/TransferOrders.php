@@ -52,7 +52,9 @@ final class TransferOrders
  {
   if(!in_array($sourceVersion,[0,1,2,3],true))throw new DomainException('Ursprüngliche Überweisungsquelle bitte prüfen lassen.',503);$a=$this->access();$f=new Finance($this->db,$this->actor);$e=$f->currentEntry($entry);if($e['kind']!=='expense')throw new DomainException('Nur eine Ausgabe kann bezahlt werden.');if(!in_array($e['payment_state'],['open','partial'],true)||$e['remaining_cents']<=0)throw new DomainException('Diese Rechnung ist bereits vollständig bezahlt oder abgeschlossen.');$paymentReport=(new InvoicePaymentReports($this->db,$this->actor))->summary($entry,true);if(($paymentReport['state']??'')==='reported')throw new DomainException('Diese Rechnung wurde bereits als bezahlt gemeldet. Erst die Zahlungsmeldung prüfen oder zurücknehmen; keine zweite Zahlung vorbereiten.');
   PaymentRules::transferMode($mode);BankImport::date($execution);if($checkDate&&($execution<self::today()||($mode==='instant'&&$execution!==self::today())))throw new DomainException('Ausführungstag prüfen. Echtzeitüberweisungen bitte am Ausführungstag vorbereiten.');$purpose=self::purpose($purpose);
-  $bank=$this->q('SELECT * FROM finance_accounts WHERE club_id=? AND id=?',[$a['club_id'],$account])->fetch();if(!$bank)throw new DomainException('Konto nicht verfügbar.');$f->requireActiveAccount($account);if($bank['kind']!=='offline')throw new DomainException('Für eine Überweisung ein aktives Bankkonto auswählen.');$accountSettings=$f->accountSettings($account);if(!(int)($accountSettings['fints_write']??0))throw new DomainException('FinTS-Schreiben ist für dieses Vereinskonto noch gesperrt. In den Kontoeinstellungen zuerst „Erlaubt“ auswählen.');
+  $bank=$this->q('SELECT * FROM finance_accounts WHERE club_id=? AND id=?',[$a['club_id'],$account])->fetch();if(!$bank)throw new DomainException('Konto nicht verfügbar.');$accountSettings=$f->accountSettings($account);
+  if(!(int)$accountSettings['active'])throw new DomainException('Dieses Konto ist deaktiviert. Für neue Zahlungen ein aktives Konto wählen.');
+  if($bank['kind']!=='offline')throw new DomainException('Für eine Überweisung ein aktives Bankkonto auswählen.');if(!(int)($accountSettings['fints_write']??0))throw new DomainException('FinTS-Schreiben ist für dieses Vereinskonto noch gesperrt. In den Kontoeinstellungen zuerst „Erlaubt“ auswählen.');
   $clubBank=(new Settings($this->db,$this->actor))->section('bank')['data'];if(($clubBank['account_id']??'')!==$account)throw new DomainException('Dieses Vereinskonto zuerst als Bankverbindung des Vereins hinterlegen.');$sourceIban=Iban::normalize((string)($clubBank['iban']??''));if($sourceIban==='')throw new DomainException('Vereins-IBAN in den Vereinseinstellungen fehlt.');$sourceBic=strtoupper(preg_replace('/\s+/','',(string)($clubBank['bic']??'')));if($sourceBic!==''&&!preg_match('/^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/D',$sourceBic))throw new DomainException('Vereins-BIC prüfen.');
   if(in_array($sourceVersion,[1,2],true)&&$this->q("SELECT id FROM outgoing_invoices WHERE club_id=? AND entry_id=? AND kind='credit'",[$a['club_id'],$entry])->fetchColumn())throw new DomainException('Älteren Gutschriftauftrag am ursprünglichen Käufer neu prüfen. Noch nicht exportierte Aufträge verwerfen und neu vorbereiten; bereits exportierte oder eingereichte Aufträge zuerst bei der Bank klären. Frühere Bankdatei bleibt im Verlauf.',409);
   $credit=in_array($sourceVersion,[0,3],true)?CreditRefundSource::read($this->db,$this->actor,$entry,$this->vault):null;if($sourceVersion===3&&!$credit)throw new DomainException('Ursprüngliche Gutschrift für diesen Zahlungsauftrag fehlt.',409);if($sourceVersion===0)$sourceVersion=$credit?3:2;
@@ -70,13 +72,41 @@ final class TransferOrders
    if($recipientIban==='')throw new DomainException('IBAN des Mitglieds für die Erstattung prüfen.');
    if($recipientBic!==''&&!preg_match('/^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/D',$recipientBic))throw new DomainException('BIC des Mitglieds prüfen.');
   }else{
-   $supplier=$this->q('SELECT s.contact_id,s.supplier_name,c.version FROM finance_supplier_contacts s JOIN contacts c ON c.club_id=s.club_id AND c.id=s.contact_id WHERE s.club_id=? AND s.entry_id=? AND c.kind=\'organisation\' AND c.archived_at IS NULL',[$a['club_id'],$entry])->fetch();if(!$supplier)throw new DomainException('Zuerst einen aktiven Firmenkontakt als Lieferant zuordnen.');$supplierBank=$this->q('SELECT iban,bic FROM supplier_bank_details WHERE club_id=? AND contact_id=?',[$a['club_id'],$supplier['contact_id']])->fetch();if(!$supplierBank||trim((string)$supplierBank['iban'])==='')throw new DomainException('Für den Lieferanten ist noch keine IBAN hinterlegt. Originalrechnung und Firmenkontakt prüfen.');$recipientIban=Iban::normalize((string)$supplierBank['iban']);$recipientBic=strtoupper(preg_replace('/\s+/','',(string)($supplierBank['bic']??'')));if($recipientBic!==''&&!preg_match('/^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/D',$recipientBic))throw new DomainException('Lieferanten-BIC prüfen.');
+   $supplier=$this->q("SELECT s.supplier_name,b.iban,b.bic
+     FROM finance_supplier_contacts s
+     JOIN contacts c ON c.club_id=s.club_id AND c.id=s.contact_id
+     LEFT JOIN supplier_bank_details b ON b.club_id=s.club_id AND b.contact_id=s.contact_id
+     WHERE s.club_id=? AND s.entry_id=? AND c.kind='organisation' AND c.archived_at IS NULL",[$a['club_id'],$entry])->fetch();
+   if(!$supplier)throw new DomainException('Zuerst einen aktiven Firmenkontakt als Lieferant zuordnen.');
+   if(trim((string)$supplier['iban'])==='')throw new DomainException('Für den Lieferanten ist noch keine IBAN hinterlegt. Originalrechnung und Firmenkontakt prüfen.');$recipientIban=Iban::normalize((string)$supplier['iban']);$recipientBic=strtoupper(preg_replace('/\s+/','',(string)($supplier['bic']??'')));if($recipientBic!==''&&!preg_match('/^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/D',$recipientBic))throw new DomainException('Lieferanten-BIC prüfen.');
    $recipientName=trim((string)$supplier['supplier_name']);if($recipientName===''||mb_strlen($recipientName)>70)throw new DomainException('Lieferantenname für die Bankdatei prüfen.');
   }
   $sourceName=trim((string)($clubBank['holder']??''))?:(string)($bank['name']??'Verein');
   return ['entry_id'=>$entry,'entry_version'=>(int)$e['version'],'number'=>(string)$e['display_number'],'account_id'=>$account,'execution_date'=>$execution,'purpose'=>$purpose,'total_cents'=>(int)$e['remaining_cents'],'source'=>['name'=>$sourceName,'iban'=>$sourceIban,'bic'=>$sourceBic],'recipient'=>['name'=>$recipientName,'iban'=>$recipientIban,'bic'=>$recipientBic],'recipient_kind'=>$credit?'credit-refund':($claim?'member-reimbursement':'supplier')]+($mode==='instant'?['transfer_mode'=>'instant']:[])+($sourceVersion>=2?['source_version'=>$sourceVersion]+(($claim||$credit)?['recipient_contact_name'=>$recipientContactName]:[]):[])+($credit?['credit_refund'=>$credit['summary']]:[]);
  }
- public function preview(string $entry,string $account,string $execution,string $purpose,string $mode='standard'):array{return $this->read(function()use($entry,$account,$execution,$purpose,$mode):array{if($mode==='instant')$execution=self::today();$s=$this->snapshot($entry,$account,$execution,$purpose,$mode);return ['hash'=>hash('sha256',json_encode($s,JSON_THROW_ON_ERROR)),'transfer_mode'=>$mode,'entry_id'=>$entry,'number'=>$s['number'],'execution_date'=>$s['execution_date'],'purpose'=>$s['purpose'],'total_cents'=>$s['total_cents'],'recipient_name'=>$s['recipient']['name'],'iban_masked'=>substr($s['recipient']['iban'],0,2).' •••• '.substr($s['recipient']['iban'],-4),'source'=>self::maskedSnapshot($s)];});}
+ private static function previewOf(array $s):array
+ {
+  $mode=$s['transfer_mode']??'standard';
+  return ['hash'=>hash('sha256',json_encode($s,JSON_THROW_ON_ERROR)),'transfer_mode'=>$mode,'entry_id'=>$s['entry_id'],'number'=>$s['number'],'execution_date'=>$s['execution_date'],'purpose'=>$s['purpose'],'total_cents'=>$s['total_cents'],'recipient_name'=>$s['recipient']['name'],'iban_masked'=>substr($s['recipient']['iban'],0,2).' •••• '.substr($s['recipient']['iban'],-4),'source'=>self::maskedSnapshot($s)];
+ }
+ public function preview(string $entry,string $account,string $execution,string $purpose,string $mode='standard'):array
+ {
+  return $this->read(function()use($entry,$account,$execution,$purpose,$mode):array{
+   if($mode==='instant')$execution=self::today();
+   return self::previewOf($this->snapshot($entry,$account,$execution,$purpose,$mode));
+  });
+ }
+ /** Both choices are for today. Only the instant snapshot includes a mode in its hashed data. */
+ public function paymentPreviews(string $entry,string $account,string $execution,string $purpose):array
+ {
+  return $this->read(function()use($entry,$account,$execution,$purpose):array{
+   PaymentRules::transferMode('standard');
+   $today=$this->snapshot($entry,$account,$execution,$purpose,'instant');
+   $instant=self::previewOf($today);
+   unset($today['transfer_mode']);
+   return ['standard'=>self::previewOf($today),'instant'=>$instant];
+  });
+ }
  public function prepare(string $entry,string $account,string $execution,string $purpose,string $expected,string $key,string $mode='standard'):string
  {
   if(!preg_match('/^[a-f0-9]{32}$/D',$key)||!preg_match('/^[a-f0-9]{64}$/D',$expected))throw new DomainException('Zahlungsformular neu öffnen.');return $this->tx(function()use($entry,$account,$execution,$purpose,$expected,$key,$mode){$a=$this->access();$old=$this->q('SELECT id,snapshot_hash FROM finance_transfer_orders WHERE club_id=? AND request_key=?',[$a['club_id'],$key])->fetch();if($old){if(!hash_equals($old['snapshot_hash'],$expected))throw new DomainException('Zahlungsformular bereits anders verwendet.');return $old['id'];}$s=$this->snapshot($entry,$account,$execution,$purpose,$mode);$hash=hash('sha256',json_encode($s,JSON_THROW_ON_ERROR));if(!hash_equals($hash,$expected))throw new DomainException('Rechnung, Bankdaten oder Betrag verändert. Vorschau erneut prüfen.');$this->assertNoPendingOrder($entry);$id=bin2hex(random_bytes(16));$created=gmdate('Y-m-d\TH:i:s\Z');$s['id']=$id;$s['created_at']=$created;$s['xml']=self::xml($s);$this->q("INSERT INTO finance_transfer_orders(club_id,id,entry_id,account_id,execution_date,state,created_by,created_at,request_key,snapshot_hash,sealed_snapshot,total_cents) VALUES(?,?,?,?,?,'prepared',?,?,?,?,?,?)",[$a['club_id'],$id,$entry,$account,$execution,$a['id'],$created,$key,$hash,$this->vault->sealTransfer($id,$s),$s['total_cents']]);$this->audit('finance.transfer.prepared',$id,1);return $id;});

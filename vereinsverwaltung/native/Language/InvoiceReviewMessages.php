@@ -4,6 +4,11 @@ namespace Kulturhus\Native\Language;
 final class InvoiceReviewMessages
 {
     public const ENGLISH=[
+        'Vergleichen Sie Firma, Rechnungsnummer, Betrag und Bankverbindung mit dem Original. Die Freigabe bestätigt die Prüfung und überweist kein Geld.'=>'Compare the supplier, invoice number, amount and bank details with the original. Approval confirms your review without sending money.',
+        'Gehen Sie zum Zahlungsstatus. Prüfen Sie vor jeder Überweisung, ob die Rechnung bereits bezahlt wurde.'=>'Go to payment status. Check whether the invoice was already paid before making a transfer.',
+        'Zum Zahlungsstatus'=>'Go to payment status',
+        'Bei einer Teilzahlung nur den Restbetrag prüfen.'=>'For a partial payment, check only the balance.',
+        'Die Zahlung ist bereits erfasst. Bitte nicht erneut überweisen.'=>'The payment is recorded. Do not transfer the amount again.',
         'Finanzberechtigung erforderlich.'=>'Finance permission is required.','Keine ausreichende Finanzberechtigung.'=>'Insufficient finance permission.','Beleg nicht verfügbar.'=>'Receipt unavailable.','Rechnungsfreigabe oder Original wird gerade bearbeitet. Erneut prüfen.'=>'The invoice approval or original is being edited. Review it again.',
         'Prüfen'=>'Review','Noch nicht freigegeben'=>'Not yet approved','Freigegeben'=>'Approved','Erneut prüfen'=>'Review again','Zur Klärung zurückgestellt'=>'Deferred for clarification','Freigabe zurückgenommen'=>'Approval withdrawn','Bereits bezahlt'=>'Already paid','Abgeschlossen – keine Zahlungsfreigabe'=>'Closed – no payment approval',
         'Prüfschritt fortsetzen'=>'Resume the original review step',

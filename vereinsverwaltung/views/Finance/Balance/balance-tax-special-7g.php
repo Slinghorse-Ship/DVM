@@ -4,7 +4,7 @@ $specialItems=$report['asset_schedule']['items']??[];if(!$specialItems)return;
 $specialPost=$submitted&&input($_POST,'action')==='tax-filing-balance-special-7g'&&is_array($_POST['special_7g']??null)?$_POST['special_7g']:[];
 $specialValue=static fn(string $k,string $default=''):string=>is_string($specialPost[$k]??null)?$specialPost[$k]:$default;
 $specialMoney=static fn(?int $v):string=>$v===null?'':number_format($v/100,2,',','');
-$specialDocs=array_filter($documents->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$specialDocs=($balanceEvidenceOptions??=$documents->financialEvidenceOptions());
 ?>
 <details class="card" <?= $specialStored?'':'open' ?>><summary><?= e($bt('Sonderabschreibung § 7g · ursprüngliche Steuerwahl')) ?></summary>
 <p><?= e($bt('Dieser Ablauf verbindet einen im Abschlussjahr angeschafften beweglichen Einzelgegenstand und seinen unveränderten linearen Buchplan mit einer eigenen steuerlichen Wahl. Fahrzeuge: 62420; andere bewegliche Anlagen: 62410. Das Sammelkonto62400 ist in diesem Ablauf ausschließlich für eine ausdrücklich bestätigte Wahl nach §7g Absatz5 ohne Fahrzeuge freigegeben; andere Sondervorschriften benötigen eine eigene Prüfung. Vorjahresgewinn und Nutzungsbindung unabhängig bestätigen. Andere Steuerwahlen, weitere Anlagen, Teilzuordnung, Abgänge und Folgejahre benötigen einen gesondert qualifizierten Ablauf.')) ?></p>

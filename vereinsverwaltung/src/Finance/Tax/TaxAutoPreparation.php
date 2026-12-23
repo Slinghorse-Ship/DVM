@@ -22,17 +22,26 @@ final class TaxAutoPreparation
     public static function testMode():bool{return getenv('VEREIN_MODE')!=='production'&&getenv('VEREIN_TAX_AUTO_TEST')==='synthetic-only';}
     public function get(int $year):array
     {
+        if(!$this->db->inTransaction())return Permissions::lockedRead($this->db,$this->actor,fn():array=>$this->readCase($year));
+        return $this->readCase($year);
+    }
+    private function readCase(int $year):array
+    {
         $a=$this->access();TaxFilingScope::build($year,[]);
         $r=$this->query('SELECT * FROM tax_auto_cases WHERE club_id=? AND tax_year=?',[$a['club_id'],$year])->fetch();
         if($r){$r['input']=json_decode($r['input_data'],true,64,JSON_THROW_ON_ERROR);unset($r['input_data']);return $r;}
         $stored=$this->query("SELECT payload FROM club_settings WHERE club_id=? AND section='club'",[$a['club_id']])->fetchColumn();
         $tax=(new Settings($this->db,$this->actor))->section('tax')['data'];
-        $input=['from_year'=>(string)$year,'to_year'=>(string)$year,'activity_report'=>'','tax_documents'=>[],'tax_year_notes'=>[],'tax_guide'=>[]];
-        // Reuse the latest matching archived answers, never edit the archived package.
-        $preparation=new TaxPreparation($this->db,$this->actor);
-        foreach($preparation->recent() as $doc){try{$old=$preparation->editValues($doc['id']);if((int)$old['to_year']===$year){$input=$old;break;}}catch(DomainException){continue;}}
-        $input['auto_answers']=TaxAutoMapping2025::suggest($stored?json_decode($stored,true,32,JSON_THROW_ON_ERROR):[],$tax);
+        $input=$this->defaultInput($year,$stored?json_decode($stored,true,32,JSON_THROW_ON_ERROR):[],$tax);
         return ['club_id'=>$a['club_id'],'tax_year'=>$year,'version'=>0,'input'=>$input,'filing_id'=>null];
+    }
+    private function defaultInput(int $year,array $clubData,array $tax):array
+    {
+        $input=(new TaxPreparation($this->db,$this->actor))->latestEditValues($year)??[
+            'from_year'=>(string)$year,'to_year'=>(string)$year,'activity_report'=>'','tax_documents'=>[],'tax_year_notes'=>[],'tax_guide'=>[],
+        ];
+        $input['auto_answers']=TaxAutoMapping2025::suggest($clubData,$tax);
+        return $input;
     }
     private static function normalize(int $year,array $input):array
     {
@@ -72,37 +81,120 @@ final class TaxAutoPreparation
         return Permissions::lockedRead($this->db,$this->actor,fn():array=>$this->readPreview($year));
     }
 
+
+    /** Keep the exact same date and cancellation rules for existence checks and immutable packages. */
+    private const CLAIMS="FROM finance_reimbursement_claims c
+        JOIN finance_entries e ON e.club_id=c.club_id AND e.id=c.entry_id
+        LEFT JOIN finance_transactions t ON t.club_id=c.club_id AND t.id=c.paid_transaction_id
+        WHERE c.club_id=? AND c.state<>'cancelled' AND e.document_date<=?
+        AND (e.document_date>=? OR c.state IN ('open','approved') OR t.booked_on>=? OR c.waived_on>=?)";
+    private const GOODS='FROM goods_donations WHERE club_id=? AND received_on BETWEEN ? AND ?';
+
+    /** Read-only KSt display. No package hash, approval or filing command can be derived from this response. */
+    public function returnOverview(int $year):array
+    {
+        if(!$this->db->inTransaction()){
+            return Permissions::lockedRead($this->db,$this->actor,fn():array=>$this->returnOverview($year));
+        }
+        $settings=(new TaxFilings($this->db,$this->actor))->yearSettings($year,true);
+        $source=$settings['preparation'];
+        unset($settings['preparation']);
+        if($year!==2025 || $settings['profile']['scope']['answers']['accounting']==='balance'){
+            return $settings+['preview'=>null];
+        }
+        $club=$source['club_id'];
+        $tax=$settings['tax'];
+        $in=$source['input']??$this->defaultInput($year,$source['club_data']??[],$tax);
+        $from=(int)$in['from_year'];
+        // Preserve the full attachment, size and balance checks for these cases.
+        if($in['tax_documents'] || ($tax['accounting_basis']??'euer')!=='euer'){
+            $full=$this->readPreview($year);
+            return $settings+['preview'=>self::display($full['bundle']['snapshot'],$full['mapping'])];
+        }
+
+        $manual=TaxYearNotes::normalize($in['tax_year_notes'],$from,$year);
+        $guide=TaxDeclarationGuide::normalize($in['tax_guide']);
+        $start=$from.'-01-01';
+        $end=$year.'-12-31';
+        $flags=$this->query("SELECT
+            EXISTS(SELECT 1 ".self::CLAIMS.") AS has_claims,
+            EXISTS(SELECT 1 ".self::GOODS.") AS has_goods",
+            [$club,$end,$start,$start,$start,$club,$start,$end])->fetch();
+        $clubData=$source['club_data']??SettingsSchema::defaults('club');
+        $issues=self::sourceIssues(false,$source['settings_present'],(bool)$flags['has_claims'],(bool)$flags['has_goods']);
+        $snapshot=['from'=>$from,'to'=>$year,'accounting_basis'=>'euer','club_data'=>$clubData,
+            'tax'=>['data'=>$tax],'year_notes'=>$manual,'declaration'=>$guide,'reports'=>[]];
+        $report=new TaxAnnualReport($this->db,$this->actor);
+        $rowCount=0;
+        for($y=$from;$y<=$year;$y++){
+            $annual=$report->overview($y);
+            $rowCount+=$annual['row_count'];
+            if($rowCount>20000)throw new DomainException('Mehr als 20.000 Journalzeilen. Die Steuerunterlagen bitte für einzelne Kalenderjahre erstellen.');
+            self::accountIssues($issues,$y,$annual['classifications']);
+            $snapshot['reports'][$y]['annual']=array_intersect_key($annual,array_flip(['spheres','totals','issues']));
+            unset($annual);
+        }
+        $mapped=self::mapping($snapshot,$in['auto_answers'],$settings['profile']['scope'],$issues);
+        return $settings+['preview'=>self::display($snapshot,$mapped)];
+    }
+
+    private static function display(array $snapshot,array $mapped):array
+    {
+        $totals=[];
+        foreach($snapshot['reports'] as $year=>$report)$totals[$year]=$report['annual']['totals'];
+        return ['from'=>$snapshot['from'],'totals'=>$totals,
+            'mapping'=>array_intersect_key($mapped,array_flip(['data_version','counts','fields','origins','issues']))];
+    }
+
+    private static function sourceIssues(bool $missing,bool $settingsPresent,bool $claims,bool $goods):array
+    {
+        $issues=[];
+        if($missing)$issues[]='Ausgewählte Nachweise sind nicht mehr verfügbar oder nicht mehr für den Finanzbereich freigegeben. Unter „Tätigkeitsbericht ergänzen und Nachweise wählen“ die Auswahl prüfen. Alte Unterlagen bleiben unverändert.';
+        if(!$settingsPresent)$issues[]='Vereinsdaten und Steuereinstellungen ergänzen und speichern.';
+        if($claims)$issues[]='Private Vorleistungen vorhanden: ursprüngliches Zahlungsdatum und steuerliche Jahreszuordnung sind nicht vollständig erfasst. Diese Fälle gesondert abstimmen; Erstattungsdatum nicht als ursprüngliches Zahlungsdatum übernehmen.';
+        if($goods)$issues[]='Sachspenden vorhanden: Gesamteinnahmen mit den nicht zahlungswirksamen Zugängen abstimmen. Nicht nochmals als Bankeingang buchen.';
+        return $issues;
+    }
+
+    private static function accountIssues(array &$issues,int $y,array $rows):void
+    {
+        foreach($rows as $row){
+            // Balance movements are not automatically revenue/expense. Account 7 also needs a specific rule.
+            $code=(string)$row['account_code'];$direction=$row['direction'];
+            if(!preg_match($direction==='income'?'/^4[0-9]{4}$/D':'/^[56][0-9]{4}$/D',$code))$issues[]=$y.': Nicht eindeutig als '.($direction==='income'?'Einnahme':'Ausgabe').' zuordenbares Konto '.$code.'. Darlehen, Anschaffungen, Eröffnungen und ähnliche Sonderfälle gesondert prüfen.';
+        }
+    }
+
+    private static function mapping(array $snapshot,array $answers,array $scope,array $issues):array
+    {
+        $mapped=TaxAutoMapping2025::build($snapshot,$answers,$scope,$issues);
+        try{$schema=TaxFormSchema::load(TaxAutoMapping2025::VERSION);if(($schema->profile()['schema_sha256']??'')!==TaxAutoMapping2025::SCHEMA)throw new DomainException('Dieses Formular ist hier nicht verfügbar. Bitte Mein ELSTER verwenden.');$schema->normalize($mapped['fields'],$mapped['counts']);}
+        catch(DomainException $e){$mapped['issues'][]=$e->getMessage();}
+        $mapped['issues']=array_values(array_unique($mapped['issues']));$mapped['ready']=!$mapped['issues'];
+        return $mapped;
+    }
+
     private function readPreview(int $year):array
     {
-            $case=$this->get($year);$in=$case['input'];$club=$case['club_id'];
-            $preparation=new TaxPreparation($this->db,$this->actor);
-            // Old snapshots may reference archived, reassigned or unavailable evidence.
-            // Keep those selections unchanged and block completion, but let users open the form.
-            $available=$in['tax_documents']?array_column($preparation->attachments(),'id'):[];
-            $missing=array_values(array_diff($in['tax_documents'],$available));
-            $selected=array_values(array_intersect($in['tax_documents'],$available));
-            $bundle=$preparation->build((int)$in['from_year'],$year,$in['activity_report'],$selected,$in['tax_year_notes'],$in['tax_guide']);
-            $scope=(new TaxFilings($this->db,$this->actor))->profile($year)['scope'];$issues=[];
-            $extra=['unavailable_documents'=>$missing];
-            if($missing)$issues[]='Ausgewählte Nachweise sind nicht mehr verfügbar oder nicht mehr für den Finanzbereich freigegeben. Unter „Tätigkeitsbericht ergänzen und Nachweise wählen“ die Auswahl prüfen. Alte Unterlagen bleiben unverändert.';
-            $extra['settings']=$this->query("SELECT section,version,payload FROM club_settings WHERE club_id=? AND section IN ('club','tax') ORDER BY section",[$club])->fetchAll();
-            if(count($extra['settings'])!==2)$issues[]='Vereinsdaten und Steuereinstellungen ergänzen und speichern.';
-            $extra['claims']=$this->query("SELECT c.id,c.entry_id,c.state,c.version,c.requested_on,c.amount_cents,c.paid_transaction_id,e.document_date,e.description FROM finance_reimbursement_claims c JOIN finance_entries e ON e.club_id=c.club_id AND e.id=c.entry_id LEFT JOIN finance_transactions t ON t.club_id=c.club_id AND t.id=c.paid_transaction_id WHERE c.club_id=? AND c.state<>'cancelled' AND e.document_date<=? AND (e.document_date>=? OR c.state IN ('open','approved') OR t.booked_on>=? OR c.waived_on>=?) ORDER BY c.id",[$club,$year.'-12-31',$in['from_year'].'-01-01',$in['from_year'].'-01-01',$in['from_year'].'-01-01'])->fetchAll();
-            if($extra['claims'])$issues[]='Private Vorleistungen vorhanden: ursprüngliches Zahlungsdatum und steuerliche Jahreszuordnung sind nicht vollständig erfasst. Diese Fälle gesondert abstimmen; Erstattungsdatum nicht als ursprüngliches Zahlungsdatum übernehmen.';
-            $extra['goods']=$this->query('SELECT id,version,received_on,value_cents FROM goods_donations WHERE club_id=? AND received_on BETWEEN ? AND ? ORDER BY id',[$club,$in['from_year'].'-01-01',$year.'-12-31'])->fetchAll();
-            if($extra['goods'])$issues[]='Sachspenden vorhanden: Gesamteinnahmen mit den nicht zahlungswirksamen Zugängen abstimmen. Nicht nochmals als Bankeingang buchen.';
-            $extra['assets']=$this->query('SELECT item_id,year,plan_version,opening_cents,depreciation_cents,closing_cents FROM asset_book_years WHERE club_id=? AND year BETWEEN ? AND ? ORDER BY year,item_id',[$club,(int)$in['from_year'],$year])->fetchAll();
-            foreach($bundle['snapshot']['reports'] as $y=>$r)foreach($r['journal']['rows'] as $row){
-                // Balance movements are not automatically revenue/expense. Account 7 also needs a specific rule.
-                $code=(string)$row['account_code'];$direction=$row['direction'];
-                if(!preg_match($direction==='income'?'/^4[0-9]{4}$/D':'/^[56][0-9]{4}$/D',$code))$issues[]=$y.': Nicht eindeutig als '.($direction==='income'?'Einnahme':'Ausgabe').' zuordenbares Konto '.$code.'. Darlehen, Anschaffungen, Eröffnungen und ähnliche Sonderfälle gesondert prüfen.';
-            }
-            $mapped=TaxAutoMapping2025::build($bundle['snapshot'],$in['auto_answers'],$scope,$issues);
-            try{$schema=TaxFormSchema::load(TaxAutoMapping2025::VERSION);if(($schema->profile()['schema_sha256']??'')!==TaxAutoMapping2025::SCHEMA)throw new DomainException('Dieses Formular ist hier nicht verfügbar. Bitte Mein ELSTER verwenden.');$schema->normalize($mapped['fields'],$mapped['counts']);}
-            catch(DomainException $e){$mapped['issues'][]=$e->getMessage();}
-            $mapped['issues']=array_values(array_unique($mapped['issues']));$mapped['ready']=!$mapped['issues'];
-            $hash=self::hash(['bundle'=>$bundle['hash'],'extra'=>$extra,'scope'=>$scope,'version'=>(int)$case['version'],'input'=>$in,'mapping'=>$mapped]);
-            return ['case'=>$case,'bundle'=>$bundle,'mapping'=>$mapped,'scope'=>$scope,'extra'=>$extra,'hash'=>$hash];
+        $case=$this->get($year);$in=$case['input'];$club=$case['club_id'];
+        $preparation=new TaxPreparation($this->db,$this->actor);
+        // Old snapshots may reference archived, reassigned or unavailable evidence.
+        // Keep those selections unchanged and block completion, but let users open the form.
+        $available=$in['tax_documents']?(new Documents($this->db,$this->actor))->taxPdfList(selected:$in['tax_documents']):[];
+        $missing=array_values(array_diff($in['tax_documents'],$available));
+        $selected=array_values(array_intersect($in['tax_documents'],$available));
+        $bundle=$preparation->build((int)$in['from_year'],$year,$in['activity_report'],$selected,$in['tax_year_notes'],$in['tax_guide']);
+        $scope=(new TaxFilings($this->db,$this->actor))->profile($year)['scope'];
+        $extra=['unavailable_documents'=>$missing];
+        $extra['settings']=$this->query("SELECT section,version,payload FROM club_settings WHERE club_id=? AND section IN ('club','tax') ORDER BY section",[$club])->fetchAll();
+        $extra['claims']=$this->query("SELECT c.id,c.entry_id,c.state,c.version,c.requested_on,c.amount_cents,c.paid_transaction_id,e.document_date,e.description ".self::CLAIMS." ORDER BY c.id",[$club,$year.'-12-31',$in['from_year'].'-01-01',$in['from_year'].'-01-01',$in['from_year'].'-01-01'])->fetchAll();
+        $extra['goods']=$this->query('SELECT id,version,received_on,value_cents '.self::GOODS.' ORDER BY id',[$club,$in['from_year'].'-01-01',$year.'-12-31'])->fetchAll();
+        $extra['assets']=$this->query('SELECT item_id,year,plan_version,opening_cents,depreciation_cents,closing_cents FROM asset_book_years WHERE club_id=? AND year BETWEEN ? AND ? ORDER BY year,item_id',[$club,(int)$in['from_year'],$year])->fetchAll();
+        $issues=self::sourceIssues((bool)$missing,count($extra['settings'])===2,(bool)$extra['claims'],(bool)$extra['goods']);
+        foreach($bundle['snapshot']['reports'] as $y=>$r)self::accountIssues($issues,$y,$r['journal']['rows']);
+        $mapped=self::mapping($bundle['snapshot'],$in['auto_answers'],$scope,$issues);
+        $hash=self::hash(['bundle'=>$bundle['hash'],'extra'=>$extra,'scope'=>$scope,'version'=>(int)$case['version'],'input'=>$in,'mapping'=>$mapped]);
+        return ['case'=>$case,'bundle'=>$bundle,'mapping'=>$mapped,'scope'=>$scope,'extra'=>$extra,'hash'=>$hash];
     }
     public function createFiling(int $year,int $version,string $expectedHash,string $environment,bool $synthetic=false):string
     {

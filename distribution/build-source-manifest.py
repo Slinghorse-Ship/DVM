@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import subprocess
 
 PREFIXES = (
@@ -117,6 +118,26 @@ def main():
         if name not in untracked or candidate.is_symlink() or not candidate.is_file() or not candidate.resolve().is_relative_to(root):
             raise RuntimeError('Explicit untracked source path is not safe: ' + name)
         paths.append(name)
+    # Share the fixed module paths through OPcache. Development uses the editable JSON.
+    source = root / 'vereinsverwaltung/src'
+    modules = json.loads((source / 'module-files.json').read_text(encoding='utf-8'))
+    lines = ["<?php declare(strict_types=1);", "// Generated from module-files.json", "return ["]
+    for name, target in modules.items():
+        if not all(re.fullmatch(r'(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.php', item) for item in (name, target)):
+            raise RuntimeError('Invalid module path')
+        if 'vereinsverwaltung/src/' + target not in paths:
+            raise RuntimeError('Untracked module: ' + target)
+        lines.append(f"    '{name}'=>'{target}',")
+    content = ('\n'.join(lines) + '\n];\n').encode()
+    compiled = source / 'compiled-module-files.php'
+    if compiled.is_symlink():
+        raise RuntimeError('Unsafe module registry path')
+    if options.check:
+        if not compiled.is_file() or compiled.read_bytes() != content:
+            print('Stale module registry')
+            return 1
+    else:
+        compiled.write_bytes(content)
     # OPcache can serve literal arrays without hashing thousands of labels on every page.
     for language in ('interface', 'de', 'en', 'browser'):
         dictionary = root / f'vereinsverwaltung/native/Language/compiled-{language}.php'
@@ -129,16 +150,19 @@ def main():
                 return 1
         else:
             dictionary.write_bytes(data)
-    catalogue = root / 'vereinsverwaltung/src/Finance/Tax/compiled-account-index.php'
-    if catalogue.is_symlink():
-        raise RuntimeError('Unsafe account index path')
-    positions = account_index(root)
-    if options.check:
-        if not catalogue.is_file() or catalogue.read_bytes() != positions:
-            print('Stale SKR42 account index')
-            return 1
-    else:
-        catalogue.write_bytes(positions)
+    for name, content in (
+        ('index', account_index(root)),
+        ('view', subprocess.check_output(['php', 'distribution/build-account-view.php'], cwd=root)),
+    ):
+        catalogue = root / f'vereinsverwaltung/src/Finance/Tax/compiled-account-{name}.php'
+        if catalogue.is_symlink():
+            raise RuntimeError('Unsafe account catalogue path')
+        if options.check:
+            if not catalogue.is_file() or catalogue.read_bytes() != content:
+                print(f'Stale SKR42 account {name}')
+                return 1
+        else:
+            catalogue.write_bytes(content)
     # Reuse the release hashes. The runtime still chooses allowed assets
     # exclusively from its own registries, never from this version index.
     index = root / 'vereinsverwaltung/src/Web/asset-versions.json'
@@ -155,6 +179,17 @@ def main():
             return 1
     else:
         index.write_text(encoded, encoding='utf-8', newline='\n')
+    registry = root / 'vereinsverwaltung/src/Web/compiled-manager-assets.php'
+    if registry.is_symlink():
+        raise RuntimeError('Unsafe manager registry path')
+    content = subprocess.check_output(['php', 'distribution/build-manager-assets.php'],
+                                      input=encoded.encode('utf-8'), cwd=root)
+    if options.check:
+        if not registry.is_file() or registry.read_bytes() != content:
+            print('Stale manager asset registry')
+            return 1
+    else:
+        registry.write_bytes(content)
     expected = inventory(root, paths)
     destination = root / 'distribution/source-files.json'
     if options.check:

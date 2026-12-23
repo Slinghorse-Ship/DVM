@@ -117,7 +117,12 @@ trait PartialPaymentReturns
     public function allocationFundingHistory(string $id,bool $byTransaction=false):array
     {
         return $this->bankCatalogueRead(function()use($id,$byTransaction):array{
-            $a=$this->actor();$rows=$this->allocations($id,$byTransaction,true);$states=[];$ledgers=[];if(!PaymentFunding::available($this->db))return [];
+            // The buffered receipt already shows the allocations from this
+            // snapshot. The final locked original checks the version and amount.
+            // Commands, settlement claims and funding proofs keep their locks.
+            $preview=!$byTransaction && $this->pageOriginal($id)!==null && $this->pageOriginal($id,true)===null;
+            $a=$this->actor();$rows=$this->allocations($id,$byTransaction,!$preview);
+            $states=[];$ledgers=[];if(!PaymentFunding::available($this->db))return [];
             foreach($rows as$row){if($row['voided_at']!==null||$row['reversed_on']!==null||$row['reversal_of']!==null)continue;$entry=$row['entry_id'];if(!array_key_exists($entry,$ledgers)){$ledgers[$entry]=null;if(PaymentFundingLedger::hasBasis($this->db,$a['club_id'],$entry,true)){$e=$this->currentEntry($entry);$ledgers[$entry]=PaymentFundingLedger::entry($this->db,$a['club_id'],$entry,(int)$e['amount_cents'],true);}}
                 $funding=$ledgers[$entry]['allocations'][$row['id']]??null;if(!$funding||!$funding['returned_items'])continue;$returns=[];foreach($funding['returned_items']as$part){$first=$ledgers[$entry]['returns'][$part['return_id']];$returns[]=['id'=>$first['id'],'counter_id'=>$first['counter_id'],'counter_account_id'=>$first['review']['counter']['account_id'],'cents'=>(int)$part['cents'],'native_debit'=>isset($first['request']['native_debit'])||NativeDebitReturnHistory::financialBound($this->db,$a['club_id'],$first['id'],true)];}$states[$row['id']]=['original_cents'=>(int)$row['cents'],'returned_cents'=>(int)$row['cents']-$funding['remaining_cents'],'paid_cents'=>$funding['remaining_cents'],'returns'=>$returns,'execution'=>false,'protected'=>true];
             }

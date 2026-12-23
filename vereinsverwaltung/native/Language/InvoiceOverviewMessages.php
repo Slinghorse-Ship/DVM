@@ -4,6 +4,16 @@ namespace Kulturhus\Native\Language;
 final class InvoiceOverviewMessages
 {
     public const ENGLISH=[
+        'Die Zahlung ist zugeordnet. Prüfen Sie vor dem Export, ob der Vereinsbereich und das Steuerkonto für jeden Artikel stimmen.'=>'Payment matched. Before exporting, check the club activity and tax account for each item.',
+        'Altbeleg als bezahlt bestätigt'=>'Past receipt confirmed as paid',
+        'Diese Zahlung wurde für die Zeit vor Beginn der Kontoführung bestätigt. Bitte nicht erneut bezahlen.'=>'This payment was confirmed for the time before account tracking started. Do not pay again.',
+        'Als bezahlt gemeldet – die tatsächliche Kontozuordnung fehlt noch. Bitte nicht erneut bezahlen. Prüfen Sie die Rechnung am Original.'=>'Reported as paid – actual transaction assignment is still missing. Do not pay again. Check the original invoice.',
+        'Als bezahlt gemeldet – die tatsächliche Kontozuordnung fehlt noch. Bitte nicht erneut bezahlen. Ordnen Sie die vorhandene Zahlung zu.'=>'Reported as paid – actual transaction assignment is still missing. Do not pay again. Match the existing payment.',
+        'Prüfen Sie, ob der Betrag bereits abgebucht oder bar bezahlt wurde. Ordnen Sie eine vorhandene Zahlung zu. Nur offene Beträge dürfen noch bezahlt werden.'=>'Check whether the amount has been debited or paid in cash. Match an existing payment. Only pay outstanding amounts.',
+        'Teilweise bezahlt'=>'Partially paid',
+        'Ein Teil der Rechnung ist bereits ausgeglichen. Prüfen Sie, ob der Restbetrag schon abgebucht wurde.'=>'Part of this invoice is already settled. Check whether the balance has been debited.',
+        'Öffnen Sie danach die Rechnung unter „Noch zu prüfen“. Vergleichen Sie Firma, Rechnungsnummer, Datum und Gesamtbetrag mit dem Original.'=>'Then open the invoice under “To review”. Compare the supplier, invoice number, date and total with the original.',
+        'Schon als Ausgabe erfasst? Ordnen Sie die Datei dem vorhandenen Beleg zu. So vermeiden Sie eine doppelte Ausgabe.'=>'Already recorded as an expense? Attach the file to the existing receipt to avoid a duplicate expense.',
         'Rechnungsstatus und nächster Schritt'=>'Invoice status and next step',
         'Rechnung archiviert'=>'Invoice archived',
         'Dieser Originalbeleg ist archiviert. Die bisherigen Zuordnungen bleiben nachvollziehbar.'=>'This original receipt is archived. Its previous assignments remain traceable.',

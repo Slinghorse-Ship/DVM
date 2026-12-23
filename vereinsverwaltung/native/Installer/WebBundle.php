@@ -102,6 +102,7 @@ final class WebBundle
                             "render-balance-report.py",
                             "render-document-workflow.py",
                             "render-document.py",
+                            "protect_donation.py",
                             "render-donation-collection.py",
                             "render-donation-form.py",
                             "render-event-vouchers.py",

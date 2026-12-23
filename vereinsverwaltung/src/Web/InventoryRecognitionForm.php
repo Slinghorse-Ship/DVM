@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein\Web;
-use DomainException;use PDO;use Kulturhus\Verein\{Documents,Finance,Inventory,InvoiceRecognition,LiveUploads};
+use DomainException;use PDO;use Kulturhus\Verein\{Documents,Finance,Inventory,InvoiceRecognition,LiveUploads,Permissions};
 /** Bind local recognition to the opened item and exact stored or privately prepared original. */
 final class InventoryRecognitionForm
 {
@@ -15,10 +15,10 @@ final class InventoryRecognitionForm
  }
  private static function document(PDO$db,string$actor,array$item,mixed$id,mixed$revision):array
  {
-  $id=self::id($id,32);$revision=self::version($revision);$docs=new Documents($db,$actor);$doc=$docs->document($id);
+  $id=self::id($id,32);$revision=self::version($revision);$docs=new Documents($db,$actor);$doc=$docs->documentPage([$id])[0];
   if(!in_array($doc['kind'],['receipt','invoice'],true)||!in_array('finance',$doc['scopes'],true)||!array_filter($doc['links'],static fn(array$l):bool=>($l['source_type']==='item'&&$l['source_id']===$item['id'])||($l['source_type']==='entry'&&!empty($item['source_entry'])&&$l['source_id']===$item['source_entry'])))throw new DomainException('Diese ursprüngliche Rechnung gehört nicht zum geöffneten Gegenstand.',409);
   if((int)$doc['revision']!==$revision)throw new DomainException('Die ursprüngliche Dateifassung ist nicht mehr aktuell. Original und heutigen Stand neu prüfen.',409);
-  return['document'=>$id,'revision'=>$revision,'sha256'=>$docs->file($id,$revision)['sha256']];
+  return['document'=>$id,'revision'=>$revision,'sha256'=>$doc['sha256']];
  }
  public static function bindStage(string$token,string$item,string$request):void
  {
@@ -37,7 +37,27 @@ final class InventoryRecognitionForm
   if(is_array($r)&&!array_key_exists('inventory_source',$r)){LiveUploads::description($actor,$token,'document-upload-many','document_files');return;}
   self::stageSelection($actor,$q,[$token]);
  }
+ private static function read(PDO $db,string $actor,callable $read):?array
+ {
+  if($db->inTransaction())return $read();
+  $authorized=false;
+  try{
+   return Permissions::lockedRead($db,$actor,static function()use(&$authorized,$read){
+    $authorized=true;
+    return $read();
+   });
+  }catch(DomainException $error){
+   if($authorized)throw $error;
+   throw new DomainException('Aktuelle Finanz- und Inventarberechtigung für diese Rechnungsdateien erforderlich.',403,$error);
+  }
+ }
+
  public static function guard(PDO$db,string$actor,array$b,array$q):array
+ {
+  // The initial and final checks use separate snapshots. Never span the worker with a transaction.
+  return self::read($db,$actor,fn()=>self::validateSource($db,$actor,$b,$q));
+ }
+ private static function validateSource(PDO$db,string$actor,array$b,array$q):array
  {
   $item=self::opened($db,$actor,$q,true);
   foreach(['inventory_item','inventory_version','inventory_ocr_source','inventory_ocr_complete']as$k)if(!is_string($b[$k]??null))throw new DomainException('Erkennungsauftrag unvollständig. Die ursprünglichen Angaben bleiben erhalten.',422);
@@ -59,13 +79,42 @@ final class InventoryRecognitionForm
  }
  public static function run(PDO$db,string$actor,array$b,array$q):array
  {
-  $s=self::guard($db,$actor,$b,$q);$service=new InvoiceRecognition($db,$actor);$result=$s['source']==='document'?$service->runInventory($s['document'],$s['revision'],$s['item']['id']):$service->runStaged($s['token'],'document-upload-many','document_files',$s['key'],$s['item']['id']);
-  $fresh=self::guard($db,$actor,$b,$q);if($fresh['sha256']!==$s['sha256']||($result['sha256']??null)!==$s['sha256'])throw new DomainException('Die Originaldatei wurde während der Erkennung geändert. Heutigen Stand neu prüfen.',409);return$result;
+  $service=new InvoiceRecognition($db,$actor);
+  [$source,$cached]=self::read($db,$actor,static function()use($db,$actor,$b,$q,$service){
+   $source=self::validateSource($db,$actor,$b,$q);
+   $cached=$source['source']==='document'?$service->readyForRun($source['document'],$source['revision']):null;
+   return [$source,$cached];
+  });
+  // A cache hit and its item, document and permission checks share one snapshot.
+  if($cached!==null){
+   self::checkResult($source,$cached);
+   return $cached;
+  }
+  $result=$source['source']==='document'
+   ?$service->runInventory($source['document'],$source['revision'],$source['item']['id'])
+   :$service->runStaged($source['token'],'document-upload-many','document_files',$source['key'],$source['item']['id']);
+  $fresh=self::guard($db,$actor,$b,$q);
+  if($fresh['sha256']!==$source['sha256']||($result['sha256']??null)!==$source['sha256'])
+   throw new DomainException('Die Originaldatei wurde während der Erkennung geändert. Heutigen Stand neu prüfen.',409);
+  return $result;
+ }
+
+ private static function checkResult(array $source,array $result):void
+ {
+  if(($result['revision']??null)!==$source['revision']||($result['sha256']??null)!==$source['sha256'])
+   throw new DomainException('Das Ergebnis gehört nicht zur ursprünglichen Dateifassung.',409);
  }
  public static function result(PDO$db,string$actor,array$q):?array
  {
+  return self::read($db,$actor,fn()=>self::storedResult($db,$actor,$q));
+ }
+ private static function storedResult(PDO$db,string$actor,array$q):?array
+ {
   $item=self::opened($db,$actor,$q,false);if(($q['inventory_ocr_read']??null)!=='1')throw new DomainException('Ursprüngliche Ergebnisadresse vollständig prüfen.',422);
-  $s=self::document($db,$actor,$item,$q['doc']??null,$q['revision']??null);$result=(new InvoiceRecognition($db,$actor))->result($s['document']);if($result!==null&&(($result['revision']??null)!==$s['revision']||($result['sha256']??null)!==$s['sha256']))throw new DomainException('Das Ergebnis gehört nicht zur ursprünglichen Dateifassung.',409);return$result;
+  $source=self::document($db,$actor,$item,$q['doc']??null,$q['revision']??null);
+  $result=(new InvoiceRecognition($db,$actor))->result($source['document']);
+  if($result!==null)self::checkResult($source,$result);
+  return $result;
  }
  public static function original(array$b,array$q):array
  {

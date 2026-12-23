@@ -81,13 +81,19 @@ final class Assets
         $html = "";
         // Keep unknown and editorial routes fully equipped, including all editor dependencies.
         $office=in_array($view,['dashboard','members','members-extra','contacts-extra','finance','donations',
-            'documents','inventory','material','chat','help','free','audit','gema'],true);
+            'documents','inventory','material','chat','help','free','audit','gema','portal','minutes'],true);
         $core=\Kulturhus\Native\Web\BootstrapAssets::sources()+\Kulturhus\Native\Web\PhotoImportAssets::scripts();
         foreach (self::sources() as $name => $path) {
             // The core framework loads once, before the manager's own styles, in its shell.
             if (
                 isset($core[$name])
             ) {
+                continue;
+            }
+            if ($view==='dashboard' && in_array($name,[
+                'native-richtext.js','native-richtext.css','native-reference-picker.js',
+                'native-file-library.css','native-extensions.css','native-communication-contacts.css'
+            ],true)) {
                 continue;
             }
             // The navigation loader keeps the full registry and mounts these studios

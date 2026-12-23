@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 if(!$finance->canWrite()||$plan['years'])return;
-$substanceDocuments=array_filter((new Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$substanceDocuments=($assetEvidenceOptions??=(new Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions());
 $substanceDraft=input($_POST,'action')==='asset-book-save'&&input($_POST,'method')==='substance_original'?$_POST:[];
 ?>
 <details class="card"><summary>Grundstück mit Substanzverzehr · 02250</summary><p>Eigenständiger Mengenplan für ein entgeltlich angeschafftes unbebautes Grundstück mit belegtem Substanzverbrauch. Keine gewöhnliche Nutzungsdauer ableiten. Gebäude, geschenkte Bodenschätze, spätere Mengenänderungen, Abgänge, Folgejahre und abweichende Steuerwerte müssen getrennt geprüft werden.</p>

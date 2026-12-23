@@ -9,7 +9,7 @@ final class Permissions
             LEFT JOIN actor_capabilities fc ON fc.actor_id=a.id AND fc.capability='local_finance' AND r.finance_access IS NULL";
 
     /** The outer locking read includes the token, binding, actor and current role rows. */
-    public static function managerPageQuery(bool $withDisplay=true,bool $identityOnly=false): array
+    public static function managerPageQuery(bool $withDisplay=true,bool $identityOnly=false,bool $dashboard=false): array
     {
         // Commands and badge reads do not render a menu. Keep
         // the login and contact fallback needed for identity verification.
@@ -19,7 +19,7 @@ final class Permissions
                 FROM (SELECT 1) viewer LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id LIMIT 1";
             $args=[];
         } else {
-            [$facts,$args]=NavigationFacts::projection(null,null,$withDisplay);
+            [$facts,$args]=NavigationFacts::projection(null,null,$withDisplay,$dashboard);
         }
         $display=$withDisplay?'display_settings.*,':'';
         $settings=$withDisplay?'JOIN LATERAL ('.\Kulturhus\Native\Integration\ManagerPageSettings::projection().') display_settings ON TRUE':'';
@@ -59,11 +59,12 @@ final class Permissions
     }
 
     /** Install only the viewer actually authenticated on this connection and transaction. */
-    public static function authenticatePage(MySqlDatabaseConnection $db,\Kulturhus\Native\Auth\Service $auth,#[\SensitiveParameter] string $token,bool $identityOnly=false): array
+    public static function authenticatePage(MySqlDatabaseConnection $db,\Kulturhus\Native\Auth\Service $auth,#[\SensitiveParameter] string $token,bool $identityOnly=false,bool $dashboard=false): array
     {
         $page=$db->pageRead() ?? throw new \LogicException('Eine Lesetransaktion ist erforderlich.');
-        [$session,$columns,$renew,$display]=$auth->managerPageSession($db,$token,$identityOnly);
+        [$session,$columns,$renew,$display]=$auth->managerPageSession($db,$token,$identityOnly,$dashboard);
         [$facts,$actor]=self::splitFacts($columns);
+        $facts['schema_version']=(int)$session['schema_version'];
         if ($actor['id']!==$session['manager_actor_id'] || $actor['club_id']!==$session['manager_club_id']) {
             throw new DomainException('Vereinszuordnung geändert.');
         }
@@ -77,13 +78,35 @@ final class Permissions
         return [$session,$renew,$display];
     }
 
+    /** Expose only the feature flag, never the club's tax settings. */
+    public static function pageDepreciation(PDO $db,string $id):?bool
+    {
+        if(!self::verifiedPage($db,$id))return null;
+        $facts=self::$pageFacts[$db->pageRead()][$id]??[];
+        return array_key_exists('tax',$facts)?WorkspaceAccess::usesDepreciation($facts['tax']):null;
+    }
+
+    /** Ordinary menu hints are insufficient for private dashboard data. */
+    public static function dashboardViewer(PDO $db,string $id):?array
+    {
+        if(!self::verifiedPage($db,$id))return null;
+        $facts=self::$pageFacts[$db->pageRead()][$id]??[];
+        if(!array_key_exists('locked_profile_id',$facts))return null;
+        $profile=$facts['person']?['id'=>$facts['locked_profile_id'],'name'=>$facts['contact_name']]:null;
+        return [$profile,(bool)$facts['chair']];
+    }
+
     /** Schema flags from the current page only. No account data is returned. */
     public static function pageModules(PDO $db): ?array
     {
         if (!$db instanceof MySqlDatabaseConnection || !($page=$db->pageRead())) return null;
         $rows=self::$pageFacts[$page]??[];
         if (!$rows || !isset(reset($rows)['workflows'])) return null;
-        return array_intersect_key(reset($rows),['fints'=>true,'funding_tables'=>true,'workflows'=>true,'inspections'=>true]);
+        return array_intersect_key(reset($rows),[
+            'fints'=>true,'funding_tables'=>true,'workflows'=>true,'inspections'=>true,
+            'bank_sources'=>true,'bank_groups'=>true,'excess_returns'=>true,
+            'outgoing_invoices'=>true,'reimbursement_actions'=>true,'schema_version'=>true,
+        ]);
     }
 
     public static function boundPageActor(PDO $db,string $id): ?array

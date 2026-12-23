@@ -9,6 +9,8 @@ final class BankEvidence
 {
     public static function groupsAvailable(PDO $db):bool
     {
+        $modules=Permissions::pageModules($db);
+        if(isset($modules['bank_groups']))return (bool)$modules['bank_groups'];
         foreach(['bank_payment_groups','bank_payment_group_items','bank_payment_group_links']as$table)if(!Database::tableExists($db,$table))return false;
         return true;
     }

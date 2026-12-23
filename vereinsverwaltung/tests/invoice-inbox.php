@@ -18,4 +18,41 @@ $other=$finance->createEntry($bill,$key());denied(fn()=>$docs->linkExpense($two,
 $three=$upload();denied(fn()=>$docs->linkExpense($three,1,$entry,999),'stale expense rejected');denied(fn()=>(new Documents($db,'member'))->linkExpense($three,1,$entry),'direct link requires write rights');
 $income=$finance->createEntry(array_replace($bill,['kind'=>'income']),$key());denied(fn()=>$docs->linkExpense($three,1,$income),'cannot turn incoming invoice into income');
 $guarded=$upload();denied(fn()=>$docs->update($guarded,1,['title'=>'Changed','kind'=>'receipt','document_date'=>'2026-09-07','scope'=>'finance','links'=>[],'state'=>'archived','reason'=>'Synthetic guard'],function()use($db){check($db->inTransaction(),'document guard holds write transaction');throw new DomainException('Synthetic concurrent link guard');}),'guard rejection aborts archive');check($docs->document($guarded)['state']==='active'&&$docs->document($guarded)['version']===1,'guard rejection retains original state/version');
+$pdf="%PDF-1.4\n% Synthetic incoming duplicate\n%%EOF";
+$uploadPdf=fn(string $bytes)=>$docs->upload('bill.pdf',$bytes,
+    ['title'=>'Synthetic PDF','kind'=>'receipt','scope'=>'finance','links'=>[]],$key());
+$candidate=$uploadPdf($pdf);
+$linked=$uploadPdf("%PDF-1.4\n% Earlier bill\n%%EOF");
+$linkedEntry=$finance->createEntry($bill,$key(),fn($created)=>$docs->linkExpense($linked,1,$created));
+$writer=\Kulturhus\Verein\Tests\MySqlFixture::existing(\Kulturhus\Verein\Tests\MySqlFixture::dsn($db));
+$writer->exec('SET SESSION innodb_lock_wait_timeout=2');
+$writerDocs=new Documents($writer,'cash');
+$db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+$db->exec('START TRANSACTION');
+try{
+    check($inbox->existingReceipt($candidate)===null,'first display sees a different original PDF');
+    $writerDocs->newVersion($linked,2,'bill.pdf',$pdf,'Concurrent correction');
+    check($inbox->existingReceipt($candidate)===null,'ordinary display keeps its original snapshot');
+    check(($inbox->existingReceipt($candidate,$other)['id']??null)===$linkedEntry,
+        'saving detects a duplicate introduced by the current file behind an older snapshot');
+    check($inbox->existingReceipt($candidate,$linkedEntry)===null,'the edited expense never duplicates itself');
+}finally{$db->rollBack();}
+check(($inbox->existingReceipt($candidate)['id']??null)===$linkedEntry,'fresh inbox resolves the newest version');
+$beforeCount=count($finance->entries([]));
+$request=$key();
+try{
+    $inbox->create($candidate,1,$bill,$request,'general','');
+    throw new RuntimeException('Duplicate expense saved');
+}catch(DomainException $error){
+    check($error->getCode()===409 && str_contains($error->getMessage(),'Dieses PDF ist bereits'),
+        'saving directs the user to the existing expense');
+}
+check(count($finance->entries([]))===$beforeCount && $inbox->document($candidate)['inbox_status']==='open',
+    'duplicate rejection rolls back the new expense and leaves the upload available');
+$docs->newVersion($linked,3,'bill.pdf',"%PDF-1.4\n% Replacement\n%%EOF",'New invoice');
+check($inbox->existingReceipt($candidate)===null && $inbox->existingReceipt($candidate,$other)===null,
+    'superseded PDF hashes cannot block a later invoice');
+$saved=$inbox->create($candidate,1,$bill,$request,'general','');
+check($inbox->create($candidate,1,$bill,$request,'general','')===$saved && count($finance->entries([]))===$beforeCount+1,
+    'retry after correction creates the expense exactly once');
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&!(\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db)[0]??false),'inbox preserves integrity');echo "$n inbox checks passed; no network/mail/payment\n";

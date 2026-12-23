@@ -13,6 +13,7 @@ final class InvoiceEntryDraft
     public static function operation(mixed $value):bool
     {
         return InvoiceEntryChoices::operation($value)||(is_string($value)&&(in_array($value,['refresh','supplier','supplier_clear','position_add'],true)
+            ||preg_match('/\Aposition_rule:(0|[1-4]?[0-9]):[a-f0-9]{64}\z/D',$value)===1
             ||preg_match('/\Aposition_(?:edit|remove|inventory_add|inventory_remove|location):(0|[1-4]?[0-9])\z/D',$value)===1));
     }
 
@@ -41,7 +42,8 @@ final class InvoiceEntryDraft
         if(!is_array($rows)||!array_is_list($rows)||count($rows)>50)throw new DomainException('Bitte 1 bis 50 Rechnungspositionen prüfen.',422);
         if($operation==='position_add'){
             if(count($rows)>=50)throw new DomainException('Höchstens 50 Positionen. Größere Rechnungen zunächst als geprüften Gesamtbetrag erfassen.',422);
-            $rows[]=['description'=>'','amount'=>'','tax_rate'=>$post['classification_vat_rate']??'','quantity'=>'1','unit'=>'','unit_price'=>'','price_basis'=>'gross','calculation_note'=>'','source_hint'=>'','sphere'=>'','account'=>'','booking_key'=>'','input_tax'=>$post['classification_input_tax']??'none'];
+            $rate=($post['classification_special']??'none')==='none'?($post['classification_vat_rate']??''):'';
+            $rows[]=['description'=>'','amount'=>'','tax_rate'=>$rate,'quantity'=>'1','unit'=>'','unit_price'=>'','price_basis'=>'gross','calculation_note'=>'','source_hint'=>'','sphere'=>'','account'=>'','booking_key'=>'','input_tax'=>$post['classification_input_tax']??'none'];
             $post['use_invoice_positions']='1';
         }else{
             [$kind,$index]=explode(':',$operation,2);$index=(int)$index;

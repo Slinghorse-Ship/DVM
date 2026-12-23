@@ -8,7 +8,7 @@ $holdingValue=null;foreach($plan['years'] as $row)if((int)$row['year']===$year)$
 <?php foreach($holdingValue['source']['events'] as $event): ?><p><?= e($event['on'].' · '.$event['reason']) ?> · <a href="<?= e(url(['view'=>'documents','doc'=>$event['document']['document_id']])) ?>">Originalnachweis ansehen</a></p><?php endforeach ?>
 <?php else: ?><p>Für <?= $year ?> ist noch kein HGB-Jahreswert bestätigt.</p><?php endif ?>
 <?php if($canConfirmYear):
- $holdingDocs=array_filter((new Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+ $holdingDocs=($assetEvidenceOptions??=(new Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions());
  $eventRows=input($_POST,'action')==='asset-book-year'&&is_array($_POST['partnership_book_events']??null)?array_values($_POST['partnership_book_events']):[];
  $rowCount=max(3,min(200,count($eventRows)+1));
 ?>

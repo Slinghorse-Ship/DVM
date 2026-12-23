@@ -32,7 +32,9 @@ namespace {
     check(count($batch['messages'])===2,'later mail is retained after broken attachment');
     check($batch['messages'][0]['error']===true&&$batch['messages'][0]['attachments']===[],'partial attachments discarded as an entire failed message');
     check(isset($batch['messages'][1]['original'])&&count($batch['messages'][1]['attachments'])===1,'next complete message retains attachment and original');
-    $db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');Database::migrate($db);$db->exec("INSERT INTO clubs VALUES('a','Synthetic');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin','a','members',1)");
+    $db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');
+    \Kulturhus\Native\Installer\SchemaRegistry::install($db);
+    $db->exec("INSERT INTO clubs VALUES('a','Synthetic');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin','a','members',1)");
     $box=new InvoiceMailbox($db,'admin',str_repeat('synthetic-key-',4));$box->save($config,0);
     foreach(['VEREIN_MODE'=>'production','APP_ENV'=>'production','APP_URL'=>'https://example.invalid','KULTURHUS_DISABLE_MAIL'=>'0','KULTURHUS_LOCAL_DEMO'=>'0'] as $key=>$value)putenv($key.'='.$value);
     $r=$box->fetch(fn()=>$batch);

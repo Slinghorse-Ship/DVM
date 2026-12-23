@@ -12,21 +12,21 @@ try{
     if(!$workspaceAllowed)throw new DomainException('Überweisungsauftrag im eigenen Finanzbereich öffnen.',403);$transferRequests??=new TransferRequests($db,(string)$_SESSION['actor']);$transferActor=$transferRequests->assertAccess();
     $transferState=['invoice'=>null,'listing'=>null,'accounts'=>[],'context'=>null,'receipt'=>null,'history'=>null,'errors'=>[],'can_write'=>false,'can_approve'=>false];
     $transferProblem=static function(string $piece,DomainException $failure)use(&$transferState):void{$transferState['errors'][$piece]=$failure->getMessage();if(http_response_code()<400)http_response_code(in_array($failure->getCode(),[403,404,409,422,503],true)?$failure->getCode():422);};
-    try{$transferRequests->assertAccess(true);$transferState['can_write']=true;}catch(DomainException $failure){if($failure->getCode()!==403)throw $failure;}
-    try{$transferRequests->assertAuthority();$transferState['can_approve']=true;}catch(DomainException $failure){if($failure->getCode()!==403)throw $failure;}
     if($transferSimple){
-        $transferState['invoice']=$transferRequests->entry($transferEntry);
-        $transferPaymentState=['current'=>null,'form'=>null,'reviews'=>[],'reason'=>'','can_pay'=>$transferState['can_approve']];
-        if($transferState['can_write'])$transferPaymentState['current']=$transferRequests->paymentOrder($transferEntry,$transferOrder);
-        $paymentEntry=$transferState['invoice']['entry'];$paymentCurrent=$transferPaymentState['current'];
-        if($transferState['can_approve']&&in_array($paymentEntry['payment_state'],['open','partial'],true)&&$paymentEntry['remaining_cents']>0&&($paymentCurrent===null||$paymentCurrent['order']['state']==='prepared')){
+        $transferPaymentState=$transferRequests->paymentSection($transferEntry,$transferOrder,($deferReceiptTransfer??false)?($approval??[]):null);
+        $transferState['invoice']=$transferPaymentState['invoice'];
+        $transferState['can_write']=$transferPaymentState['can_write'];
+        $transferState['can_approve']=$transferPaymentState['can_pay'];
+        $transferPaymentState['form']=null;
+        if($transferPaymentState['reviews']&&!($transferPaymentPost??false)){
             try{
-                $transferPaymentState['reviews']=$transferRequests->paymentReviews($transferEntry,$paymentCurrent);
-                if(!($transferPaymentPost??false))$transferPaymentState['form']=\Kulturhus\Verein\Finance\Banking\NativeTransfer\PaymentForm::open($_SESSION,$transferActor,$transferEntry,$transferPaymentState['reviews']);
+                $transferPaymentState['form']=\Kulturhus\Verein\Finance\Banking\NativeTransfer\PaymentForm::open($_SESSION,$transferActor,$transferEntry,$transferPaymentState['reviews']);
             }catch(DomainException $failure){$transferPaymentState['reason']=$failure->getMessage();}
         }
         return;
     }
+    try{$transferRequests->assertAccess(true);$transferState['can_write']=true;}catch(DomainException $failure){if($failure->getCode()!==403)throw $failure;}
+    try{$transferRequests->assertAuthority();$transferState['can_approve']=true;}catch(DomainException $failure){if($failure->getCode()!==403)throw $failure;}
     $explicitHistory=isset($_GET['transfer_history_q'])||isset($_GET['transfer_history_page']);$explicitCatalogue=isset($_GET['transfer_q'])||isset($_GET['transfer_state'])||isset($_GET['transfer_page']);$slot=hash('sha256',$transferActor['club_id']."\0".$transferActor['id']."\0".TransferDraft::section($transferEntry,$transferOrder));
     if($transferPostedDraft!==null)$transferDraft=TransferDraft::get($_SESSION,$transferActor,$transferEntry,$transferOrder,$transferPostedDraft['id']);
     elseif(isset($_GET['transfer_draft']))$transferDraft=TransferDraft::get($_SESSION,$transferActor,$transferEntry,$transferOrder,$_GET['transfer_draft']);

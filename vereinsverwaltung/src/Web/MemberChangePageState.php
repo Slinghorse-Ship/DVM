@@ -19,17 +19,28 @@ final class MemberChangePageState
   }
   if(isset($source['submitted_request'])){$out['lookup']=true;$out['selected']=$service->submissionResult($source['submitted_request']);return$out;}
   if($source['change']!==''){$out['selected']=$service->get($source['change'],$review);return$out;}
-  $rows=$service->listing($review,$source['state'],$source['q']);$pages=max(1,(int)ceil(count($rows)/12));$page=(int)$source['page'];
-  if($page>$pages)throw new DomainException('Die ursprüngliche Antragsseite ist nicht mehr verfügbar. Eine neue Seite bewusst wählen.',422);
-  $out+=['page'=>$page,'pages'=>$pages,'total'=>count($rows)];$out['rows']=array_slice($rows,($page-1)*12,12);
+  $out=array_replace($out,$service->page($review,$source['state'],$source['q'],(int)$source['page']));
   if(!$review){
-   $out['pending']=$service->listing(false,'pending');
    if(isset($source['compose'])&&$out['pending']!==[])throw new DomainException('Es gibt bereits einen offenen Änderungsantrag. Ziehe ihn zuerst zurück, wenn du andere Angaben einreichen möchtest.',409);
    if($out['pending']===[]&&!array_intersect(['q','state','page'],array_keys($query))){
     $contact=$service->ownContact();$out['editing']=true;$out['values']=array_intersect_key($contact,MemberChangeRequests::FIELDS)+['contact_id'=>$contact['id'],'contact_version'=>(string)$contact['version'],'request_key'=>bin2hex(random_bytes(16))];
    }
   }
   return$out;
+ }
+ /** Only display submitted contact fields and their version, never arbitrary keys or authentication data. */
+ public static function rejectedDetails(#[\SensitiveParameter] array $post,bool $review):array
+ {
+  $fields=$review?['decision_note'=>'Rückmeldung an das Mitglied','change_version'=>'Antragsversion']
+                 :MemberChangeRequests::FIELDS+['contact_version'=>'Profilversion'];
+  $details=[];
+  foreach($fields as $key=>$label){
+   $values=$post[$key]??[];
+   foreach(is_array($values)?$values:[$values] as $index=>$value){
+    if(is_int($index)&&is_string($value)&&$value!=='')$details[$label][]=$value;
+   }
+  }
+  return $details;
  }
  public static function status(DomainException $error):int
  {

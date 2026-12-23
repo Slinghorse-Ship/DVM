@@ -4,6 +4,13 @@ use Kulturhus\Verein\TaxCatalog;
 $n=0;function check(bool $ok,string $label):void{global $n;if(!$ok)throw new RuntimeException($label);$n++;echo "PASS $label\n";}
 check(TaxCatalog::YEARS===[2025,2026],'only verified source years advertised');
 $a=TaxCatalog::accounts(2025);$b=TaxCatalog::accounts(2026);$source=TaxCatalog::sourceData('skr42-2025.json');
+$view=require __DIR__.'/../src/Finance/Tax/compiled-account-view.php';
+check($view['year']===TaxCatalog::YEAR && $view['rows']===$b,'complete generated catalogue retains exact keys, types, source order and all metadata');
+foreach(TaxCatalog::YEARS as $year){
+    $original=TaxCatalog::sourceData('skr42-'.$year.'.json');
+    $expected=['year'=>$year,'state'=>'active_verified','source'=>$original['source'],'sha256'=>$original['sha256'],'source_entries'=>$original['source_entries']];
+    check($view['sources'][$year]['status']===$expected && TaxCatalog::sourceStatus($year)===$expected,'original edition metadata '.$year);
+}
 check(count($a)===2714&&$source['source_entries']===1585,'2025 full-height table extraction includes bottom rows');
 foreach(['43340'=>'Erlöse 7 % USt','63200'=>'Heizung','63250'=>'Gas, Strom, Wasser','65400'=>'Fahrzeug-Reparaturen','65500'=>'Garagenmiete','65600'=>'Mietleasing Kfz'] as $code=>$name)
     check($a[$code]['name']===$name&&!$a[$code]['blocked'],'2025 visually verified bottom row '.$code);

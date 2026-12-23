@@ -17,7 +17,12 @@ trait DonationContacts
     public function donationContact(string $type,string $id):?array
     {
         $a=$this->actor();$this->donationSource($type,$id);
-        $q=$this->db->prepare('SELECT c.id,c.name,c.address FROM donation_contacts d JOIN contacts c ON c.club_id=d.club_id AND c.id=d.contact_id WHERE d.club_id=? AND d.source_type=? AND d.source_id=?');$q->execute([$a['club_id'],$type,$id]);return $q->fetch()?:null;
+        $read=function()use($a,$type,$id):array{
+            $q=$this->db->prepare('SELECT c.id,c.name,c.address FROM donation_contacts d JOIN contacts c ON c.club_id=d.club_id AND c.id=d.contact_id WHERE d.club_id=? AND d.source_type=? AND d.source_id=?');
+            $q->execute([$a['club_id'],$type,$id]);
+            return $q->fetch()?:[];
+        };
+        return ($type==='entry'?$this->receiptRows('donor',$id,$read):$read())?:null;
     }
     public function assignDonationContact(string $type,string $id,int $version,string $contact):void
     {

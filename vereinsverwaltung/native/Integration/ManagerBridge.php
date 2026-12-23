@@ -7,8 +7,8 @@ use PDO;
 use Kulturhus\Native\Shared\{Access,Db};
 use Kulturhus\Verein\ProductionRuntime;
 
-require_once dirname(__DIR__,2).'/src/Infrastructure/Runtime/ProductionRuntime.php';
-require_once dirname(__DIR__,2).'/src/Communication/EditorialPolicy.php';
+// Native-only entry points can bind a session before the manager controller runs.
+require_once dirname(__DIR__,2).'/src/autoload.php';
 
 /**
  * The caller supplies ONLY the actor resolved by the existing authenticated manager
@@ -61,14 +61,14 @@ final class ManagerBridge
     }
 
     /** Reviewed manager reads and command preludes only. Repair and optional-schema fallbacks use the regular entry. */
-    public static function bindPage(PDO $db,\Kulturhus\Native\Auth\Service $auth,#[\SensitiveParameter] string $token,bool $directory=false,bool $identityOnly=false): ?array
+    public static function bindPage(PDO $db,\Kulturhus\Native\Auth\Service $auth,#[\SensitiveParameter] string $token,bool $directory=false,bool $identityOnly=false,bool $dashboard=false): ?array
     {
         if (!$db instanceof \Kulturhus\Verein\MySqlDatabaseConnection || $db->inTransaction()
             || !ProductionRuntime::nativeManager()) return null;
         $page=$db->beginPageRead();
         $bound=false;
         try {
-            [$session,$renew,$display]=\Kulturhus\Verein\Permissions::authenticatePage($db,$auth,$token,$identityOnly);
+            [$session,$renew,$display]=\Kulturhus\Verein\Permissions::authenticatePage($db,$auth,$token,$identityOnly,$dashboard);
             if ((int)$session['schema_version']!==\Kulturhus\Verein\Database::SCHEMA_VERSION) return null;
             $bridge=self::fromResolvedSession($db,$auth,$token,$session);
             $viewer=\Kulturhus\Verein\Permissions::boundPageActor($db,$bridge->actorId);

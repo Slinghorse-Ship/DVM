@@ -3,7 +3,7 @@ use Kulturhus\Verein\FinancePaymentAuthority;
 use Kulturhus\Native\Language\InvoiceReviewMessages;
 $invoiceReviewMessages??=isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[];
 $approvalText=static fn(string$text,array$values=[]):string=>InvoiceReviewMessages::text($text,$invoiceReviewMessages,$values);
-$approvalService=new \Kulturhus\Verein\InvoiceApprovals($db,(string)$_SESSION['actor']);$approval=$approvalService->state($r['id']);
+$approvalService=new \Kulturhus\Verein\InvoiceApprovals($db,(string)$_SESSION['actor']);$approval=$receiptReview??$approvalService->state($r['id']);
 $approvalSupplier=($receiptIsCredit??false)?null:($supplierLink??null);$approvalBank=($receiptIsCredit??false)?[]:($supplierBank??[]);$approvalCreditText=static fn(string$text):string=>\Kulturhus\Native\Language\TransferMessages::text($text,$transferMessages??[]);
 $approvalDraft=in_array(input($_POST,'action'),['invoice-approve','invoice-approval-clarify','invoice-approval-withdraw'],true)&&input($_POST,'entry')===$r['id'];
 $approvalAction=$approvalDraft?input($_POST,'action'):'';$approvalClarifyDraft=$approvalAction==='invoice-approval-clarify';$approvalWithdrawDraft=$approvalAction==='invoice-approval-withdraw';$approvalRecipient=$approvalSupplier['supplier_name']??$r['counterparty'];
@@ -22,7 +22,7 @@ if(!isset($_GET['match_draft'])&&!$approvalDraft&&!isset($_GET['transfer_new'])&
  $bookedDebit=$finance->recordedDebit($r,input($_GET,'candidate'));
  if($bookedDebit)$chosenExpense=$bookedDebit;
 }
-if(!$bookedDebit&&input($_GET,'candidate')!==''&&$r['status']==='open'&&!isset($_GET['match_draft'])){
+if(!$bookedDebit&&input($_GET,'candidate')!==''&&$r['status']==='open'&&$r['remaining_cents']>0&&!isset($_GET['match_draft'])){
  try{
   $source=$finance->transactionDetail(input($_GET,'candidate'));
   if($source['cents']<0&&!$source['reversal_of']&&!$source['reversed_on']&&$source['remaining_cents']>0)$chosenExpense=$source;
@@ -56,9 +56,15 @@ $matchesClaim=!$activeClaim||($activeClaim['amount_cents']==$r['amount_cents']&&
 <form method="post"><?= csrf().hidden('action','allocate').hidden('entry_id',$r['id']).hidden('entry_version',$r['version']).hidden('transaction_id',$chosenExpense['id']).hidden('transaction_version',$chosenExpense['version']).hidden('amount',\Kulturhus\Verein\Finance::decimal((int)$r['remaining_cents'])).hidden('return_to','entry').hidden('request_key',bin2hex(random_bytes(16))) ?>
 <button class="btn btn-solid theme-primary"><?= e(euro((int)$r['remaining_cents'])) ?> diesem Beleg zuordnen</button>
 <p>Der Buchsaldo bleibt gleich.</p></form>
-<?php else: ?><a href="#invoice-payment">Abweichenden Betrag einzeln zuordnen</a><?php endif ?>
+<?php elseif($finance->canWrite()): ?>
+<p>Der Betrag der Abbuchung weicht vom offenen Rechnungsbetrag ab. Ordnen Sie nur den Anteil für diese Rechnung zu.</p>
+<a class="btn btn-outline theme-secondary" data-match-selected href="<?=e(url(receiptPaymentContext($r['id'],$_GET)))?>#invoice-payment">Teilbetrag zuordnen</a>
+<?php endif ?>
 </div>
 <?php endif ?><p class="invoice-approval-status"><strong><?=e($approvalText($approvalStatuses[$approval['status']]))?></strong></p>
+<?php if(!$chosenExpense&&!$approvalRecovery&&!($receiptIsCredit??false)&&$approval['can_approve']&&!in_array($approval['status'],['approved','paid','closed'],true)):?>
+<p><?=e($approvalText('Vergleichen Sie Firma, Rechnungsnummer, Betrag und Bankverbindung mit dem Original. Die Freigabe bestätigt die Prüfung und überweist kein Geld.'))?></p>
+<?php endif?>
 <?php if($approvalRecovery):?>
 <section class="invoice-review-recovery" data-invoice-review-recovery><h3><?=e($approvalText('Prüfschritt fortsetzen'))?></h3>
 <p><?=e($approvalText('Die Angaben dieses Formulars bleiben erhalten. Den gespeicherten früheren Ausgang und den aktuellen Rechnungsstand getrennt prüfen. Lesen und Neuprüfen speichern keine Entscheidung und lösen keine Zahlung aus.'))?></p>
@@ -74,9 +80,9 @@ $matchesClaim=!$activeClaim||($activeClaim['amount_cents']==$r['amount_cents']&&
 <?php endif?></div></form></section>
 <?php endif?>
 <?php require __DIR__.'/expense-evidence.php'; ?>
-<?php if($approval['status']==='paid'):?><p><?=e($approvalText('Bereits bezahlt.'))?></p><?php elseif($approval['status']!=='closed'):?>
+<?php if($approval['status']==='paid'):?><p><?=e($approvalText('Die Zahlung ist bereits erfasst. Bitte nicht erneut überweisen.'))?></p><?php elseif($approval['status']!=='closed'):?>
 <dl class="data-list invoice-approval-summary"><dt><?=e($approvalText('Empfänger'))?></dt><dd><?=e($approvalRecipient!==''?$approvalRecipient:'–')?></dd><dt>IBAN</dt><dd><?=e(($receiptIsCredit??false)?$approvalCreditText('Die gespeicherte Bankverbindung des ursprünglichen Käufers wird im Zahlungsauftrag geschützt geprüft.'):(($approvalBank['iban']??'')!==''?$approvalBank['iban']:$approvalText('Nicht hinterlegt – am Original prüfen')))?></dd><dt><?=e($approvalText('Gesamtbetrag'))?></dt><dd><?=e(euro((int)$r['amount_cents']))?></dd></dl>
-<?php if($approval['payment_state']==='partial'):?><p><?=e($approvalText('Teilzahlung: Rest prüfen.'))?></p><?php endif?>
+<?php if($approval['payment_state']==='partial'):?><p><?=e($approvalText('Bei einer Teilzahlung nur den Restbetrag prüfen.'))?></p><?php endif?>
 <?php if(!$approval['can_approve']&&$approval['status']!=='approved'):?><p class="notice"><?=e($approvalText('Du kannst den Originalbeleg und diese Angaben hier prüfen. Freigeben darf der Kassenwart oder eine dafür berechtigte Person.'))?></p><?php endif?>
 <?php if(!$approvalRecovery):?>
 <?php if($approval['can_approve']&&($approval['status']!=='approved'||($approvalFresh&&$approvalAction==='invoice-approve'))):?>
@@ -86,11 +92,13 @@ $matchesClaim=!$activeClaim||($activeClaim['amount_cents']==$r['amount_cents']&&
 <details class="invoice-approval-clarify" <?=$approvalClarifyDraft?'open':''?>><summary><?=e($approvalText('Angabe stimmt nicht'))?></summary><form method="post" class="invoice-approval-form"><?=csrf().hidden('action','invoice-approval-clarify').$approvalMarkers.hidden('request_key',$approvalKey('invoice-approval-clarify'))?><label><?=e($approvalText('Was muss geklärt werden?'))?><textarea class="form-control" name="reason" required maxlength="1000" rows="3" placeholder="<?=e($approvalText('Betrag, Empfänger oder IBAN'))?>"><?=e($approvalClarifyDraft?input($_POST,'reason'):'')?></textarea></label><button type="submit" class="btn btn-outline theme-secondary secondary"><?=e($approvalText('Zurückstellen'))?></button><?php $approvalReadButton();?></form></details>
 <?php endif?>
 <?php endif?>
-<?php if(!$chosenExpense&&$approval['status']==='approved'):?><div class="invoice-approval-next"><strong><?=e($approvalText('Freigegeben'))?></strong><p><?=e($approvalText('Zahlung unten.'))?></p><details class="invoice-payment-alternatives"><summary><?=e($approvalText('Andere Zahlungsart'))?></summary><div class="actions"><a class="btn btn-outline theme-secondary button secondary" href="<?=e(url(receiptPaymentContext($r['id'],$_GET)))?>#invoice-payment"><?=e($approvalText('Umsatz zuordnen'))?></a><a class="btn btn-outline theme-secondary button secondary" href="<?=e(url(array_replace(receiptPaymentContext($r['id'],$_GET,false),['manual_payment'=>1])))?>#manual-payment"><?=e($approvalText('Zahlung suchen oder fehlenden Umsatz buchen'))?></a></div></details></div><?php endif?>
+<?php if(!$chosenExpense&&$approval['status']==='approved'):?><div class="invoice-approval-next"><strong><?=e($approvalText('Freigegeben'))?></strong><p><?=e($approvalText('Gehen Sie zum Zahlungsstatus. Prüfen Sie vor jeder Überweisung, ob die Rechnung bereits bezahlt wurde.'))?></p>
+<a class="btn btn-outline theme-secondary" href="#invoice-transfer"><?=e($approvalText('Zum Zahlungsstatus'))?></a>
+<?php if($finance->canWrite()):?><details class="invoice-payment-alternatives"><summary><?=e($approvalText('Andere Zahlungsart'))?></summary><div class="actions"><a class="btn btn-outline theme-secondary button secondary" href="<?=e(url(receiptPaymentContext($r['id'],$_GET)))?>#invoice-payment"><?=e($approvalText('Umsatz zuordnen'))?></a><a class="btn btn-outline theme-secondary button secondary" href="<?=e(url(array_replace(receiptPaymentContext($r['id'],$_GET,false),['manual_payment'=>1])))?>#manual-payment"><?=e($approvalText('Zahlung suchen oder fehlenden Umsatz buchen'))?></a></div></details><?php endif?></div><?php endif?>
 <?php if(!$approvalRecovery&&$approval['can_withdraw']&&$approval['last']&&$approval['last']['decision']==='approved'):?>
 <details <?=$approvalWithdrawDraft?'open':''?>><summary><?=e($approvalText('Freigabe zurücknehmen'))?></summary><form method="post" class="invoice-approval-form"><?=csrf().hidden('action','invoice-approval-withdraw').$approvalMarkers.hidden('request_key',$approvalKey('invoice-approval-withdraw'))?><label><?=e($approvalText('Grund'))?><input class="form-control" name="reason" required maxlength="1000" value="<?=e($approvalWithdrawDraft?input($_POST,'reason'):'')?>"></label><button class="btn btn-outline theme-secondary secondary"><?=e($approvalText('Freigabe mit Grund zurücknehmen'))?></button><?php $approvalReadButton();?></form></details>
 <?php endif;endif?>
-<?php $approvalHistory=$approvalService->history($r['id']);if($approvalHistory):?>
+<?php $approvalHistory=($deferReceiptTransfer??false) && $approval['last']===null ? [] : $approvalService->displayHistory($r['id']);if($approvalHistory):?>
 <details><summary><?=e($approvalText('Freigabeverlauf · {count} Entscheidungen',['count'=>count($approvalHistory)]))?></summary><p><?=e($approvalText('Vorherige Entscheidungen bleiben erhalten. Der Export „Belegpaket“ enthält die Prüfstände und zugehörigen verfügbaren Dateifassungen.'))?></p><ul>
-<?php foreach($approvalHistory as$decision):$authority=json_decode($decision['office_evidence'],true);$clarification=$decision['decision']==='withdrawn'&&str_starts_with($decision['reason'],'[Klärung]');?><li><strong><?=e($approvalText($decision['decision']==='approved'?'Freigegeben':($clarification?'Zur Klärung zurückgestellt':'Zurückgenommen')))?></strong> · <?=e(dateDe(substr(localDateTime($decision['created_at']),0,10)).' · '.timeDe($decision['created_at']).' '.$approvalText('Uhr'))?> · <?=e($authority['actor_name']??$decision['actor_id'])?> · <?=e(FinancePaymentAuthority::label(is_array($authority)?$authority:[]))?><?php if($decision['reason']!==''):?><p><?=e($clarification?substr($decision['reason'],strlen('[Klärung] ')):$decision['reason'])?></p><?php endif?><details><summary><?=e($approvalText('Geprüften Stand anzeigen'))?></summary><p><?=e($approvalText('Entscheidung {number}',['number'=>(int)$decision['id']]))?> · <?=e($approvalText('Prüfsumme'))?> <code class="doc-hash" style="overflow-wrap:anywhere"><?=e($decision['snapshot_hash'])?></code></p><?php $decisionSnapshot=json_decode($decision['snapshot'],true);?><p><?=e(euro((int)$decisionSnapshot['entry']['amount_cents']))?> · <?=e($approvalText('{count} Dateifassungen.',['count'=>count($decisionSnapshot['documents'])]))?></p></details></li><?php endforeach?>
+<?php foreach($approvalHistory as$decision):$authority=json_decode($decision['office_evidence'],true);$clarification=$decision['decision']==='withdrawn'&&str_starts_with($decision['reason'],'[Klärung]');?><li><strong><?=e($approvalText($decision['decision']==='approved'?'Freigegeben':($clarification?'Zur Klärung zurückgestellt':'Zurückgenommen')))?></strong> · <?=e(dateDe(substr(localDateTime($decision['created_at']),0,10)).' · '.timeDe($decision['created_at']).' '.$approvalText('Uhr'))?> · <?=e($authority['actor_name']??$decision['actor_id'])?> · <?=e(FinancePaymentAuthority::label(is_array($authority)?$authority:[]))?><?php if($decision['reason']!==''):?><p><?=e($clarification?substr($decision['reason'],strlen('[Klärung] ')):$decision['reason'])?></p><?php endif?><details><summary><?=e($approvalText('Geprüften Stand anzeigen'))?></summary><p><?=e($approvalText('Entscheidung {number}',['number'=>(int)$decision['id']]))?> · <?=e($approvalText('Prüfsumme'))?> <code class="doc-hash" style="overflow-wrap:anywhere"><?=e($decision['snapshot_hash'])?></code></p><p><?=e(euro((int)$decision['amount_cents']))?> · <?=e($approvalText('{count} Dateifassungen.',['count'=>(int)$decision['document_count']]))?></p></details></li><?php endforeach?>
 </ul></details><?php endif?></section>

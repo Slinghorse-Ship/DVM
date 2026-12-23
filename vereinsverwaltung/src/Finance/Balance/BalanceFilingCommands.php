@@ -97,7 +97,7 @@ final class BalanceFilingCommands
         }
         $settings=$this->q("SELECT section,version,payload FROM club_settings WHERE club_id=? AND section IN ('club','tax') ORDER BY section ".$lock,[$a['club_id']])->fetchAll();
         $sources=$r===null?$this->creationSources($a,$year,$period):(new BalanceTaxFiling($this->db,$this->actorId,$this->runtime))->sourceReport($r,true);
-        $documents=$this->q("SELECT d.id,d.version,d.state,d.scopes,f.revision,f.sha256,f.mime FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id AND f.revision=(SELECT MAX(v.revision) FROM document_files v WHERE v.club_id=d.club_id AND v.document_id=d.id) WHERE d.club_id=? AND JSON_CONTAINS(d.scopes,JSON_QUOTE('finance')) ORDER BY d.id ".$lock,[$a['club_id']])->fetchAll();
+        $documents=$this->q("SELECT d.id,d.version,d.state,d.scopes,f.revision,f.sha256,f.mime FROM documents d ".Documents::LOCKED_FILE_JOIN." WHERE d.club_id=? AND JSON_CONTAINS(d.scopes,JSON_QUOTE('finance')) ORDER BY d.id ".$lock,[$a['club_id']])->fetchAll();
         return ['format'=>self::CONTEXT,'club_id'=>$a['club_id'],'actor_id'=>$a['id'],'year'=>$year,'period_id'=>$period,'filing'=>$reference,'settings_sha256'=>hash('sha256',self::json($settings)),'source_sha256'=>hash('sha256',self::json($sources)),'software_sha256'=>self::software(),'documents_sha256'=>hash('sha256',self::json($documents))];
     }
     public function workspace(int $year,?string $id=null,?string $period=null):array

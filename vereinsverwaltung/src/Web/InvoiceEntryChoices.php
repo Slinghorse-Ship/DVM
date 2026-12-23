@@ -3,11 +3,44 @@ namespace Kulturhus\Verein\Web;
 
 use DomainException;
 use PDO;
-use Kulturhus\Verein\{Documents,Inventory,InvoiceSupplierContacts,Pagination,Permissions,Registry};
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
+use Kulturhus\Verein\{Documents,Inventory,InvoiceSupplierContacts,Permissions,Registry};
 
 /** Bounded current choices. Searching never adopts a source or a newer version. */
 final class InvoiceEntryChoices
 {
+    /** Propose a contact for XML or previously read documents without writing to the registry.
+     * @return array{?array,?array,string} matches for the chooser, selection, guidance
+     */
+    public static function issuerProposal(PDO $db,string $actor,array $seed,bool $canCreate):array
+    {
+        $fields=$seed['fields']??[];
+        $name=trim((string)($fields['Rechnungssteller']??''));
+        if(($seed['state']??'')!=='ready'||$name==='')return [null,null,''];
+        try{
+            $matches=(new InvoiceSupplierContacts($db,$actor))->issuerMatches($name);
+        }catch(DomainException){
+            return [null,null,'Bitte suchen Sie die Firma selbst und vergleichen Sie den Namen mit der Rechnung.'];
+        }
+        if($matches['total']===0)return [$matches,null,$canCreate
+            ?'Keine passende Firma gefunden. Prüfen Sie die Schreibweise oder legen Sie die Firma neu an.'
+            :'Keine passende Firma gefunden. Bitte die Kontaktverwaltung um Anlage bitten.'];
+        if($matches['total']>1)return [$matches,null,'Mehrere Firmen passen zum Namen. Vergleichen Sie die Anschrift mit der Rechnung und wählen Sie die richtige Firma aus.'];
+        $company=$matches['suppliers'][0];
+        $iban=strtoupper(preg_replace('/\s+/u','',(string)($fields['IBAN']??'')));
+        if($iban!=='' && $company['iban']!=='' && $iban!==$company['iban']){
+            return [$matches,null,'Die IBAN weicht vom Firmenkontakt ab. Bitte prüfen Sie die Bankverbindung und wählen Sie die Firma selbst aus.'];
+        }
+        // Compare only explicit postal codes. A branch at a different
+        // location may still be correct, but needs human confirmation.
+        $postcode='/\b(\d{4,5})\s+\p{L}/u';
+        if(preg_match($postcode,(string)($fields['Anschrift Rechnungssteller']??''),$invoice)
+            && preg_match($postcode,$company['address'],$contact) && $invoice[1]!==$contact[1]){
+            return [$matches,null,'Die Postleitzahlen auf Rechnung und Kontakt unterscheiden sich. Prüfen Sie die Anschrift und wählen Sie die Firma selbst aus.'];
+        }
+        return [$matches,$company,'Passende vorhandene Firma ausgewählt. Bitte am Original prüfen.'];
+    }
+
     public static function operation(mixed $operation):bool
     {
         return is_string($operation)&&preg_match('/\Achoice_(company|item|event)_(search|previous|next|page)\z/D',$operation)===1;
@@ -65,9 +98,8 @@ final class InvoiceEntryChoices
         if(!$inventory->canWrite()||!$documents->canScope('inventory',true))return null;
         $club=Permissions::actor($db,$actor)['club_id'];$where=" FROM inventory_items i JOIN document_sources s ON s.club_id=i.club_id AND s.source_type='item' AND s.source_id=i.id AND s.available=1 WHERE i.club_id=? AND i.active=1 AND i.deleted_at IS NULL";$args=[$club];
         if(trim($cursor['query'])!==''){$where.=" AND instr(lower(concat(i.code,' ',i.name)),lower(?))>0";$args[]=trim($cursor['query']);}
-        $query=$db->prepare('SELECT COUNT(*)'.$where);$query->execute($args);$window=Pagination::window((int)$query->fetchColumn(),(int)$cursor['page'],6);
-        $query=$db->prepare('SELECT i.id,i.name,i.code,i.version'.$where.' ORDER BY i.name,i.code,i.id LIMIT 6 OFFSET '.$window['offset']);$query->execute($args);$rows=$query->fetchAll(PDO::FETCH_ASSOC);
-        return ['rows'=>$rows,'query'=>$cursor['query'],'page'=>$window['page'],'pages'=>$window['pages'],'total'=>$window['total']];
+        $window=PreparedQueries::choices($db,'i.id,i.name,i.code,i.version',$where,'i.name,i.code,i.id',$args,(int)$cursor['page']);
+        return ['rows'=>$window['rows'],'query'=>$cursor['query'],'page'=>$window['page'],'pages'=>$window['pages'],'total'=>$window['total']];
     }
 
     public static function events(Registry $registry,array $post):array

@@ -80,6 +80,33 @@ final class ManagerPage
         return $query===['tab'=>'account','view'=>'settings'];
     }
 
+    /** These GET/HEAD pages have no module action, upload or
+     * download to dispatch. The caller still checks the page binding and access. */
+    public static function summaryRead(array $query,string $method,array $post,array $files):bool
+    {
+        if($post||$files||!self::supports($query,$method))return false;
+        return match($query['view']??''){
+            'dashboard'=>true,
+            'finance'=>match($query['tab']??''){
+                'bank'=>($query['dues_review']??null)==='1',
+                'inbox'=>!isset($query['invoice_supplier_options']),
+                // A receipt may open a session-bound transfer draft.
+                'receipts','contributions'=>!isset($query['entry']),
+                default=>false,
+            },
+            'members'=>($query['tab']??'')==='' && ($query['list']??'')!=='birthdays' && !isset($query['saved']),
+            default=>false,
+        };
+    }
+
+    /** Receipt pages prepare payment and reimbursement forms, but have no
+     * downloads or unrelated module commands. Keep their PHP session open. */
+    public static function receiptRead(array $query,string $method,array $post,array $files):bool
+    {
+        return !$post && !$files && ($query['view']??'')==='finance' && isset($query['entry'])
+            && in_array($query['tab']??'',['receipts','contributions'],true) && self::supports($query,$method);
+    }
+
     public static function supports(array $query,string $method): bool
     {
         if (!in_array($method,['GET','HEAD'],true)) return false;
@@ -95,6 +122,29 @@ final class ManagerPage
         $view=$query['view']??'';
         $tab=$query['tab']??'';
         if (!in_array($tab,self::TABS[$view]??[],true)) return false;
+        if ($view==='finance' && in_array($tab,['receipts','contributions'],true) && isset($query['entry'])) {
+            // An exact original can also display the read-only reimbursement
+            // member or payment picker. The form validates the term and page number.
+            if(!preg_match('/^[a-f0-9]{32}$/D',$query['entry']))return false;
+            if($tab==='receipts'){
+                unset($query['reimbursement_member_page'],$query['reimbursement_member_search'],
+                    $query['reimbursement_payment_page'],$query['reimbursement_payment_search']);
+            }
+            unset($query['entry']);
+        }
+        if ($view==='finance' && $tab==='bank' && ($query['dues_review']??null)==='1') {
+            return !array_diff(array_keys($query),['view','tab','dues_review','account','dues_filter',
+                'dues_search','dues_all','dues_page','dues_choose','dues_form']);
+        }
+        if ($view==='finance' && $tab==='inbox' && ($query['invoice_supplier_options']??null)==='1') {
+            return !array_diff(array_keys($query),['view','tab','invoice_supplier_options','q','page','selected','exact']);
+        }
+        if ($tab==='changes' && in_array($view,['members','portal'],true)) {
+            // The form still validates every value and the service rechecks the viewer.
+            $filters=['view','tab','change','state','q','page'];
+            if($view==='portal')array_push($filters,'submitted_request','compose');
+            return !array_diff(array_keys($query),$filters);
+        }
         $filters=match ($view) {
             'members'=>$tab==='' && in_array($query['list']??'current',['current','all','members','contacts','birthdays'],true)
                 ? ['list','page','size','sort','direction','q','kind','status','as_of','saved','dues_year','show_lists'] : [],
@@ -110,11 +160,17 @@ final class ManagerPage
                     ($query['tax_review']??'')==='1'=>['tax_review','year','q'],
                     default=>['tax_year','tax_preview'],
                 },
-                'contributions','receipts'=>['q','page','size','from','to','status','kind','sort','direction','account'],
+                'contributions','receipts'=>['q','page','size','per_page','from','to','status','kind','sort','order','direction','account'],
                 'bank'=>['account','assignment','from','to','q','page'],
+                'inbox'=>['inbox_doc','status','inbox_q','inbox_year','inbox_page'],
                 default=>[],
             },
-            'documents'=>$tab==='activity-reports'?['report_kind']:[],
+            'documents'=>match($tab) {
+                'activity-reports'=>['report_kind'],
+                'checks'=>['check','new_check','q','state','attention','check_category','check_page',
+                    'check_receipt','check_receipts','check_receipts_page'],
+                default=>[],
+            },
             'website'=>match($tab) {
                 'events'=>['tickets'],
                 'news'=>['q','year','status','page'],

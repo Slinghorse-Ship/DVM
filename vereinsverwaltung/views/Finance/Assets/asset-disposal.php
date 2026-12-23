@@ -3,7 +3,7 @@ use Kulturhus\Verein\{AssetBooks,AssetSale,Documents};
 $monthValues=[];
 for($m=1;$m<=12;$m++){$s=AssetBooks::schedule($data,$year,$m);$monthValues[$m]=['depreciation'=>euro($s['depreciation_cents']),'remaining'=>euro($s['closing_cents'])];}
 $disposalDraft=input($_POST,'action')==='asset-book-year'?$_POST:[];
-$evidenceDocs=array_filter((new Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>in_array('finance',$d['scopes'],true));
+$evidenceDocs=($assetEvidenceOptions??=(new Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions());
 $software=$data['account']==='01350';
 $saleChoices=$software?[]:AssetSale::choices($db,(string)$_SESSION['actor'],$data,$year);
 ?>

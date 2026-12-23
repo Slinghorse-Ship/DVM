@@ -4,7 +4,7 @@ $eqAccounts=array_filter($report['calculation']['accounts'],static fn($a)=>$a['g
 $eqStored=$b['review']['tax_equalization']??[];
 $eqPost=$submitted&&input($_POST,'action')==='tax-filing-balance-equalization'&&is_array($_POST['equalization']??null)?$_POST['equalization']:[];
 $eqValue=static fn(string $key,string $default=''):string=>is_string($eqPost[$key]??null)?$eqPost[$key]:$default;
-$eqDocs=array_filter($documents->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$eqDocs=($balanceEvidenceOptions??=$documents->financialEvidenceOptions());
 ?>
 <details class="card"><summary><?= e($bt('Steuerlicher Ausgleichsposten · 77690')) ?></summary>
 <p><?= e($bt('Hier werden bereits erfasste, unabhängig geprüfte steuerliche Aufwands- und Rückstellungswerte mit der ursprünglichen Kapitaldarstellung verbunden. Die aktuelle Ergebnisdifferenz wird aus den steuerlichen Buchungen berechnet. Steuerlicher Gewinn, GuV und Betriebsvermögensvergleich bleiben erhalten.')) ?></p>

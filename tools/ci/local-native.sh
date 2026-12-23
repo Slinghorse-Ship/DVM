@@ -67,7 +67,10 @@ if [[ -x "$task_runtime/bin/php" ]]; then
   export LD_LIBRARY_PATH="$task_runtime/runtime/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 export VEREIN_PYTHON="${VEREIN_PYTHON:-$task_runtime/invoice-runtime/python/run}"
-export VEREIN_OCR_RUNTIME="${VEREIN_OCR_RUNTIME:-$task_runtime/invoice-private/runtime-config/ocr.json}"
+# A Docker OCR launcher is bound to the exact tools directory of its checkout.
+task_ocr="$task_repo/.local/vereinsverwaltung/ocr-runtime.json"
+if [[ ! -f "$task_ocr" ]]; then task_ocr="$task_runtime/invoice-private/runtime-config/ocr.json"; fi
+export VEREIN_OCR_RUNTIME="${VEREIN_OCR_RUNTIME:-$task_ocr}"
 export VEREIN_KOSIT_RUNTIME="${VEREIN_KOSIT_RUNTIME:-$task_runtime/invoice-private/runtime-config/kosit.json}"
 export VEREIN_HYBRID_RUNTIME="${VEREIN_HYBRID_RUNTIME:-$task_runtime/invoice-private/runtime-config/hybrid.json}"
 export PLAYWRIGHT_MODULE="${PLAYWRIGHT_MODULE:-$task_runtime/browser/node_modules/playwright/index.mjs}"

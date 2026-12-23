@@ -57,7 +57,7 @@ if($new):
 
  $kind=input($_POST,'kind',input($_GET,'kind',$inboxDoc?'expense':'income'));if(!isset(Finance::KINDS[$kind]))$kind='income'; ?>
 <?php require __DIR__.'/../../Help/manual-finance.php';return;endif;
-if($financeEntry):$r=$financeEntry;$receiptIsCredit=$r['kind']==='expense'&&(new \Kulturhus\Verein\ExpenseReimbursements($db,(string)$_SESSION['actor']))->isCredit($r['id']);$dueDateMissing=$r['kind']==='expense'&&str_contains((string)($r['notes']??''),'Zahlbar bis nicht auf Rechnung angegeben.'); ?>
+if($financeEntry):$r=$financeEntry;$receiptIsCredit=$r['kind']==='expense'&&(new \Kulturhus\Verein\ExpenseReimbursements($db,(string)$_SESSION['actor']))->previewIsCredit($r['id']);$dueDateMissing=$r['kind']==='expense'&&str_contains((string)($r['notes']??''),'Zahlbar bis nicht auf Rechnung angegeben.'); ?>
 <link rel="stylesheet" href="finance-receipt.css?v=4">
 <?php
 $receiptAdvance=null;
@@ -73,7 +73,10 @@ require __DIR__.'/receipt-summary.php'; ?>
 
     require __DIR__.'/../Invoices/invoice-approval.php';
     echo $claimPanel;
-}documentPanel($documents,'entry',$r['id']);if($r['kind']==='expense'){require __DIR__.'/finance-einvoice.php';$positionType='entry';$positionId=$r['id'];$positionEditable=!in_array($r['payment_state'],['cancelled','reversed'],true);$positionRoute=$base+['entry'=>$r['id']];$positionCompact=true;require __DIR__.'/../../Settings/positions-detail.php';$inventorySource='expense';$inventorySourceId=$r['id'];require __DIR__.'/../../Inventory/inventory-links.php';require __DIR__.'/../Banking/transfer-order.php';}if($r['kind']!=='expense'){$positionType='entry';$positionId=$r['id'];$positionKind=$r['kind'];$positionEditable=!in_array($r['payment_state'],['cancelled','reversed'],true);$positionRoute=$base+['entry'=>$r['id']];$positionCompact=true;require __DIR__.'/../../Settings/positions-detail.php';}require __DIR__.'/entry-payments.php'; ?></div><?php return;endif;
+}documentPanel($documents,'entry',$r['id']);if($r['kind']==='expense'){require __DIR__.'/finance-einvoice.php';$positionType='entry';$positionId=$r['id'];$positionEditable=!in_array($r['payment_state'],['cancelled','reversed'],true);$positionRoute=$base+['entry'=>$r['id']];$positionCompact=true;require __DIR__.'/../../Settings/positions-detail.php';$inventorySource='expense';$inventorySourceId=$r['id'];require __DIR__.'/../../Inventory/inventory-links.php';}
+// The shell verifies the buffered expense before it prepares a transfer.
+if(!($deferReceiptTransfer??false))require __DIR__.'/receipt-payments.php';
+return;endif;
 if(input($_GET,'transaction')!==''){require __DIR__.'/transaction.php';return;}
 ?>
 <?php require __DIR__.'/finance-sections.php'; ?>

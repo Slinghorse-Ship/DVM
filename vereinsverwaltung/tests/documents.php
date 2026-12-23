@@ -59,6 +59,25 @@ $eventDoc=$d->upload('Termin.txt','Protokoll',['title'=>'Terminnachweis','links'
 check($d->file($eventDoc)['bytes']==='Protokoll','deleted appointment retains associated file');
 $d->update($eventDoc,1,['title'=>'Terminnachweis erläutert','kind'=>'other','document_date'=>'2026-09-05','links'=>['appointment:'.$event],'reason'=>'Historische Zuordnung erhalten']);check(count($d->document($eventDoc)['links'])===1,'metadata edit preserves link to deleted source');
 denied(fn()=>$d->upload('No.txt','No',['title'=>'No','links'=>['appointment:'.$event]],$key()),'new links to deleted sources denied');
+// Source panels must return the same authorised originals, in the same order,
+// as the full catalogue. Cross the batch boundary and include restricted links.
+$sourceFilter=['source_type'=>'goods','source_id'=>$goods];
+$restricted=$d->upload('Zusatz.txt','Restricted original',$financial,$key());
+foreach(range(1,101) as $n){
+    $panelId=$d->upload("Anlage-$n.txt","Original $n",['title'=>"Anlage $n",'kind'=>'other',
+        'document_date'=>'2026-09-01','links'=>['goods:'.$goods]],$key());
+}
+$d->update($panelId,1,['title'=>'Archiv','document_date'=>'2026-09-01','kind'=>'other','links'=>['goods:'.$goods],
+    'state'=>'archived','reason'=>'Archivtest']);
+foreach([$d,$finOnly] as $viewer){
+    $rows=$viewer->listing($sourceFilter);
+    check($rows===$viewer->listing($sourceFilter+['state'=>'active']),'linked panel preserves complete authorised metadata and order');
+    $shown=array_column($rows,'id');
+    check(count($rows)===($viewer===$d?101:100) && !in_array($panelId,$shown,true)
+        && in_array($restricted,$shown,true)===($viewer===$d) && !in_array($linked,$shown,true),
+        'linked panel omits archived, detached and inaccessible originals');
+}
+denied(fn()=>$other->listing($sourceFilter),'foreign source panel cannot expose attachments');
 // Legacy inventory attachment backfill keeps the external id and runs once.
 $legacy=$key();$q=$db->prepare('INSERT INTO inventory_assets VALUES(?,?,?,?,?,?,?)');$q->execute(['a',$legacy,$item,'Alt.txt','text/plain','Bestand','2026-09-01T00:00:00Z']);DocumentCatalog::backfill($db);DocumentCatalog::backfill($db);check($d->file($legacy)['bytes']==='Bestand'&&count($d->versions($legacy))===1,'legacy attachment migrated exactly once');
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&!\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db),'database integrity and foreign keys');

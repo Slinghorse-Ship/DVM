@@ -1,9 +1,9 @@
 <?php declare(strict_types=1);
 require dirname(__DIR__) . "/native/bootstrap.php";
+require dirname(__DIR__) . "/src/bootstrap.php";
 use Kulturhus\Native\TestSupport;
 use Kulturhus\Native\Shared\{Access, Db, Identity, SecretBox};
 use Kulturhus\Native\Communication\{
-    Schema,
     Subscribers,
     NewsletterGateway,
     ConfirmationReminders,
@@ -35,20 +35,21 @@ if (($argv[1] ?? "") === "--endpoint") {
     );
     $_SERVER["REQUEST_METHOD"] = $input["method"];
     $_SERVER["REQUEST_URI"] = "/newsletter/bestaetigen/";
-    $_SESSION = ["newsletter_csrf" => str_repeat("q", 64)];
+    putenv("KH_NATIVE_MANAGER_SESSION_ROOT=" . dirname(getenv("KH_NATIVE_TEST_CONFIG")));
+    if ($input["session"] !== "") session_id($input["session"]);
     $_GET = ["token" => $input["token"]];
     $_POST = $input["post"] ?? [];
     ob_start();
     Kulturhus\Native\Web\NewsletterEndpoints::serve($db, $access->club(), $box);
     $html = ob_get_clean();
     echo json_encode(
-        ["status" => http_response_code() ?: 200, "html" => $html],
+        ["status" => http_response_code() ?: 200, "html" => $html, "session" => session_id()],
         JSON_THROW_ON_ERROR,
     );
     exit();
 }
+Kulturhus\Native\Installer\SchemaRegistry::install($db);
 TestSupport::seed($db);
-Schema::install($db);
 (new Identity($db, $access))->save(
     [
         "name" => "Gemeinsamer Bestätigungsverein",
@@ -84,7 +85,7 @@ function denied(callable $action, string $label): void
 }
 function pending(): array
 {
-    global $db, $club, $subscribers;
+    global $subscribers;
     static $number = 0;
     ++$number;
     $old = "";
@@ -96,11 +97,6 @@ function pending(): array
         static function ($token) use (&$old) {
             $old = $token;
         },
-    );
-    Db::run(
-        $db,
-        "UPDATE khn_newsletter_tokens SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY) WHERE club_id=? AND subscriber_id=? AND kind='confirm'",
-        [$club, $row["id"]],
     );
     return [$row["id"], $old];
 }
@@ -115,7 +111,7 @@ function queueOne(string $id): string
         true,
     )[0];
 }
-function endpoint(string $method, string $token, array $post = []): array
+function endpoint(string $method, string $token, array $post = [], string $session = ""): array
 {
     $process = proc_open(
         [...TestSupport::phpCommand(), __FILE__, "--endpoint"],
@@ -124,7 +120,7 @@ function endpoint(string $method, string $token, array $post = []): array
     );
     fwrite(
         $pipes[0],
-        json_encode(compact("method", "token", "post"), JSON_THROW_ON_ERROR),
+        json_encode(compact("method", "token", "post", "session"), JSON_THROW_ON_ERROR),
     );
     fclose($pipes[0]);
     $output = stream_get_contents($pipes[1]);
@@ -146,15 +142,22 @@ function confirmToken(array $payload): string
     return $m[1] ?? "";
 }
 
+[$expired] = pending();
+Db::run(
+    $db,
+    "UPDATE khn_newsletter_tokens SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY) WHERE club_id=? AND subscriber_id=? AND kind='confirm'",
+    [$club, $expired],
+);
+denied(fn() => $renewals->preview($expired), "expired requests cannot be renewed");
 [$first, $old] = pending();
 $before = $subscribers->get($first);
 $preview = $renewals->preview($first);
 check(
     $preview["counts"]["eligible"] === 1,
-    "expired original link remains eligible for explicit renewal",
+    "pending signup with a valid link is eligible for explicit renewal",
 );
 check(
-    !str_contains(json_encode($preview), "renewal1@") &&
+    !str_contains(json_encode($preview), $before["email"]) &&
         !str_contains(json_encode($preview), $old),
     "preview contains only counts and an opaque signature",
 );
@@ -280,17 +283,24 @@ check(
 );
 check(
     !$gateway->redeem($old, "confirm"),
-    "expired original link cannot confirm after renewal",
+    "replaced original link cannot confirm after renewal",
 );
 foreach (["GET", "HEAD"] as $method) {
     $response = endpoint($method, $token);
+    if ($method === "GET") {
+        $session = $response["session"];
+        $form = new DOMDocument();
+        @$form->loadHTML($response["html"]);
+        $csrf = (new DOMXPath($form))->evaluate('string(//input[@name="csrf"]/@value)');
+        check($session !== "" && $csrf !== "", "public form issues a session and CSRF token");
+    }
     check(
         $response["status"] === 200 &&
             $subscribers->get($first)["status"] === "pending",
         $method . " preview never consumes confirmation",
     );
 }
-$response = endpoint("POST", $token, ["token" => $token]);
+$response = endpoint("POST", $token, ["token" => $token], $session);
 check(
     $response["status"] === 403 &&
         $subscribers->get($first)["status"] === "pending",
@@ -298,8 +308,8 @@ check(
 );
 $response = endpoint("POST", $token, [
     "token" => $token,
-    "csrf" => str_repeat("q", 64),
-]);
+    "csrf" => $csrf,
+], $session);
 check(
     $response["status"] === 200 &&
         $subscribers->get($first)["status"] === "confirmed",
@@ -450,8 +460,8 @@ $cipher = Db::run(
     [$withdrawnJob],
 )->fetchColumn();
 check(
-    $box->open("job:" . $club . ":" . $withdrawnJob, $cipher) === [],
-    "withdrawal strips recipient address and private links from renewal payload",
+    $cipher === false,
+    "withdrawal deletes the entire queued renewal including private links",
 );
 [$blocked] = pending();
 $email = $subscribers->get($blocked)["email"];
@@ -582,7 +592,7 @@ foreach ($checkboxes as $checkbox) {
     );
 }
 check(
-    str_contains($html, "unabhängig von Suche und aktueller Seite") &&
+    str_contains($html, "für alle Seiten und ist unabhängig von der Suche") &&
         !str_contains($html, "confirmation_hash") &&
         !str_contains($html, $uncertainToken),
     "UI explains full scope and exposes no confirmation token",
@@ -769,4 +779,79 @@ check(
         str_contains($initial[0]["text"], Message::INSTRUCTION),
     "initial signup also uses the trusted explicit private media root without environment fallbacks",
 );
+// More than one suppression lookup page. Keep all of this club's jobs synthetic.
+$other = new Access($db, "outsider");
+$tenant = $other->club();
+Db::run($db, "INSERT INTO khn_newsletter_subscribers
+    (club_id,id,email,name,status,purposes,consent_evidence,version,created_at,updated_at)
+    WITH RECURSIVE seq AS (SELECT 1 n UNION ALL SELECT n+1 FROM seq WHERE n<502)
+    SELECT ?,LPAD(n,32,'0'),CONCAT('bulk',n,'@example.invalid'),'Test Name','pending',
+        JSON_ARRAY('news'),'Synthetic consent',1,UTC_TIMESTAMP(),UTC_TIMESTAMP() FROM seq", [$tenant]);
+Db::run($db, "INSERT INTO khn_newsletter_tokens
+    (token_hash,club_id,subscriber_id,kind,expires_at,created_at)
+    SELECT LPAD(id,64,'b'),club_id,id,'confirm',UTC_TIMESTAMP()+INTERVAL 1 DAY,UTC_TIMESTAMP()
+    FROM khn_newsletter_subscribers WHERE club_id=?", [$tenant]);
+Db::run($db, "INSERT INTO native_newsletter_blocks VALUES
+    (?,?,UTC_TIMESTAMP()),(?,?,UTC_TIMESTAMP()),(?,?,UTC_TIMESTAMP())", [
+        $tenant, $box->fingerprint("email:bulk1@example.invalid"),
+        $tenant, $box->fingerprint("email:bulk501@example.invalid"),
+        $club, $box->fingerprint("email:bulk502@example.invalid"),
+    ]);
+foreach ([2 => ["confirm","pending"], 3 => ["reminder","uncertain"], 4 => ["confirm","sent"]] as $number => [$kind,$state]) {
+    $id = str_pad((string)$number, 32, "0", STR_PAD_LEFT);
+    $tokenHash = str_pad($id, 64, "b", STR_PAD_LEFT);
+    $job = $worker->enqueue($tenant, $kind, $tokenHash, ["subscriber"=>$id], gmdate("Y-m-d H:i:s"), $other);
+    Db::run($db, "UPDATE native_delivery_jobs SET status=? WHERE id=?", [$state,$job]);
+}
+$selects = static fn() => (int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$start = $selects();
+$summary = (new Renewals($db, $other, $box))->preview();
+check($selects()-$start <= 6, "bulk suppression lookup stays bounded across a page boundary");
+check($summary["counts"]["eligible"]===498 && $summary["counts"]["invalid"]===2
+    && $summary["counts"]["queued"]===2,
+    "only own suppressions and active original confirmations or reminders exclude pending signups");
+
+(new Identity($db, $other))->save([
+    "name" => "Synthetischer zweiter Verein",
+    "origin" => "https://other.example.invalid",
+    "address" => "Testweg 2",
+], 0);
+$otherRenewals = new Renewals($db, $other, $box);
+$request = bin2hex(random_bytes(16));
+$last = str_pad("502", 32, "0", STR_PAD_LEFT);
+// Simulate a conflicting last job. All earlier pages and the request itself must roll back.
+$conflict = $worker->enqueue($tenant, "renewal", "$request:$last", ["subscriber"=>$last],
+    gmdate("Y-m-d H:i:s"), $other, "manage");
+try {
+    $otherRenewals->queue("", $summary["hash"], $request, true);
+    check(false, "duplicate final job must abort the bulk request");
+} catch (PDOException $error) {
+    check(($error->errorInfo[1] ?? null) === 1062, "duplicate final job fails closed");
+}
+check((int)Db::run($db, "SELECT COUNT(*) FROM native_delivery_jobs WHERE club_id=? AND kind='renewal'", [$tenant])->fetchColumn() === 1
+    && !Db::run($db, "SELECT 1 FROM native_newsletter_confirmation_batches WHERE club_id=?", [$tenant])->fetchColumn(),
+    "no partial jobs or request after conflict on final page");
+Db::run($db, "DELETE FROM native_delivery_jobs WHERE club_id=? AND id=?", [$tenant, $conflict]);
+$start = $selects();
+$queued = $otherRenewals->queue("", $summary["hash"], $request, true);
+check($selects()-$start < 30 && count(array_unique($queued))===498,
+    "queue authorization and suppression checks stay bounded across five pages");
+check($otherRenewals->queue("", $summary["hash"], $request, true)===$queued,
+    "multi-page replay returns the original job ids in order");
+$stored = Db::run($db, "SELECT j.id,j.ciphertext,r.subscriber_id
+    FROM native_delivery_jobs j
+    JOIN native_newsletter_renewals r ON r.club_id=j.club_id AND r.job_id=j.id
+    JOIN native_newsletter_renewal_events e ON e.club_id=r.club_id AND e.job_id=r.job_id AND e.subscriber_id=r.subscriber_id
+    WHERE j.club_id=? AND j.kind='renewal' AND j.status='pending' AND j.actor_id='outsider'
+        AND j.authority='native' AND j.capability='manage' ORDER BY r.subscriber_id", [$tenant])->fetchAll();
+check(array_column($stored, 'id')===$queued, "each queued recipient has exactly one matching job and event");
+foreach ($stored as $job) {
+    $payload = $box->open("job:" . $tenant . ":" . $job["id"], $job["ciphertext"]);
+    $number = (int)$job["subscriber_id"];
+    if ($payload["subscriber"] !== $job["subscriber_id"] || $payload["to"] !== "bulk$number@example.invalid"
+        || in_array($number, [1,2,3,501], true)) {
+        throw new RuntimeException("Unexpected bulk recipient");
+    }
+}
+check(end($stored)["subscriber_id"]===$last, "foreign suppression cannot exclude the last eligible recipient");
 echo "$count native renewed confirmation checks passed; synthetic MySQL and fake mail transport only.\n";

@@ -5,6 +5,9 @@ use DomainException;
 use Kulturhus\Verein\BankImport;
 use Kulturhus\Banking\PaymentRules;
 
+// The HTTP entry point can validate the form before TransferOrders is loaded.
+require_once dirname(__DIR__,5).'/banking/PaymentRules.php';
+
 /** Whole local transfer decisions. This form never sends to a bank or records money. */
 final class TransferInput
 {

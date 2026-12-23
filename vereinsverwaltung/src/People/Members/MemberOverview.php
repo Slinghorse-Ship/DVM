@@ -12,7 +12,17 @@ trait MemberOverview
     {
         $owned=!$this->db->inTransaction();
         try{if($owned)$this->db->exec('START TRANSACTION');$result=$read();if($owned)$this->db->commit();return$result;}
-        catch(\Throwable $failure){if($owned&&$this->db->inTransaction())$this->db->rollBack();if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Mitgliederübersicht wird gerade bearbeitet. Bitte erneut öffnen.',503,$failure);throw$failure;}
+        catch(\Throwable $failure){
+            if($owned&&$this->db->inTransaction())$this->db->rollBack();
+            throw self::overviewFailure($failure);
+        }
+    }
+    private static function overviewFailure(\Throwable $failure):\Throwable
+    {
+        if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true)){
+            return new DomainException('Mitgliederübersicht wird gerade bearbeitet. Bitte erneut öffnen.',503,$failure);
+        }
+        return $failure;
     }
     private function overviewLock():string{return $this->db->inTransaction()?' FOR SHARE NOWAIT':'';}
 
@@ -40,8 +50,12 @@ trait MemberOverview
     {
         return$this->overviewRead(function():array{
             $a=$this->actor();$q=$this->db->prepare('SELECT * FROM anniversary_settings WHERE club_id=?'.$this->overviewLock());$q->execute([$a['club_id']]);$row=$q->fetch();
-            return $row?['version'=>(int)$row['version'],'rules'=>json_decode($row['rules'],true,512,JSON_THROW_ON_ERROR)]:['version'=>0,'rules'=>array_map(fn($y)=>['name'=>$y===1?'1 Jahr':$y.' Jahre','months'=>$y*12],[1,5,10,20,25,30,40,50])];
+            return $row?['version'=>(int)$row['version'],'rules'=>json_decode($row['rules'],true,512,JSON_THROW_ON_ERROR)]:self::defaultAnniversaries();
         });
+    }
+    private static function defaultAnniversaries():array
+    {
+        return ['version'=>0,'rules'=>array_map(fn($y)=>['name'=>$y===1?'1 Jahr':$y.' Jahre','months'=>$y*12],[1,5,10,20,25,30,40,50])];
     }
     public function saveAnniversaryRules(array $rules,int $version):void
     {
@@ -74,26 +88,54 @@ trait MemberOverview
     private ?array $dashboardProfiles=null;
     private ?array $dashboardRules=null;
 
-    /** Only the first three dates (including ties) can reach either dashboard list.
-     * Keep PHP's original secondary ordering, date formatting and rule labels. */
-    private function dashboardCandidates(string $today,string $from,string $to,array $rules):array
+    /** Select at most three occasions per list, even for an entire intake
+     * sharing one date. Use the same bytewise names as the full agendas. */
+    private function dashboardCandidates(string $today,string $from,string $to,bool $withRules=true):array
     {
         $a=$this->actor();
+        $scope=[$a['club_id'],$a['role'],$a['contact_id']];
+        // Materialize the locked settings once for both the SQL shortlist and
+        // the labels in the agenda. An explicit empty list disables anniversaries.
+        $preferences=$withRules?"SELECT COALESCE(s.version,0) AS rule_version,COALESCE(s.rules,?) AS rule_data
+            FROM (SELECT 1) anchor LEFT JOIN anniversary_settings s ON s.club_id=? LIMIT 1 FOR SHARE NOWAIT"
+            :"SELECT -1 AS rule_version,'[]' AS rule_data";
+        $params=$withRules?[json_encode(self::defaultAnniversaries()['rules'],JSON_THROW_ON_ERROR),$a['club_id']]:[];
+        // For a whole club read the clustered rows in one range. A personal
+        // view can still seek directly by (club_id,contact_id).
+        $periodIndex=$a['role']==='members'?'/*+ JOIN_INDEX(memberships PRIMARY) */':'';
         // The maximal LIMIT prevents MySQL from merging the profiles CTE into
         // each consumer and repeating the membership lookups.
         $sql=<<<SQL
-            WITH profiles AS (
-                SELECT c.id,m.status AS member_status,m.starts_on,m.ends_on,m.member_number,
-                    first_m.starts_on AS anniversary_start,first_m.starts_precision AS anniversary_precision,
+            WITH preferences AS ($preferences), periods AS (
+                -- Each validated YYYY-MM-DD prefix has ten characters. The ID
+                -- breaks same-day ties just as ORDER BY starts_on,id does.
+                -- The carried values are used only for a single period. For
+                -- multiple periods always read the two winning rows by ID.
+                SELECT $periodIndex contact_id,MIN(starts_on) AS first_start,
+                    ANY_VALUE(starts_precision) AS single_precision,ANY_VALUE(status) AS single_status,
+                    ANY_VALUE(ends_on) AS single_end,ANY_VALUE(member_number) AS single_number,
+                    IF(COUNT(*)>1,SUBSTRING(MIN(CONCAT(starts_on,id)),11),NULL) AS first_id,
+                    IF(COUNT(*)>1,SUBSTRING(MAX(CONCAT(starts_on,id)),11),NULL) AS latest_id
+                FROM memberships WHERE club_id=? AND (?='members' OR contact_id=?)
+                GROUP BY contact_id
+            ), profiles AS (
+                SELECT c.id,c.name,
+                    IF(d.latest_id IS NULL,d.single_status,m.status) AS member_status,
+                    IF(d.latest_id IS NULL,d.first_start,m.starts_on) AS starts_on,
+                    IF(d.latest_id IS NULL,d.single_end,m.ends_on) AS ends_on,
+                    IF(d.latest_id IS NULL,d.single_number,m.member_number) AS member_number,
+                    d.first_start AS anniversary_start,
+                    IF(d.first_id IS NULL,d.single_precision,first_m.starts_precision) AS anniversary_precision,
                     CASE WHEN c.kind='person' AND NULLIF(c.birthday,'')<=? THEN CAST(c.birthday AS DATE) END AS birth,
-                    EXISTS(SELECT 1 FROM actors u WHERE u.club_id=c.club_id AND u.contact_id=c.id AND u.role='member' AND u.active=1) AS linked
+                    u.contact_id IS NOT NULL AS linked
                 FROM contacts c
-                LEFT JOIN memberships m ON m.club_id=c.club_id AND m.id=(
-                    SELECT s.id FROM memberships s FORCE INDEX (membership_contact)
-                    WHERE s.club_id=c.club_id AND s.contact_id=c.id ORDER BY s.starts_on DESC,s.id DESC LIMIT 1)
-                LEFT JOIN memberships first_m ON first_m.club_id=c.club_id AND first_m.id=(
-                    SELECT s.id FROM memberships s FORCE INDEX (membership_contact)
-                    WHERE s.club_id=c.club_id AND s.contact_id=c.id ORDER BY s.starts_on,s.id LIMIT 1)
+                LEFT JOIN (
+                    SELECT DISTINCT club_id,contact_id FROM actors
+                    WHERE club_id=? AND (?='members' OR contact_id=?) AND active=1 AND role='member' AND contact_id IS NOT NULL
+                ) u ON u.club_id=c.club_id AND u.contact_id=c.id
+                LEFT JOIN periods d ON d.contact_id=c.id
+                LEFT JOIN memberships m ON m.club_id=c.club_id AND m.id=d.latest_id AND m.contact_id=c.id
+                LEFT JOIN memberships first_m ON first_m.club_id=c.club_id AND first_m.id=d.first_id AND first_m.contact_id=c.id
                 WHERE c.archived_at IS NULL AND c.club_id=? AND (?='members' OR c.id=?)
                 LIMIT 18446744073709551615
             ), totals AS (
@@ -104,43 +146,45 @@ trait MemberOverview
                     SUM(IF(member_status IS NOT NULL,TIMESTAMPDIFF(YEAR,birth,?),0)) AS age_total
                 FROM profiles
             ), birthdays AS (
-                SELECT id,birth,YEAR(?)-YEAR(birth) AS years_old FROM profiles WHERE birth IS NOT NULL
-            ), occasions AS (
-                SELECT id,0 AS category,DATE_ADD(birth,INTERVAL (years_old+(DATE_ADD(birth,INTERVAL years_old YEAR)<?)) YEAR) AS day_on
+                SELECT id,name,birth,YEAR(?)-YEAR(birth) AS years_old FROM profiles WHERE birth IS NOT NULL
+            ), next_birthdays AS (
+                SELECT id,DATE_ADD(birth,INTERVAL (years_old+(DATE_ADD(birth,INTERVAL years_old YEAR)<?)) YEAR) AS day_on
                 FROM birthdays
-                UNION ALL
-                SELECT p.id,1,DATE_ADD(p.anniversary_start,INTERVAL r.months MONTH)
-                FROM profiles p JOIN JSON_TABLE(?, '$[*]' COLUMNS(months INT PATH '$')) r ON TRUE
+                ORDER BY day_on,CAST(name AS BINARY),CAST(id AS BINARY) LIMIT 3
+            ), next_anniversaries AS (
+                SELECT p.id,DATE_ADD(p.anniversary_start,INTERVAL r.months MONTH) AS day_on
+                FROM preferences cfg
+                CROSS JOIN JSON_TABLE(cfg.rule_data, '$[*]' COLUMNS(months INT PATH '$.months')) r
+                CROSS JOIN profiles p
                 WHERE p.member_status IN ('aktiv','passiv') AND COALESCE(p.anniversary_precision,'')<>'year'
                   AND DATE_ADD(p.anniversary_start,INTERVAL r.months MONTH) BETWEEN ? AND ?
                   AND (NULLIF(p.ends_on,'') IS NULL OR DATE_ADD(p.anniversary_start,INTERVAL r.months MONTH)<=p.ends_on)
-            ), ranked AS (
-                SELECT id,RANK() OVER (PARTITION BY category ORDER BY day_on) AS position_in_list FROM occasions
+                ORDER BY day_on,CAST(p.name AS BINARY),r.months,p.id LIMIT 3
             ), candidates AS (
-                SELECT DISTINCT id FROM ranked WHERE position_in_list<=3
+                SELECT id FROM next_birthdays UNION SELECT id FROM next_anniversaries
             )
-            SELECT t.*,c.id,c.name,c.kind,c.birthday,c.email,c.phone,p.member_number,p.member_status,p.starts_on,p.ends_on,
+            SELECT t.*,cfg.rule_version,cfg.rule_data,c.id,c.name,c.kind,c.birthday,c.email,c.phone,p.member_number,p.member_status,p.starts_on,p.ends_on,
                 p.anniversary_start,p.anniversary_precision,p.linked AS profile_linked
-            FROM totals t LEFT JOIN candidates k ON TRUE LEFT JOIN profiles p ON p.id=k.id
+            FROM totals t CROSS JOIN preferences cfg LEFT JOIN candidates k ON TRUE LEFT JOIN profiles p ON p.id=k.id
             LEFT JOIN contacts c ON c.club_id=? AND c.id=p.id ORDER BY c.name,c.id
             SQL;
         $q=$this->db->prepare($sql);
-        $q->execute([$today,$a['club_id'],$a['role'],$a['contact_id'],$today,$today,$today,
-            json_encode(array_column($rules,'months'),JSON_THROW_ON_ERROR),$from,$to,$a['club_id']]);
+        $q->execute([...$params,...$scope,$today,...$scope,...$scope,$today,$today,$today,$from,$to,$a['club_id']]);
         $profiles=[];
         foreach($q as $row){
             if(!isset($counts)){
+                $rules=['version'=>(int)$row['rule_version'],'rules'=>json_decode($row['rule_data'],true,512,JSON_THROW_ON_ERROR)];
                 $n=(int)$row['age_count'];
                 $counts=['members'=>(int)$row['members'],'active'=>(int)$row['active'],'passive'=>(int)$row['passive'],
                     'contacts'=>(int)$row['contacts'],'linked'=>(int)$row['linked'],
                     'average_age'=>$n?round((int)$row['age_total']/$n,1):null,'age_count'=>$n];
             }
             if($row['id']!==null){
-                $profile=array_diff_key($row,$counts,['age_total'=>1,'profile_linked'=>1]);
+                $profile=array_diff_key($row,$counts,['age_total'=>1,'profile_linked'=>1,'rule_data'=>1,'rule_version'=>1]);
                 $profiles[]=$profile+['linked'=>$row['profile_linked']];
             }
         }
-        return [$counts,$profiles];
+        return [$counts,$profiles,$rules];
     }
 
     /** Only use a fresh, authorized snapshot. Older caller transactions still
@@ -152,11 +196,19 @@ trait MemberOverview
             $prior=$this->dashboardProfiles;
             $priorRules=$this->dashboardRules;
             try{
-                $rules=$part('anniversaries',fn():array=>$this->anniversaryRules());
-                $this->dashboardRules=$rules['rules']??[];
                 if($snapshot){
-                    [$members,$this->dashboardProfiles]=$this->dashboardCandidates($today,$from,$to,$this->dashboardRules);
+                    try{
+                        [$members,$this->dashboardProfiles,$rules]=$this->dashboardCandidates($today,$from,$to);
+                    }catch(\PDOException|\JsonException $error){
+                        // A locked or malformed preference must not hide birthdays or counts.
+                        if($error instanceof \PDOException && !in_array((int)($error->errorInfo[1]??0),[1205,3572,3141],true))throw $error;
+                        $part('anniversaries',static fn()=>throw self::overviewFailure($error));
+                        [$members,$this->dashboardProfiles,$rules]=$this->dashboardCandidates($today,$from,$to,false);
+                    }
+                    $this->dashboardRules=$rules['rules'];
                 }else{
+                    $rules=$part('anniversaries',fn():array=>$this->anniversaryRules());
+                    $this->dashboardRules=$rules['rules']??[];
                     $this->dashboardProfiles=$this->overviewProfiles();
                     $members=$part('members',fn():array=>$this->memberOverview($today));
                 }
@@ -198,7 +250,7 @@ trait MemberOverview
                 $year=(int)substr($today,0,4);$birthYear=(int)substr($c['birthday'],0,4);$date=self::dateAfterMonths($c['birthday'],($year-$birthYear)*12);if($date<$today){++$year;$date=self::dateAfterMonths($c['birthday'],($year-$birthYear)*12);}
                 $offset=(int)$now->diff(new DateTimeImmutable($date,new DateTimeZone('Europe/Berlin')))->format('%r%a');if($offset<=$days)$rows[]=$c+['occasion_on'=>$date,'days'=>$offset,'age'=>$year-$birthYear];
             }
-            usort($rows,fn($a,$b)=>[$a['occasion_on'],$a['name'],$a['id']]<=>[$b['occasion_on'],$b['name'],$b['id']]);return $rows;
+            usort($rows,fn($a,$b)=>$a['occasion_on']<=>$b['occasion_on'] ?: strcmp($a['name'],$b['name']) ?: strcmp($a['id'],$b['id']));return $rows;
         });
     }
     public function anniversaries(string $from,string $to,string $search=''):array
@@ -209,7 +261,7 @@ trait MemberOverview
                 if($c['anniversary_precision']==='year'||!$c['starts_on']||!in_array($c['member_status'],['aktiv','passiv'],true)||($search!==''&&stripos($c['name'],$search)===false))continue;
                 foreach($rules as $rule){$day=self::dateAfterMonths($c['anniversary_start'],$rule['months']);if($day<$from||$day>$to||($c['ends_on']&&$day>$c['ends_on']))continue;$rows[]=array_replace($c,['starts_on'=>$c['anniversary_start'],'occasion_on'=>$day,'anniversary'=>$rule['name'],'months'=>$rule['months']]);}
             }
-            usort($rows,fn($a,$b)=>[$a['occasion_on'],$a['name'],$a['months']]<=>[$b['occasion_on'],$b['name'],$b['months']]);return $rows;
+            usort($rows,fn($a,$b)=>$a['occasion_on']<=>$b['occasion_on'] ?: strcmp($a['name'],$b['name']) ?: $a['months']<=>$b['months']);return $rows;
         });
     }
     public function memberOverview(string $today):array

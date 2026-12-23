@@ -1,7 +1,10 @@
 <?php declare(strict_types=1);
 require __DIR__.'/../src/bootstrap.php';require __DIR__.'/../src/Web/View.php';
 use Kulturhus\Verein\{Database,InvoiceMailbox,InvoiceMailboxTransport,Documents};
-$db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');Database::migrate($db);Database::migrate($db);
+$db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');
+// The inbound attachment guard reads the manager's private mailbox settings.
+\Kulturhus\Native\Installer\SchemaRegistry::install($db);
+Database::migrate($db);
 $db->exec("INSERT INTO clubs VALUES('a','Synthetic'),('b','Other');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin','a','members',1),('reader','a','member',0),('foreign','b','members',1)");
 $key=str_repeat('synthetic-key-',4);$service=new InvoiceMailbox($db,'admin',$key);$n=0;
 function ok(bool $yes,string $label):void{global $n;if(!$yes)throw new RuntimeException($label);echo "PASS $label\n";++$n;}

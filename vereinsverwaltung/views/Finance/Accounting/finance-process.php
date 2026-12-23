@@ -13,7 +13,13 @@ if($financeProcessEntry){
     $financeProcessHistory=array_replace($financeProcessBase,['payment_history'=>'1']);
     $financeProcessSteps=[['document','document_hint',$financeProcessBase,'receipt-overview']];
     if($financeEntry['kind']==='expense'){
-        $financeProcessApproval='';if(!$financeProcessClosed)try{$financeProcessApproval=(string)(new \Kulturhus\Verein\InvoiceApprovals($db,(string)$_SESSION['actor']))->state($financeEntry['id'])['status'];}catch(\DomainException){/* An unavailable approval never indicates payment readiness. */}
+        $financeProcessApproval='';
+        $receiptReview=null;
+        if(!$financeProcessClosed)try{
+            $processReview=(new \Kulturhus\Verein\InvoiceApprovals($db,(string)$_SESSION['actor']))->state($financeEntry['id']);
+            $financeProcessApproval=$processReview['status'];
+            if($deferReceiptTransfer??false)$receiptReview=$processReview;
+        }catch(\DomainException){/* An unavailable approval never indicates payment readiness. */}
         $financeProcessCurrent=$financeProcessClosed||$financeProcessApproval==='approved'?3:2;
         $financeProcessSteps[]=['review','review_hint',$financeProcessBase,'invoice-approval'];
         $financeProcessSteps[]=$financeProcessClosed?['history','history_hint',$financeProcessHistory,'invoice-payment']:($financeProcessWriter?['payment','payment_hint',$financeProcessBase,'invoice-transfer']:['payment','status_hint',$financeProcessHistory,'invoice-payment']);

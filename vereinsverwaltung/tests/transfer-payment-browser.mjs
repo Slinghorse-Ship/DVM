@@ -54,9 +54,16 @@ try{
     await context.route('**/*',r=>Object.values(fixture.origins).includes(new URL(r.request().url()).origin)?r.continue():(external++,r.abort()));
     await login(page,origin);await page.goto(route(origin,sample.entry),{waitUntil:'domcontentloaded'});
     check(await page.locator('[data-transfer-payment-form]').count()===0&&await page.locator('[data-payment-already-paid]').count()===1,'already-paid action remains available when supplier IBAN is missing '+sample.kind);
+    check(await page.locator('[data-payment-reported]').count()===(sample.kind==='bank'?1:0),'only an active report shows a warning '+sample.kind);
     await Promise.all([page.waitForURL(u=>u.searchParams.get('manual_payment')==='1',{waitUntil:'domcontentloaded'}),page.locator('[data-payment-already-paid]').click()]);
     const form=page.locator('#manual-payment form:has([name=action][value=record-payment])');check(await form.count()===1,'already-paid action opens the account or cash payment form '+sample.kind);
+    const addMovement=page.locator('#manual-payment details').filter({has:page.locator('form [name=new_movement]')}).last();
+    check(await addMovement.getAttribute('open')===null,'existing transactions are offered before a new booking '+sample.kind);
+    await addMovement.locator(':scope > summary').press('Enter');
+    const consent=form.locator('[name=new_movement]');
+    check(await consent.isVisible()&&await consent.isEnabled()&&await consent.getAttribute('required')!==null&&!await consent.isChecked(),'new movement requires explicit confirmation '+sample.kind);
     await form.locator('[name=account]').selectOption(sample.account);await form.locator('[name=amount]').fill('125.50');await form.locator('[name=paid_on]').fill(fixture.data.today);
+    await consent.check();
     const [saved]=await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('action')==='record-payment'),page.waitForEvent('domcontentloaded'),form.getByRole('button').click()]);
     check(saved.status()===303&&await page.locator('[data-payment-already-paid]').count()===0&&await page.locator('[data-transfer-payment-form]').count()===0,'past '+sample.kind+' payment is saved and assigned in the actual manager');await context.close();
   }

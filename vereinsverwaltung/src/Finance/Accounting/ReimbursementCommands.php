@@ -109,12 +109,40 @@ final class ReimbursementCommands
         });
     }
     /** Search names and identifiers literally; current finance access is sufficient. */
-    public function members(string $search='',int $page=1):array
+    public function members(string $search='',int $page=1,bool $preview=false):array
     {
         $who=Permissions::finance($this->db,$this->actor);if(strlen($search)>200||!mb_check_encoding($search,'UTF-8')||$page<1||$page>1000000)throw new DomainException('Mitgliedersuche prüfen.',422);
-        $where="c.club_id=? AND c.archived_at IS NULL AND c.kind='person' AND EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id) AND (INSTR(LOWER(c.name),LOWER(?))>0 OR INSTR(c.id,?)>0)";$args=[$who['club_id'],$search,$search];
-        $count=(int)$this->query('SELECT COUNT(*) FROM contacts c WHERE '.$where,$args)->fetchColumn();$pages=max(1,(int)ceil($count/20));$page=min($page,$pages);
-        $rows=$this->query('SELECT c.id,c.name,c.version FROM contacts c WHERE '.$where.' ORDER BY c.name,c.id LIMIT 20 OFFSET '.(($page-1)*20),$args)->fetchAll();return compact('rows','count','page','pages');
+        $where=" FROM contacts c WHERE c.club_id=? AND c.archived_at IS NULL AND c.kind='person'
+            AND EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id)";
+        $args=[$who['club_id']];
+        if($search!==''){
+            $where.=' AND (INSTR(LOWER(c.name),LOWER(?))>0 OR INSTR(c.id,?)>0)';
+            array_push($args,$search,$search);
+        }
+        $fields='SELECT c.id,c.name,c.version';
+        $order=' ORDER BY c.name,c.id LIMIT 20';
+        if($preview && $page===1 && $search===''){
+            // One extra row proves there is a next page. The unfiltered
+            // receipt need not count every membership in the club.
+            $rows=$this->query($fields.$where.' ORDER BY c.name,c.id LIMIT 21',$args)->fetchAll();
+            $count=count($rows);
+            if($count>20){array_pop($rows);$count=null;}
+            return ['rows'=>$rows,'count'=>$count,'page'=>1,'pages'=>$count===null?null:1];
+        }
+        if($page===1){
+            // The first twenty entries and their total share one statement.
+            // Keep the name index available to the bounded outer selection.
+            $rows=$this->query($fields.',(SELECT COUNT(*)'.$where.') AS total'.$where.$order,[...$args,...$args])->fetchAll();
+            $count=(int)($rows[0]['total']??0);
+            foreach($rows as &$row)unset($row['total']);
+            unset($row);
+        }else{
+            $count=(int)$this->query('SELECT COUNT(*)'.$where,$args)->fetchColumn();
+            $page=min($page,max(1,(int)ceil($count/20)));
+            $rows=$count?$this->query($fields.$where.$order.' OFFSET '.(($page-1)*20),$args)->fetchAll():[];
+        }
+        $pages=max(1,(int)ceil($count/20));
+        return compact('rows','count','page','pages');
     }
     public function candidates(string $entry,string $search='',int $page=1):array
     {

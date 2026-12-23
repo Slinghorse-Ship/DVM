@@ -53,6 +53,10 @@ check($expenseRow['position_paid_before_cents']===0&&$expenseRow['position_paid_
 $secondOnly=$report->journal(['from'=>'2026-01-20','to'=>'2026-01-20'])['rows'];
 check($secondOnly===array_values(array_filter($saleRows,fn($row)=>$row['transaction_id']===$second))&&array_sum(array_column($secondOnly,'position_paid_before_cents'))===2000,'earlier instalment remains part of each position even outside the selected period');
 $correctionRows=$report->journal(['from'=>'2026-02-01','to'=>'2026-02-28'])['rows'];check(count($correctionRows)===1&&$correctionRows[0]['signed_cents']===-500&&str_contains($correctionRows[0]['info'],'Gegenbuchung'),'correction journal uses original allocation with opposite signed amount');
+$both=$report->journal(['from'=>'2026-01-01','to'=>'2026-02-28']);
+$pair=array_values(array_filter($both['rows'],fn($row)=>$row['entry_id']===$corrected));
+check(count($pair)===2&&$pair[0]===$correctionRows[0]&&$pair[1]['signed_cents']===500
+    &&$pair[0]['position_id']===$pair[1]['position_id'],'a payment and its correction share one allocation without repeating its position');
 check(count(array_filter($journal['rows'],fn($r)=>$r['entry_id']===null&&$r['amount_cents']===6000))===1,'unassigned remainder is a separate journal line');
 check((int)$db->query('SELECT COUNT(*) FROM audit_events')->fetchColumn()===$beforeAudit,'reporting makes no audit or business data writes');
 
@@ -83,6 +87,23 @@ $singleLeap=$report->income(['from'=>'2024-02-29','to'=>'2024-02-29','compare'=>
 $insert=$db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,description,cents,source,request_key,fingerprint) VALUES(?,'a',?,'2026-05-01','Synthetischer Massentest',1,'manual',?,'test')");
 for($i=0;$i<1001;++$i){$id=$key();$insert->execute([$id,$bank,$id]);}
 $many=$report->income(['from'=>'2026-05-01','to'=>'2026-05-01']);check($many['totals']['income_cents']===1001&&$report->drilldown(['from'=>'2026-05-01','to'=>'2026-05-01'])['count']===1001,'all rows above the old browser cap contribute to summaries and drilldown');
+
+// Exercise both batches of a journal with more than 1,000 different receipts.
+// Every position carries its own transaction ID so swapped assignments are visible.
+$db->exec("INSERT INTO finance_entries (club_id,id,number,kind,description,amount_cents,document_date,due_date,paid_on,account_id,status,category,request_key,display_number)
+    SELECT club_id,id,10000+ROW_NUMBER() OVER (ORDER BY id),'income','Synthetic receipt',cents,
+           booked_on,booked_on,booked_on,account_id,'paid','general',request_key,CONCAT('TEST-',ROW_NUMBER() OVER (ORDER BY id))
+    FROM finance_transactions WHERE club_id='a' AND booked_on='2026-05-01'");
+$db->exec("INSERT INTO accounting_positions (club_id,entry_id,ordinal,description,gross_cents,tax_rate,tax_cents,sphere)
+    SELECT club_id,id,1,id,cents,0,0,'1' FROM finance_transactions WHERE club_id='a' AND booked_on='2026-05-01'");
+$db->exec("INSERT INTO finance_allocations (club_id,id,transaction_id,entry_id,cents,request_key)
+    SELECT club_id,id,id,id,cents,request_key FROM finance_transactions WHERE club_id='a' AND booked_on='2026-05-01'");
+[$batchJournal,$detail]=$report->recordedPayments(['from'=>'2026-05-01','to'=>'2026-05-01']);
+check($batchJournal['count']===1001&&$batchJournal['signed_total_cents']===1001&&$detail['totals']['result_cents']===1001
+    &&count(array_unique(array_column($batchJournal['rows'],'entry_id')))===1001
+    &&!array_filter($batchJournal['rows'],fn($row)=>$row['description']!==$row['transaction_id']
+        ||$row['position_id']!==$row['transaction_id'].':1'||$row['signed_cents']!==1),
+    'journal preserves every cent and position across the 1000 receipt batch boundary');
 $db->exec("UPDATE actors SET active=0 WHERE id='finance'");denied(fn()=>$report->journal($january),'revoked actor cannot reuse a report service');
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&!(\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db)[0]??false),'synthetic fixture integrity preserved');
 echo "$checks finance report checks passed\n";

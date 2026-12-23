@@ -24,9 +24,9 @@
         <dt>4 · Wirtschaftlicher Geschäftsbetrieb</dt>
         <dd>Wirtschaftliche Tätigkeit außerhalb eines Zweckbetriebs, zum Beispiel gesonderte Werbung für einen Sponsor.</dd>
         <dt>9 · Sammelposten</dt>
-        <dd>Technische Sammelzuordnung im Kontenplan. Sie ersetzt keine noch ungeklärte Sphäre.</dd>
+        <dd>Noch zu klärende oder die Gesamtkörperschaft betreffende Positionen. Eine steuerliche Aufteilung muss vor dem endgültigen Abschluss bestätigt werden.</dd>
     </dl>
     <p><strong>Mehrere Zwecke?</strong> Prüfen Sie die Positionen einzeln. Eine Aufteilung muss zum Original und zur tatsächlichen Nutzung passen. Der Gesamtbetrag darf sich dabei nicht ändern.</p>
-    <p><strong>Noch unsicher?</strong> Lassen Sie Sphäre und Steuerkonto gemeinsam offen. Sie können die Rechnung speichern; der Kassenwart klärt die Kontierung vor dem Export.</p>
+    <p><strong>Noch unsicher?</strong> Ist nur der Vereinsbereich klar, wählen Sie ihn aus und lassen Sie das Konto offen. Ist auch der Bereich unklar? Lassen Sie Sphäre und Steuerkonto gemeinsam offen. Sie können die Rechnung speichern; der Kassenwart klärt die Kontierung vor dem Export.</p>
     <a href="?view=finance&amp;tab=help#hilfe-kontierung" target="_blank" rel="noopener">Ausführliche Finanzhilfe öffnen</a>
 </details>

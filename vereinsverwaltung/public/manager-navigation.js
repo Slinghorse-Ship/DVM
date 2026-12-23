@@ -366,9 +366,9 @@
   }
   event.preventDefault();
   navigate(target.href,{
-   // The server-rendered sidebar uses the same lifecycle as live controls.
+   // The sidebar and module picker use the same lifecycle as live controls.
    // Links in content, callbacks and native downloads retain their semantics.
-   fullPage:!link.closest('#navigation .subnav, #menu-search-results'),
+   fullPage:!link.closest('#navigation .subnav, #menu-search-results, .module-navigation nav'),
    discardForm:link.hasAttribute('data-appearance-discard')?link.closest('form[data-appearance-form]'):null
   });
  });

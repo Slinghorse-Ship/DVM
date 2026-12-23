@@ -8,6 +8,20 @@ namespace Kulturhus\Verein {
 namespace {
  require __DIR__.'/../src/Finance/Tax/TaxCatalog.php';
  use Kulturhus\Verein\{TaxCatalog,DatevComparisonCatalog};
+ if(ini_get('opcache.enable')&&ini_get('opcache.enable_cli')){
+  $mode=getenv('VEREIN_MODE');
+  putenv('VEREIN_MODE=production');
+  foreach(TaxCatalog::YEARS as $year){
+   $GLOBALS['changed_file']='skr42-'.$year.'.json';
+   try{TaxCatalog::sourceStatus($year);throw new RuntimeException('Compiled view accepted a changed source');}
+   catch(DomainException){}
+   unset($GLOBALS['changed_file']);
+  }
+  $generated=TaxCatalog::accounts();
+  putenv('VEREIN_MODE=build');
+  if($generated!==TaxCatalog::accounts())throw new RuntimeException('Compiled edition differs from original catalogue');
+  putenv($mode===false?'VEREIN_MODE':'VEREIN_MODE='.$mode);
+ }
  $rows=TaxCatalog::accounts(2025);if(!$rows['41850']['blocked'])throw new RuntimeException('Original comparison guard missing');
  foreach(TaxCatalog::YEARS as $year){
   $all=TaxCatalog::accounts($year);

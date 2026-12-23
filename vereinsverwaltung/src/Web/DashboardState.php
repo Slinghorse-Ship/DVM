@@ -18,6 +18,8 @@ final class DashboardState
      * the same locks. Empty and ambiguous boards do not confer review rights. */
     private function viewer(array $actor):array
     {
+        $viewer=Permissions::dashboardViewer($this->db,$actor['id']);
+        if($viewer!==null)return $viewer;
         if(!Permissions::verifiedPage($this->db,$actor['id'])){
             $profile=$actor['contact_id']===null?null:(\Kulturhus\Native\Shared\Db::run($this->db,
                 "SELECT id,name FROM contacts WHERE club_id=? AND id=? AND kind='person' AND archived_at IS NULL FOR SHARE NOWAIT",
@@ -41,15 +43,43 @@ final class DashboardState
         foreach($rows as$row){try{$current=Permissions::actor($this->db,$row['actor_id']);if($current['club_id']===$actor['club_id']&&$current['role']!=='editor')$valid[]=$current['id'];}catch(DomainException){}}
         return count($valid)===1&&$valid[0]===$actor['id'];
     }
-    private function reviewPage(array $rows,array $query):array
+    private function reviewPage(string $club,array $query):array
     {
-        $expanded=($query['dashboard_reviews']??'')==='1';$search=$query['dashboard_reviews_query']??'';$rawPage=$query['dashboard_reviews_page']??1;$error='';$all=count($rows);
+        $expanded=($query['dashboard_reviews']??'')==='1';$search=$query['dashboard_reviews_query']??'';$rawPage=$query['dashboard_reviews_page']??1;$error='';$needle='';
         if(isset($query['dashboard_reviews'])&&!in_array($query['dashboard_reviews'],['','1'],true))$error='Gültigen Berichtsbereich auswählen.';
         if(!is_string($search)||preg_match('//u',$search)!==1||mb_strlen($search)>240||preg_match('/[\x00-\x1f\x7f]/',$search))$error='Berichtssuche mit höchstens 240 Zeichen eingeben.';
-        elseif($search!==''){$needle=mb_strtolower($search);$rows=array_values(array_filter($rows,static fn(array $row):bool=>str_contains(mb_strtolower($row['id'].' '.$row['from_year'].' '.$row['to_year']),$needle)));}
-        $size=$expanded?25:5;$total=count($rows);$pages=max(1,(int)ceil($total/$size));$page=is_int($rawPage)||is_string($rawPage)?(string)$rawPage:'';
-        if(!preg_match('/^[1-9][0-9]{0,8}$/D',$page)||(int)$page>$pages)$error='Verfügbare Berichtsseite auswählen.';
-        return ['rows'=>$error===''?array_slice($rows,((int)$page-1)*$size,$size):[],'total'=>$total,'all_total'=>$all,'page'=>$error===''?(int)$page:null,'page_input'=>$page,'pages'=>$pages,'per_page'=>$size,'query'=>is_string($search)?$search:'','expanded'=>$expanded,'error'=>$error];
+        else $needle=mb_strtolower($search);
+        $size=$expanded?25:5;
+        $page=is_int($rawPage)||is_string($rawPage)?(string)$rawPage:'';
+        $valid=preg_match('/^[1-9][0-9]{0,8}$/D',$page)===1;
+        $offset=$valid?((int)$page-1)*$size:0;
+        // One current locked set for both counters and the visible window.
+        // Match literal text (including % and _) in the same order as the form.
+        $match=$needle===''?'1':"INSTR(CAST(LOWER(CONCAT(id,' ',from_year,' ',to_year)) AS BINARY),CAST(? AS BINARY))>0";
+        $params=$needle===''?[$club]:[$needle,$club];
+        $sql=<<<SQL
+            WITH pending AS (
+                SELECT id,report_kind,from_year,to_year,$match AS matched
+                FROM activity_report_reviews WHERE club_id=? AND state='review'
+                LIMIT 18446744073709551615 FOR SHARE NOWAIT
+            ), counts AS (
+                SELECT COUNT(*) AS all_total,SUM(matched) AS total FROM pending
+            ), visible AS (
+                SELECT id,report_kind,from_year,to_year FROM pending WHERE matched=1
+                ORDER BY to_year DESC,from_year DESC,id LIMIT $size OFFSET $offset
+            )
+            SELECT counts.*,v.* FROM counts LEFT JOIN visible v ON TRUE
+            ORDER BY v.to_year DESC,v.from_year DESC,v.id
+            SQL;
+        $rows=[];
+        foreach(\Kulturhus\Native\Shared\Db::run($this->db,$sql,$params) as $row){
+            $total=(int)$row['total'];$all=(int)$row['all_total'];
+            unset($row['total'],$row['all_total']);
+            if($row['id']!==null)$rows[]=$row;
+        }
+        $pages=max(1,(int)ceil($total/$size));
+        if(!$valid||(int)$page>$pages)$error='Verfügbare Berichtsseite auswählen.';
+        return ['rows'=>$error===''?$rows:[],'total'=>$total,'all_total'=>$all,'page'=>$error===''?(int)$page:null,'page_input'=>$page,'pages'=>$pages,'per_page'=>$size,'query'=>is_string($search)?$search:'','expanded'=>$expanded,'error'=>$error];
     }
     public function prepare(array $query):array
     {
@@ -94,9 +124,7 @@ final class DashboardState
                 });
             }
             if(BoardAccess::allowed($this->db,$this->actorId))$state['checks']=$part('checks',fn():array=>(new DocumentChecks($this->db,$this->actorId,$registry))->summary());
-            if($chair)$state['reviews']=$part('reviews',function()use($actor,$query):array{
-                $rows=\Kulturhus\Native\Shared\Db::run($this->db,"SELECT id,report_kind,from_year,to_year FROM activity_report_reviews WHERE club_id=? AND state='review' ORDER BY to_year DESC,from_year DESC,id FOR SHARE NOWAIT",[$actor['club_id']])->fetchAll();return$this->reviewPage($rows,$query);
-            });
+            if($chair)$state['reviews']=$part('reviews',fn():array=>$this->reviewPage($actor['club_id'],$query));
             if(($state['reviews']['error']??'')!==''){$state['errors']['reviews']=$state['reviews']['error'];$state['http_status']=max($state['http_status'],422);}
             $state['setup']=$part('setup',fn():array=>$this->setup($query,$actor,$registry,$finance,$settings,$access));
             if(($state['setup']['error']??'')!==''){$state['errors']['setup']=$state['setup']['error'];$state['http_status']=max($state['http_status'],422);}

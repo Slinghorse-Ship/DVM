@@ -5,6 +5,15 @@ namespace Kulturhus\Native\Language;
 final class FinanceMatchingMessages
 {
     public const ENGLISH=[
+        'Schon im Manager eingetragen?'=>'Already recorded in the manager?',
+        'Vergleichen Sie Datum, Name und Betrag. Wenn Sie eine vorhandene Zahlung zuordnen, bleibt der Kontostand gleich.'=>'Compare date, name and amount. Matching an existing payment leaves the balance unchanged.',
+        'Bereits bezahlt, aber die Zahlung fehlt im Manager'=>'Already paid, but the payment is missing in the manager',
+        'Ich habe die Zahlung geprüft. Sie ist noch nicht erfasst. Der Kontostand im Manager soll angepasst werden.'=>'I checked this payment. It is missing and the balance in the manager should be updated.',
+        'Ausgabe eintragen und Kontostand verringern'=>'Record expense and reduce balance',
+        'Einnahme eintragen und Kontostand erhöhen'=>'Record income and increase balance',
+        'Noch unsicher?'=>'Not sure?',
+        'Prüfen Sie zuerst den Kontoauszug oder das Kassenbuch.'=>'Check the bank statement or cash book first.',
+        'Gleichen Sie eine Teilzahlung nur in Höhe des tatsächlich bezahlten Betrags ab.'=>'For a partial payment, match only the amount actually paid.',
         'Noch unklar:'=>'Still unclear:',
         'Bitte reason ausfüllen und die Feldlänge beachten.'=>'Enter a reason of at most 500 characters.',
         'Umsatz oder Beleg wird gerade bearbeitet. Bitte erneut prüfen.'=>'The movement or receipt is being edited. Review it again.',

@@ -14,9 +14,29 @@ final class InvoiceMailView
   if(!is_string($mail['bytes'])||!hash_equals($mail['sha256'],hash('sha256',$mail['bytes'])))throw new DomainException('Originalmail-Prüfsumme stimmt nicht.');
   return $mail['bytes'];
  }
+ /** Skip mail rendering for ordinary uploads. Original bytes and related
+  * attachment permissions are still checked by original() for each mail. */
+ public function withMail(array $ids):array
+ {
+  $docs=new Documents($this->db,$this->actor);
+  $linked=[];
+  foreach(array_chunk($ids,100) as $batch){
+   $allowed=$docs->documentPage($batch);
+   $known=InvoiceApprovals::pageMailLinks($this->db,$this->actor,array_column($allowed,'id'));
+   if($known!==null){$linked+=$known;continue;}
+   $marks=implode(',',array_fill(0,count($allowed),'?'));
+   $q=$this->db->prepare("SELECT DISTINCT document_id FROM invoice_mail_original_links WHERE club_id=? AND document_id IN ($marks)");
+   $q->execute([$allowed[0]['club_id'],...array_column($allowed,'id')]);
+   foreach($q->fetchAll(PDO::FETCH_COLUMN) as $id)$linked[$id]=true;
+  }
+  return $linked;
+ }
+
  public function listing(string $document):array
  {
-  $doc=(new Documents($this->db,$this->actor))->document($document);$q=$this->db->prepare('SELECT mailbox_key,message_uid FROM invoice_mail_original_links WHERE club_id=? AND document_id=? ORDER BY message_uid');$q->execute([$doc['club_id'],$document]);$rows=[];
+  $doc=(new Documents($this->db,$this->actor))->document($document);
+  if(InvoiceApprovals::pageMailLinks($this->db,$this->actor,[$document])===[])return [];
+  $q=$this->db->prepare('SELECT mailbox_key,message_uid FROM invoice_mail_original_links WHERE club_id=? AND document_id=? ORDER BY message_uid');$q->execute([$doc['club_id'],$document]);$rows=[];
   foreach($q->fetchAll(PDO::FETCH_ASSOC) as $ref){try{$bytes=$this->original($document,$ref['mailbox_key'],$ref['message_uid']);$rows[]=$ref+['available'=>true,'sha256'=>hash('sha256',$bytes),'workflow'=>(new InvoiceMailWorkflow($this->db,$this->actor))->summary($document,$ref['mailbox_key'],$ref['message_uid'])]+self::text($bytes);}catch(DomainException){$rows[]=['available'=>false];}}
   return $rows;
  }

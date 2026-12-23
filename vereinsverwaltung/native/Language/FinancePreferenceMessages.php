@@ -4,6 +4,19 @@ namespace Kulturhus\Native\Language;
 final class FinancePreferenceMessages
 {
     public const ENGLISH=[
+        'Eigene Vorschläge für Rechnungsartikel'=>'Club suggestions for invoice items',
+        'Geben Sie einen typischen Begriff von Ihren Rechnungen ein, zum Beispiel „Podestbein“. Wählen Sie den üblichen Vereinsbereich und das Konto zusammen mit der Kassenführung.'=>'Enter a typical phrase from your invoices, for example “stage leg”. Choose the usual club activity and account with your treasurer.',
+        'Die eigene Regel hat Vorrang vor den Standardbegriffen. Sie gilt nur für diesen Verein und beeinflusst keine früheren Buchungen. Der Steuersatz bleibt unabhängig davon.'=>'Your rule takes precedence over standard terms. It only applies to this club and has no effect on previous entries or the tax rate.',
+        'Eine Zeile pro Begriff. Zum Löschen alle drei Felder der Zeile leeren. Nach dem Prüfen oder Speichern steht eine neue leere Zeile bereit.'=>'Use one row per term. Clear all three fields to delete a row. A new empty row is added after review or saving.',
+        'Artikelvorschlag'=>'Item suggestion',
+        'Wort oder Wortgruppe auf der Rechnung'=>'Word or phrase on the invoice',
+        'Vereinsbereich'=>'Club activity',
+        'Bitte auswählen'=>'Please select',
+        'SKR42-Konto für den Vorschlag'=>'Suggested SKR42 account',
+        'Bitte die eigenen Artikelvorschläge prüfen.'=>'Please review your item suggestions.',
+        'Jeden Suchbegriff nur einmal mit 3 bis 100 Zeichen eingeben.'=>'Enter each term once using 3 to 100 characters.',
+        'Für jeden Artikel einen Vereinsbereich und ein fünfstelliges Konto für die Anschaffung oder Ausgabe wählen.'=>'Choose an activity and a five-digit asset or expense account for each item.',
+        'Bitte für den Artikel ein aktives Konto aus dem aktuellen Kontenplan auswählen.'=>'Choose an active account from the current chart of accounts for the item.',
         'Aktuelle getrennte Kontenprüfung'=>'Current separate account review','Gespeicherte ausgewählte Konten'=>'Saved selected accounts',
         'Finanz-Vorauswahl & Kontenanzeige'=>'Finance defaults & account visibility',
         'Vollständige Steuerkontenliste'=>'Complete tax account catalogue','In eigenem Finanz-Auswahlentwurf öffnen'=>'Open a separate finance selection draft',

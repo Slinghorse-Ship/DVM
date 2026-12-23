@@ -229,6 +229,15 @@ if(($cfg['label']??'')==='native-catalog-automation-interface'&&$path==='/own-au
  if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||!is_string($_SERVER['HTTP_X_OWNED_AUTOMATION_CONTROL']??null)||!hash_equals($f['control_key'],$_SERVER['HTTP_X_OWNED_AUTOMATION_CONTROL'])||!is_string($_POST['id']??null)||!in_array($_POST['id'],array_column($f['data']['targets'],'person'),true)||!in_array($_POST['operation']??null,['archive','restore'],true)){http_response_code(403);exit;}
  \Kulturhus\Native\Shared\Db::run(TestSupport::db(),'UPDATE contacts SET archived_at=? WHERE club_id=? AND id=?',[$_POST['operation']==='archive'?'2026-10-20 12:00:00':null,$f['club'],$_POST['id']]);http_response_code(204);exit;
 }
+// Check at the first response bytes, before PHP's automatic session shutdown.
+// This diagnostic is confined to the two isolated loopback export fixtures.
+if(in_array($cfg['label'],['native-finance-export-interface','native-finance-report-interface'],true)
+    &&(in_array($_POST['action']??null,['finance-bundle','finance-export','datev-download'],true)
+        ||($_GET['download']??null)==='finance-report-xlsx')){
+    header_register_callback(static function():void{
+        header('X-Owned-Export-Session: '.(session_status()===PHP_SESSION_ACTIVE?'active':'released'));
+    });
+}
 header('X-Owned-Period-Dispatcher: '.$dispatcher);header('X-Owned-Period-Mode: '.getenv('VEREIN_MODE'));
 if($dispatcher==='direct'&&str_starts_with($path,'/vereinsverwaltung/')){
  $relative=substr($path,strlen('/vereinsverwaltung/'));

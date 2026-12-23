@@ -11,12 +11,15 @@ final class WebsiteCalendar
     private string $notice = '';
     private ?Closure $nativeFetch=null;
     private ?Closure $nativeIndex=null;
+    private ?Closure $nativeChoices=null;
+    private ?\Kulturhus\Native\Cms\Events $nativeEvents=null;
 
     public function __construct(private string $clubId, private ?Closure $fetch = null) {}
 
     public static function fromNative(\PDO $db,string $managerClub,string $nativeClub,?string $origin=null):self
     {
         $calendar=new self($managerClub);
+        $calendar->nativeEvents=new \Kulturhus\Native\Cms\Events($db,$nativeClub);
         $calendar->nativeFetch=static function()use($db,$managerClub,$nativeClub,$origin):array{
             // Most pages need neither the event feed nor site branding.
             $origin ??= \Kulturhus\Native\Shared\Identity::forClub($db,$nativeClub)['origin'];
@@ -25,6 +28,10 @@ final class WebsiteCalendar
                 $id='website:'.$event['id'];$result[$id]=['id'=>$id,'club_id'=>$managerClub,'source'=>'website','source_id'=>$event['id'],'title'=>($event['cancelled']?'Abgesagt: ':'').$event['title'],'starts_at'=>$event['starts_at'],'ends_at'=>$event['ends_at'],'end_known'=>$event['end_known'],'cancelled'=>$event['cancelled'],'location'=>$event['location'],'description'=>$event['description'],'category'=>'kultur','source_url'=>rtrim($origin,'/').($event['slug']==='start'?'/':'/'.trim($event['slug'],'/').'/'),'version'=>$event['revision'],'attendees'=>[]];
             }return $result;
         };
+        $calendar->nativeChoices=static function(\PDO $connection,string $from,string $until)use($db,$nativeClub):array{
+            if($connection!==$db)throw new DomainException('Kalenderverbindung prüfen.');
+            return (new \Kulturhus\Native\Cms\Events($db,$nativeClub))->publishedChoiceSource($from,$until);
+        };
         $calendar->nativeIndex=static function(bool $current=false,bool $includeLocation=false)use($db,$managerClub,$nativeClub):array{
             $rows=(new \Kulturhus\Native\Cms\Events($db,$nativeClub))->choiceIndex('1900-01-01','2200-01-01',$current,$includeLocation);$result=[];
             foreach($rows as$row){$item=['id'=>'website:'.$row['id'],'club_id'=>$managerClub,'title'=>(!$includeLocation&&$row['status']==='cancelled'?'Abgesagt: ':'').$row['title'],'starts_at'=>$row['starts_at'],'ends_at'=>$row['ends_at'],'source'=>'website','cancelled'=>$row['status']==='cancelled'];if($includeLocation)$item['location']=$row['location'];$result[]=$item;}
@@ -32,6 +39,34 @@ final class WebsiteCalendar
         };return $calendar;
     }
     public function notice(): string { return $this->notice; }
+
+    /** Only the native, club-bound source can participate in a database page. */
+    public function choiceSource(\PDO $db,string $clubId,\DateTimeImmutable $day,bool $archive):?array
+    {
+        if($clubId!==$this->clubId||$this->nativeChoices===null)return null;
+        $utc=new \DateTimeZone('UTC');
+        $from=$archive?$day->setDate(1900,1,1):$day;
+        $until=$archive?$day:$day->setDate(2200,1,1);
+        return ($this->nativeChoices)($db,$from->setTimezone($utc)->format('Y-m-d H:i:s'),$until->setTimezone($utc)->format('Y-m-d H:i:s'));
+    }
+
+    /** UTC window [start, end), or null for the setup existence check. */
+    public function dashboard(string $clubId,?array $window,bool $checkSetup):array
+    {
+        if($clubId!==$this->clubId)return ['rows'=>[],'total'=>0,'exists'=>false];
+        if($this->nativeEvents!==null)return $this->nativeEvents->dashboard($window,$checkSetup);
+
+        $rows=[];$exists=false;
+        foreach($this->choiceIndex($clubId,true,true) as $row){
+            if($row['cancelled'])continue;
+            $exists=true;
+            if($window===null)break;
+            if($row['starts_at']<$window[1]&&$row['ends_at']>=$window[0]){
+                $rows[]=array_intersect_key($row,array_flip(['id','title','starts_at','ends_at','location']));
+            }
+        }
+        return ['rows'=>$rows,'total'=>count($rows),'exists'=>$exists];
+    }
 
     /** Reference choices never need the published page body or media payload. */
     public function choiceIndex(string $clubId,bool $current=false,bool $includeLocation=false):array

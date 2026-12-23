@@ -34,7 +34,15 @@ $save('05200');$euer=array_replace(SettingsSchema::defaults('tax'),['accounting_
 $db->prepare("UPDATE club_settings SET payload=? WHERE club_id='a' AND section='tax'")->execute([json_encode($euer)]);
 $before=MySqlFixture::snapshot($db);$html=partialRender($db,'admin',2025);
 check(!str_contains($html,'value="asset-partial-prepare"'),'EÜR never enables the balance-only partial posting workflow');
-$blocked=false;try{partialRender($db,'other',2025);}catch(DomainException $e){$blocked=true;}
-check($blocked,'other club cannot see an asset');
+$blocked=false;
+try{(new Kulturhus\Verein\AssetBooks($db,'other'))->get('partial');}catch(DomainException $e){$blocked=true;}
+check($blocked,'other club cannot read the asset through the service');
+$foreign=partialRender($db,'other',2025);
+check(str_contains($foreign,'data-asset-book-unavailable="unavailable"')&&str_contains($foreign,'data-original-status="404"'),
+    'the page translates a foreign asset into a generic unavailable response');
+foreach(['PART-1','Synthetic divisible equipment','Synthetic signed component disposal','Synthetic reviewed asset type',
+    'name="disposal_kind"','value="asset-partial-prepare"','value="asset-book-save"'] as $private){
+    check(!str_contains($foreign,$private),'foreign asset details and write controls are absent');
+}
 check(MySqlFixture::snapshot($db)===$before,'EÜR rendering and denied access change no records');
 echo "$n actual asset-page checks passed; synthetic MySQL only\n";

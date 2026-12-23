@@ -86,9 +86,9 @@ function e(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SU
 function hidden(string $k,mixed $v):string{return '<input type="hidden" name="'.e($k).'" value="'.e($v).'">';}
 function csrf():string{return hidden('csrf','synthetic-csrf');}function url(array $v):string{return '?'.http_build_query($v);}
 require_once __DIR__.'/support/complete-balance-form.php';
-$render=static function(string $id,string $actor,array $post=[],bool $review=false,string $specialist='')use($db):string{
+$render=static function(string $id,string $actor,array $post=[],bool $review=false,string $specialist='',bool $details=false)use($db):string{
  $_GET=['view'=>'finance','tab'=>'tax','tax_filings'=>'1','tax_year'=>'2025','filing'=>$id];$_POST=$post;$_SESSION=['actor'=>$actor,'csrf'=>'synthetic-csrf'];$_SERVER['REQUEST_METHOD']=$post?'POST':'GET';
- if($specialist!=='')$_GET['balance_local_details']='1';
+ if($details||$specialist!=='')$_GET['balance_local_details']='1';
  $balanceLocalHandled=(bool)$post;$balanceLocalRead=false;$balanceLocalOutcome=null;$balanceLocalState=null;$balanceLocalError='';
  if($post)try{$balanceLocalState=\Kulturhus\Verein\Web\BalanceFilingForm::handle($db,$actor,$_GET,$post,'synthetic-csrf',$_SESSION);}catch(DomainException $error){$balanceLocalError=$error->getMessage();}
  ob_start();require __DIR__.'/../views/Finance/Tax/tax-preparation.php';$html=ob_get_clean();

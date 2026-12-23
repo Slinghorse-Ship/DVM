@@ -38,6 +38,66 @@ denied(fn()=>Registry::rulesFromForm(['X'],[],[]),'misaligned settings arrays re
 check($r->anniversaries('2026-09-01','2026-09-30','missing')===[],'anniversary search narrows results');
 $member=$r->memberships($sep)[0];$r->endMembership($member['id'],1,'2026-09-04');check($r->anniversaries('2026-09-01','2026-09-30')===[],'former membership is excluded from upcoming jubilees');
 $r->addMembership($sep,'rejoined','aktiv','2026-09-05');check($r->anniversaries('2026-09-01','2026-09-30')[0]['starts_on']==='2016-09-08','multiple memberships use earliest entry per MW-O012');
+$part=static fn(string $name,callable $read)=>$read();
+$dashboard=static fn(Registry $viewer)=>$viewer->dashboardFigures('2026-09-05','2026-09-01','2026-09-30',$part);
+$db->prepare("INSERT INTO actors(id,club_id,role,contact_id,active) VALUES('second-login','a','member',?,1),('inactive-login','a','member',?,0)")
+    ->execute([$sep,$jan]);
+check($dashboard($r)['members']['linked']===1 && $dashboard($own)['members']['linked']===1,
+    'multiple logins count a person once and inactive logins do not count');
+foreach(['manager'=>$r,'personal'=>$own,'other club'=>$other] as $access=>$viewer){
+    $figures=$dashboard($viewer);
+    check($figures['members']===$viewer->memberOverview('2026-09-05')
+        && $figures['birthdays']===array_slice($viewer->birthdayAgenda('2026-09-05'),0,3)
+        && $figures['anniversaries']===array_slice($viewer->anniversaries('2026-09-01','2026-09-30'),0,3),
+        'dashboard respects '.$access.' scope and first entry after rejoining');
+}
+// Historical imports can have several periods with the same starting day.
+// The smaller ID supplies the precision, the larger ID the current status.
+$tied=person($other,'Same day','1991-09-05');
+$ended=person($other,'Ended','1980-09-05');
+$db->prepare("INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on,ends_on,starts_precision) VALUES
+    ('tie-z','b',?,'current','passiv','2016-09-06',NULL,'day'),
+    ('tie-a','b',?,'old','ehemalig','2016-09-06','2016-09-06','year'),
+    ('ended','b',?,'former','ehemalig','2016-09-07','2025-02-28','day')")
+    ->execute([$tied,$tied,$ended]);
+$figures=$dashboard($other);
+check($figures['members']===$other->memberOverview('2026-09-05') && $figures['members']['passive']===1
+    && $figures['birthdays']===array_slice($other->birthdayAgenda('2026-09-05'),0,3)
+    && $figures['anniversaries']===[],
+    'dashboard keeps former end dates, latest number and status and excludes year-only first entries');
+$db->exec("UPDATE memberships SET starts_precision='day' WHERE club_id='b' AND id='tie-a'");
+$figures=$dashboard($other);
+check($figures['anniversaries']===$other->anniversaries('2026-09-01','2026-09-30')
+    && array_column($figures['anniversaries'],'id')===[$tied],
+    'a precise first entry restores the anniversary even when a previous period has an end date');
+denied(fn()=>$dashboard(new Registry($db,'fin')),'no access to dashboard membership history through finance role');
+$writer=\Kulturhus\Verein\Tests\MySqlFixture::existing(\Kulturhus\Verein\Tests\MySqlFixture::dsn($db));
+$writer->beginTransaction();
+try{
+    $writer->exec("UPDATE anniversary_settings SET rules='[]' WHERE club_id='a'");
+    $errors=[];
+    $safePart=static function(string $name,callable $read)use(&$errors){
+        try{return $read();}catch(DomainException $e){$errors[$name]=$e->getCode();return null;}
+    };
+    $partial=$r->dashboardFigures('2026-09-05','2026-09-01','2026-09-30',$safePart);
+    check($errors===['anniversaries'=>503] && $partial['anniversaries']===[] && !$partial['default_anniversaries']
+        && $partial['birthdays']===array_slice($r->birthdayAgenda('2026-09-05'),0,3)
+        && $partial['members']===$r->memberOverview('2026-09-05'),'locked rules isolate the affected panel and never expose uncommitted settings');
+    check($dashboard($other)['default_anniversaries'],'a different club can still read default anniversaries');
+}finally{$writer->rollBack();}
+$other->saveAnniversaryRules([],0);
+foreach(['2','10','12','1','7','9'] as $name)person($other,$name,'1992-09-05');
+$figures=$dashboard($other);
+check($figures['birthdays']===array_slice($other->birthdayAgenda('2026-09-05'),0,3)
+    && $figures['anniversaries']===[],'numeric contact labels and empty custom rules match the full agenda');
+$db->exec("UPDATE anniversary_settings SET rules='broken' WHERE club_id='b'");
+$errors=[];
+$partial=$other->dashboardFigures('2026-09-05','2026-09-01','2026-09-30',static function(string $name,callable $read)use(&$errors){
+    try{return $read();}catch(Throwable $e){$errors[]=$name;return null;}
+});
+check($errors===['anniversaries'] && $partial['members']===$figures['members'] && $partial['birthdays']===$figures['birthdays']
+    && !$partial['default_anniversaries'] && $partial['anniversaries']===[],'damaged rules do not replace a private agenda with defaults');
+$db->exec("UPDATE anniversary_settings SET rules='[]' WHERE club_id='b'");
 $r->setFavourite($jan,true);$r->setFavourite($jan,true);check($r->favouriteIds()===[$jan],'repeated favourite action does not duplicate');
 check($colleague->favouriteIds()===[],'favourites are personal even within same club');
 denied(fn()=>$r->setFavourite($foreign,true),'foreign contact cannot be favourited');

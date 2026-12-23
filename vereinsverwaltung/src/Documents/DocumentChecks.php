@@ -1,6 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
 use PDO;use DomainException;
+use Kulturhus\Verein\Infrastructure\Database\Transactions;
 require_once __DIR__.'/DocumentCheckCreations.php';
 final class DocumentChecks
 {
@@ -24,20 +25,115 @@ final class DocumentChecks
  }
  public function listing(bool $archived=false):array
  {
-  return $this->readRows($archived,false);
+  return $this->readSelection(['state'=>$archived?'archived':'active'],1,0)['rows'];
  }
- private function readRows(bool $archived,bool $metadata):array
+
+ private const METADATA='club_id,id,version,title,category,document_id,contact_id,event_id,responsible,valid_until,review_on,reminder_days,state,updated_at';
+
+ /** A zero size requests the complete original listing. Dashboard and page reads
+  * first probe one small batch so an empty club needs no extra queries. */
+ private function readSelection(array $filter,int $page,int $size):array
  {
-  $owned=!$this->db->inTransaction();if($owned)$this->db->beginTransaction();
-  try{
-   $a=$this->authority();$columns=$metadata?'club_id,id,version,title,category,document_id,contact_id,event_id,responsible,valid_until,review_on,reminder_days,state,updated_at':'*';
-   $rows=DocumentCatalog::query($this->db,'SELECT '.$columns.' FROM document_checks WHERE club_id=? AND state=?',[$a['club_id'],$archived?'archived':'active'])->fetchAll();
-   $available=[];if(array_filter(array_column($rows,'document_id'),static fn(string $id):bool=>$id!==''))$available=array_fill_keys(array_column((new Documents($this->db,$this->actor))->libraryIndex(['state'=>'active']),'id'),true);
-   $today=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Berlin')))->format('Y-m-d');
-   foreach($rows as &$row){$row['document_available']=isset($available[$row['document_id']]);$row['status']=self::status($row,$today,$row['document_available']);}unset($row);
-   usort($rows,static fn(array $left,array $right):int=>[!$left['status']['alert'],$left['status']['due']?:'9999',$left['title'],$left['id']]<=>[!$right['status']['alert'],$right['status']['due']?:'9999',$right['title'],$right['id']]);
-   if($owned)$this->db->commit();return $rows;
-  }catch(\Throwable $failure){if($owned&&$this->db->inTransaction())$this->db->rollBack();throw $failure;}
+  if(!$this->db->inTransaction()){
+   return Transactions::read($this->db,fn():array=>$this->readSelection($filter,$page,$size));
+  }
+  $club=$this->authority()['club_id'];
+  $today=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Berlin')))->format('Y-m-d');
+  $columns=$size?self::METADATA:'*';
+  $rows=DocumentCatalog::query($this->db,"SELECT $columns FROM document_checks WHERE club_id=? AND state=?".($size?' LIMIT 26':''),[$club,$filter['state']])->fetchAll(PDO::FETCH_ASSOC);
+  if($size&&count($rows)>25){
+   $result=$this->largePage($club,$today,$filter,$page,$size);
+  }else{
+   $available=$this->available(array_column($rows,'document_id'));
+   self::decorate($rows,$today,$available);
+   usort($rows,static fn(array $a,array $b):int=>
+    [!$a['status']['alert'],$a['status']['due']?:'9999']<=>[!$b['status']['alert'],$b['status']['due']?:'9999']
+    ?:strcmp($a['title'],$b['title'])?:strcmp($a['id'],$b['id']));
+   $result=['rows'=>$rows];
+   if($size){
+    $all=count($rows);$needle=trim($filter['q']);
+    $rows=array_values(array_filter($rows,static fn(array $row):bool=>($filter['attention']!=='due'||$row['status']['alert'])
+     &&($filter['check_category']===''||$row['category']===$filter['check_category'])
+     &&($needle===''||mb_stripos($row['title'].' '.$row['responsible'],$needle,0,'UTF-8')!==false)));
+    $result=Pagination::slice($rows,$page,$size)+['all_total'=>$all];
+   }
+  }
+  return $result;
+ }
+
+ private function available(array $ids):array
+ {
+  $ids=array_filter($ids,static fn(string $id):bool=>$id!=='');
+  return $ids?(new Documents($this->db,$this->actor))->availableCheckDocuments($ids):[];
+ }
+
+ private static function decorate(array &$rows,string $today,array $available):void
+ {
+  foreach($rows as &$row){
+   $row['document_available']=isset($available[$row['document_id']]);
+   $row['status']=self::status($row,$today,$row['document_available']);
+  }
+ }
+
+ /** Resolve only distinct linked originals, then count and sort before returning
+  * metadata. Keep archive, unavailable evidence and reminder rules aligned with status(). */
+ private function largePage(string $club,string $today,array $filter,int $page,int $size):array
+ {
+  $where=' FROM document_checks WHERE club_id=? AND state=?';
+  $args=[$club,$filter['state']];
+  $groups=DocumentCatalog::query($this->db,'SELECT BINARY document_id AS doc,COUNT(*) AS n'.$where.' GROUP BY BINARY document_id',$args)->fetchAll(PDO::FETCH_KEY_PAIR);
+  $all=array_sum($groups);
+  $available=$this->available(array_map('strval',array_keys($groups)));
+  unset($groups);
+  $due="CASE WHEN valid_until='' THEN review_on WHEN review_on='' THEN valid_until ELSE LEAST(valid_until,review_on) END";
+  // With no visible evidence, every active check needs attention.
+  $alert='1';
+  if($filter['state']==='archived'){
+   $alert='0';$due="''";
+  }elseif($available){
+   // Both dates use the Berlin calendar. A missing date pair or a missing
+   // document is an alert even when the reminder window has not started.
+   $alert="(BINARY document_id NOT IN (SELECT BINARY j.id FROM JSON_TABLE(?, '$[*]' COLUMNS(id VARCHAR(128) PATH '$')) j)
+      OR $due <= DATE_FORMAT(DATE_ADD(CAST(? AS DATE),INTERVAL reminder_days DAY),'%Y-%m-%d'))";
+   array_unshift($args,json_encode(array_map('strval',array_keys($available)),JSON_THROW_ON_ERROR),$today);
+  }
+  if($filter['check_category']!==''){
+   $where.=' AND BINARY category=?';$args[]=$filter['check_category'];
+  }
+  $needle=trim($filter['q']);
+  if($needle!==''){
+   $where.=" AND INSTR(BINARY LOWER(CONCAT(title,' ',responsible)),BINARY LOWER(?))>0";$args[]=$needle;
+  }
+  $matches=' FROM (SELECT id,title,'.$due.' AS due,'.$alert.' AS attention'.$where.') matches_for_club';
+  if($filter['attention']==='due')$matches.=' WHERE attention=1';
+  // The counted window contains only keys and sort values. Fetch full metadata
+  // for the selected rows only. A stale page beyond the last needs a recount.
+  $order="attention DESC,COALESCE(NULLIF(due,''),'9999'),BINARY LEFT(title,150),BINARY SUBSTRING(title,151),BINARY id";
+  $filtered=$needle!==''||$filter['check_category']!==''||$filter['attention']!=='';
+  $window=Pagination::window($all,$page,$size);
+  $fields='c.'.str_replace(',',',c.',self::METADATA);
+  $count=$filtered?'COUNT(*) OVER()':(string)$all;
+  $fetch=function(int $offset)use($fields,$count,$order,$matches,$size,$args,$club,$filter):array{
+   $sql="SELECT $fields,p.hits FROM (
+      SELECT id,$count AS hits,ROW_NUMBER() OVER(ORDER BY $order) AS ord
+      $matches ORDER BY ord LIMIT $size OFFSET $offset
+     ) p JOIN document_checks c ON c.club_id=? AND c.id=p.id AND c.state=? ORDER BY p.ord";
+   return DocumentCatalog::query($this->db,$sql,[...$args,$club,$filter['state']])->fetchAll(PDO::FETCH_ASSOC);
+  };
+  $rows=$fetch($window['offset']);
+  if($filtered){
+   $total=(int)($rows[0]['hits']??0);
+   if(!$rows&&$window['offset']){
+    $total=(int)DocumentCatalog::query($this->db,'SELECT COUNT(*)'.$matches,$args)->fetchColumn();
+    $window=Pagination::window($total,$page,$size);
+    if($total)$rows=$fetch($window['offset']);
+   }else $window=Pagination::window($total,$page,$size);
+  }
+  foreach($rows as &$row)unset($row['hits']);
+  unset($row);
+  self::decorate($rows,$today,$available);
+  unset($window['offset']);
+  return ['rows'=>$rows]+$window+['all_total'=>$all];
  }
  public static function pageNumber(mixed $number):int
  {
@@ -49,13 +145,12 @@ final class DocumentChecks
   $this->authority();$page=self::pageNumber(array_key_exists('check_page',$input)?$input['check_page']:1);$values=[];
   foreach(['q'=>'','state'=>'active','attention'=>'','check_category'=>'']as$key=>$default){$value=array_key_exists($key,$input)?$input[$key]:$default;if(!is_string($value)||preg_match('//u',$value)!==1||mb_strlen($value,'UTF-8')>240||preg_match('/[\x00-\x1f\x7f]/',$value))throw new DomainException('Nachweissuche und Filter prüfen.');$values[$key]=$value;}
   if(!in_array($values['state'],['active','archived'],true)||!in_array($values['attention'],['','due'],true)||($values['check_category']!==''&&!isset(self::CATEGORIES[$values['check_category']])))throw new DomainException('Nachweissuche und Filter prüfen.');
-  $rows=$this->readRows($values['state']==='archived',true);$all=count($rows);$needle=trim($values['q']);
-  $rows=array_values(array_filter($rows,static fn(array $row):bool=>($values['attention']!== 'due'||$row['status']['alert'])&&($values['check_category']===''||$row['category']===$values['check_category'])&&($needle===''||mb_stripos($row['title'].' '.$row['responsible'],$needle,0,'UTF-8')!==false)));
-  return Pagination::slice($rows,$page,25)+['all_total'=>$all,'filters'=>$values];
+  return $this->readSelection($values,$page,25)+['filters'=>$values];
  }
  public function summary():array
  {
-  $rows=$this->readRows(false,true);$alerts=array_values(array_filter($rows,static fn(array $row):bool=>$row['status']['alert']));return ['rows'=>array_slice($alerts,0,8),'open'=>count($alerts),'total'=>count($rows)];
+  $result=$this->readSelection(['state'=>'active','attention'=>'due','q'=>'','check_category'=>''],1,8);
+  return ['rows'=>$result['rows'],'open'=>$result['total'],'total'=>$result['all_total']];
  }
  public function saveWithUpload(string $id,int $version,array $data,string $name,string $bytes,string $key):string
  {

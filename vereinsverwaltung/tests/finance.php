@@ -43,6 +43,14 @@ $f->reverse($expense,2,'2026-08-16','Testkorrektur');check($f->entry($expense)['
 check($f->cashbook($cash,'2026-08-16','2026-08-31')['opening']===100,'later report retains historical pre-reversal balance');check($f->cashbook($cash,'2026-08-16','2026-08-31')['closing']===1200,'separate opposite flow corrects cash balance');
 denied(fn()=>$f->reverse($expense,2,'2026-08-17','Duplikat'),'duplicate reversal denied');
 $f->reverse($don,2,'2026-09-01','Testkorrektur Folgemonat');check($f->overview('2026-08-01','2026-08-31')['donations']===400&&$f->overview('2026-09-01','2026-09-05')['donations']===-400,'reversal leaves prior month intact');
+$fullOverview=$f->dashboardOverview('2026-08-01','2026-09-30');
+$db->beginPageRead();
+try{
+    $pageOverview=$f->dashboardOverview('2026-08-01','2026-09-30');
+    check($pageOverview===$fullOverview && count($pageOverview['overview']['months'])===2
+        && array_column($pageOverview['overview']['months'],'donations')===[400,-400],
+        'combined preview preserves account balances, open amounts and the reversal in its own month');
+}finally{$db->rollBack();}
 check(str_contains($f->exportCashbook($cash,'2026-08-01','2026-08-31'),'Korrektur: Testkorrektur'),'cash export includes correction chain');
 denied(fn()=>$other->goodsEntry($goods),'foreign goods detail denied');
 check($f->goodsEntry($goods)['origin']==='unknown','goods origin stored explicitly');

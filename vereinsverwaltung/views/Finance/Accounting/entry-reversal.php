@@ -4,11 +4,16 @@ $reverseMessages=$reverseUiMessages??(isset($nativeAccess)?(new \Kulturhus\Nativ
 $reverseT=static function(string$source,array$values=[])use($reverseMessages):string{$text=\Kulturhus\Native\Language\FinanceBankMessages::text($source,$reverseMessages);$replace=[];foreach($values as$key=>$value)$replace['{'.$key.'}']=(string)$value;return strtr($text,$replace);};
 $reverseE=static fn(string$source,array$values=[]):string=>e($reverseT($source,$values));
 $reverseBody=$financeMatchSavedPost??$_POST;$reversePosted=($reverseBody['action']??null)==='reverse-payment';
+if(!$reversePosted && !$r['reversed_on'] && ($r['payment_state']!=='paid' || !$finance->canWrite()))return;
 $reverseRaw=$reverseSubmittedOriginal??$reverseBody;$reverseUnsupported=$reversePosted?\Kulturhus\Verein\Web\PaymentReversalForm::unsupported($reverseBody):[];
 if($reversePosted&&(!is_string($reverseBody['id']??null)||$reverseBody['id']!==$r['id']))$reverseUnsupported['id']=$reverseBody['id']??['missing'=>true];
 if($reversePosted)foreach(['version','counter_id','counter_version']as$reverseRequired)if(!array_key_exists($reverseRequired,$reverseBody))$reverseUnsupported[$reverseRequired]=['missing'=>true];
 $reverseDraft=static fn(string$name,string$fallback=''):string=>$reversePosted?(is_string($reverseBody[$name]??null)?$reverseBody[$name]:''):$fallback;
-try{$reverseSource=$finance->reversalSource($r['id']);}catch(DomainException $failure){if($reversePosted): ?><p class="error" role="alert"><?= $reverseE($failure->getMessage()) ?></p><?php endif;return;}
+try{
+    ['source'=>$reverseSource,'candidates'=>$reverseCandidates,'error'=>$reverseCandidateError]=$finance->reversalPanel(
+        $r['id'],!$reverseUnsupported,$reverseDraft('counter_page','1'),$reverseDraft('counter_q')
+    );
+}catch(DomainException $failure){if($reversePosted): ?><p class="error" role="alert"><?= $reverseE($failure->getMessage()) ?></p><?php endif;return;}
 if(!$r['reversed_on']&&(!$finance->canWrite()||(!$reverseSource['eligible']&&!$reversePosted)))return;
 ?><link rel="stylesheet" href="payment-reversals.css?v=2"><?php
 if($r['reversed_on']): ?><section class="card payment-reversal-workspace"><h2><?= $reverseE('Gegenbuchung am') ?> <?= e(dateDe($r['reversed_on'])) ?></h2><p><?= e($r['reason']) ?></p><?php if($reverseSource['counter']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url(bankTransactionContext($reverseSource['counter']['id'],$_GET))) ?>"><?= $reverseE('Erfasste Gegenbewegung öffnen') ?></a><?php endif ?></section><?php endif;
@@ -19,7 +24,6 @@ $reverseCounterReview=$reversePosted&&(!$reverseRefresh||$alreadyReversed)?$reve
 if(!$reverseUnsupported&&$reverseSelected!=='')try{$reverseChosen=$finance->transactionDetail($reverseSelected);if($reverseSource['original']&&($reverseChosen['account_id']!==$reverseSource['original']['account_id']||(int)$reverseChosen['cents']!==-(int)$reverseSource['original']['cents']))$reverseSelectionError='Die gewählte Gegenbewegung passt nicht zur aktuellen Originalzahlung. Erneut vergleichen.';}catch(DomainException){$reverseSelectionError='Die ursprüngliche Gegenbewegung ist nicht verfügbar. Eigenen Kontoumsatz erneut prüfen.';}
 $reverseCounterVersion=$reversePosted&&(!$reverseRefresh||$alreadyReversed)?$reverseDraft('counter_version'):(string)($reverseChosen['version']??0);
 $reverseOriginal=$reversePosted&&!$reverseRefresh?$reverseDraft('reverse_original'):($reverseSource['original']['id']??$reverseDraft('reverse_original'));
-$reverseCandidates=null;$reverseCandidateError='';if($reverseSource['eligible']&&!$reverseUnsupported)try{$reverseCandidates=$finance->reversalCandidatesPage($r['id'],$reverseDraft('counter_page','1'),$reverseDraft('counter_q'));}catch(DomainException $failure){$reverseCandidateError=$failure->getMessage();}
 ?>
 <details class="card correction-form payment-reversal-workspace" <?= $reversePosted?'open':'' ?>><summary><?= $reverseE('Geldfluss durch Gegenbuchung korrigieren') ?></summary>
 <p><?= $reverseE('Ordne eine bereits erfasste Rückzahlung oder Gegenbewegung zu. Ist sie noch nicht erfasst, bestätige die weitere tatsächlich erfolgte Bewegung ausdrücklich. Der Vorgang bleibt an diesen vollständig bezahlten Beleg, sein Konto und seinen Betrag gebunden.') ?></p>

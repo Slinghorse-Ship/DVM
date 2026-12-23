@@ -16,7 +16,10 @@ trait ExcessPaymentReturns
             WHERE m.club_id=t.club_id AND m.returned_id=t.id AND m.source_id<>t.id AND m.voided_at IS NULL),0)
     )";
 
-    public static function excessReturnsAvailable(\PDO $db):bool{return Database::tableExists($db,'finance_excess_returns');}
+    public static function excessReturnsAvailable(\PDO $db):bool
+    {
+        return (bool)(Permissions::pageModules($db)['excess_returns']??Database::tableExists($db,'finance_excess_returns'));
+    }
     public static function excessReturnAllocatedSql(\PDO $db):string{return self::excessReturnsAvailable($db)?self::EXCESS_RETURN_ALLOCATED:'0';}
     public static function neutralAllocatedSql(\PDO $db):string{return '('.self::INTERNAL_ALLOCATED.'+'.self::excessReturnAllocatedSql($db).')';}
 
@@ -30,12 +33,87 @@ trait ExcessPaymentReturns
     {
         if(trim($reason)===''||!mb_check_encoding($reason,'UTF-8')||mb_strlen($reason,'UTF-8')>500||str_contains($reason,"\0"))throw new DomainException('Rückzahlungsbezug mit bis zu 500 Zeichen angeben.',422);
     }
+    private static function matchesExcessReceipt(array $transaction,array $receipt):bool
+    {
+        return $receipt['payment_state']==='paid' && (($transaction['cents']<0)===($receipt['kind']==='expense'));
+    }
+
+    /** Only links for display. The review and the write still read every original independently. */
+    public function receiptExcessOptions(string $entry):array
+    {
+        return $this->bankCatalogueRead(function()use($entry):array{
+            $receipt=$this->entry($entry);
+            $paid=$receipt['payment_state']==='paid' && self::excessReturnsAvailable($this->db);
+            $active=[];
+            foreach($this->allocations($entry) as $link){
+                if($link['voided_at']===null)$active[$link['transaction_id']]=true;
+            }
+            $options=[];
+            foreach(array_chunk(array_keys($active),200) as $ids){
+                // A partial receipt cannot have a surplus. Still validate its bank evidence.
+                $movements=$this->receiptExcessMovements($receipt['club_id'],$ids,$paid);
+                if(!$paid)continue;
+                $candidates=[];
+                foreach($ids as $id){
+                    $t=$movements[$id]??throw new DomainException('Kontotransaktion nicht verfügbar.');
+                    if($t['remaining_cents']>0 && !$t['reversal_of'] && !$t['reversed_on'] && self::matchesExcessReceipt($t,$receipt)){
+                        $candidates[$id]=$t;
+                    }
+                }
+                if(!$candidates)continue;
+                // A shared payment may still have an open receipt, even when this one is paid.
+                $marks=implode(',',array_fill(0,count($candidates),'?'));
+                $q=$this->db->prepare('SELECT /*+ JOIN_INDEX(link allocations_transaction) */ link.transaction_id,e.kind,e.amount_cents,e.status,r.reversed_on,
+                        '.self::pastSettledSql().' AS past_settled,'.$this->allocatedSql().' AS allocated_cents
+                    FROM finance_allocations link JOIN finance_entries e ON e.club_id=link.club_id AND e.id=link.entry_id
+                    LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
+                    WHERE link.club_id=? AND link.transaction_id IN ('.$marks.') AND link.voided_at IS NULL AND link.entry_id<>?');
+                $q->execute([$receipt['club_id'],...array_keys($candidates),$entry]);
+                foreach($q as $row){
+                    $id=$row['transaction_id'];
+                    if(isset($candidates[$id])&&!self::matchesExcessReceipt($candidates[$id],$this->paymentState($row)))unset($candidates[$id]);
+                }
+                foreach($candidates as $id=>$t){
+                    $options[$id]=['id'=>$t['id'],'description'=>$t['description'],'remaining_cents'=>(int)$t['remaining_cents']];
+                }
+            }
+            return $options;
+        });
+    }
+
+    private function receiptExcessMovements(string $club,array $ids,bool $paid):array
+    {
+        // A single payment can reuse the movement already needed for a potential reversal.
+        if($paid && count($ids)===1)return [$ids[0]=>$this->transactionDetail($ids[0])];
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        if(!$paid){
+            if($this->bankSourcesAvailable()){
+                $q=$this->db->prepare("SELECT t.id,t.cents,t.account_id,t.source AS recorded_source
+                    FROM finance_transactions t WHERE t.club_id=? AND t.id IN ($marks)");
+                $q->execute([$club,...$ids]);
+                $this->bankProofRows($q->fetchAll(),$club);
+            }
+            return [];
+        }
+        $q=$this->db->prepare('SELECT t.id,t.cents,t.account_id,t.description,t.reversal_of,r.booked_on AS reversed_on,
+                '.$this->transactionAllocatedSql().' AS allocated_cents'.$this->transactionSourceColumns().'
+            FROM finance_transactions t LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id
+            WHERE t.club_id=? AND t.id IN ('.$marks.')');
+        $q->execute([$club,...$ids]);
+        $result=[];
+        foreach($this->bankProofRows($q->fetchAll(),$club) as $t){
+            $t['remaining_cents']=abs((int)$t['cents'])-(int)$t['allocated_cents'];
+            $result[$t['id']]=$t;
+        }
+        return $result;
+    }
+
     private function excessSourceFacts(string $source,bool $current=false):array
     {
         $this->actor();$t=self::excessFact($this->transactionDetail($source,$current));$rows=$this->allocations($source,true,$current);$links=[];$receipts=[];
         foreach($rows as $link){if($link['voided_at']!==null)continue;$links[]=$link;if(!isset($receipts[$link['entry_id']]))$receipts[$link['entry_id']]=$current?$this->currentEntry($link['entry_id']):$this->entry($link['entry_id']);}
         $available=self::excessReturnsAvailable($this->db);$eligible=$available&&$t['remaining_cents']>0&&!$t['reversal_of']&&!$t['reversed_on']&&count($receipts)>0;
-        foreach($receipts as $receipt)if($receipt['payment_state']!=='paid'||(($t['cents']<0)!==($receipt['kind']==='expense')))$eligible=false;
+        foreach($receipts as $receipt)if(!self::matchesExcessReceipt($t,$receipt))$eligible=false;
         return ['transaction'=>$t,'allocations'=>$links,'receipts'=>$receipts,'eligible'=>$eligible,'available'=>$available];
     }
     public function excessReturnSource(string $source):array{return $this->bankCatalogueRead(fn():array=>$this->excessSourceFacts($source));}
@@ -111,8 +189,12 @@ trait ExcessPaymentReturns
     public function excessReturnsForEntry(string $entry,mixed $page=1):array
     {
         $page=self::cataloguePage($page);return $this->bankCatalogueRead(function()use($entry,$page):array{
-            $a=$this->actor();$this->entry($entry);if(!self::excessReturnsAvailable($this->db))return ['rows'=>[],'total'=>0,'pages'=>1,'page'=>1,'size'=>20,'available'=>false];$path='$.source.receipts.'.json_encode($entry,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$where=' FROM finance_excess_returns x WHERE x.club_id=? AND EXISTS(SELECT 1 FROM finance_allocations l WHERE l.club_id=x.club_id AND l.transaction_id=x.source_id AND l.entry_id=?) AND JSON_CONTAINS_PATH(x.review_json,\'one\',?)';$args=[$a['club_id'],$entry,$path];
-            $q=$this->db->prepare('SELECT COUNT(*)'.$where);$q->execute($args);$total=(int)$q->fetchColumn();$size=20;$pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);$q=$this->db->prepare('SELECT x.*'.$where.' ORDER BY x.created_at,x.id LIMIT '.$size.' OFFSET '.(($page-1)*$size));$q->execute($args);$rows=[];foreach($q as $row)$rows[]=$this->checkedExcessOriginal($row);return compact('rows','total','pages','page','size');
+            $a=$this->actor();$this->entry($entry);if(!self::excessReturnsAvailable($this->db))return ['rows'=>[],'total'=>0,'pages'=>1,'page'=>1,'size'=>20,'available'=>false];
+            if($this->emptyReceiptPanel($entry,'allocations'))return ['rows'=>[],'total'=>0,'pages'=>1,'page'=>1,'size'=>20];
+            $path='$.source.receipts.'.json_encode($entry,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);$where=' FROM finance_excess_returns x WHERE x.club_id=? AND EXISTS(SELECT 1 FROM finance_allocations l WHERE l.club_id=x.club_id AND l.transaction_id=x.source_id AND l.entry_id=?) AND JSON_CONTAINS_PATH(x.review_json,\'one\',?)';$args=[$a['club_id'],$entry,$path];
+            $q=$this->db->prepare('SELECT COUNT(*)'.$where);$q->execute($args);$total=(int)$q->fetchColumn();$size=20;$pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);
+            if(!$total)return ['rows'=>[],'total'=>0,'pages'=>1,'page'=>1,'size'=>$size];
+            $q=$this->db->prepare('SELECT x.*'.$where.' ORDER BY x.created_at,x.id LIMIT '.$size.' OFFSET '.(($page-1)*$size));$q->execute($args);$rows=[];foreach($q as $row)$rows[]=$this->checkedExcessOriginal($row);return compact('rows','total','pages','page','size');
         });
     }
     public function releaseExcessReturn(string $id,int $version,string $reason):void

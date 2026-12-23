@@ -6,8 +6,11 @@ const go=(p,url)=>p.goto(url,{waitUntil:'load'});
 const settled=async p=>{await p.waitForFunction(()=>[...document.querySelectorAll('link[rel=stylesheet]')].every(n=>n.sheet));await p.evaluate(()=>document.fonts.ready);};
 async function login(p,origin,role,locale){
  await go(p,origin+'/login');await p.locator('[name=email]').fill(f.accounts[role].email);await p.locator('[name=password]').fill(f.password);
- await Promise.all([p.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login'),p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
- await p.waitForFunction(()=>document.querySelector('main')&&!document.querySelector('form [name=operation][value=login]')&&!/^\/login\/?$/.test(location.pathname));
+ await Promise.all([
+  p.waitForURL(u=>u.pathname==='/vereinsverwaltung/'),
+  p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()
+ ]);
+ await p.locator('main').waitFor();
  await go(p,origin+'/account?section=language');const form=p.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([p.waitForNavigation({waitUntil:'load'}),form.getByRole('button').click()]);
 }
 try{
@@ -46,7 +49,7 @@ try{
   await go(p,base+'?view=members&list=current');await p.locator('#filters summary').click();await p.locator('#filters [name=as_of]').fill('2021-06-01');await p.locator('#filters button').click();await p.waitForURL(u=>u.searchParams.get('as_of')==='2021-06-01');check(await p.locator('tbody tr').count()===2,'actual historical membership at fixed date');
   check((await p.locator('[data-member-reference-date]').innerText()).includes(t('Mitgliedschaft am','Membership on')),'localized actual reference-date explanation');
   await p.locator('#save-list summary').click();const listName='Own '+tag+' Zurück 0 ä🙂';await p.locator('#save-list [name=list_name]').fill(listName);await Promise.all([p.waitForNavigation({waitUntil:'load'}),p.locator('#save-list button').click()]);
-  const savedUrl=p.url();let badList=await context.request.post(savedUrl,{form:{csrf:await p.locator('#export-form [name=csrf]').inputValue(),action:'save-list',list_name:'Unsupported '+tag,'as_of[]':'2021-06-01'}});check(badList.status()===422,'whole array saved-list filter cannot be silently discarded');check(new URL(savedUrl).searchParams.has('saved')&&(await p.locator('h1').innerText())===listName,'actual saved list preserves literal name and source');check(await p.locator('[name=as_of][type=date]').inputValue()==='2021-06-01','saved list retains fixed date');
+  const savedUrl=p.url();let badList=await context.request.post(savedUrl,{form:{csrf:await p.locator('#export-form [name=csrf]').inputValue(),action:'save-list',list_name:'Unsupported '+tag,'as_of[]':'2021-06-01'}});check(badList.status()===422,'whole array saved-list filter cannot be silently discarded');check(new URL(savedUrl).searchParams.has('saved')&&(await p.getByRole('heading',{level:1,name:listName,exact:true}).innerText())===listName,'actual saved list preserves literal name and source');check(await p.locator('[name=as_of][type=date]').inputValue()==='2021-06-01','saved list retains fixed date');
   await p.locator('#save-list summary').click();await p.locator('#save-list [name=list_name]').fill(listName);await Promise.all([p.waitForNavigation({waitUntil:'load'}),p.locator('#save-list button').click()]);
   check(await p.locator('#save-list [name=list_name]').inputValue()===listName&&await p.getByRole('alert').filter({hasText:t('Eine Liste mit diesem Namen existiert bereits.','A list with this name already exists.')}).count()>0,'duplicate save retains literal correction input');
   const csrf=await p.locator('#export-form [name=csrf]').inputValue();let response=await context.request.post(savedUrl,{form:{csrf:'invalid-owned-original',action:'delete-list',id:f.data.saved}});check(response.status()===403,'actual CSRF refuses list mutation');

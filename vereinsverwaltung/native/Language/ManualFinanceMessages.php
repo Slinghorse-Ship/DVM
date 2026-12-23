@@ -5,6 +5,16 @@ namespace Kulturhus\Native\Language;
 final class ManualFinanceMessages
 {
     public const ENGLISH=[
+        'Geben Sie den Preis inklusive Steuer und den Steuersatz vom Original ein.'=>'Enter the price including tax and the tax rate shown on the original.',
+        'Der Vereinsbereich beschreibt den Zweck. Das SKR42-Konto beschreibt, was gekauft wurde.'=>'The club activity describes the purpose. The SKR42 account describes what was bought.',
+        'Prüfen Sie hier die Angaben von Hand. Nur wenn der Verein die Steuer für diesen Einkauf zurückfordern darf, braucht er bei 7 % den Buchungsschlüssel 8 und bei 19 % den Schlüssel 9.'=>'Review these details manually. Only if the club can reclaim VAT on this purchase does it need posting key 8 for 7% or key 9 for 19%.',
+        'Unsicher? Lassen Sie die Zuordnung offen und fragen Sie die Kassenführung.'=>'Not sure? Leave the assignment open and ask the treasurer.',
+        'Vereinszahlung nach dem Speichern zuordnen'=>'Match club payment after saving',
+        'Ohne Zahlungszuordnung bleibt der Beleg offen. Wenn der Verein bezahlt hat, suchen Sie nach dem Speichern die Abbuchung oder die Barzahlung.'=>'The receipt stays open until payment is matched. If the club has paid, look for the debit or cash payment after saving.',
+        'Beleg gespeichert. Ordnen Sie die bereits erfolgte Zahlung zu. Bitte nicht erneut überweisen.'=>'Receipt saved. Match the payment already made. Do not pay again.',
+        'Rechnung gespeichert und Zahlung gemeldet. Bitte keine zweite Zahlung veranlassen. Prüfen Sie die Rechnung und ordnen Sie die Zahlung zu.'=>'Invoice saved and payment reported. Do not pay again. Review the invoice and match the payment.',
+        'Rechnung und private Auslage gespeichert. Prüfen Sie die Erstattung an das Mitglied.'=>'Invoice and private advance saved. Check the reimbursement to the member.',
+        'Rechnung gespeichert. Vergleichen Sie die Angaben mit dem Original. Die Freigabe überweist kein Geld.'=>'Invoice saved. Compare the details with the original. Approval does not transfer money.',
         'Mitglied und Rechnungsempfänger werden nur bei einer privaten Vorleistung verwendet.'=>'Member and invoice recipient are used only for a private advance.',
         'Beleg zu vorhandenem Kontoumsatz'=>'Receipt for an existing account movement',
         'Der Umsatz ist bereits erfasst. Speichern legt den Beleg an; anschließend wird der tatsächlich zugehörige Betrag zugeordnet. Für eine Ausgabe zuerst die Originalrechnung prüfen und freigeben.'=>'The movement is already recorded. Saving creates the receipt; the actual related amount is then allocated. For an expense, first review and approve the original invoice.',
@@ -46,6 +56,10 @@ final class ManualFinanceMessages
         'Rechnung im Rechnungseingang hochladen und auslesen'=>'Upload and extract the invoice in incoming invoices',
         'Eine Zeile reicht für einen Gesamtbetrag. Bei verschiedenen Artikeln oder Verwendungszwecken fügen Sie weitere Positionen hinzu.'=>'One position is enough for a total amount. Add positions for different items or purposes.',
         'Mit dem Speichern wird noch keine Zahlung bestätigt. Anschließend können Sie eine Kontobuchung zuordnen oder eine Zahlung manuell nachtragen.'=>'Saving does not confirm a payment. Afterwards you can allocate an account movement or record an actual payment manually.',
+        'Der Umsatz ist schon im Konto. Speichere den Beleg und verbinde ihn anschließend mit dieser Zahlung. Der Buchsaldo bleibt gleich.'=>'This transaction is already in the account. Save the receipt, then link it to this payment. The book balance stays the same.',
+        'Die Zahlung ist bereits erfasst. Kein weiterer Umsatz nötig.'=>'Payment already recorded. No further transaction is needed.',
+        'Nach dem Speichern kannst du eine vorhandene Zahlung zuordnen.'=>'After saving, you can link an existing payment.',
+        'Beleg speichern und weiter zur Zuordnung'=>'Save receipt and continue to matching',
         'Beleg speichern'=>'Save receipt',
         'Gespeicherten Belegstand lesen'=>'Read saved receipt outcome',
         'Abbrechen'=>'Cancel',
@@ -213,6 +227,8 @@ final class ManualFinanceMessages
         'Als Beleg PDF, XML, JPG, PNG oder HEIC auswählen.'=>'Choose PDF, XML, JPG, PNG or HEIC as a receipt.',
         'Finanz- und Dokument-Bearbeitungsrechte erforderlich.'=>'Finance and document write permissions are required.',
         'Beleg erfasst. Vorhandenen Kontoumsatz prüfen und zuordnen; es wurde keine weitere Zahlung erfasst.'=>'Receipt recorded. Review and allocate the existing account movement; no additional payment was recorded.',
+        'Beleg gespeichert. Jetzt mit dem ausgewählten Umsatz verbinden. Der Buchsaldo bleibt gleich.'=>'Receipt saved. Now link it to the selected transaction. The book balance stays the same.',
+        'Rechnung gespeichert. Original, Kontierung und Positionen sind im Beleg erhalten. Jetzt den Prüf- und Freigabeschritt öffnen.'=>'Invoice saved with the original document, account assignments and line items. Open the review and approval step now.',
         'Beleg erfasst. Vorhandene Transaktion auswählen oder eine neue Zahlung erfassen.'=>'Receipt recorded. Choose an existing transaction or record an actual new payment.',
     ];
     public static function key(string $source):string{return 'manual_finance_'.substr(hash('sha256',$source),0,24);}

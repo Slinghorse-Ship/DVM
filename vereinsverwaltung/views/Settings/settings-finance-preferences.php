@@ -15,6 +15,7 @@ $preferenceWrite=$finance->canWrite();$preferenceData=array_replace(FinancePrefe
 <div class="finance-preference-categories">
 <?php foreach(Finance::CATEGORIES as $category=>$label): ?><label><?= e($label) ?><select class="form-control" name="data[category_spheres][<?= e($category) ?>]" data-no-select-search><option value="">Offen lassen – einzeln prüfen</option><?php foreach(TaxCatalog::costCenters() as $sphere=>$name): ?><option value="<?= e($sphere) ?>" <?= (string)($preferenceData['category_spheres'][$category]??'')===(string)$sphere?'selected':'' ?>><?= e($sphere.' · '.$name) ?></option><?php endforeach ?></select></label><?php endforeach ?>
 </div>
+<?php $lineSettings=$preferenceData;$lineText=static fn(string $text):string=>$text;require __DIR__.'/invoice-line-settings.php';?>
 <p><a href="?view=finance&amp;tab=help#hilfe-kontierung">Sphären und Kontierung verständlich erklärt</a></p>
 </section>
 <section class="card"><h2>2. Steuerkonten in Formularen</h2>

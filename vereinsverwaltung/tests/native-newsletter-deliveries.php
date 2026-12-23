@@ -62,8 +62,15 @@ $confirmationJob=Db::run($db,"SELECT id FROM native_delivery_jobs WHERE club_id=
 preg_match('~token=([a-f0-9]{64})~',$confirmPayload['text'],$confirmationToken);
 newsletterHistoryCheck($confirmation['selected']['kind']==='confirm'&&isset($confirmationToken[1])&&!str_contains($confirmation['selected']['message'],$confirmationToken[1])&&str_contains($confirmation['selected']['message'],'Persönlicher Newsletterlink'),'actual stored confirmation mail displays human content without handing staff a consent token');
 $outbox->run(static fn()=> 'own-confirmation-only',1,['confirm'],$club);
-Db::run($db,"UPDATE khn_newsletter_tokens SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE club_id=? AND subscriber_id=? AND kind='confirm'",[$club,$confirmPayload['subscriber']]);
-$renewals=new \Kulturhus\Native\Communication\Confirmations\Renewals($db,$access,$box);$renewalSelection=$renewals->preview($confirmPayload['subscriber']);$renewal=$renewals->queue($confirmPayload['subscriber'],$renewalSelection['hash'],bin2hex(random_bytes(16)),true)[0];
+$renewals=new \Kulturhus\Native\Communication\Confirmations\Renewals($db,$access,$box);
+$db->beginTransaction();
+try {
+    Db::run($db,"UPDATE khn_newsletter_tokens SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE club_id=? AND subscriber_id=? AND kind='confirm'",[$club,$confirmPayload['subscriber']]);
+    newsletterHistoryReject(fn()=>$renewals->preview($confirmPayload['subscriber']),'expired confirmation cannot be renewed');
+} finally {
+    $db->rollBack();
+}
+$renewalSelection=$renewals->preview($confirmPayload['subscriber']);$renewal=$renewals->queue($confirmPayload['subscriber'],$renewalSelection['hash'],bin2hex(random_bytes(16)),true)[0];
 newsletterHistoryCheck(!Catalogue::page($db,$reader,$box,['newsletter_job'=>$renewal])['selected']['prepared'],'unprepared real renewal record has no fabricated original mail content');
 $legacy=$outbox->enqueue($club,'test','own-legacy-history-test',['to'=>'own-legacy@example.invalid','subject'=>'Actual old test subject','html'=>'<p>Actual old test content</p>','text'=>'Actual old test content'],gmdate('Y-m-d H:i:s'),$access,'edit');
 $legacyView=Catalogue::page($db,$reader,$box,['newsletter_job'=>$legacy]);newsletterHistoryCheck($legacyView['selected']['original']===null&&$legacyView['selected']['message']==='Actual old test content','old test without an original reference remains readable without inventing its edition');

@@ -27,4 +27,26 @@ if(getenv('DVM_CALENDAR_UPCOMING_BROWSER')==='1'){
  try{$p=proc_open(['node',__DIR__.'/calendar-upcoming-browser.mjs'],[0=>['pipe','r'],1=>STDOUT,2=>STDERR],$pipes);fwrite($pipes[0],json_encode($server['input'],JSON_THROW_ON_ERROR));fclose($pipes[0]);if(proc_close($p)!==0)throw new RuntimeException('Upcoming calendar browser failed.');}finally{proc_terminate($server['process']);proc_close($server['process']);fclose($server['log']);foreach(glob($server['root'].'/calendar-upcoming-*')as$file)if(is_file($file))copy($file,$evidence.'/'.basename($file));copy($server['root'].'/http.log',$evidence.'/http.log');}
  $check(ownOriginalDatabaseHash($db,$protected)===$prior,'actual calendar GET browsing and detail links leave all business data unchanged');echo json_encode(['calendar_upcoming_evidence'=>$evidence],JSON_THROW_ON_ERROR).PHP_EOL;
 }
+// More than four public results must not hide an earlier internal appointment.
+$month=((int)date('Y')+4).'-03-';
+$internal=$create('Dashboard internal event',$month.'03');
+$published=[];
+foreach(['07','04','06','02','05','01'] as $dayNumber){
+    $event=$pages->save(['slug'=>'dashboard-public-'.$dayNumber,'title'=>'Public '.$dayNumber,
+        'template'=>'event','body'=>'Public programme','event_start'=>$month.$dayNumber.'T19:00',
+        'event_timezone'=>'Europe/Berlin','event_location'=>'Stage '.$dayNumber]);
+    $pages->publish($event['id'],$event['version']);
+    $published[$dayNumber]='website:'.$event['id'];
+}
+$window=[$month.'01T00:00:00Z',$month.'07T00:00:00Z'];
+$publicSummary=$website->dashboard('own-catalog-a',$window,true);
+$check($publicSummary['total']===5 && count($publicSummary['rows'])===4
+    && array_column($publicSummary['rows'],'location')===['Stage 01','Stage 02','Stage 04','Stage 05'],
+    'public dashboard counts beyond four, keeps the venue and excludes later dates');
+$combined=(new Registry($db,'own-price-admin',$website))->dashboardAppointments($month.'01',$month.'07');
+$check($combined['total']===6 && array_column($combined['rows'],'id')===[$published['01'],$published['02'],$internal,$published['04']],
+    'public and internal dashboard appointments merge in UTC order without changing the count');
+$invited=(new Registry($db,'upcoming-member',$website))->dashboardAppointments($month.'01',$month.'07');
+$check($invited['total']===5 && $invited['rows']===$publicSummary['rows'],
+    'an ordinary member never receives the private appointment or its count');
 echo json_encode(['suite'=>'native-calendar-upcoming','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR).PHP_EOL;

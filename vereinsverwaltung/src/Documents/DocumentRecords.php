@@ -59,6 +59,35 @@ final class DocumentRecords
         return ['missing'=>true,'voucher'=>$id?:null];
     }
 
+    /** An unsigned archive copy. Only a signed original can confirm receipt of cash. */
+    public function cashReceiptCopy(string $entry,string $reference,string $who,string $address,string $payer,string $service,string $place):string
+    {
+        $actor=Permissions::finance($this->db,$this->actorId,true);
+        $docs=new Documents($this->db,$this->actorId);
+        if(!$this->db->inTransaction()||!$docs->canSource('entry',$entry,true))throw new DomainException('Zum Ablegen der Quittung ist das Schreibrecht für Dokumente erforderlich.');
+        $e=(new Finance($this->db,$this->actorId))->currentEntry($entry);
+        if($e['kind']!=='expense'||$e['payment_state']!=='paid'||!$e['paid_on']||!str_starts_with($e['notes'],"Barbeleg ".$reference."\nBarquittung · "))
+            throw new DomainException('Die Quittung passt nicht zur bezahlten Ausgabe.');
+        $day=Finance::today();
+        $club=DocumentCatalog::query($this->db,'SELECT name FROM clubs WHERE id=?',[$actor['club_id']])->fetchColumn();
+        $rows=[
+            ['Zahlender Verein',$club],['Ausgezahlt von',$payer],['An',$e['counterparty']],
+            ['Bargeld empfangen durch',$who],['Anschrift',$address],['Veranstaltung und Leistung',$e['description']],
+            ['Leistungsort und Datum',$place.' · '.date('d.m.Y',strtotime($service))],
+            ['Bar bezahlt am',date('d.m.Y',strtotime($e['paid_on']))],['Betrag',self::money((int)$e['amount_cents'])],
+            ['Empfangsbestätigung','Ich bestätige den Erhalt des oben genannten Betrags in bar.'],
+            ['Ort, Datum und Unterschrift der empfangenden Person',"\n\n_________________________________"]
+        ];
+        $record=['title'=>'Barquittung · Kopie','club'=>$club,'reference'=>$reference.' · '.$e['display_number'],
+            'created_at'=>'Erstellt am '.date('d.m.Y',strtotime($day)),
+            'warning'=>'Ohne Unterschrift kein Empfangsnachweis. Unterschriebenes Original aufbewahren. Keine Rechnung und kein gesonderter Umsatzsteuerausweis.',
+            'sections'=>[['title'=>'Barzahlung','columns'=>['Angabe','Wert'],'rows'=>$rows]]];
+        return $docs->generated('Barquittung-'.substr($entry,0,10).'.pdf',DocumentPreview::pdf(['record'=>$record]),
+            ['title'=>'Barquittung · Kopie · '.$e['display_number'],'kind'=>'record','document_date'=>$day,'links'=>['entry:'.$entry]],
+            substr(hash('sha256','cash-receipt:'.$actor['club_id'].':'.$entry),0,32),
+            ['kind'=>'cash-receipt-copy','entry'=>$entry,'record'=>$record]);
+    }
+
     public function documentExpense(string $entry,int $version,string $choice,array $form):?string
     {
         $a=Permissions::finance($this->db,$this->actorId,true);

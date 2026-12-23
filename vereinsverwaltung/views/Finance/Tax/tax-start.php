@@ -1,13 +1,23 @@
 <?php declare(strict_types=1);
 $annualTaxMessages=isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[];
 $taxText=static fn(string $source,array $values=[]):string=>\Kulturhus\Native\Language\AnnualTaxMessages::text($source,$annualTaxMessages,$values);
-use Kulturhus\Verein\{TaxFilings,TaxPreparation,WorkspaceAccess};
+use Kulturhus\Verein\{TaxAutoPreparation,TaxFilings,TaxPreparation,WorkspaceAccess};
 $startYearRaw=$_GET['tax_year']??(string)((int)date('Y')-1);
 $startYearValid=is_string($startYearRaw)&&preg_match('/\A[0-9]{4}\z/D',$startYearRaw)&&(int)$startYearRaw>=2000&&(int)$startYearRaw<=(int)date('Y');
 $startYear=$startYearValid?(int)$startYearRaw:null;$startError='';
 $previewMode=input($_GET,'tax_preview');$isAnnualPreview=in_array($previewMode,['annual','return'],true);
 if($startYearValid){try{
- $startFilings=new TaxFilings($db,(string)$_SESSION['actor']);['profile'=>$startProfile,'tax'=>$startTax]=$startFilings->yearSettings($startYear);
+ $startFilings=new TaxFilings($db,(string)$_SESSION['actor']);
+ $previewAuto=null;
+ if($previewMode==='return' && $startYear===2025){
+    try{
+        ['profile'=>$startProfile,'tax'=>$startTax,'preview'=>$previewAuto]=
+            (new TaxAutoPreparation($db,(string)$_SESSION['actor']))->returnOverview($startYear);
+    }catch(DomainException $ex){throw $ex;}
+    catch(Throwable){throw new DomainException('Die Vorschau konnte nicht geladen werden. Bitte das Jahr erneut öffnen.');}
+ }else{
+    ['profile'=>$startProfile,'tax'=>$startTax]=$startFilings->yearSettings($startYear);
+ }
  $startBasis=$startProfile['scope']['answers']['accounting'];
  $startRoute=['view'=>'finance','tab'=>'tax','tax_year'=>(string)$startYear];
  $startNext=$startRoute+($startBasis==='balance'?['balance'=>'1','balance_year'=>(string)$startYear]:($startYear===2025?['tax_auto'=>'1']:['tax_workpapers'=>'1']));

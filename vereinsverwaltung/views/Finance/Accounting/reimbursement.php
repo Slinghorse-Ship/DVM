@@ -1,11 +1,14 @@
 <?php declare(strict_types=1);
 use Kulturhus\Verein\{ExpenseReimbursements,ReimbursementCommands,ReimbursementActionOriginals};
 use Kulturhus\Verein\Web\ReimbursementForm;
-$reimbursementService=new ExpenseReimbursements($db,(string)$_SESSION['actor']);$reimbursement=$reimbursementService->forEntry($r['id']);
+$reimbursementService=new ExpenseReimbursements($db,(string)$_SESSION['actor']);
+$reimbursement=($deferReceiptTransfer??false)
+    ?$reimbursementService->previewForEntry($r['id'])
+    :$reimbursementService->forEntry($r['id']);
 $reimbursementMessages=$financeFrameMessages??(isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[]);
 $reimbursementText=static fn(string$s,array$v=[]):string=>\Kulturhus\Native\Language\ReimbursementMessages::text($s,$reimbursementMessages,$v);
 $reimbursementBase=['view'=>'finance','tab'=>'receipts','entry'=>$r['id']];$reimbursementCommands=new ReimbursementCommands($db,(string)$_SESSION['actor']);
-$reimbursementCredit=$reimbursementService->isCredit($r['id']);if($reimbursementCredit&&!$reimbursement)return;
+$reimbursementCredit=$receiptIsCredit??$reimbursementService->isCredit($r['id']);if($reimbursementCredit&&!$reimbursement)return;
 $reimbursementCurrent=(new \Kulturhus\Verein\Finance($db,(string)$_SESSION['actor']))->entry($r['id']);
 $reimbursementWritable=$finance->canWrite()&&!$reimbursementCredit&&$reimbursementCurrent['status']!=='cancelled'&&!$reimbursementCurrent['reversed_on'];
 $reimbursementFormError??='';$reimbursementSavedState??=null;
@@ -60,9 +63,23 @@ if($reimbursementSettled)$reimbursementStatus='Zahlung zugeordnet · Erstattung 
  <?php elseif(($reimbursementWritable&&!$reimbursement&&in_array($reimbursementCurrent['payment_state'],['open','partial'],true))||$reimbursementEditable):
  $editKey=$reimbursementOperation===$reimbursementEditOperation?$reimbursementKey:bin2hex(random_bytes(16));
  if($reimbursement):?><h3><?=e($reimbursementText($reimbursementEditOperation==='reopen'?'Erstattung wieder öffnen':'Offene Erstattung berichtigen'))?></h3><p><?=e($reimbursementText('Mitglied, Rechnungsempfänger und Notiz vor einer neuen Freigabe prüfen. Bereits gespeicherte Angaben bleiben im Verlauf lesbar.'))?></p><?php endif;
- try{[$memberSearch,$memberPage]=ReimbursementForm::search($_GET,'reimbursement_member');$memberList=$reimbursementCommands->members($memberSearch,$memberPage);?>
+ try{
+  [$memberSearch,$memberPage]=ReimbursementForm::search($_GET,'reimbursement_member');
+  $previewMembers=($deferReceiptTransfer??false) && !$reimbursement
+      && !isset($_GET['reimbursement_member_search']) && !isset($_GET['reimbursement_member_page']);
+  $memberList=$reimbursementCommands->members($memberSearch,$memberPage,$previewMembers);?>
  <form method="get" class="form-stack" data-reimbursement-member-search><?php foreach($reimbursementBase as$name=>$value)echo hidden($name,$value);?><label><?=e($reimbursementText('Mitglied suchen'))?><input class="form-control" name="reimbursement_member_search" value="<?=e($memberSearch)?>" maxlength="200" type="search"></label><button class="btn btn-outline"><?=e($reimbursementText('Suchen'))?></button></form>
- <p><?=e($reimbursementText($memberList['count']===1?'1 Mitglied · Seite {page} von {pages}':'{count} Mitglieder · Seite {page} von {pages}',$memberList))?></p><nav class="reimbursement-pages" aria-label="<?=e($reimbursementText('Mitgliederseiten'))?>"><?php foreach([-1=>'Vorherige',1=>'Nächste']as$offset=>$label):$p=$memberList['page']+$offset;if($p>=1&&$p<=$memberList['pages']):?><a class="btn btn-outline" href="<?=e(url($reimbursementBase+['reimbursement_member_search'=>$memberSearch,'reimbursement_member_page'=>$p]).'#reimbursement')?>"><?=e($reimbursementText($label))?></a><?php endif;endforeach?></nav>
+ <?php if($memberList['count']===null):?>
+ <p><?=e($reimbursementText('Erste 20 Mitglieder'))?> · <a data-reimbursement-member-total href="<?=e(url($reimbursementBase+['reimbursement_member_page'=>1]).'#reimbursement')?>"><?=e($reimbursementText('Gesamtzahl anzeigen'))?></a></p>
+ <?php else:?>
+ <p><?=e($reimbursementText($memberList['count']===1?'1 Mitglied · Seite {page} von {pages}':'{count} Mitglieder · Seite {page} von {pages}',$memberList))?></p>
+ <?php endif?>
+ <nav class="reimbursement-pages" aria-label="<?=e($reimbursementText('Mitgliederseiten'))?>">
+ <?php foreach([-1=>'Vorherige',1=>'Nächste']as$offset=>$label):
+  $p=$memberList['page']+$offset;
+  if($p>=1&&($memberList['pages']===null||$p<=$memberList['pages'])):?>
+  <a class="btn btn-outline" href="<?=e(url($reimbursementBase+['reimbursement_member_search'=>$memberSearch,'reimbursement_member_page'=>$p]).'#reimbursement')?>"><?=e($reimbursementText($label))?></a>
+ <?php endif;endforeach?></nav>
  <form method="post" action="<?=e($reimbursementAction($reimbursementEditOperation,$editKey))?>" class="form-stack" data-reimbursement-create data-reimbursement-edit="<?=e($reimbursementEditOperation)?>"><?=csrf().hidden('action',ReimbursementActionOriginals::ACTIONS[$reimbursementEditOperation]).hidden('id',$r['id']).hidden('request_key',$editKey).hidden('entry_version',$reimbursementScalar('entry_version',(string)$r['version']));if($reimbursement)echo hidden('claim_id',$reimbursementScalar('claim_id',$reimbursement['id'])).hidden('claim_version',$reimbursementScalar('claim_version',(string)$reimbursement['version']))?>
  <div class="form-grid"><label><?=e($reimbursementText('Mitglied auswählen'))?><select class="form-control" name="reimbursement_contact" required><option value=""><?=e($reimbursementText('Bitte auswählen'))?></option><?php $selected=$reimbursementScalar('reimbursement_contact',$reimbursement['contact_id']??'');if($selected!==''&&!in_array($selected,array_column($memberList['rows'],'id'),true)):?><option value="<?=e($selected)?>" selected><?=e($selected===($reimbursement['contact_id']??null)?$reimbursement['contact_name']:$selected)?></option><?php endif;foreach($memberList['rows']as$member):?><option value="<?=e($member['id'])?>" <?=$member['id']===$selected?'selected':''?>><?=e($member['name'])?></option><?php endforeach?></select></label><label><?=e($reimbursementText('Rechnung steht auf'))?><select class="form-control" name="invoice_recipient"><?php $knownRecipient=$reimbursementScalar('invoice_recipient',$reimbursement['invoice_recipient']??'club');if(!isset(ExpenseReimbursements::RECIPIENTS[$knownRecipient])):?><option value="<?=e($knownRecipient)?>" selected><?=e($knownRecipient)?></option><?php endif;foreach(ExpenseReimbursements::RECIPIENTS as$value=>$label):?><option value="<?=e($value)?>" <?=$value===$reimbursementScalar('invoice_recipient',$reimbursement['invoice_recipient']??'club')?'selected':''?>><?=e($reimbursementText($label))?></option><?php endforeach?></select></label></div>
  <label><?=e($reimbursementText('Notiz (optional)'))?><textarea class="form-control" name="notes"><?=e($reimbursementScalar('notes',$reimbursement['notes']??''))?></textarea></label><?php if($reimbursement):?><label><?=e($reimbursementText('Begründung'))?><textarea class="form-control" name="reason" required maxlength="500"><?=e($reimbursementScalar('reason'))?></textarea></label><?php endif?><p class="muted"><?=e($reimbursementText('Rechnung auf Mitglied: Bruttobuchung ohne Vorsteuerabzug. Originalrechnung und Zahlungsnachweis am Beleg ablegen.'))?></p><button class="btn btn-solid theme-primary"><?=e($reimbursementText('Erstattung prüfen'))?></button><?=hidden(ReimbursementForm::COMPLETE,'1')?><?php $reimbursementRecheck();$reimbursementReadLink($editKey);?></form>

@@ -246,13 +246,32 @@ final class ManagerPageAssets
   'xml-text-preview.css',
   'xml-text-preview.js',
  ];
+ // JSON goes into a single-quoted HTML attribute. Also prevent character reference expansion.
+ private const JSON_FLAGS=JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP;
+
  public static function manifest():array
+ {
+  return self::registry()['assets'];
+ }
+
+ public static function registry():array
+ {
+  $production=getenv('VEREIN_MODE')==='production';
+  $native=getenv('KH_NATIVE_MANAGER')==='1';
+  $compiled=__DIR__.'/compiled-manager-assets.php';
+  if($production && $native && is_file($compiled))return require $compiled;
+
+  $index=__DIR__.'/asset-versions.json';
+  $versions=$production && is_file($index)
+    ? json_decode((string)file_get_contents($index),true,4,JSON_THROW_ON_ERROR) : [];
+  return self::buildRegistry($versions,$native);
+ }
+
+ /** Only registries in source code can add files. The index supplies hashes, never names. */
+ public static function buildRegistry(array $versions,bool $native):array
  {
   $assets=[];
   $root=dirname(__DIR__,2);
-  $index=__DIR__.'/asset-versions.json';
-  $versions=getenv('VEREIN_MODE')==='production' && is_file($index)
-    ? json_decode((string)file_get_contents($index),true,4,JSON_THROW_ON_ERROR) : [];
   $version=static function(string $path)use($versions,$root):string{
    $relative=str_replace(DIRECTORY_SEPARATOR,'/',substr($path,strlen($root)+1));
    // Production bundles are indexed at build time. The asset endpoint
@@ -262,27 +281,49 @@ final class ManagerPageAssets
    return substr(hash_file('sha256',$path),0,16);
   };
   foreach(self::FILES as $file){
-   $path=$root.'/public/'.$file;
-   $assets[$file]=['url'=>$file.'?v='.$version($path),'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>in_array($file,['statement-history.js','application-pdf.js','preview-pan.js','system-status.js'],true)];
+   $hash=$versions['public/'.$file]??$version($root.'/public/'.$file);
+   $assets[$file]=['url'=>$file.'?v='.$hash,'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>in_array($file,['statement-history.js','application-pdf.js','preview-pan.js','system-status.js'],true)];
   }
-  if(getenv('KH_NATIVE_MANAGER')==='1'){
+  if($native){
    require_once dirname(__DIR__, 1).'/../native/bootstrap.php';
    foreach(\Kulturhus\Native\Integration\Assets::sources() as $file=>$path){
     $assets[$file]=['url'=>$file.'?v='.$version($path),'kind'=>str_ends_with($file,'.css')?'style':'script','module'=>\Kulturhus\Native\Web\BootstrapAssets::isModule($file)];
    }
   }
-  return $assets;
+  return ['assets'=>$assets,'json'=>json_encode($assets,self::JSON_FLAGS)];
+ }
+
+ /** The identity and available views belong only to the current session. */
+ public static function navigationJson(string $identity,array $views,?array $registry):string
+ {
+  $page=['protocol'=>1,'identity'=>$identity,'views'=>$views];
+  if($registry===null)return json_encode($page+['reuseAssets'=>true],self::JSON_FLAGS);
+  return substr(json_encode($page,self::JSON_FLAGS),0,-1).',"assets":'.$registry['json'].'}';
  }
  /** Load registered module styles before the first paint, preserving their cascade order. */
- public static function versionHtml(string $html,array $assets):string
+ public static function versionHtml(string $html,array $assets,int $metadataBytes=0):string
  {
+  // The layout records the byte boundary before the first asset. The
+  // escaped language and navigation metadata can be larger than the page.
+  $metadata='';
+  if($metadataBytes>0){
+   $metadata=substr($html,0,$metadataBytes);
+   $html=substr($html,$metadataBytes);
+  }
   $html=preg_replace_callback('/(<(?:script|link)\b[^>]*?\s(?:src|href)=")([a-zA-Z0-9.-]+\.(?:js|css))(?:\?[^"<>]*)?("[^>]*>)/i',static function(array $m)use($assets):string{
    return isset($assets[$m[2]])?$m[1].htmlspecialchars($assets[$m[2]]['url'],ENT_QUOTES,'UTF-8').$m[3]:$m[0];
   },$html);
   $parts=preg_split('/(<body\b[^>]*>)/i',$html,2,PREG_SPLIT_DELIM_CAPTURE);
-  if(count($parts)!==3||!str_contains($parts[0],'</head>'))return $html;
-  $registered=[];foreach($assets as$asset)if(($asset['kind']??null)==='style')$registered[htmlspecialchars($asset['url'],ENT_QUOTES,'UTF-8')]=true;
-  $styles='';$body=preg_replace_callback('/<link\b(?=[^>]*\brel="stylesheet")[^>]*\bhref="([^"]+)"[^>]*>/i',static function(array$m)use($registered,&$styles):string{if(!isset($registered[$m[1]]))return$m[0];$styles.=$m[0];return '';},$parts[2]);
-  return str_replace('</head>',$styles.'</head>',$parts[0]).$parts[1].$body;
+  if(count($parts)!==3||!str_contains($parts[0],'</head>'))return $metadata.$html;
+  // Check only links present in this page, not every stylesheet in every module.
+  $styles='';
+  $body=preg_replace_callback('/<link\b(?=[^>]*\brel="stylesheet")[^>]*\bhref="([^"]+)"[^>]*>/i',static function(array $m)use($assets,&$styles):string{
+   $name=explode('?',$m[1],2)[0];
+   $asset=$assets[$name]??null;
+   if(($asset['kind']??null)!=='style'||htmlspecialchars($asset['url'],ENT_QUOTES,'UTF-8')!==$m[1])return $m[0];
+   $styles.=$m[0];
+   return '';
+  },$parts[2]);
+  return $metadata.str_replace('</head>',$styles.'</head>',$parts[0]).$parts[1].$body;
  }
 }

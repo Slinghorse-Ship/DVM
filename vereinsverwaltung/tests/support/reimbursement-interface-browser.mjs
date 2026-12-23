@@ -26,6 +26,16 @@ try{
  for(const app of['front','direct'])for(const locale of['de','en'])for(const js of[true,false])for(const role of['admin','reader']){
   const origin=f.origins[app],{c,p}=await context(origin,js,locale,role),english=locale==='en';
   try{for(const entry of[f.data.cases[0].create,f.data.cases[0].pay,f.data.expense,f.data.cashExpense]){await p.goto(receipt(origin,entry),{waitUntil:'domcontentloaded'});const card=p.locator('#reimbursement');check(await card.getAttribute('data-reimbursement-entry')===entry,'actual opened source stays exact');if(entry===f.data.cashExpense)check(await p.locator('.payment-reversal-workspace').count()===0,'paid private single-cash reimbursement offers no general reversal workflow');const text=await card.innerText();check(text.includes(english?'Private advance':'Private Vorleistung'),'current personal language');if(role==='reader')check(await card.locator('form[method=post]').count()===0,'financial reader receives no reimbursement write form');await dimensions(p,js,[app,locale,js,role,entry].join('/'));views++;}
+   if(role==='admin'&&app==='front'&&english===js){
+    await p.goto(receipt(origin,f.data.cases[0].create),{waitUntil:'domcontentloaded'});
+    const total=p.locator('[data-reimbursement-member-total]');
+    const options=p.locator('[data-reimbursement-create] select[name=reimbursement_contact] option');
+    const first=await options.allTextContents();
+    check(first.length===21&&await total.innerText()===(english?'Show total':'Gesamtzahl anzeigen'),'untouched receipt has one prompt, twenty names and an explicit count link');
+    await Promise.all([p.waitForURL(u=>u.searchParams.get('reimbursement_member_page')==='1',{waitUntil:'domcontentloaded'}),total.click()]);
+    check(await total.count()===0&&JSON.stringify(await options.allTextContents())===JSON.stringify(first),'requesting a count keeps the first twenty members unchanged');
+    check((await p.locator('#reimbursement').innerText()).includes(english?'members · Page 1 of':'Mitglieder · Seite 1 von'),'explicit total shows the original member count and pagination');
+   }
    if(role==='admin'){await p.goto(receipt(origin,f.data.cases[0].create,{reimbursement_member_search:'Own reimbursement search member',reimbursement_member_page:'2'}),{waitUntil:'domcontentloaded'});check(await p.locator('[data-reimbursement-create] select[name=reimbursement_contact] option').count()===2,'real bounded last member page has exactly one original member');await p.goto(receipt(origin,f.data.cases[0].create,{reimbursement_member_search:'0'}),{waitUntil:'domcontentloaded'});check(await p.locator('[name=reimbursement_member_search]').inputValue()==='0','literal zero member search retained');views+=2;}
   }finally{await c.close();}
  }

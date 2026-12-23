@@ -208,6 +208,20 @@ final class ManagerMessages
         return $result;
     }
     public static function text(string $source,array $messages):string{return $messages[self::key($source)]??$source;}
+    /** Browser controls already carry the source text, including the four
+     * namespaced lookup helpers. Keep the entire dictionary if any label
+     * differs: a source-valued content label can take priority over a media
+     * translation with the same spelling. */
+    public static function browserJson(array $messages):string
+    {
+        $labels=self::browser($messages);
+        foreach($labels as $key=>$value){
+            $source=preg_replace('/^(?:photo|media|content|minutes):/','',(string)$key);
+            if($source!==$value)return json_encode($labels,JSON_THROW_ON_ERROR);
+        }
+        return '{}';
+    }
+
     public static function browser(array $messages):array
     {
         $out=[];foreach(self::ENGLISH+FreeListMessages::ENGLISH+ControlMessages::ENGLISH+array_intersect_key(CalendarMessages::ENGLISH,array_flip(CalendarMessages::BROWSER)) as$source=>$translation)$out[$source]=self::text($source,$messages);foreach(MemberBankMessages::BROWSER as$source)$out[$source]=MemberBankMessages::text($source,$messages);foreach(GemaMessages::BROWSER as$source)$out[$source]=GemaMessages::text($source,$messages);foreach(InventoryIndividualMessages::BROWSER as$source)$out[$source]=InventoryIndividualMessages::text($source,$messages);foreach(InventoryMoveMessages::BROWSER as$source)$out[$source]=InventoryMoveMessages::text($source,$messages);foreach(InventoryItemMessages::BROWSER as$source)$out[$source]=InventoryItemMessages::text($source,$messages);foreach(InventoryCatalogueMessages::BROWSER as$source)$out[$source]=InventoryCatalogueMessages::text($source,$messages);foreach(MemberProfileMessages::BROWSER as$source)$out[$source]=MemberProfileMessages::text($source,$messages);foreach(DocumentMessages::BROWSER as$source)$out[$source]=DocumentMessages::text($source,$messages);foreach(PhotoMessages::ENGLISH as$source=>$translation)$out['photo:'.$source]=PhotoMessages::text($source,$messages);foreach(MediaMessages::BROWSER as$source)$out['media:'.$source]=MediaMessages::text($source,$messages);foreach(ContentMessages::BROWSER as$source)$out['content:'.$source]=ContentMessages::text($source,$messages);foreach(InventoryRecognitionMessages::ENGLISH as$source=>$translation)$out[$source]=InventoryRecognitionMessages::text($source,$messages);foreach(MinutesMessages::ENGLISH as$source=>$translation)$out['minutes:'.$source]=MinutesMessages::text($source,$messages);return $out;

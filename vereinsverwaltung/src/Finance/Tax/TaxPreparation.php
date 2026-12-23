@@ -2,18 +2,9 @@
 namespace Kulturhus\Verein;
 use PDO;
 use DomainException;
-require_once __DIR__.'/TaxAnnualReport.php';
-require_once __DIR__.'/TaxYearNotes.php';
-require_once __DIR__.'/TaxDeclarationGuide.php';
-require_once __DIR__.'/TaxForm2025.php';
-require_once __DIR__.'/TaxFormWorkingPaper.php';
-require_once __DIR__.'/TaxEricAdapter.php';
-require_once dirname(__DIR__, 2).'/Finance/Balance/BalanceLedger.php';
-require_once dirname(__DIR__, 2).'/Finance/Balance/BalanceSegments.php';
-require_once dirname(__DIR__, 2).'/Finance/Balance/BalanceSegmentExport.php';
-require_once dirname(__DIR__, 2).'/Finance/Balance/BalanceClearings.php';
-require_once dirname(__DIR__, 2).'/Finance/Balance/BalanceTaxReconciliations.php';
-require_once dirname(__DIR__, 2).'/Finance/Balance/BalancePeriodExport.php';
+// Opening the year selector only needs document metadata. Load the balance
+// and working-paper services through the shared class map when building a report.
+require_once dirname(__DIR__, 2).'/autoload.php';
 
 /** Recorded data and explicit annual notes; no ERiC submission or tax assessment. */
 final class TaxPreparation
@@ -23,13 +14,14 @@ final class TaxPreparation
     private function access(bool $write=false):array{try{$a=Permissions::actor($this->db,$this->actor);}catch(DomainException$e){throw new DomainException($e->getMessage(),403,$e);}if(!in_array($a['finance_access'],['read','write'],true))throw new DomainException('Finanz-Leserecht für Steuerunterlagen erforderlich.',403);if($write&&$a['finance_access']!=='write')throw new DomainException('Finanz-Schreibrecht zum Speichern der Jahresunterlagen erforderlich.',403);return $a;}
     public function attachments():array
     {
-        $this->access();return array_values(array_filter((new Documents($this->db,$this->actor))->listing(),fn($d)=>$d['scopes']===['finance']&&$d['origin']==='upload'&&$d['mime']==='application/pdf'));
+        $this->access();
+        return (new Documents($this->db,$this->actor))->taxPdfList();
     }
     public function attachmentsPage(string $search='',int $page=1):array
     {
         if(!mb_check_encoding($search,'UTF-8')||strlen($search)>200||$page<1||$page>1000000)throw new DomainException('Nachweissuche und Seitenangabe vollständig prüfen.',422);
-        $rows=$this->attachments();$query=mb_strtolower($search,'UTF-8');if($query!=='')$rows=array_values(array_filter($rows,static fn(array$row):bool=>str_contains(mb_strtolower($row['title']."\n".$row['document_date']."\n".$row['id'],'UTF-8'),$query)));
-        $count=count($rows);$pages=max(1,(int)ceil($count/6));$page=min($page,$pages);$rows=array_slice($rows,($page-1)*6,6);return compact('rows','count','page','pages','search');
+        $this->access();
+        return (new Documents($this->db,$this->actor))->taxPdfList($search,$page);
     }
     public function attachmentChoice(string $id):array
     {
@@ -179,14 +171,24 @@ final class TaxPreparation
         if(!class_exists(\ZipArchive::class))throw new DomainException('ZIP-Laufzeit fehlt.');$bundle=$this->build($from,$to,$activity,$selected,$yearNotes,$guide);
         if($expectedHash!==null&&(!preg_match('/^[a-f0-9]{64}$/D',$expectedHash)||!hash_equals($bundle['hash'],$expectedHash)))throw new DomainException('Daten oder Anlagen wurden seit der Vorschau geändert. Bitte die Vorschau erneut erstellen und prüfen.',409);
         if($annualCase!==null){unset($bundle['snapshot']['preview_hash']);$bundle['snapshot']['tax_auto_package']=$annualCase;$bundle['hash']=hash('sha256',self::json($bundle['snapshot']));$bundle['snapshot']['preview_hash']=$bundle['hash'];$bundle['files']['datenstand.json']=self::json($bundle['snapshot']);}
-        $path=tempnam(sys_get_temp_dir(),'kh-tax-');if($path===false)throw new DomainException('Arbeitsdatei fehlt.');chmod($path,0600);
-        try{$zip=new \ZipArchive();if($zip->open($path,\ZipArchive::OVERWRITE)!==true)throw new DomainException('ZIP konnte nicht erstellt werden.');foreach($bundle['files'] as $name=>$bytes)if(!$zip->addFromString($name,$bytes))throw new DomainException('Datei konnte nicht gebündelt werden.');if(!$zip->close())throw new DomainException('ZIP konnte nicht abgeschlossen werden.');$bytes=file_get_contents($path);}finally{if(is_file($path))unlink($path);}
+        $bytes=FinanceArchive::consume($bundle['files']);
         return (new Documents($this->db,$this->actor))->generated('koerperschaftsteuer-'.$from.'-'.$to.'.zip',$bytes,['title'=>'Körperschaftsteuer – Arbeitsunterlagen '.$from.'–'.$to,'kind'=>'export','scope'=>'finance','document_date'=>date('Y-m-d'),'notes'=>'Gespeicherter Vorbereitungsstand mit Jahreszahlen, Sphären und Ergänzungen. Nicht an das Finanzamt übermittelt. Finanz-Leserecht erforderlich.'],$key,$bundle['snapshot'],fn():array=>$this->access(true));
     }
     public function saved(string $id):array
     {
-        $a=$this->access();$docs=new Documents($this->db,$this->actor);$d=$docs->document($id);$f=$docs->file($id);$snapshot=json_decode($f['snapshot'],true,512,JSON_THROW_ON_ERROR);
-        if($d['origin']!=='generated'||$d['kind']!=='export'||$d['scopes']!==['finance']||!is_array($snapshot)||($snapshot['kind']??'')!=='tax_preparation'||!in_array((int)($snapshot['version']??0),[2,3],true)||($snapshot['club']??'')!==$a['club_id'])throw new DomainException('Dieser gespeicherte Vorbereitungsstand ist nicht verfügbar.');
+        $a=$this->access();
+        return $this->verifiedPackage((new Documents($this->db,$this->actor))->document($id),$a['club_id']);
+    }
+    /** Only accept metadata from an authorised document read in this service.
+     * Pin the exact revision and avoid transferring the ZIP for form defaults. */
+    private function verifiedPackage(array $d,string $club):array
+    {
+        if($d['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+        $f=DocumentCatalog::query($this->db,'SELECT snapshot,created_at FROM document_files
+            WHERE club_id=? AND document_id=? AND revision=?',[$club,$d['id'],$d['revision']])->fetch();
+        if(!$f)throw new DomainException('Dokumentversion nicht verfügbar.');
+        $snapshot=json_decode($f['snapshot'],true,512,JSON_THROW_ON_ERROR);
+        if($d['origin']!=='generated'||$d['kind']!=='export'||$d['scopes']!==['finance']||!is_array($snapshot)||($snapshot['kind']??'')!=='tax_preparation'||!in_array((int)($snapshot['version']??0),[2,3],true)||($snapshot['club']??'')!==$club)throw new DomainException('Dieser gespeicherte Vorbereitungsstand ist nicht verfügbar.');
         $expected=$snapshot['preview_hash']??'';$copy=$snapshot;unset($copy['preview_hash']);if(!is_string($expected)||!hash_equals($expected,hash('sha256',self::json($copy))))throw new DomainException('Der gespeicherte Datenstand konnte nicht geprüft werden.');
         return ['snapshot'=>$snapshot,'hash'=>$expected,'files'=>[],'document'=>$d,'saved_at'=>$f['created_at']];
     }
@@ -205,14 +207,31 @@ final class TaxPreparation
     }
     public function recent():array
     {
-        $a=$this->access();$out=[];$docs=new Documents($this->db,$this->actor);
-        $ids=DocumentCatalog::query($this->db,"SELECT d.id FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id AND f.revision=1 WHERE d.club_id=? AND d.kind='export' AND d.origin='generated' AND d.state='active' AND CASE WHEN json_valid(f.snapshot) THEN json_extract(f.snapshot,'$.kind') ELSE NULL END='tax_preparation' AND CASE WHEN json_valid(f.snapshot) THEN json_extract(f.snapshot,'$.version') ELSE NULL END IN (2,3) ORDER BY d.created_at DESC,d.id DESC LIMIT 12",[$a['club_id']])->fetchAll();
-        foreach($ids as $row){try{$out[]=$docs->document($row['id']);}catch(DomainException){continue;}}return $out;
+        $this->access();
+        return (new Documents($this->db,$this->actor))->recentTaxPackages();
     }
     /** Reopen a saved working paper as a new draft; the archived file is never replaced. */
     public function editValues(string $id):array
     {
-        $s=$this->saved($id)['snapshot'];$notes=[];$decimal=static fn(?int $v):string=>$v===null?'':number_format($v/100,2,',','');
+        return self::draftValues($this->saved($id)['snapshot']);
+    }
+
+    /** Reuse the newest accessible, verified package ending in the selected year. */
+    public function latestEditValues(int $year):?array
+    {
+        $club=$this->access()['club_id'];
+        $docs=new Documents($this->db,$this->actor);
+        foreach($docs->recentTaxPackages($year) as $document){
+            try{
+                $snapshot=$this->verifiedPackage($document,$club)['snapshot'];
+                if((int)($snapshot['to']??0)===$year)return self::draftValues($snapshot);
+            }catch(DomainException){continue;}
+        }
+        return null;
+    }
+    private static function draftValues(array $s):array
+    {
+        $notes=[];$decimal=static fn(?int $v):string=>$v===null?'':number_format($v/100,2,',','');
         foreach($s['year_notes'] as $year=>$n){
             $row=array_intersect_key($n,array_flip(['record_completeness','record_completeness_note','valuation_note','reserves_status','funds_use_status','funds_use_note','corrections_status']));
             foreach(['receivables','liabilities','fixed_assets_book_value','other_assets'] as $key)$row[$key]=$decimal($n[$key.'_cents']??null);

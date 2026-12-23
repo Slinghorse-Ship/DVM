@@ -1,6 +1,8 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
-use DomainException;use PDO;
+use DomainException;
+use PDO;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 /** Reviewed inputs use existing accounting positions. No automatic rounding adjustment. */
 final class InvoicePositionReview
 {
@@ -37,31 +39,100 @@ final class InvoicePositionReview
  }
  public static function forEntry(PDO $db,string $actor,string $entry):array
  {
-  $e=(new Finance($db,$actor))->entry($entry);$q=$db->prepare('SELECT ordinal,item_id,description FROM invoice_position_items WHERE club_id=? AND entry_id=? ORDER BY ordinal,item_id');$q->execute([$e['club_id'],$entry]);$rows=[];$inventory=new Inventory($db,$actor);foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){try{$item=$inventory->item($row['item_id']);$row['label']=$item['code'].' · '.$item['name'];$row['can_open']=true;}catch(DomainException){$row['label']='Gegenstand – kein aktueller Zugriff';$row['can_open']=false;}$rows[]=$row;}return $rows;
+  if(!$db->inTransaction())return Permissions::lockedRead($db,$actor,fn()=>self::forEntry($db,$actor,$entry));
+  $finance=new Finance($db,$actor);
+  $e=$finance->entry($entry);
+  if($finance->emptyReceiptPanel($entry,'items'))return [];
+  $q=$db->prepare('SELECT ordinal,item_id,description FROM invoice_position_items WHERE club_id=? AND entry_id=? ORDER BY ordinal,item_id');
+  $q->execute([$e['club_id'],$entry]);
+  return self::withItemLabels($db,$actor,$q->fetchAll(PDO::FETCH_ASSOC));
+ }
+ public static function withItemLabels(PDO $db,string $actor,array $rows):array
+ {
+  if(!$rows)return [];
+  $inventory=new Inventory($db,$actor);
+  $items=$inventory->canRead()?$inventory->invoiceItems(array_column($rows,'item_id')):[];
+  foreach($rows as &$row){
+   $item=$items[$row['item_id']]??null;
+   $row['label']=$item?$item['code'].' · '.$item['name']:'Gegenstand – kein aktueller Zugriff';
+   $row['can_open']=$item!==null;
+  }
+  unset($row);
+  return $rows;
  }
  public static function details(PDO $db,string $actor,string $entry,bool $current=false):array
  {
-  if($current&&!$db->inTransaction())throw new DomainException('Aktuelle Positionsdetails benötigen einen offenen Speichervorgang.');$finance=new Finance($db,$actor);$e=$current?$finance->currentEntry($entry):$finance->entry($entry);$q=$db->prepare('SELECT ordinal,details_json,actor_id,created_at FROM invoice_position_details WHERE club_id=? AND entry_id=? ORDER BY ordinal'.($current?' FOR SHARE NOWAIT':''));$q->execute([$e['club_id'],$entry]);$out=[];foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){$details=json_decode((string)$r['details_json'],true,64);if(!is_array($details))continue;$out[]=['ordinal'=>(int)$r['ordinal'],'details'=>$details,'actor_id'=>$r['actor_id'],'created_at'=>$r['created_at']];}return $out;
+  if($current&&!$db->inTransaction())throw new DomainException('Aktuelle Positionsdetails benötigen einen offenen Speichervorgang.');
+  $finance=new Finance($db,$actor);
+  $e=$current?$finance->currentEntry($entry):$finance->entry($entry);
+  // Approval and item display share one snapshot. The payment check always locks fresh rows.
+  static $last;
+  $page=!$current && Permissions::verifiedPage($db,$actor)?$db->pageRead():null;
+  $key=[$e['club_id'],$actor,$entry];
+  if($page && ($last[$page]['key']??null)===$key)return $last[$page]['details'];
+  $q=$db->prepare('SELECT ordinal,details_json,actor_id,created_at FROM invoice_position_details WHERE club_id=? AND entry_id=? ORDER BY ordinal'.($current?' FOR SHARE NOWAIT':''));
+  $q->execute([$e['club_id'],$entry]);
+  $details=self::decodeDetails($q->fetchAll(PDO::FETCH_ASSOC));
+  if($page){
+   $last??=new \WeakMap();
+   $last[$page]=['key'=>$key,'details'=>$details];
+  }
+  return $details;
+ }
+ public static function decodeDetails(array $rows):array
+ {
+  $out=[];foreach($rows as $r){$details=json_decode((string)$r['details_json'],true,64);if(!is_array($details))continue;$out[]=['ordinal'=>(int)$r['ordinal'],'details'=>$details,'actor_id'=>$r['actor_id'],'created_at'=>$r['created_at']];}return $out;
  }
  /** Captured invoice labels precede later accounting edits. Never substitute a later label. */
  public static function originalDescriptions(PDO $db,string $actor,string $entry):array
  {
-  $own=!$db->inTransaction();try{
-   if($own)$db->beginTransaction();$e=(new Finance($db,$actor))->entry($entry);
-   $q=$db->prepare("SELECT previous_positions FROM accounting_revisions WHERE club_id=? AND object_type='entry' AND object_id=? ORDER BY version LIMIT 1");$q->execute([$e['club_id'],$entry]);$previous=$q->fetchColumn();
-   if($previous!==false){$rows=json_decode((string)$previous,true,64);if(!is_array($rows)||!array_is_list($rows))$rows=[];}
-   else{$q=$db->prepare('SELECT ordinal,description FROM accounting_positions WHERE club_id=? AND entry_id=? ORDER BY ordinal');$q->execute([$e['club_id'],$entry]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);}
-   $out=[];foreach($rows as$row)if(is_array($row)&&isset($row['ordinal'])&&is_string($row['description']??null)&&(int)$row['ordinal']>0&&(int)$row['ordinal']<=50)$out[(int)$row['ordinal']]=$row['description'];
-   if($own)$db->commit();return$out;
-  }catch(\Throwable$failure){if($own&&$db->inTransaction())$db->rollBack();throw$failure;}
+  if(!$db->inTransaction())return Permissions::lockedRead($db,$actor,fn()=>self::originalDescriptions($db,$actor,$entry));
+  $finance=new Finance($db,$actor);
+  $e=$finance->entry($entry);
+  $rows=$finance->unrevisedReceiptPositions($entry);
+  if($rows===null){
+   $q=$db->prepare("SELECT previous_positions FROM accounting_revisions WHERE club_id=? AND object_type='entry' AND object_id=? ORDER BY version LIMIT 1");
+   $q->execute([$e['club_id'],$entry]);
+   $previous=$q->fetchColumn();
+   if($previous!==false){
+    $rows=json_decode((string)$previous,true,64);
+    if(!is_array($rows)||!array_is_list($rows))$rows=[];
+   }else{
+    $q=$db->prepare('SELECT ordinal,description FROM accounting_positions WHERE club_id=? AND entry_id=? ORDER BY ordinal');
+    $q->execute([$e['club_id'],$entry]);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+   }
+  }
+  $out=[];
+  foreach($rows as $row){
+   if(!is_array($row)||!isset($row['ordinal'])||!is_string($row['description']??null))continue;
+   $ordinal=(int)$row['ordinal'];
+   if($ordinal>0&&$ordinal<=50)$out[$ordinal]=$row['description'];
+  }
+  return $out;
  }
  public static function save(PDO $db,string $actor,string $entry,array $review):void
  {
-  $finance=new Finance($db,$actor);if(!$finance->canWrite())throw new DomainException('Finanz-Schreibrecht erforderlich.');if(!$db->inTransaction())throw new DomainException('Positionszuordnung muss zusammen mit dem Beleg gespeichert werden.');$e=$finance->entry($entry);$inventory=new Inventory($db,$actor);
-  foreach($review['details']??[] as $ordinal=>$detail)$db->prepare('INSERT INTO invoice_position_details VALUES(?,?,?,?,?,?)')->execute([$e['club_id'],$entry,$ordinal,json_encode($detail,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$actor,gmdate('c')]);
-  foreach($review['links'] as $ordinal=>$items)foreach($items as $id=>$version){
-   if(!$inventory->canWrite())throw new DomainException('Inventar-Schreibrecht für Positionszuordnungen erforderlich.');$item=$inventory->item($id);if(!$item['active']||(int)$item['version']!==$version)throw new DomainException('Ein Positionsgegenstand wurde inzwischen geändert. Bitte erneut auswählen.');
-   $db->prepare('INSERT INTO invoice_position_items VALUES(?,?,?,?,?,?,?,?)')->execute([$e['club_id'],$entry,$ordinal,$id,$version,$review['positions'][$ordinal-1]['description'],$actor,gmdate('c')]);
+  $finance=new Finance($db,$actor);
+  if(!$finance->canWrite())throw new DomainException('Finanz-Schreibrecht erforderlich.');
+  if(!$db->inTransaction())throw new DomainException('Positionszuordnung muss zusammen mit dem Beleg gespeichert werden.');
+  $e=$finance->entry($entry);
+  $inventory=new Inventory($db,$actor);
+  $ids=[];
+  foreach($review['links'] as $items)foreach($items as $id=>$version)$ids[$id]=true;
+  if($ids&&!$inventory->canWrite())throw new DomainException('Inventar-Schreibrecht für Positionszuordnungen erforderlich.');
+  $itemsById=$inventory->invoiceItems(array_keys($ids),true);
+  $now=gmdate('c');
+  $details=[];$links=[];
+  foreach($review['details']??[] as $ordinal=>$detail){
+   $details[]=[$e['club_id'],$entry,$ordinal,json_encode($detail,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$actor,$now];
   }
+  foreach($review['links'] as $ordinal=>$items)foreach($items as $id=>$version){
+   $item=$itemsById[$id];
+   if(!$item['active']||(int)$item['version']!==$version)throw new DomainException('Ein Positionsgegenstand wurde inzwischen geändert. Bitte erneut auswählen.');
+   $links[]=[$e['club_id'],$entry,$ordinal,$id,$version,$review['positions'][$ordinal-1]['description'],$actor,$now];
+  }
+  PreparedQueries::insertRows($db,'INSERT INTO invoice_position_details (club_id,entry_id,ordinal,details_json,actor_id,created_at)',$details);
+  PreparedQueries::insertRows($db,'INSERT INTO invoice_position_items (club_id,entry_id,ordinal,item_id,item_version,description,actor_id,created_at)',$links);
  }
 }

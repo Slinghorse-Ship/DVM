@@ -2,7 +2,7 @@
 use Kulturhus\Verein\{PartnershipBookPlans,PartnershipHoldingReview,PartnershipCapitalBasis,OutgoingInvoices,Documents};
 $holdingItems=array_filter($report['asset_schedule']['items']??[],static fn($i)=>($i['method']??null)===PartnershipBookPlans::METHOD);
 if(!$holdingItems)return;
-$holdingDocs=array_filter((new Documents($db,(string)$_SESSION['actor']))->listing(),static fn($d)=>$d['state']==='active'&&in_array('finance',$d['scopes'],true));
+$holdingDocs=($balanceEvidenceOptions??=(new Documents($db,(string)$_SESSION['actor']))->financialEvidenceOptions());
 $componentLabels=['capital_share_cents'=>'Kapitalanteil','supplementary_share_cents'=>'Anteil aus Ergänzungsbilanzen','special_share_cents'=>'Anteil aus Sonderbilanzen'];
 $capitalKinds=['contribution'=>'Einlage / tatsächliche Kapitalzuführung','withdrawal'=>'Entnahme / tatsächlicher Kapitalabgang','assessed_profit'=>'Festgestellter Gewinnanteil','assessed_loss'=>'Festgestellter Verlustanteil'];
 $bookKinds=['impairment'=>'Wertminderung','writeup'=>'Wertaufholung','disposal'=>'Abgang','addition'=>'Zuführung'];

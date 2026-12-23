@@ -20,7 +20,10 @@ trait PaymentGroupReversals
     private function groupReversalDocuments(string $entry):array
     {
         if(!$this->db->inTransaction())throw new DomainException('Ursprüngliche Belege gemeinsam prüfen.');
-        $a=$this->actor();$q=$this->db->prepare("SELECT d.id,f.revision,f.sha256,f.bytes FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id LEFT JOIN document_files newer ON newer.club_id=f.club_id AND newer.document_id=f.document_id AND newer.revision>f.revision WHERE l.club_id=? AND l.source_type='entry' AND l.source_id=? AND d.state='active' AND newer.revision IS NULL ORDER BY d.id FOR SHARE NOWAIT");$q->execute([$a['club_id'],$entry]);$rows=$q->fetchAll();$out=[];$docs=new Documents($this->db,$this->actorId);
+        $a=$this->actor();$q=$this->db->prepare("SELECT d.id,f.revision,f.sha256,f.bytes
+            FROM document_links l JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id
+            ".Documents::LOCKED_FILE_JOIN."
+            WHERE l.club_id=? AND l.source_type='entry' AND l.source_id=? AND d.state='active' ORDER BY d.id FOR SHARE NOWAIT");$q->execute([$a['club_id'],$entry]);$rows=$q->fetchAll();$out=[];$docs=new Documents($this->db,$this->actorId);
         foreach($rows as$row){$read=$docs->currentFinancialOriginal($row['id'],(int)$row['revision']);if($read['trashed']||!hash_equals($row['sha256'],hash('sha256',$row['bytes'])))throw new DomainException('Ein ursprünglicher Beleg ist nicht unverändert zugänglich. Vor der gemeinsamen Gegenbuchung klären.',409);$out[]=$read;}
         return $out;
     }

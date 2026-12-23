@@ -15,7 +15,21 @@ final class Documents
     use TaxNoticeReads;
     use DocumentSourceChoices;
     use DocumentSourceOverview;
+
+    // Use LATEST_FILE_JOIN for display. When the caller locks document d and
+    // file f, the subquery also needs its own lock to see a concurrent revision.
+    // Ordering by the full key lets MySQL seek backwards even with outer
+    // references. Ordering by revision alone can sort and lock every version.
+    private const LATEST_FILE_KEY="JOIN document_files f
+        ON f.club_id=d.club_id AND f.document_id=d.id AND f.revision=(
+            SELECT v.revision FROM document_files v FORCE INDEX (PRIMARY)
+            WHERE v.club_id=d.club_id AND v.document_id=d.id
+            ORDER BY v.club_id DESC,v.document_id DESC,v.revision DESC LIMIT 1";
+    public const LATEST_FILE_JOIN=self::LATEST_FILE_KEY.')';
+    public const LOCKED_FILE_JOIN=self::LATEST_FILE_KEY.' FOR SHARE NOWAIT)';
+
     public const KINDS=['receipt'=>'Eingangsbeleg','invoice'=>'Ausgangsbeleg','donation'=>'Spendennachweis','certificate'=>'Zuwendungsbescheinigung','membership'=>'Mitgliederdokument','inventory'=>'Inventarnachweis','photo'=>'Foto','other'=>'Vereinsdokument','record'=>'Interner Vorgangsnachweis','export'=>'Export','preview'=>'Dokumentvorschau'];
+    private static ?\WeakMap $pageReceipts=null;
     private ?array $readActor=null;
     private ?array $readFolders=null;
     private ?bool $readBoard=null;
@@ -37,15 +51,55 @@ final class Documents
     }
     /** Load each required folder at most once, even when many receipts
      * share a path. Missing ancestors and cycles are rejected by path(). */
-    private function ancestorFolders(string $club,array $ids,bool $locked=false):array
+    private function ancestorFolders(string $club,array $ids,bool $locked=false,bool $complete=false):array
     {
         $remaining=array_fill_keys($ids,true);
+        static $paths;
+        $page=$remaining && Permissions::verifiedPage($this->db,$this->actorId)?$this->db->pageRead():null;
+        $known=$page?($paths[$page]??null):null;
+        $parentsById=$known && $known['club']===$club && $known['actor']===$this->actorId?$known['parents']:[];
         $folders=[];
+        // A non-locking page can read all paths in one snapshot. Keep the
+        // per-level locking traversal for mutations. path() checks each scope,
+        // detects cycles and enforces the same depth limit on both paths.
+        if(!$locked&&!$complete&&$remaining&&count($remaining)<=500){
+            $marks=implode(',',array_fill(0,count($remaining),'?'));
+            $q=$this->q("WITH RECURSIVE ancestors AS (
+                SELECT club_id,id,parent_id,name,scope,admission_only,0 AS depth
+                FROM document_folders WHERE club_id=? AND id IN ($marks)
+                UNION DISTINCT
+                SELECT p.club_id,p.id,p.parent_id,p.name,p.scope,p.admission_only,a.depth+1
+                FROM ancestors a JOIN document_folders p ON p.club_id=a.club_id AND p.id=a.parent_id
+                WHERE a.depth<30
+            ) SELECT id,parent_id,name,scope,admission_only FROM ancestors",[$club,...array_keys($remaining)]);
+            foreach($q as $row)$folders[$row['id']]=$row;
+            if($page && count($folders)<=500){
+                $parents=array_column($folders,'parent_id','id');
+                if(count($parents)+count($parentsById)<=500)$parents+=$parentsById;
+                $paths??=new \WeakMap();
+                $paths[$page]=['actor'=>$this->actorId,'club'=>$club,'parents'=>$parents];
+            }
+            return $folders;
+        }
+        // Only the keys are hints. Read every row under its own lock, then
+        // follow any changed parent links using the current rows below.
+        if($locked && $complete && $parentsById){
+            foreach($ids as $id){
+                while(isset($parentsById[$id]) && count($remaining)<500){
+                    $id=$parentsById[$id];
+                    if(isset($remaining[$id]))break;
+                    $remaining[$id]=true;
+                }
+            }
+        }
         for($depth=0;$remaining&&$depth<=30;++$depth){
             $parents=[];
             foreach(array_chunk(array_keys($remaining),500) as $batch){
                 $marks=implode(',',array_fill(0,count($batch),'?'));
-                $q=$this->q("SELECT id,parent_id,name,scope,admission_only FROM document_folders
+                $columns=$complete?'*':'id,parent_id,name,scope,admission_only';
+                // A scan on club_id alone can lock unrelated folders for large batches.
+                $index=$locked?' FORCE INDEX (PRIMARY)':'';
+                $q=$this->q("SELECT $columns FROM document_folders$index
                     WHERE club_id=? AND id IN ($marks)".($locked?" FOR SHARE NOWAIT":""),[$club,...$batch]);
                 foreach($q as $row){
                     $folders[$row['id']]=$row;
@@ -119,13 +173,75 @@ final class Documents
             $this->audit($target,'folder',$version+1,['name'=>$name,'parent'=>$parent,'scope'=>$scope]);return $target;
         });
     }
+    // One checked source and one attachment list across panels of the same verified page.
+    // Each reader still checks its scope. Never share across actors, clubs or transactions.
+    private static ?\WeakMap $pageSource=null;
+    private static ?\WeakMap $pageAttachments=null;
+
+    /** A readable invoice review has already selected the expense, its direct
+     * attachments and their sources in this same snapshot. Only an identical
+     * folder with the same access rules can supply the source path. */
+    private function reviewedSource(object $page,string $club,string $id):?array
+    {
+        $batch=self::$invoiceAttachments[$page]??null;
+        if(!$batch || $batch['actor']!==$this->actorId || $batch['club']!==$club
+            || !class_exists(InvoiceApprovals::class,false))return null;
+        $docId=InvoiceApprovals::displayedEvidence($this->db,$this->actorId,$id)['only_document']??null;
+        $doc=$docId!==null?($batch['rows'][$docId]??null):null;
+        if(!$doc || $doc['state']!=='active' || $doc['trashed'] || $doc['admission_only'])return null;
+        foreach($doc['links'] as $link){
+            if($link['club_id']!==$club || $link['source_type']!=='entry' || $link['source_id']!==$id
+                || (int)$link['available']!==1 || $link['folder_id']!==$doc['folder_id'])continue;
+            self::$pageAttachments??=new \WeakMap();
+            self::$pageAttachments[$page]=['key'=>[$this->actorId,$club,'entry',$id],'rows'=>[$doc]];
+            return $link+['path'=>$doc['path']];
+        }
+        return null;
+    }
+
     public function source(string $type,string $id,bool $write=false):array
     {
         if(!isset(DocumentCatalog::TYPES[$type]))throw new DomainException('Unbekannte Zuordnung.');$club=$this->actor()['club_id'];
         $scope=match($type){'entry','goods','account'=>'finance','contact','application'=>'members','item','loan'=>'inventory','appointment'=>'orga'};$this->allow([$scope],$write,$type==='application');
-        $r=$this->q('SELECT * FROM document_sources WHERE club_id=? AND source_type=? AND source_id=?',[$club,$type,$id])->fetch();
-        if(!$r||!$r['available']||!DocumentCatalog::raw($this->db,$club,$type,$id))throw new DomainException('Zugeordneter Vorgang nicht verfügbar.');$r['path']=$this->path($r['folder_id']);return $r;
+        $page=Permissions::verifiedPage($this->db,$this->actorId)?$this->db->pageRead():null;
+        if($page){
+            $cached=self::$pageSource[$page]??null;
+            $last=($cached['actor']??null)===$this->actorId?$cached['source']:null;
+            if($last && $last['club_id']===$club && $last['source_type']===$type && $last['source_id']===$id)return $last;
+        }
+        $unlinked=false;
+        $reviewed=$page && !$write && $type==='entry'?$this->reviewedSource($page,$club,$id):null;
+        if($reviewed!==null){
+            $r=$reviewed;
+        }elseif($page && $type==='entry'){
+            // The join verifies the same receipt as DocumentCatalog::raw. No attachment metadata is exposed.
+            $r=$this->q("SELECT s.*,EXISTS(SELECT 1 FROM document_links l
+                        WHERE l.club_id=s.club_id AND l.source_type=s.source_type AND l.source_id=s.source_id) AS has_links
+                    FROM document_sources s JOIN finance_entries e ON e.club_id=s.club_id AND e.id=s.source_id
+                    WHERE s.club_id=? AND s.source_type='entry' AND s.source_id=? AND s.available=1",[$club,$id])->fetch();
+            if(!$r)throw new DomainException('Zugeordneter Vorgang nicht verfügbar.');
+            $unlinked=!(bool)$r['has_links'];
+            unset($r['has_links']);
+        }else{
+            $r=$this->q('SELECT * FROM document_sources WHERE club_id=? AND source_type=? AND source_id=?',[$club,$type,$id])->fetch();
+            if(!$r||!$r['available']||!DocumentCatalog::raw($this->db,$club,$type,$id))throw new DomainException('Zugeordneter Vorgang nicht verfügbar.');
+        }
+        if($page){
+            if($reviewed===null)$r['path']=$this->readContext(fn()=>$this->path($r['folder_id']),[$r['folder_id']]);
+            self::$pageSource??=new \WeakMap();
+            self::$pageSource[$page]=['actor'=>$this->actorId,'source'=>$r,'unlinked'=>$unlinked];
+        }else $r['path']=$this->path($r['folder_id']);
+        return $r;
     }
+    /** Only a verified, accessible source with no links can skip the invoice file lookups.
+     * Unknown sources still use each format's own document and validation checks. */
+    public function receiptWithoutLinks(string $id):bool
+    {
+        if(!Permissions::verifiedPage($this->db,$this->actorId))return false;
+        try{$this->source('entry',$id);}catch(DomainException){return false;}
+        return self::$pageSource[$this->db->pageRead()]['unlinked'];
+    }
+
     public function canSource(string $type,string $id,bool $write=false):bool {try{$this->source($type,$id,$write);return true;}catch(DomainException){return false;}}
     public function writableSources():array
     {
@@ -261,8 +377,7 @@ final class Documents
                 (SELECT h.action FROM document_history h WHERE h.club_id=d.club_id AND h.document_id=d.id
                     AND h.action IN ('trashed','trash-restored') ORDER BY h.sequence DESC LIMIT 1) AS trash_action,
                 CASE WHEN json_valid(r.result_json) THEN json_extract(r.result_json,'$.fields') END fields_json
-            FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id
-                AND f.revision=(SELECT MAX(v.revision) FROM document_files v WHERE v.club_id=d.club_id AND v.document_id=d.id)
+            FROM documents d ".self::LATEST_FILE_JOIN."
             LEFT JOIN invoice_recognition r ON r.club_id=d.club_id AND r.document_id=d.id AND r.state='ready'
                 AND r.parser_version=? AND r.revision=f.revision AND r.sha256=f.sha256
             WHERE d.club_id=? AND d.state='active' AND d.origin='upload' AND d.kind='receipt'
@@ -289,24 +404,220 @@ final class Documents
         },array_column($candidates,'folder_id'));
     }
 
+    // Revision lookups use (club_id, document_id, revision). With newly imported
+    // files the optimiser can otherwise scan the club's digest index for each file.
+    /** Compact form options with the current revision for evidence labels. The save operation rechecks each original. */
+    public function financialEvidenceOptions(bool $taxNoticesOnly=false):array
+    {
+        $club=Permissions::finance($this->db,$this->actorId)['club_id'];
+        $filter=$taxNoticesOnly?" AND BINARY d.origin='upload' AND BINARY d.kind IN ('other','record') AND BINARY f.mime='application/pdf'":"";
+        $extra=$taxNoticesOnly?',d.notes':'';
+        $candidates=$this->q("SELECT d.id,d.title,f.revision,d.origin,d.kind,d.scopes,d.folder_id,d.admission_only$extra,
+                CASE WHEN d.origin='generated' AND d.kind='preview' THEN f.snapshot ELSE NULL END protection_snapshot
+            FROM documents d ".self::LATEST_FILE_JOIN."
+            WHERE d.club_id=? AND BINARY d.state='active' $filter AND ".self::NOT_TRASHED."
+            ORDER BY d.document_date DESC,d.created_at DESC,d.id",[$club])->fetchAll();
+        return $this->readContext(function()use($candidates,$club,$taxNoticesOnly){
+            if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+            $options=[];
+            foreach($candidates as $row){
+                if($taxNoticesOnly&&!preg_match('/steuer|freistell|bescheid|finanzamt/u',mb_strtolower($row['title'].' '.$row['notes'],'UTF-8')))continue;
+                $scopes=self::documentScopes($row);
+                if(!in_array('finance',$scopes,true))continue;
+                $admission=(bool)$row['admission_only'];
+                try{
+                    $this->allow($scopes,false,$admission);
+                    $this->path($row['folder_id'],$admission);
+                }catch(DomainException){continue;}
+                $options[]=['id'=>$row['id'],'title'=>$row['title'],'revision'=>$row['revision']];
+            }
+            return $options;
+        },array_column($candidates,'folder_id'));
+    }
+
+    private static function documentScopes(array $r):array
+    {
+        $r['scopes']=json_decode($r['scopes'],true);
+        if($r['origin']==='generated'&&$r['kind']==='preview'){$snapshot=json_decode($r['protection_snapshot']??'',true);$r['scopes']=array_values(array_unique(array_merge($r['scopes'],DocumentProtection::previewScopes(is_array($snapshot)?$snapshot:[]))));sort($r['scopes']);}
+        return $r['scopes'];
+    }
     public function document(string $id,bool $write=false,bool $includeTrash=false):array
     {
-        $r=$this->q("SELECT d.*,f.name,f.mime,f.sha256,f.revision,length(f.bytes) size,CASE WHEN d.origin='generated' AND d.kind='preview' THEN f.snapshot ELSE NULL END protection_snapshot FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id AND f.revision=(SELECT MAX(revision) FROM document_files v WHERE v.club_id=d.club_id AND v.document_id=d.id) WHERE d.club_id=? AND d.id=?".($write&&$this->db->inTransaction()?' FOR UPDATE':''),[$this->actor()['club_id'],$id])->fetch();
+        if(!$write&&$this->db instanceof MySqlDatabaseConnection&&($page=$this->db->pageRead())){
+            $cached=$this->pageReceipt($page,$id,$includeTrash);
+            if($cached!==null)return $cached;
+        }
+        $r=$this->q("SELECT d.*,f.name,f.mime,f.sha256,f.revision,length(f.bytes) size,CASE WHEN d.origin='generated' AND d.kind='preview' THEN f.snapshot ELSE NULL END protection_snapshot FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id AND f.revision=(SELECT MAX(revision) FROM document_files v FORCE INDEX (PRIMARY) WHERE v.club_id=d.club_id AND v.document_id=d.id) WHERE d.club_id=? AND d.id=?".($write&&$this->db->inTransaction()?' FOR UPDATE':''),[$this->actor()['club_id'],$id])->fetch();
         if($r){$r['trashed']=$this->q("SELECT action FROM document_history WHERE club_id=? AND document_id=? AND action IN ('trashed','trash-restored') ORDER BY sequence DESC LIMIT 1",[$r['club_id'],$id])->fetchColumn()==='trashed';if($r['trashed']&&!$includeTrash)throw new DomainException('Rechnung wurde gelöscht. Sie kann im Papierkorb wiederhergestellt werden.');}
-        if(!$r)throw new DomainException('Dokument nicht verfügbar.');if($write&&$r['origin']==='generated'&&$r['kind']==='certificate'&&$this->q('SELECT 1 FROM donation_receipts WHERE club_id=? AND document_id=?',[$this->actor()['club_id'],$id])->fetchColumn())throw new DomainException('Ausgestellte Bescheinigungen bleiben unverändert. Korrekturen erfolgen durch Storno am Spendenbeleg.');$r['scopes']=json_decode($r['scopes'],true);
-        if($r['origin']==='generated'&&$r['kind']==='preview'){$snapshot=json_decode($r['protection_snapshot']??'',true);$r['scopes']=array_values(array_unique(array_merge($r['scopes'],DocumentProtection::previewScopes(is_array($snapshot)?$snapshot:[]))));sort($r['scopes']);}
+        if(!$r)throw new DomainException('Dokument nicht verfügbar.');if($write)$this->checkCertificate($r);$r['scopes']=self::documentScopes($r);
         unset($r['protection_snapshot']);$this->allow($r['scopes'],$write,(bool)$r['admission_only']);$r['path']=$this->path($r['folder_id'],(bool)$r['admission_only']);$r['links']=$this->links($id);$r['references']=$this->references($r);return $r;
     }
+    /** Hydrate at most one visible page, checking current permissions again for every original. */
+    public function documentPage(array $ids,bool $includeTrash=false):array
+    {
+        // Different sections request the same original. Retain just one authorised
+        // receipt (without file bytes) for the lifetime of a read-only SQL snapshot.
+        if(!$this->db instanceof MySqlDatabaseConnection||!($page=$this->db->pageRead())
+            ||count($ids)!==1||!is_string($ids[0]??null))return $this->visiblePage($ids,$includeTrash,false);
+        $cached=$this->pageReceipt($page,$ids[0],$includeTrash);
+        if($cached!==null)return [$cached];
+        $rows=$this->visiblePage($ids,$includeTrash,false);
+        if($rows[0]['origin']==='upload'&&$rows[0]['kind']==='receipt'){
+            self::$pageReceipts??=new \WeakMap();
+            self::$pageReceipts[$page]=['actor'=>$this->actorId,'row'=>$rows[0]];
+        }
+        return $rows;
+    }
+
+    private function pageReceipt(object $page,string $id,bool $includeTrash):?array
+    {
+        $last=self::$pageReceipts[$page]??null;
+        if($last===null||$last['actor']!==$this->actorId||$last['row']['id']!==$id
+            ||$last['row']['club_id']!==$this->actor()['club_id']||(!$includeTrash&&$last['row']['trashed']))return null;
+        return $last['row'];
+    }
+
+    private const CHECK_BATCH=2000;
+
+    /** Within a check selection, reuse one authority and each ancestor chain
+     * only for the lifetime of this read. Never return denied metadata. */
+    public function availableCheckDocuments(array $ids):array
+    {
+        $club=BoardAccess::require($this->db,$this->actorId)['club_id'];
+        return $this->readContext(function()use($ids,$club){
+            if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+            $available=[];
+            foreach(array_chunk(array_unique($ids),self::CHECK_BATCH) as $batch){
+                $available+=$this->visiblePage($batch,false,true,true);
+            }
+            return $available;
+        },[]);
+    }
+
+    /** Reuse only complete authorised metadata from the invoice review on
+     * this page. Locked originals, bundles and trash use separate reads. */
+    private static ?\WeakMap $invoiceAttachments=null;
+
+    public function checkInvoiceAttachments(array $ids):void
+    {
+        $rows=$this->documentPage($ids);
+        if(!$rows || !Permissions::verifiedPage($this->db,$this->actorId))return;
+        self::$invoiceAttachments??=new \WeakMap();
+        self::$invoiceAttachments[$this->db->pageRead()]=[
+            'actor'=>$this->actorId,'club'=>$this->actor()['club_id'],'rows'=>array_column($rows,null,'id'),
+        ];
+    }
+
+    private function visiblePage(array $ids,bool $includeTrash,bool $forBundle,bool $checkOnly=false,?string $sourceClub=null):array
+    {
+        if(!$ids)return [];
+        if(count($ids)>($checkOnly?self::CHECK_BATCH:100)||array_filter($ids,static fn($id)=>!is_string($id)||$id===''))throw new DomainException('Ungültige Dokumentseite.');
+        $club=$this->actor()['club_id'];
+        if(self::$invoiceAttachments!==null && !$includeTrash && !$forBundle && !$checkOnly
+            && ($sourceClub===null || $sourceClub===$club) && Permissions::verifiedPage($this->db,$this->actorId)){
+            $batch=self::$invoiceAttachments[$this->db->pageRead()]??null;
+            if($batch && $batch['actor']===$this->actorId && $batch['club']===$club
+                && !array_diff_key(array_fill_keys($ids,true),$batch['rows'])){
+                return array_map(static fn($id)=>$batch['rows'][$id],array_values($ids));
+            }
+        }
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $columns=$checkOnly?'d.id,d.folder_id,d.scopes,d.admission_only,d.origin,d.kind':'d.*,f.name,f.mime,f.sha256,f.revision,LENGTH(f.bytes) size';
+        $active=$checkOnly?" AND BINARY d.state='active' AND JSON_TYPE(d.scopes)='ARRAY'":'';
+        $documents=$this->q("SELECT $columns,
+                CASE WHEN d.origin='generated' AND d.kind='preview' THEN f.snapshot ELSE NULL END protection_snapshot,
+                (SELECT h.action FROM document_history h WHERE h.club_id=d.club_id AND h.document_id=d.id
+                    AND h.action IN ('trashed','trash-restored') ORDER BY h.sequence DESC LIMIT 1) last_action
+            FROM documents d ".self::LATEST_FILE_JOIN."
+            WHERE d.club_id=? AND d.id IN ($marks)$active",[$club,...array_values($ids)])->fetchAll();
+        $folders=array_column($documents,'folder_id');
+        if($checkOnly){
+            $missing=array_diff_key(array_fill_keys($folders,true),$this->readFolders);
+            if($missing)$this->readFolders+=$this->ancestorFolders($club,array_keys($missing));
+        }
+        return $this->readContext(function()use($ids,$includeTrash,$documents,$club,$forBundle,$checkOnly,$sourceClub){
+            if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+            $visible=[];
+            foreach($documents as $row){
+                try{
+                    $row['trashed']=$row['last_action']==='trashed';
+                    if($row['trashed']&&!$includeTrash)throw new DomainException('Rechnung wurde gelöscht. Sie kann im Papierkorb wiederhergestellt werden.');
+                    $row['scopes']=self::documentScopes($row);
+                    unset($row['last_action'],$row['protection_snapshot']);
+                    $admission=(bool)$row['admission_only'];
+                    $this->allow($row['scopes'],false,$admission);
+                    $row['path']=$this->path($row['folder_id'],$admission);
+                    $visible[$row['id']]=$checkOnly?true:$row;
+                }catch(DomainException $denied){
+                    if(!$forBundle && $sourceClub===null)throw $denied;
+                }
+            }
+            if($sourceClub!==null){
+                if($club!==$sourceClub)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+                return $visible?$this->orderedDocuments($ids,$visible):[];
+            }
+            // In a bundle an inaccessible attachment is reported on its entry.
+            // Never disclose the reason or metadata for an omitted document.
+            if($forBundle)return $visible;
+            foreach($ids as $id)if(!isset($visible[$id]))throw new DomainException('Dokument nicht verfügbar.');
+            return $this->orderedDocuments($ids,$visible);
+        },$folders);
+    }
+
+    /** Fetch links once per authorised batch, then restore the caller's order. */
+    private function orderedDocuments(array $ids,array $visible):array
+    {
+        $club=$this->actor()['club_id'];
+        $marks=implode(',',array_fill(0,count($visible),'?'));
+        $links=$this->q("SELECT l.document_id,s.* FROM document_links l JOIN document_sources s
+            ON s.club_id=l.club_id AND s.source_type=l.source_type AND s.source_id=l.source_id
+            WHERE l.club_id=? AND l.document_id IN ($marks) ORDER BY l.document_id,s.label",
+            [$club,...array_keys($visible)])->fetchAll(PDO::FETCH_GROUP|PDO::FETCH_ASSOC);
+        $rows=[];
+        $tax=null;
+        foreach($ids as $id){
+            if(!isset($visible[$id]))continue;
+            $row=$visible[$id];
+            $row['links']=$links[$id]??[];
+            $row['references']=$this->references($row,$tax);
+            $rows[]=$row;
+        }
+        return $rows;
+    }
+
     /** Derived uses stay separate from user-editable document associations. */
-    private function references(array $document):array
+    private function references(array $document,?array &$tax=null):array
     {
         if(!$this->canScope('finance')||$document['origin']!=='upload'||$document['mime']!=='application/pdf'||!in_array('finance',$document['scopes'],true))return [];
-        $payload=$this->q("SELECT payload FROM club_settings WHERE club_id=? AND section='tax'",[$this->actor()['club_id']])->fetchColumn();
-        $tax=$payload?json_decode($payload,true):[];
+        $tax??=$this->taxNoticeSettings();
         if(!is_array($tax)||($tax['notice_document_id']??'')!==$document['id'])return [];
         return [['type'=>'tax_notice','label'=>'Steuereinstellungen · Hinterlegter Steuerbescheid','route'=>['view'=>'settings','section'=>'tax'],'automatic'=>true]];
     }
-    public function canEdit(string $id):bool {try{$this->document($id,true);return true;}catch(DomainException){return false;}}
+    private function taxNoticeSettings():array
+    {
+        if($this->db instanceof MySqlDatabaseConnection&&$this->db->pageRead()){
+            return (new Settings($this->db,$this->actorId))->section('tax')['data'];
+        }
+        $payload=$this->q("SELECT payload FROM club_settings WHERE club_id=? AND section='tax'",[$this->actor()['club_id']])->fetchColumn();
+        $tax=$payload?json_decode($payload,true):[];
+        return is_array($tax)?$tax:[];
+    }
+    private function checkCertificate(array $r):void
+    {
+        if($r['origin']==='generated'&&$r['kind']==='certificate'&&$this->q('SELECT 1 FROM donation_receipts WHERE club_id=? AND document_id=?',[$r['club_id'],$r['id']])->fetchColumn())throw new DomainException('Ausgestellte Bescheinigungen bleiben unverändert. Korrekturen erfolgen durch Storno am Spendenbeleg.');
+    }
+
+    /** For controls only. Mutations always load the current original with its write lock. */
+    private function editableDocument(string $id,bool $includeTrash=false):array
+    {
+        if(!$this->db instanceof MySqlDatabaseConnection||!$this->db->pageRead())return $this->document($id,true,$includeTrash);
+        $doc=$this->documentPage([$id],$includeTrash)[0];
+        $this->checkCertificate($doc);
+        $this->allow($doc['scopes'],true,(bool)$doc['admission_only']);
+        return $doc;
+    }
+
+    public function canEdit(string $id):bool {try{$this->editableDocument($id);return true;}catch(DomainException){return false;}}
     /** Atomic original-to-expense association, also usable inside Finance::createEntry's transaction. */
     public function linkExpense(string $id,int $version,string $entry,int $entryVersion=0,array $additional=[]):void
     {
@@ -340,10 +651,15 @@ final class Documents
     public function downloadFile(string $id,int $revision=0):array
     {
         $file=$this->file($id,$revision);
+        return $this->protectDownload($file,$id);
+    }
+
+    private function protectDownload(array $file,string $id,?string $kind=null):array
+    {
         if($file['mime']!=='application/pdf')return $file;
         $meta=json_decode((string)($file['snapshot']??''),true);
         if(in_array($meta['kind']??'',['donation_form_draft','donation_receipt','donation_collection','signed_dues_scan','donation-cover','annual_dues_draft','annual_donation_overview'],true)
-            ||in_array($this->document($id)['kind'],['donation','certificate'],true)){
+            ||in_array($kind??$this->document($id)['kind'],['donation','certificate'],true)){
             $file['bytes']=DocumentPreview::protectedDonation($file['bytes']);
             $file['sha256']=hash('sha256',$file['bytes']);
             $file['size']=strlen($file['bytes']);
@@ -351,15 +667,116 @@ final class Documents
         return $file;
     }
 
+    /** Original messages can contain attachments not in the current export selection. */
+    public function readableFinanceAttachments(array $ids):array
+    {
+        if(!$this->db->inTransaction())throw new DomainException('Belegpaket benötigt einen gemeinsamen Lesestand.');
+        Permissions::finance($this->db,$this->actorId);
+        return array_keys($this->visiblePage($ids,false,true));
+    }
+
+    /** Current attachments only. Fetch at most one page within the export's byte budget.
+     * Absent keys are restricted, null marks an accessible but inactive document. */
+    public function financeDownloads(array $ids,int $remaining):array
+    {
+        if(!$this->db->inTransaction())throw new DomainException('Belegpaket benötigt einen gemeinsamen Lesestand.');
+        $club=Permissions::finance($this->db,$this->actorId)['club_id'];
+        $visible=$this->visiblePage($ids,false,true);
+        $remaining=min(52428800,$remaining);
+        $out=[];$batch=[];$size=0;
+        foreach($visible as $id=>$row){
+            if($row['state']!=='active'){$out[$id]=null;continue;}
+            if($batch&&$size+$row['size']>2097152){
+                $this->appendDownloads($club,$batch,$remaining,$out);
+                $batch=[];$size=0;
+            }
+            $batch[$id]=$row;
+            $size+=(int)$row['size'];
+        }
+        if($batch)$this->appendDownloads($club,$batch,$remaining,$out);
+        return $out;
+    }
+
+    private function appendDownloads(string $club,array $batch,int &$remaining,array &$out):void
+    {
+        $args=[$club];
+        foreach($batch as $row){$args[]=$row['id'];$args[]=$row['revision'];}
+        $marks=implode(',',array_fill(0,count($batch),'(?,?)'));
+        $query=$this->q("SELECT document_id,revision,name,mime,bytes,
+                CASE WHEN mime='application/pdf' THEN snapshot END snapshot
+            FROM document_files WHERE club_id=? AND (document_id,revision) IN ($marks)",$args);
+        foreach($query as $file){
+            $id=$file['document_id'];
+            $doc=$batch[$id]??null;
+            if(!$doc||(int)$doc['revision']!==(int)$file['revision'])continue;
+            try{$file=$this->protectDownload($file,$id,$doc['kind']);}
+            catch(DomainException){continue;}
+            $remaining-=strlen($file['bytes']);
+            if($remaining<0)throw new DomainException('Belegpaket über 50 MB. Zeitraum eingrenzen.');
+            $out[$id]=['title'=>$doc['title'],'revision'=>(int)$file['revision'],
+                'name'=>$file['name'],'mime'=>$file['mime'],'bytes'=>$file['bytes']];
+        }
+    }
+
     public function file(string $id,int $revision=0):array
     {
         $d=$this->document($id);$revision=$revision?:$d['revision'];$file=$this->q('SELECT * FROM document_files WHERE club_id=? AND document_id=? AND revision=?',[$this->actor()['club_id'],$id,$revision])->fetch();if(!$file)throw new DomainException('Dokumentversion nicht verfügbar.');return $file;
     }
-    public function listing(array $filters=[]):array {return $this->readContext(fn()=>$this->listDocuments($filters));}
-    /** Small sorted source keys, with canonical checks for generated protected previews. */
-    public function libraryIndex(array $filters=[]):array
+    public function listing(array $filters=[]):array
     {
-        return $this->readContext(function()use($filters){
+        if(count($filters)===2 && !empty($filters['source_type']) && isset($filters['source_id'])){
+            return $this->linkedDocuments($filters['source_type'],$filters['source_id']);
+        }
+        return $this->readContext(fn()=>$this->listDocuments($filters));
+    }
+
+    /** The receipt, item and contact panels need only their own links.
+     * Use the normal folder, trash, preview and scope checks for each batch. */
+    private function linkedDocuments(string $type,string $id):array
+    {
+        $source=$this->source($type,$id);
+        $club=$source['club_id'];
+        $page=Permissions::verifiedPage($this->db,$this->actorId)?$this->db->pageRead():null;
+        $key=[$this->actorId,$club,$type,$id];
+        if($page && self::$pageSource[$page]['unlinked'])return [];
+        if($page && (self::$pageAttachments[$page]['key']??null)===$key)return self::$pageAttachments[$page]['rows'];
+        $ids=$this->q("SELECT d.id FROM document_links l
+            JOIN documents d ON d.club_id=l.club_id AND d.id=l.document_id
+            WHERE l.club_id=? AND l.source_type=? AND l.source_id=? AND d.state='active'
+            ORDER BY d.document_date DESC,d.created_at DESC,d.id",[$club,$type,$id])->fetchAll(PDO::FETCH_COLUMN);
+        $rows=[];
+        foreach(array_chunk($ids,100) as $batch){
+            foreach($this->visiblePage($batch,false,false,sourceClub:$club) as $row){
+                if($row['state']!=='active')continue;
+                foreach($row['links'] as $link){
+                    if($link['source_type']===$type && $link['source_id']===$id){$rows[]=$row;break;}
+                }
+            }
+        }
+        if($page && count($rows)<=100){
+            self::$pageAttachments??=new \WeakMap();
+            self::$pageAttachments[$page]=compact('key','rows');
+        }
+        return $rows;
+    }
+    /** Small sorted source keys, with canonical checks for generated protected previews. */
+    public function libraryIndex(array $filters=[],bool $withAssignment=false):array
+    {
+        return $this->libraryKeys($filters,$withAssignment,null);
+    }
+
+    /** Evidence links use the central library only, without workflow attachments. */
+    public function checkChoicePage(string $query,int $page):array
+    {
+        if($page<1)throw new DomainException('Ungültige Dokumentseite.');
+        $window=$this->libraryKeys(['q'=>$query,'state'=>'active'],false,$page);
+        $window['rows']=$this->documentPage(array_column($window['rows'],'id'));
+        return $window;
+    }
+
+    private function libraryKeys(array $filters,bool $withAssignment,?int $choicePage):array
+    {
+        return $this->readContext(function()use($filters,$withAssignment,$choicePage){
             $a=$this->actor();$term=self::text($filters['q']??'',150);$scope=self::text($filters['scope']??'',20);$folder=self::text($filters['folder']??'',100);
             if($scope!==''&&(!isset(DocumentCatalog::SCOPES[$scope])||!$this->canScope($scope)))throw new DomainException('Diese Dokumentansicht ist nicht verfügbar.');
             if($folder)$this->folder($folder);$type=$filters['source_type']??'';$source=$filters['source_id']??'';if($type)$this->source($type,$source);
@@ -377,13 +794,51 @@ final class Documents
             if($scope!==''){$where.=' AND ('.$preview.' OR JSON_CONTAINS(d.scopes,JSON_QUOTE(?)))';$args[]=$scope;}
             if(($filters['kind']??'')!==''){$where.=' AND BINARY d.kind=?';$args[]=$filters['kind'];}
             if($type){$where.=' AND EXISTS(SELECT 1 FROM document_links l JOIN document_sources s ON s.club_id=l.club_id AND s.source_type=l.source_type AND s.source_id=l.source_id WHERE l.club_id=d.club_id AND l.document_id=d.id AND l.source_type=? AND l.source_id=?)';array_push($args,$type,$source);}
-            if(($filters['unassigned']??'')==='1'){
-                $where.=" AND BINARY d.origin<>'generated' AND NOT EXISTS(SELECT 1 FROM document_links l JOIN document_sources s ON s.club_id=l.club_id AND s.source_type=l.source_type AND s.source_id=l.source_id WHERE l.club_id=d.club_id AND l.document_id=d.id)";
-                if($this->canScope('finance')){$payload=$this->q("SELECT payload FROM club_settings WHERE club_id=? AND section='tax'",[$a['club_id']])->fetchColumn();$tax=$payload?json_decode($payload,true):[];$notice=is_array($tax)?($tax['notice_document_id']??''):'';if(is_string($notice)&&$notice!==''){$where.=" AND NOT (d.id=? AND BINARY d.origin='upload' AND f.mime='application/pdf' AND JSON_CONTAINS(d.scopes,'\"finance\"'))";$args[]=$notice;}}
+            $projection='';
+            $onlyUnassigned=($filters['unassigned']??'')==='1';
+            if($onlyUnassigned||$withAssignment){
+                $unlinked="BINARY d.origin<>'generated' AND NOT EXISTS(SELECT 1 FROM document_links l JOIN document_sources s ON s.club_id=l.club_id AND s.source_type=l.source_type AND s.source_id=l.source_id WHERE l.club_id=d.club_id AND l.document_id=d.id)";
+                $notice=$this->canScope('finance')?($this->taxNoticeSettings()['notice_document_id']??''):'';
+                if(is_string($notice)&&$notice!==''){
+                    $unlinked.=" AND NOT (d.id=? AND BINARY d.origin='upload' AND f.mime='application/pdf' AND JSON_CONTAINS(d.scopes,'\"finance\"'))";
+                    // A projection is bound before WHERE; a filter comes last.
+                    if($onlyUnassigned)$args[]=$notice;else array_unshift($args,$notice);
+                }
+                if($onlyUnassigned){
+                    $where.=' AND '.$unlinked;
+                    if($withAssignment)$projection=',1 AS unassigned';
+                }else $projection=',('.$unlinked.') AS unassigned';
             }
-            $q=$this->q('SELECT d.id,d.document_date,d.created_at,'.$preview.' AS protected_preview FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id AND f.revision=(SELECT MAX(v.revision) FROM document_files v WHERE v.club_id=d.club_id AND v.document_id=d.id)'.$where.' ORDER BY d.document_date DESC,d.created_at DESC,d.id',$args);$index=[];
-            foreach($q as$row){if($row['protected_preview']){try{$doc=$this->document($row['id'],false,$state==='trash');}catch(DomainException){continue;}if($scope!==''&&!in_array($scope,$doc['scopes'],true))continue;}$index[]=['id'=>$row['id'],'document_date'=>$row['document_date'],'created_at'=>$row['created_at']];}
-            return $index;
+            // Only existence matters for the key list. The chosen documents are
+            // subsequently read at the latest revision, with all checks repeated.
+            $source=' FROM documents d'.$where.' AND EXISTS(SELECT 1 FROM document_files f
+                WHERE f.club_id=d.club_id AND f.document_id=d.id)';
+            $order=' ORDER BY BINARY d.document_date DESC,BINARY d.created_at DESC,BINARY d.id';
+            if($choicePage!==null){
+                $sql='SELECT d.id,COUNT(*) OVER() AS hits,MAX('.$preview.') OVER() AS protected_preview'.$source.$order.' LIMIT 6 OFFSET ';
+                $rows=$this->q($sql.(($choicePage-1)*6),$args)->fetchAll(PDO::FETCH_ASSOC);
+                if(!$rows&&$choicePage>1){
+                    $count=(int)$this->q('SELECT COUNT(*)'.$source,$args)->fetchColumn();
+                    if($count)$rows=$this->q($sql.Pagination::window($count,$choicePage,6)['offset'],$args)->fetchAll(PDO::FETCH_ASSOC);
+                }
+                // A generated preview may carry additional scopes in its snapshot.
+                // Never use an unchecked total or let a denied preview take a slot.
+                if(empty($rows[0]['protected_preview'])){
+                    $window=Pagination::window((int)($rows[0]['hits']??0),$choicePage,6);
+                    unset($window['offset']);
+                    return ['rows'=>$rows]+$window;
+                }
+            }
+            // Assignment also checks the MIME type of the current original.
+            if($withAssignment||$onlyUnassigned){
+                $source=' FROM documents d '.self::LATEST_FILE_JOIN.$where;
+            }
+            $q=$this->q('SELECT d.id,d.document_date,d.created_at,'.$preview.' AS protected_preview'.$projection.$source.$order,$args);$index=[];
+            foreach($q as$row){if($row['protected_preview']){try{$doc=$this->document($row['id'],false,$state==='trash');}catch(DomainException){continue;}if($scope!==''&&!in_array($scope,$doc['scopes'],true))continue;}$key=['id'=>$row['id'],'document_date'=>$row['document_date'],'created_at'=>$row['created_at']];
+                if($withAssignment)$key['unassigned']=(bool)$row['unassigned'];
+                $index[]=$key;
+            }
+            return $choicePage===null?$index:Pagination::slice($index,$choicePage,6);
         });
     }
     /** Permission-filtered views of the same document IDs, originals and version history. */

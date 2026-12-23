@@ -41,13 +41,26 @@ final class TransferRequests
     }
     private static function orderId(string $id):void{if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Überweisungsauftrag nicht verfügbar.',404);}
     private static function hash(array $review):string{unset($review['hash']);return hash('sha256',self::json($review));}
-    private function entrySource(string $id):array
+    private function entrySource(string $id,?array $displayedReview=null):array
     {
         $actor=$this->actor();$entry=(new Finance($this->db,$this->actorId))->currentEntry($id);if($entry['kind']!=='expense')throw new DomainException('Eigene Ausgabenrechnung für diesen Zahlungsauftrag auswählen.',422);
-        $approval=(new InvoiceApprovals($this->db,$this->actorId))->currentState($id);if(is_array($approval['last'])){$approval['last']['snapshot_sha256']=hash('sha256',$approval['last']['snapshot']);unset($approval['last']['snapshot']);}
+        $approval=(new InvoiceApprovals($this->db,$this->actorId))->currentState($id);
+        if($displayedReview!==null && $approval!==$displayedReview){
+            throw new DomainException('Rechnungsfreigabe oder Original wird gerade bearbeitet. Erneut prüfen.',409);
+        }
+        if(is_array($approval['last'])){$approval['last']['snapshot_sha256']=hash('sha256',$approval['last']['snapshot']);unset($approval['last']['snapshot']);}
         $reports=(new InvoicePaymentReports($this->db,$this->actorId))->summary($id,true);$originals=[];$unavailable=0;
         $ids=Db::run($this->db,"SELECT document_id FROM document_links WHERE club_id=? AND source_type='entry' AND source_id=? ORDER BY document_id FOR SHARE NOWAIT",[$actor['club_id'],$id])->fetchAll(PDO::FETCH_COLUMN);
-        foreach($ids as$document){try{$originals[]=(new Documents($this->db,$this->actorId))->currentFinancialDocument($document);}catch(DomainException $failure){if($failure->getCode()!==403)throw $failure;++$unavailable;}}
+        $documents=new Documents($this->db,$this->actorId);
+        if($approval['documents_readable'] && Permissions::verifiedPage($this->db,$this->actorId)){
+            $originals=$documents->reviewedInvoiceOriginals($ids);
+        }else{
+            // A restricted review counts denied files without disclosing their metadata.
+            foreach($ids as $document){
+                try{$originals[]=$documents->currentFinancialDocument($document);}
+                catch(DomainException $failure){if($failure->getCode()!==403)throw $failure;++$unavailable;}
+            }
+        }
         return compact('entry','approval','reports','originals','unavailable');
     }
     public function context(string $entry,string $id):array
@@ -55,30 +68,83 @@ final class TransferRequests
         self::orderId($id);return $this->read(function()use($entry,$id):array{$this->actor(true);$snapshot=$this->service()->decisionSnapshot($id);if($snapshot['order']['entry_id']!==$entry)throw new DomainException('Überweisungsauftrag dieser Rechnung nicht verfügbar.',404);return $snapshot;});
     }
     public function entry(string $entry):array{return $this->read(function()use($entry):array{$this->actor();return $this->entrySource($entry);});}
-    /** The current source decides the recipient; no separate local preparation is needed. */
+    /** Check the complete review before dropping the stored snapshot from
+     * the transfer payload. No form may use a different file or decision. */
+    public function reviewedEntry(string $entry,array $displayedReview):array
+    {
+        return $this->read(fn():array=>$this->entrySource($entry,$displayedReview));
+    }
+    /** Read the simple payment panel in one transaction. Only the locked
+     * entrySource can supply the review. Caller data is a comparison target. */
+    public function paymentSection(string $entry,string $order,?array $displayedReview):array
+    {
+        return $this->read(function()use($entry,$order,$displayedReview):array{
+            $actor=$this->actor();
+            $canWrite=$actor['finance_access']==='write';
+            $authorization=null;
+            if($canWrite){
+                try{$authorization=$this->authority();}
+                catch(DomainException $failure){if($failure->getCode()!==403)throw $failure;}
+            }
+            $invoice=$this->entrySource($entry,$displayedReview);
+            $current=$canWrite?$this->paymentOrder($entry,$order):null;
+            $row=$invoice['entry'];
+            $reviews=[];$reason='';
+            if($invoice['reports']['state']==='reported'){
+                $reason='Der Verein hat die Zahlung bereits gemeldet. Bitte nicht erneut überweisen.';
+            }elseif($authorization && in_array($row['payment_state'],['open','partial'],true) && $row['remaining_cents']>0){
+                try{
+                    // A null result means paymentOrder already checked every active order under lock.
+                    if($current===null)$reviews=$this->newPaymentReviews($authorization,$invoice);
+                    elseif($current['order']['state']==='prepared')$reviews=$this->resumePayment($entry,$current);
+                }catch(DomainException $failure){$reason=$failure->getMessage();}
+            }
+            return compact('invoice','current','reviews','reason')+['can_write'=>$canWrite,'can_pay'=>$authorization!==null];
+        });
+    }
+    /** Independent review for callers that have not loaded the payment panel. */
     public function paymentReviews(string $entry,?array $existing=null):array
     {
         return $this->read(function()use($entry,$existing):array{
-            $this->authority();
-            if($existing!==null){
-                $id=$existing['order']['id']??'';$current=$this->context($entry,$id);
-                if($current['order']['state']!=='prepared')throw new DomainException('Diesen Zahlungsauftrag im Bankdialog fortsetzen.',409);
-                $input=TransferInput::initial($entry,$id);$input['operation']='approve';$input['data']['reason']='Zahlung der freigegebenen Rechnung';
-                return [($current['source']['transfer_mode']??'standard')=>$this->prepare($input)];
-            }
-            $invoice=$this->entrySource($entry);(new InvoiceApprovals($this->db,$this->actorId))->assertApproved($entry,true);
-            $bank=(new Settings($this->db,$this->actorId))->section('bank')['data'];$account=(string)($bank['account_id']??'');
-            if($account==='')throw new DomainException('Zuerst das Vereinskonto in den Bankeinstellungen hinterlegen.',422);
-            $reference=(string)$invoice['entry']['display_number'];
-            if(preg_match('/(?:\A|\R|\\\\n)Lieferanten-Rechnungsnummer: ([^\r\n]+)/u',(string)($invoice['entry']['notes']??''),$match))$reference=trim($match[1]);
-            $purpose=trim(preg_replace('/[\x00-\x1f\x7f]+/u',' ',$reference.' · '.trim((string)$invoice['entry']['description'])));
-            $purpose=mb_substr($purpose,0,140,'UTF-8');$reviews=[];
-            foreach(['standard','instant']as$mode){
-                $input=TransferInput::initial($entry);$input['operation']='pay';$input['data']=array_replace($input['data'],['account'=>$account,'execution_date'=>Finance::today(),'purpose'=>$purpose,'transfer_mode'=>$mode,'reason'=>'Zahlung der freigegebenen Rechnung']);
-                $reviews[$mode]=$this->prepare($input);
-            }
+            $authorization=$this->authority();
+            if($existing!==null)return $this->resumePayment($entry,$this->context($entry,$existing['order']['id']??''));
+            $reviews=$this->newPaymentReviews($authorization,$this->entrySource($entry));
+            $this->service()->assertNoPendingOrder($entry);
             return $reviews;
         });
+    }
+    private function resumePayment(string $entry,array $current):array
+    {
+        if($current['order']['state']!=='prepared')throw new DomainException('Diesen Zahlungsauftrag im Bankdialog fortsetzen.',409);
+        $input=TransferInput::initial($entry,$current['order']['id']);
+        $input['operation']='approve';$input['data']['reason']='Zahlung der freigegebenen Rechnung';
+        return [($current['source']['transfer_mode']??'standard')=>$this->prepare($input)];
+    }
+    private function newPaymentReviews(array $authorization,array $invoice):array
+    {
+        if($invoice['approval']['status']!=='approved')throw new DomainException(InvoiceApprovals::APPROVAL_REQUIRED);
+        $entry=$invoice['entry']['id'];
+        $bank=(new Settings($this->db,$this->actorId))->section('bank')['data'];$account=(string)($bank['account_id']??'');
+        if($account==='')throw new DomainException('Zuerst das Vereinskonto in den Bankeinstellungen hinterlegen.',422);
+        $reference=(string)$invoice['entry']['display_number'];
+        if(preg_match('/(?:\A|\R|\\\\n)Lieferanten-Rechnungsnummer: ([^\r\n]+)/u',(string)($invoice['entry']['notes']??''),$match))$reference=trim($match[1]);
+        $purpose=trim(preg_replace('/[\x00-\x1f\x7f]+/u',' ',$reference.' · '.trim((string)$invoice['entry']['description'])));
+        $input=TransferInput::initial($entry);
+        $input['operation']='pay';
+        $input['data']=array_replace($input['data'],[
+            'account'=>$account,'execution_date'=>Finance::today(),'purpose'=>mb_substr($purpose,0,140,'UTF-8'),
+            'reason'=>'Zahlung der freigegebenen Rechnung',
+        ]);
+        $data=TransferInput::normalize($input)['data'];
+        $this->available();
+        $service=$this->service();
+        $previews=$service->paymentPreviews($entry,$data['account'],$data['execution_date'],$data['purpose']);
+        $reviews=[];
+        foreach($previews as $mode=>$preview){
+            $input['data']['transfer_mode']=$mode;
+            $reviews[$mode]=self::review($input,TransferInput::normalize($input),compact('authorization','invoice','preview'));
+        }
+        return $reviews;
     }
     /** Resume a still-running order instead of offering a second payment. */
     public function paymentOrder(string $entry,string $id=''):?array
@@ -107,8 +173,12 @@ final class TransferRequests
                 if(in_array($operation,['approve','export'],true))(new InvoiceApprovals($this->db,$this->actorId))->assertApproved($normalized['entry'],true);
                 if($operation==='export'){$approved=FinancePaymentAuthority::require($this->db,(string)$order['approved_by']);if((int)$approved['version']!==(int)$order['office_version'])throw new DomainException('Freigabeamt geändert. Auftrag neu prüfen.',409);$source['approval_office']=$approved;}
             }
-            $review=['input'=>$input,'normalized'=>$normalized,'source'=>$source,'no_transport'=>true,'no_new_money'=>true];return $review+['hash'=>self::hash($review)];
+            return self::review($input,$normalized,$source);
         });
+    }
+    private static function review(array $input,array $normalized,array $source):array
+    {
+        $review=['input'=>$input,'normalized'=>$normalized,'source'=>$source,'no_transport'=>true,'no_new_money'=>true];return $review+['hash'=>self::hash($review)];
     }
     public function accept(array $raw,string $key,string $reviewHash,bool $approved):array
     {

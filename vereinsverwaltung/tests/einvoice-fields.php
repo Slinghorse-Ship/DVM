@@ -15,4 +15,22 @@ check(EInvoiceFields::read(str_replace('<ram:TypeCode>380</ram:TypeCode>','<Type
 $ciiGross=str_replace('</rsm:CrossIndustryInvoice>','<rsm:SupplyChainTradeTransaction><ram:ApplicableHeaderTradeSettlement><ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:GrandTotalAmount>119.00</ram:GrandTotalAmount><ram:TotalPrepaidAmount>19.00</ram:TotalPrepaidAmount><ram:DuePayableAmount>100.00</ram:DuePayableAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation></ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>',$ciiInvoice);
 $ciiGrossFields=EInvoiceFields::read($ciiGross);check($ciiGrossFields['Rechnungsbetrag brutto']==='119.00'&&$ciiGrossFields['Zahlbetrag laut Datei']==='100.00','CII prepaid invoice distinguishes gross and payable');
 $ciiCreditFields=EInvoiceFields::read(str_replace('>380<','>381<',$ciiGross));check($ciiCreditFields['Belegart']==='Gutschrift'&&$ciiCreditFields['Rechnungsbetrag brutto']==='119.00','CII positive credit gross never makes document an invoice');
+$vatSuggestion=static fn(string $xml)=>\Kulturhus\Verein\InvoiceInbox::suggestions(EInvoiceFields::details($xml)['fields'])['classification_vat_rate']??null;
+$subtotal='<cac:TaxSubtotal><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>19.00</cbc:Percent></cac:TaxCategory></cac:TaxSubtotal>';
+$ublVat=str_replace('</Invoice>','<cac:TaxTotal><cbc:TaxAmount>19.00</cbc:TaxAmount>'.$subtotal.'</cac:TaxTotal></Invoice>',$prepaid);
+check($vatSuggestion($ublVat)==='19','UBL header rate matches tax on gross before prepayment');
+$twoRates=str_replace($subtotal,$subtotal.str_replace('19.00','7.00',$subtotal),$ublVat);
+check($vatSuggestion($twoRates)===null,'two UBL subtotals require manual review even when the total resembles one rate');
+$vatGroup='<ram:ApplicableTradeTax><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>19</ram:RateApplicablePercent></ram:ApplicableTradeTax>';
+$ciiVat=str_replace(['<ram:SpecifiedTradeSettlementHeaderMonetarySummation>','<ram:GrandTotalAmount>'],
+    ['<ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>'.$vatGroup.'<ram:SpecifiedTradeSettlementHeaderMonetarySummation>',
+    '<ram:TaxTotalAmount>19.00</ram:TaxTotalAmount><ram:GrandTotalAmount>'],$ciiGross);
+check($vatSuggestion($ciiVat)==='19','CII tax group and currency matched to header totals');
+check($vatSuggestion(str_replace($vatGroup,$vatGroup.str_replace('>19<','>7<',$vatGroup),$ciiVat))===null,
+    'multiple CII tax groups leave the single rate open');
+check($vatSuggestion(str_replace('>S<','>AE<',$ciiVat))===null,'reverse charge does not propose an ordinary rate');
+$hint=static fn(string $xml)=>\Kulturhus\Verein\InvoiceInbox::taxHint(['state'=>'ready']+EInvoiceFields::details($xml));
+check($hint($ublVat)['rate']==='19'&&$hint($ciiVat)['rate']==='19','same single VAT proposal for both XML formats');
+check($hint($twoRates)['mixed']&&$hint(str_replace($vatGroup,$vatGroup.str_replace('>19<','>7<',$vatGroup),$ciiVat))['mixed'],'multiple UBL and CII tax groups guide users to individual lines');
+check($hint(str_replace('>S<','>AE<',$ciiVat))['check'],'reverse charge gets explicit review guidance');
 echo "$checks combined XML field checks passed\n";

@@ -53,11 +53,27 @@ denied(fn()=>$tax->validate($second,(int)$tax->get($second)['version']),'damaged
 $restore=$tax->get($amend);$bad=$restore['form_data'];$bad['balance_preparation']['profile']['supplier']='Synthetic changed historical supplier';$db->prepare('UPDATE tax_filings SET form_data=? WHERE id=?')->execute([json_encode($bad),$amend]);
 denied(fn()=>$tax->validate($second,(int)$tax->get($second)['version']),'mutated original approval invalidates revision');$db->prepare('UPDATE tax_filings SET form_data=? WHERE id=?')->execute([json_encode($restore['form_data']),$amend]);
 check((new BalanceLedger($db,'board'))->report(2025,true)===$raw,'filing changes never alter original journal');
-$html=$render($second,'finance');check(str_contains($html,'tax-filing-balance-revision')&&str_contains($html,'synthetic-csrf')&&str_contains($html,'Vorherige Abgabe'),'revision UI shows source choice and CSRF form');
+$main=$render($second,'finance');
+check(str_contains($main,'value="balance-local-details"')&&!str_contains($main,'name="revision_status"'),'initial view offers the detail transition without loading the revision editor');
+$detailsPost=ownCompleteBalanceFormPost($main,'balance-local-details');
+$details=\Kulturhus\Verein\Web\BalanceFilingForm::handle($db,'finance',$_GET,$detailsPost,'synthetic-csrf',$_SESSION);
+check(($details['navigate']['filing']??null)===$second&&($details['navigate']['balance_local_details']??null)==='1','the complete unchanged form opens details for the same filing');
+$menu=$render($second,'finance',details:true);
+check(str_contains($menu,'Abgabeart bearbeiten')&&!str_contains($menu,'name="revision_status"'),'detail menu offers revision as a separate task');
+$html=$render($second,'finance',specialist:'Abgabeart bearbeiten');check(str_contains($html,'tax-filing-balance-revision')&&str_contains($html,'synthetic-csrf')&&str_contains($html,'Vorherige Abgabe'),'revision UI shows source choice and CSRF form');
 file_put_contents(__DIR__.'/balance-filing-revision-ui.html',$html);
-$html=$render($second,'member');check(!str_contains($html,'name="revision_status"'),'member cannot see revision form');
-$html=$render($second,'finance',['action'=>'tax-filing-balance-revision','filing'=>$second,'version'=>'1','revision_status'=>'B','revision_reason'=>'<preserved>','revision_legal_basis'=>'<legal>','revision_source'=>$amend]);
-check(str_contains($html,'&lt;preserved&gt;')&&!str_contains($html,'<preserved>')&&str_contains($html,'name="version" value="1"'),'rejected revision form preserves escaped inputs and stale version');
+require_once __DIR__.'/support/balance-filing-specialist-checks.php';
+$originalForm=ownSuccessfulSpecialist($html,'tax-filing-balance-revision');
+$rejected=array_replace($originalForm,['version'=>'1','revision_status'=>'B','revision_reason'=>'<preserved>','revision_legal_basis'=>'<legal>','revision_source'=>$amend]);
+denied(fn()=>\Kulturhus\Verein\Web\BalanceFilingForm::handle($db,'finance',$_GET,$rejected,'synthetic-csrf',$_SESSION),'version outside the selected source is refused');
+$rejectedHtml=(static function()use($db,$rejected):string{
+    $_POST=$rejected;$_SERVER['REQUEST_METHOD']='POST';
+    $balanceLocalHandled=true;$balanceLocalRead=false;$balanceLocalOutcome=null;$balanceLocalState=null;$balanceLocalError='Fassung prüfen.';
+    ob_start();require __DIR__.'/../views/Finance/Tax/tax-preparation.php';return ob_get_clean();
+})();
+$restored=ownSuccessfulSpecialist($rejectedHtml,'tax-filing-balance-revision');
+check(str_contains($rejectedHtml,'&lt;preserved&gt;')&&!str_contains($rejectedHtml,'<preserved>')&&$restored['revision_reason']==='<preserved>'&&$restored['revision_legal_basis']==='<legal>'&&$restored['version']===$originalForm['version'],'rejected revision retains escaped inputs and the session-bound original version');
+$html=$render($second,'member',details:true);check(!str_contains($html,'name="revision_status"'),'member cannot see revision form');
 class RevisionRedirect extends RuntimeException{public function __construct(public array $route){parent::__construct('Synthetic redirect');}}
 function redirectTo(array $route):never{throw new RevisionRedirect($route);}
 $controller=static function(array $post,string $actor='finance')use($db):array{$_POST=$post;$_SESSION=['actor'=>$actor];$action=$post['action'];try{require __DIR__.'/../src/Finance/Tax/TaxFilingActions.php';}catch(RevisionRedirect $e){return $e->route;}throw new RuntimeException('Missing redirect');};

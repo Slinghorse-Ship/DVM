@@ -95,14 +95,20 @@ final class WorkspaceAccess
             if ($this->facts!==null && Permissions::menuReadable($this->db)) {
                 $payload=$this->facts['tax'];
             } else {
+                $flag=Permissions::pageDepreciation($this->db,$this->actorId);
+                if($flag!==null)return $flag;
                 $q=$this->db->prepare("SELECT payload FROM club_settings WHERE club_id=? AND section='tax'");
                 $q->execute([$a['club_id']]);
                 $payload=$q->fetchColumn();
             }
-            if(!is_string($payload)||$payload==='')return false;
-            $data=json_decode($payload,true,512,JSON_THROW_ON_ERROR);
-            return is_array($data)&&(($data['accounting_basis']??'')==='balance'||in_array($data['depreciation_enabled']??false,[true,1,'1'],true));
+            return self::usesDepreciation($payload);
         }catch(\Throwable){return false;}
+    }
+    public static function usesDepreciation(mixed $payload):bool
+    {
+        if(!is_string($payload)||$payload==='')return false;
+        $data=json_decode($payload,true);
+        return is_array($data)&&(($data['accounting_basis']??'')==='balance'||in_array($data['depreciation_enabled']??false,[true,1,'1'],true));
     }
     private function editorial(string $module,string $tab):bool
     {

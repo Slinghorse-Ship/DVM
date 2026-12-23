@@ -79,3 +79,7 @@
 [data-invoice-archive] textarea{width:100%;max-width:100%;min-height:6rem;font-size:1rem;white-space:pre-wrap}
 [data-invoice-archive] .btn,[data-invoice-archive]>summary{font-size:1rem;min-height:44px;white-space:normal;overflow-wrap:anywhere}
 [data-invoice-archive] .btn{max-width:100%;display:inline-flex;align-items:center;justify-content:center;text-align:center}
+[data-line-suggestion]:not([hidden]){display:flex;flex-wrap:wrap;gap:.65rem;align-items:center;grid-column:1/-1;min-width:0;padding:1rem;border:1px solid #a2bfcf;border-radius:.65rem;background:var(--surface,#f6fafc);overflow-wrap:anywhere}
+[data-line-suggestion]>:is(p,strong,label){flex:1 1 100%;min-width:0;margin:0}
+[data-line-suggestion] .btn{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+[data-line-suggestion] select{max-width:100%;width:100%;min-width:0}

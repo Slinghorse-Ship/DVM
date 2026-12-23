@@ -4,6 +4,8 @@ $instantPreview=$orders->preview($invoice,$bank,'2099-12-31','Synthetic instant'
 check($instantPreview['execution_date']===date('Y-m-d')&&$instantPreview['transfer_mode']==='instant','instant preview is today, not future input');
 denied(fn()=>$orders->preview($invoice,$bank,date('Y-m-d'),'Test','unknown'),'unknown transfer mode rejected');
 $normalPreview=$orders->preview($invoice,$bank,date('Y-m-d'),'Synthetic instant');
+check($orders->paymentPreviews($invoice,$bank,$instantPreview['execution_date'],'Synthetic instant')===['standard'=>$normalPreview,'instant'=>$instantPreview],'paired choices preserve each preview and its exact hash');
+denied(fn()=>$orders->paymentPreviews($invoice,$bank,'2099-12-31','Synthetic instant'),'same-day choices cannot silently schedule a future transfer');
 check($normalPreview['hash']!==$instantPreview['hash'],'mode is part of immutable approval');
 denied(fn()=>$orders->prepare($invoice,$bank,date('Y-m-d'),'Synthetic instant',$instantPreview['hash'],$key(),'standard'),'instant approval cannot become normal');
 denied(fn()=>$orders->prepare($invoice,$bank,date('Y-m-d',strtotime('+1 day')),'Synthetic instant',$instantPreview['hash'],$key(),'instant'),'instant cannot be scheduled tomorrow');

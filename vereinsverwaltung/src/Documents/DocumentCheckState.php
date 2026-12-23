@@ -1,8 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein\Documents;
-use Kulturhus\Verein\{DocumentChecks,Documents,DocumentLibrary,Registry,LiveUploads};
+use Kulturhus\Verein\{DocumentChecks,Documents,Registry,LiveUploads};
 require_once __DIR__.'/DocumentCheckForm.php';
-require_once __DIR__.'/DocumentLibrary.php';
 require_once dirname(__DIR__).'/Infrastructure/Media/LiveUploads.php';
 
 /** Prepare one authorized original or one counted page before response headers. */
@@ -39,7 +38,7 @@ final class DocumentCheckState
     if(!$state['conflict']){
      $read=static function(string $source,callable $read)use(&$state):void{if(isset($state['source_errors'][$source]))return;try{$state['sources'][$source]=$read();}catch(\DomainException|\InvalidArgumentException $failure){$state['source_errors'][$source]=$failure->getMessage();if($state['http_status']===0)$state['http_status']=422;}};
      $form=$state['form'];$data=$form['data'];
-     $read('documents',static fn():array=>(new DocumentLibrary($documents))->page(['q'=>$form['sources']['documents']['query'],'state'=>'active'],$form['sources']['documents']['page'],6));
+     $read('documents',static fn():array=>$documents->checkChoicePage($form['sources']['documents']['query'],$form['sources']['documents']['page']));
      if($data['document_id']!=='')try{$state['selected']['documents']=$documents->document($data['document_id']);}catch(\DomainException){$state['selected']['documents_unavailable']=true;}
      $read('contacts',static function()use($registry,$form,$data,&$state):array{$input=['contact_query'=>$form['sources']['contacts']['query'],'contact_page'=>$form['sources']['contacts']['page'],'contact_id'=>$data['contact_id']];try{$page=$registry->contactChoicePage($input);}catch(\DomainException $failure){if($data['contact_id']===''||$failure->getMessage()!=='Gewählter Kontakt ist nicht mehr verfügbar.')throw $failure;$state['selected']['contacts_unavailable']=true;$page=$registry->contactChoicePage(array_replace($input,['contact_id'=>'']));}$state['selected']['contacts']=$page['selected'];return $page;});
      $read('events',static fn():array=>$registry->appointmentChoicePage(['query'=>$form['sources']['events']['query'],'page'=>$form['sources']['events']['page'],'archive'=>$form['event_archive']]));

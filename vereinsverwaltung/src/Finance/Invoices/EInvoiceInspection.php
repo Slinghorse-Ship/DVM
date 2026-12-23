@@ -8,23 +8,36 @@ final class EInvoiceInspection
     public static function document(Documents $documents,string $id,int $revision=0):array
     {
         $file=$documents->file($id,$revision);
-        $bytes=(string)$file['bytes'];$source=str_starts_with($bytes,'%PDF-')?'embedded_xml':'xml';
-        try{$xml=self::xmlBytes($bytes);$result=$xml===null?['state'=>'unchecked','label'=>'Keine eingebettete E-Rechnung','format'=>'PDF','validated'=>false]:self::inspect($xml);
+        return self::inspectBytes((string)$file['bytes'],$id,(int)$file['revision']);
+    }
+
+    /** Pure inspection. The caller reads the authorised revision from storage. */
+    public static function inspectBytes(string $bytes,string $id,int $revision):array
+    {
+        $source=str_starts_with($bytes,'%PDF-')?'embedded_xml':'xml';
+        try{
+            [$xml,$result]=$source==='embedded_xml'?self::embedded($bytes):[$bytes,self::inspect($bytes)];
             if($result['state']==='recognized')$result+=EInvoiceFields::details($xml);
         }catch(\DomainException $e){$result=['state'=>'invalid','label'=>'Eingebettete Rechnungsdaten nicht sicher auswertbar','format'=>'PDF','validated'=>false,'error'=>$e->getMessage()];}
-        return $result+['source'=>$source,'document_id'=>$id,'revision'=>(int)$file['revision'],'sha256'=>hash('sha256',$bytes)];
+        return $result+['source'=>$source,'document_id'=>$id,'revision'=>$revision,'sha256'=>hash('sha256',$bytes)];
     }
     /** XML bytes remain server-side; original document ACL/hash/revision stays authoritative. */
     public static function xmlBytes(string $bytes):?string
     {
-        if(!str_starts_with($bytes,'%PDF-'))return $bytes;
+        return str_starts_with($bytes,'%PDF-')?self::embedded($bytes)[0]:$bytes;
+    }
+
+    /** Share one complete format check between the PDF preview and extraction. */
+    private static function embedded(string $bytes):array
+    {
         require_once __DIR__.'/InvoiceRecognition.php';
         $result=InvoiceRecognition::extract($bytes,'application/pdf','embedded_xml');
         if(($result['state']??'')!=='ready')throw new \DomainException((string)($result['error']??'PDF-Anhänge nicht sicher auswertbar.'));
-        if(empty($result['embedded']))return null;
+        if(empty($result['embedded']))return [null,['state'=>'unchecked','label'=>'Keine eingebettete E-Rechnung','format'=>'PDF','validated'=>false]];
         $xml=base64_decode((string)($result['xml_base64']??''),true);
-        if($xml===false||strlen($xml)>2097152||self::inspect($xml)['state']!=='recognized')throw new \DomainException('Der XML-Anhang ist keine sicher erkannte UBL-/CII-Rechnung. Bitte Original prüfen.');
-        return $xml;
+        $inspection=$xml!==false&&strlen($xml)<=2097152?self::inspect($xml):null;
+        if(($inspection['state']??null)!=='recognized')throw new \DomainException('Der XML-Anhang ist keine sicher erkannte UBL-/CII-Rechnung. Bitte Original prüfen.');
+        return [$xml,$inspection];
     }
     public static function inspect(string $bytes):array
     {

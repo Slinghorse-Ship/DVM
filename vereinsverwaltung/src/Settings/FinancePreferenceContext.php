@@ -9,7 +9,14 @@ final class FinancePreferenceContext
     public static function read(PDO $db,string $actor,array $data):array
     {
         if(!$db->inTransaction())throw new DomainException('Finanz-Vorauswahl benötigt eine aktuelle Prüfung.',503);$finance=new Finance($db,$actor);$out=[];
-        foreach(TaxCatalog::YEARS as$year){$catalog=$finance->taxAccounts($year);$rows=[];foreach($data['accounts'][$year]['codes']as$code){if(!isset($catalog[$code]))throw new DomainException('Steuerkonto '.$code.' ist für '.$year.' nicht im Kontenplan dieses Vereins vorhanden.',422);$rows[]=$catalog[$code];}$out[$year]=['mode'=>$data['accounts'][$year]['mode'],'selected'=>$rows];}
+        foreach(TaxCatalog::YEARS as$year){$catalog=$finance->taxAccounts($year);
+            if($year===TaxCatalog::YEAR)\Kulturhus\Verein\FinancePreferences::checkRuleAccounts($data,$catalog);
+            $rows=[];foreach($data['accounts'][$year]['codes']as$code){if(!isset($catalog[$code]))throw new DomainException('Steuerkonto '.$code.' ist für '.$year.' nicht im Kontenplan dieses Vereins vorhanden.',422);$rows[]=$catalog[$code];}
+            $out[$year]=['mode'=>$data['accounts'][$year]['mode'],'selected'=>$rows];
+            if($year===TaxCatalog::YEAR)foreach(array_unique(array_column($data['invoice_rules']??[],'account'))as$code){
+                if(!in_array($code,$data['accounts'][$year]['codes'],true))$out[$year]['rule_accounts'][]=$catalog[$code];
+            }
+        }
         return$out;
     }
     public static function page(PDO $db,string $actor,mixed $year,mixed $query='',mixed $page='1',?array $selected=null):array

@@ -6,6 +6,9 @@ if(!$fixture){echo "SKIP real PDF worker: KULTURHUS_EMBEDDED_TEST_PDF required\n
 $bytes=file_get_contents($fixture);$pdfid=$documents->upload('synthetic-embedded.pdf',$bytes,['title'=>'Synthetic embedded','kind'=>'receipt','scope'=>'finance','document_date'=>'2026-09-07','links'=>[]],bin2hex(random_bytes(16)));
 $shared=\Kulturhus\Verein\InvoiceRecognition::extract($bytes,'application/pdf');check($shared['method']==='xml'&&$shared['source']==='embedded_xml','default recognition gives embedded XML priority');check(!isset($shared['xml_base64']),'default recognition never returns raw embedded payload');
 $r=EInvoiceInspection::document($documents,$pdfid);check($r['state']==='recognized'&&$r['source']==='embedded_xml','real sandbox worker feeds structured PDF inspection');check($r['sha256']===hash('sha256',$bytes)&&$r['revision']===1,'embedded result bound to PDF original');check(!isset($r['xml_base64']),'XML bytes never leaked into view seed');
+check(($r['fields']??null)===($shared['fields']??null)&&($r['items']??null)===($shared['items']??null),
+    'PDF preview and explicit recognition agree on all structured fields and positions');
+check(!isset($r['xml_base64'])&&!isset($r['bytes'])&&!$r['validated'],'format inspection exposes no raw PDF or XML and does not claim validation');
 denied(fn()=>EInvoiceInspection::document(new Documents($db,'member'),$pdfid),'PDF inspection respects document ACL');
 if(EInvoiceValidator::configured()){
  $validator=new EInvoiceValidator($db,'finance');$v=$validator->validate($pdfid,1,hash('sha256',$bytes));check($v['state']==='valid'&&str_contains($v['scenario'],'CII'),'embedded CII passes real EN16931 KoSIT');

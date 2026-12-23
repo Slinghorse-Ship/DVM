@@ -45,6 +45,9 @@ $deny(fn()=>$link($a,$foreignTx,'7'),'cross-club link refused');
 $deny(fn()=>(new Finance($db,'internal-reader'))->linkInternalMovement($a,1,$d,1,'7','No write',$key()),'read-only actor cannot classify');
 $f->releaseInternalMovement($depositId,'Wrong cash account selected');$f->releaseInternalMovement($depositId,'Repeat');
 $check($f->transactionDetail($deposit)['remaining_cents']===5000&&count($f->internalMovements($deposit))===1,'release retains both originals and correction history');
+$released=$f->dashboardOverview('2020-01-01','2020-12-31');
+$check($released['overview']['income']===6400 && $released['overview']['expense']===6700,
+    'released deposit counts both legs again while the other transfers and foreign payment stay excluded');
 $newOut=$tx($bank,'expense','10','2020-07-01');$cashKey=$key();$cashLink=$f->recordCashMovement($newOut,1,$cash,'2020-07-01','10','Actual cash received',$cashKey);$count=count($f->transactions());
 $check($f->recordCashMovement($newOut,1,$cash,'2020-07-01','10','Actual cash received',$cashKey)===$cashLink&&count($f->transactions())===$count,'record actual cash counter movement exactly once');
 $bad=$tx($bank,'income','9999');$count=count($f->transactions());$deny(fn()=>$f->recordCashMovement($bad,1,$cash,'2020-07-01','9999','Too much cash',$key()),'cash deposit cannot make cash balance negative');

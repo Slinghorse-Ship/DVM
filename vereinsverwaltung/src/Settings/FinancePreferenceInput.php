@@ -7,10 +7,18 @@ final class FinancePreferenceInput
 {
     public static function capture(array $input):array
     {
-        $keys=array_keys($input);sort($keys);if($keys!==['data','version']||!is_array($input['data']))throw new DomainException('Vollständige ursprüngliche Finanz-Vorauswahl prüfen.',422);$data=$input['data'];$keys=array_keys($data);sort($keys);if($keys!==['accounts','category_spheres']||!is_array($data['accounts'])||!is_array($data['category_spheres']))throw new DomainException('Vollständige ursprüngliche Finanz-Vorauswahl prüfen.',422);
+        $keys=array_keys($input);sort($keys);if($keys!==['data','version']||!is_array($input['data']))throw new DomainException('Vollständige ursprüngliche Finanz-Vorauswahl prüfen.',422);$data=$input['data'];$keys=array_keys($data);sort($keys);if(!in_array($keys,[['accounts','category_spheres'],['accounts','category_spheres','invoice_rules']],true)||!is_array($data['accounts'])||!is_array($data['category_spheres']))throw new DomainException('Vollständige ursprüngliche Finanz-Vorauswahl prüfen.',422);
         $expected=array_keys(Finance::CATEGORIES);sort($expected);$keys=array_keys($data['category_spheres']);sort($keys);if($keys!==$expected)throw new DomainException('Alle ursprünglichen Buchungskategorien prüfen.',422);
         $expected=array_map('strval',TaxCatalog::YEARS);sort($expected);$keys=array_map('strval',array_keys($data['accounts']));sort($keys);if($keys!==$expected)throw new DomainException('Alle ursprünglichen Kontenjahre prüfen.',422);
         $field=static function(mixed $value):void{if(!is_string($value)||preg_match('//u',$value)!==1||strlen($value)>100000||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/',$value))throw new DomainException('Vollständiges Finanz-Auswahlfeld prüfen.',422);};
+        if(array_key_exists('invoice_rules',$data)){
+            $rules=$data['invoice_rules'];
+            if(!is_array($rules)||!array_is_list($rules)||count($rules)>\Kulturhus\Verein\InvoiceLineRules::MAX_ROWS)throw new DomainException('Bitte die eigenen Artikelvorschläge prüfen.',422);
+            foreach($rules as $rule){
+                if(!is_array($rule)||count($rule)!==3)throw new DomainException('Bitte die eigenen Artikelvorschläge prüfen.',422);
+                foreach(['term','sphere','account']as$key)$field($rule[$key]??null);
+            }
+        }
         foreach($data['category_spheres']as$value)$field($value);foreach($data['accounts']as$row){if(!is_array($row))throw new DomainException('Vollständige ursprüngliche Steuerkontenauswahl prüfen.',422);$keys=array_keys($row);sort($keys);if($keys!==['codes','mode'])throw new DomainException('Vollständige ursprüngliche Steuerkontenauswahl prüfen.',422);$field($row['mode']);$field($row['codes']);}
         return['version'=>(string)GeneralInput::version($input['version']),'data'=>$data];
     }

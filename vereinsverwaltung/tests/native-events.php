@@ -24,6 +24,18 @@ rejected(fn()=>$calendar->appointment('other-club','website:'.$id),'calendar ten
 $raw['id']='1009';$raw['name']['text']='Absagetermin';$result=$service->import([Eventbrite::normalize($raw)]);$cancelId=$result[0]['id'];$p=$pages->get($cancelId);$pages->publish($cancelId,$p['version']);$raw['status']='canceled';check($service->import([Eventbrite::normalize($raw)])[0]['status']==='cancelled','cancellation retracts the original publication');
 check(count($published->between('2026-10-01','2026-11-01'))===1,'cancelled events disappear from shared published feed');
 check($calendar->appointment('manager-club','website:'.$cancelId)['cancelled']===true,'calendar refresh retains the original with its explicit cancellation');
+$db->beginTransaction();
+try{
+    $window=['2026-10-25T02:30:00Z','2026-10-26T00:00:00Z'];
+    $summary=$calendar->dashboard('manager-club',$window,true);
+    check($summary['total']===1&&$summary['exists']&&$summary['rows'][0]['id']==='website:'.$id
+        &&$summary['rows'][0]['title']==='Importtermin'&&!isset($summary['rows'][0]['description']),
+        'dashboard keeps running originals through their end, excluding draft edits and cancellations');
+    check($calendar->dashboard('manager-club',['2026-10-25T02:30:01Z',$window[1]],true)===['rows'=>[],'total'=>0,'exists'=>true],
+        'out-of-range public event satisfies setup without exposing its metadata');
+    check($calendar->dashboard('manager-club',null,true)['exists']&&!$calendar->dashboard('other-club',$window,true)['exists'],
+        'calendar setup existence and dashboard rows respect the manager club');
+}finally{$db->rollBack();}
 rejected(fn()=>$service->fetch('123',fn()=>['events'=>[$raw],'pagination'=>['page_number'=>1,'page_count'=>2]]),'incomplete pagination rejected before import');
 rejected(fn()=>$service->fetch('123',fn()=>['events'=>[$raw,$raw],'pagination'=>['page_number'=>1,'page_count'=>1]]),'duplicate external identities rejected');
 $before=count($pages->list());$bad=$raw;$bad['id']='1010';$good=Eventbrite::normalize($bad);rejected(fn()=>$service->import([$good,['external_id'=>'broken']]),'malformed final entry rejects complete batch');check(count($pages->list())===$before,'invalid batch makes no partial writes');

@@ -65,9 +65,13 @@ final class MySqlDatabaseConnection extends PDO
         $q=$this->prepare('SELECT GET_LOCK(?,10)');$q->execute([$key]);
         if((int)$q->fetchColumn()!==1)throw new \DomainException('Ein Speichervorgang läuft bereits. Bitte erneut versuchen.');
         $this->writerLock=$key;
+        return $this->startWrite();
+    }
+
+    private function startWrite():bool
+    {
         try{
-            // Serialize multi-row manager actions per club. Next-key locks on
-            // empty index ranges must not reserve another club's first row.
+            // Next-key locks on empty ranges must not reserve another club's first row.
             if($this->managerClub!==null)$this->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
             parent::beginTransaction();
             $this->coordinateUnscopedWriters();
@@ -76,6 +80,18 @@ final class MySqlDatabaseConnection extends PDO
             try{if(parent::inTransaction())parent::rollBack();}finally{$this->releaseWriter();}
             throw $e;
         }
+    }
+
+    /** A plain receipt owns its numbering row. Keep the maintenance barrier,
+     * but leave other modules in the same club free to write. */
+    public function beginReceiptTransaction():void
+    {
+        if($this->managerClub===null||parent::inTransaction()){
+            $this->beginTransaction();
+            return;
+        }
+        if($this->writerLock!==null)$this->releaseWriter();
+        $this->startWrite();
     }
 
     /** The installed schema version is a stable InnoDB row. Manager writers

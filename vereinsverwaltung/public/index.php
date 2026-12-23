@@ -11,37 +11,20 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&array_key_exists('invoice_read'
     (($_POST['action']??null)!=='create-entry'||($_POST['inbox_guided']??null)!=='1'||($_GET['view']??null)!=='finance'||($_GET['tab']??null)!=='inbox'||array_diff(array_keys($_GET),['view','tab','inbox_doc','status','inbox_q','inbox_year','inbox_page'])!==[])){
     http_response_code(422);header('Cache-Control: no-store');header('Content-Length: 0');exit;
 }
-require_once __DIR__.'/../src/Web/ApplicationCataloguePage.php';
-require_once __DIR__.'/../src/Web/ApplicationReviewForm.php';
-require_once __DIR__.'/../src/Web/ManualApplicationPage.php';
-require_once __DIR__.'/../src/Web/ApplicationSetupForm.php';
+require_once __DIR__.'/../src/autoload.php';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&\Kulturhus\Verein\Web\ApplicationSetupForm::marked($_POST)){try{\Kulturhus\Verein\Web\ApplicationSetupForm::target($_GET,$_POST);}catch(DomainException){http_response_code(422);header('Cache-Control: no-store');header('Content-Length: 0');exit;}}
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&\Kulturhus\Verein\Web\ManualApplicationPage::marked($_POST)){try{\Kulturhus\Verein\Web\ManualApplicationPage::target($_GET,$_POST);}catch(DomainException){http_response_code(422);header('Cache-Control: no-store');header('Content-Length: 0');exit;}}
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&\Kulturhus\Verein\Web\ApplicationReviewForm::marked($_POST)){try{\Kulturhus\Verein\Web\ApplicationReviewForm::target($_GET,$_POST);}catch(DomainException){http_response_code(422);header('Cache-Control: no-store');header('Content-Length: 0');exit;}}
-require_once __DIR__.'/../src/Web/MemberBankSettingsPage.php';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&\Kulturhus\Verein\Web\MemberBankSettingsPage::marked($_POST)){try{\Kulturhus\Verein\Web\MemberBankSettingsPage::target($_GET,$_POST);}catch(DomainException){http_response_code(422);header('Cache-Control: no-store');header('Content-Length: 0');exit;}}
-require_once __DIR__.'/../src/Web/MemberArchivePage.php';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&\Kulturhus\Verein\Web\MemberArchivePage::marked($_POST)){
  try{\Kulturhus\Verein\Web\MemberArchivePage::target($_GET,$_POST);}catch(DomainException){http_response_code(422);header('Cache-Control: no-store');header('Content-Length: 0');exit;}
 }
-require_once __DIR__.'/../src/Web/DocumentAssociationForm.php';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&array_key_exists('document_browse',$_POST)){
     try{\Kulturhus\Verein\Web\DocumentAssociationForm::route($_GET,$_POST);}catch(DomainException){http_response_code(422);header('Cache-Control: no-store');header('Content-Length: 0');exit;}
 }
-require_once __DIR__.'/../src/Web/DocumentSharingForm.php';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&array_key_exists('share_read',$_POST)){
     try{\Kulturhus\Verein\Web\DocumentSharingForm::route($_GET,$_POST);}catch(DomainException){http_response_code(422);header('Cache-Control: no-store');header('Content-Length: 0');exit;}
 }
-require_once __DIR__.'/../src/Communication/EditorialModules.php';
-require_once __DIR__.'/../src/Communication/EditorialModulePreferences.php';
-require_once __DIR__.'/../src/Communication/SocialMediaWorkspace.php';
-require_once __DIR__.'/../src/Communication/NewsletterWorkspace.php';
-require_once __DIR__.'/../src/Finance/Balance/BalancePeriodSourceForm.php';
-require_once __DIR__.'/../src/Finance/Balance/BalanceSourceDecisionForm.php';
-require_once __DIR__.'/../src/Finance/Balance/BalancePostingForm.php';
-require_once __DIR__.'/../src/Finance/Balance/BalanceYearClosingForm.php';
-require_once __DIR__.'/../src/Finance/Balance/BalanceSetupForm.php';
-require_once __DIR__.'/../src/Finance/Balance/BalanceMappingForm.php';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&is_string($_POST['action']??null)&&in_array($_POST['action'],\Kulturhus\Verein\BalanceMappingForm::ACTIONS,true))$_GET=\Kulturhus\Verein\BalanceMappingForm::route($_POST);
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&is_string($_POST['action']??null)&&in_array($_POST['action'],\Kulturhus\Verein\BalanceSetupForm::ACTIONS,true))$_GET=\Kulturhus\Verein\BalanceSetupForm::route($_POST);
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&is_string($_POST['action']??null)&&in_array($_POST['action'],\Kulturhus\Verein\BalanceYearClosingForm::ACTIONS,true))$_GET=\Kulturhus\Verein\BalanceYearClosingForm::route($_POST);
@@ -86,7 +69,7 @@ $_SESSION['csrf']??=bin2hex(random_bytes(32));
 // Automatic identity exists only in this loopback-only synthetic entry point.
 $_SESSION['actor']??='demo-manager';
 }
-require_once __DIR__.'/../src/autoload.php';require_once __DIR__.'/../src/Auth/WorkspaceAccess.php';require __DIR__.'/../src/Web/View.php';
+require_once __DIR__.'/../src/Auth/WorkspaceAccess.php';require __DIR__.'/../src/Web/View.php';
 use Kulturhus\Verein\Database;
 use Kulturhus\Verein\Registry;
 use Kulturhus\Verein\Finance;
@@ -109,11 +92,13 @@ try{
     );
     // Only the exact badge query is a supported native endpoint.
     $personalBadge=$supportedRead && ($_GET['native_endpoint']??null)==='chat-status';
+    $personalSupplierOptions=$supportedRead && ($_GET['invoice_supplier_options']??null)==='1';
     if ($personalCommand || $directoryPage || $supportedRead) {
         try {
             $nativeAuth=\Kulturhus\Native\Auth\Runtime::service($db);
             $pageBinding=\Kulturhus\Native\Integration\ManagerBridge::bindPage(
-                $db,$nativeAuth,is_string($_SESSION['auth_token']??null)?$_SESSION['auth_token']:'',$directoryPage,$personalCommand || $personalBadge
+                $db,$nativeAuth,is_string($_SESSION['auth_token']??null)?$_SESSION['auth_token']:'',$directoryPage,$personalCommand || $personalBadge || $personalSupplierOptions,
+                dashboard:$supportedRead && ($_GET['view']??null)==='dashboard'
             );
         } catch (PDOException $failure) {
             if (!$memberCardBoundedRead || !in_array((int)($failure->errorInfo[1]??0),[1205,1213,3572],true)) throw $failure;
@@ -137,6 +122,8 @@ if($nativeManagerEnabled){
     try{require __DIR__.'/../native/Integration/manager-bind.php';}
     catch(PDOException $failure){if(!$memberCardBoundedRead||!in_array((int)($failure->errorInfo[1]??0),[1205,1213,3572],true))throw$failure;\Kulturhus\Verein\Web\MemberCardUnavailablePage::serve($_GET,$_POST,$_SESSION);exit;}
 }
+// This read needs the current actor and the finance and contact checks only.
+if($personalSupplierOptions)require __DIR__.'/../src/Finance/Invoices/invoice-supplier-options.php';
 if($nativeManagerEnabled&&(isset($_GET['sepa_original'])||isset($_GET['sepa_xml'])||isset($_GET['sepa_order_xml'])||isset($_GET['transfer_original'])||isset($_GET['transfer_xml'])||isset($_GET['transfer_order_xml'])||isset($_GET['cover_original'])||isset($_GET['cover_pdf'])||isset($_GET['cover_preview_pdf'])||isset($_GET['reminder_original'])||isset($_GET['reminder_pdf'])||isset($_GET['reminder_eml'])||isset($_GET['reminder_preview_pdf'])||isset($_GET['reminder_preview_eml'])||isset($_GET['reminder_decision_original']))&&!in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','HEAD'],true)){http_response_code(405);header('Allow: GET, HEAD');header('Content-Type: text/plain; charset=utf-8');header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');exit;}
 $admissionVotes=new \Kulturhus\Verein\AdmissionVotes($db,(string)$_SESSION['actor']);if(isset($_GET['admission_file'])){try{$admissionFile=$admissionVotes->documentFile(input($_GET,'application'),input($_GET,'admission_file'));header('Content-Type: '.$admissionFile['mime']);header('Content-Disposition: '.(isset($_GET['preview'])?'inline':'attachment').'; filename="antrag-datei.pdf"; filename*=UTF-8\'\''.rawurlencode($admissionFile['name']));echo $admissionFile['bytes'];exit;}catch(DomainException){http_response_code(403);exit('Antragsdatei nicht verfügbar.');}}
 $websiteCalendar=null;
@@ -164,6 +151,21 @@ $invitations=new \Kulturhus\Verein\CalendarInvitations($db,(string)$_SESSION['ac
 $website=new \Kulturhus\Verein\WebsiteWorkspace($db,(string)$_SESSION['actor']);
 $finance=new Finance($db,(string)$_SESSION['actor']);
 [$canAdmissions,$canCalendar,$canWebsite,$canFinance]=\Kulturhus\Verein\Permissions::navigationRead(static fn()=>[$admissionVotes->canAccess(),$registry->canReadCalendar(),$website->canRead(),$finance->canRead()]);
+$summaryRead=$pageBinding!==null && \Kulturhus\Native\Integration\ManagerPage::summaryRead(
+    $_GET,$_SERVER['REQUEST_METHOD']??'',$_POST,$_FILES
+);
+// Without write access the dues URL falls back to the ordinary bank
+// page, which still needs the bank controllers and provider settings.
+if($summaryRead && ($_GET['view']??'')==='finance'){
+    $summaryRead=$canFinance && ($_GET['tab']!=='bank' || $finance->canWrite());
+}
+$documents=new \Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']);
+$receiptRead=$pageBinding!==null && $canFinance && \Kulturhus\Native\Integration\ManagerPage::receiptRead(
+    $_GET,$_SERVER['REQUEST_METHOD']??'',$_POST,$_FILES
+);
+if($summaryRead || $receiptRead){
+    $workflowManager=null;
+}else{
 require __DIR__.'/../src/Finance/Accounting/payment-group-reversal-download.php';
 require __DIR__.'/../src/Finance/Accounting/payment-return-download.php';
 require __DIR__.'/../src/Finance/Accounting/partial-return-download.php';
@@ -178,18 +180,10 @@ require __DIR__.'/../src/Finance/Banking/bank-workflow-controller.php';
 require __DIR__.'/../src/Finance/Invoices/invoice-recognition-controller.php';
 require __DIR__.'/../src/Finance/Invoices/invoice-supplier-controller.php';
 require __DIR__.'/../src/Finance/Invoices/invoice-accounting-controller.php';
-if(isset($_GET['invoice_supplier_options'])){
- header('Content-Type: application/json; charset=utf-8');
- try{
-  if(input($_GET,'view')!=='finance'||input($_GET,'tab')!=='inbox')throw new DomainException('Firmenauswahl hier nicht verfügbar.');
-  require_once __DIR__.'/../src/Finance/Invoices/InvoiceSupplierContacts.php';
-  $companyChoicePage=(new \Kulturhus\Verein\InvoiceSupplierContacts($db,(string)$_SESSION['actor']))->page(['contact_query'=>input($_GET,'q'),'contact_page'=>input($_GET,'page','1'),'contact_id'=>input($_GET,'selected'),'contact_exact'=>input($_GET,'exact')==='1']);
-  echo json_encode(['suppliers'=>\Kulturhus\Verein\Web\InvoiceEntryChoices::companyOptions($companyChoicePage)]+array_intersect_key($companyChoicePage,array_flip(['page','pages','total','query'])),JSON_THROW_ON_ERROR);
- }catch(DomainException $e){http_response_code(403);echo json_encode(['error'=>$e->getMessage()],JSON_THROW_ON_ERROR);}
- exit;
-}
+if(isset($_GET['invoice_supplier_options']))require __DIR__.'/../src/Finance/Invoices/invoice-supplier-options.php';
 if(input($_GET,'download')==='finance-report-xlsx'){
     if(!$canFinance){http_response_code(403);exit('Keine Berechtigung für Finanzauswertungen.');}
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     try{
         require_once __DIR__.'/../src/Finance/Accounting/FinanceReports.php';require_once __DIR__.'/../src/Finance/Accounting/FinanceReportExport.php';
         $reportService=new \Kulturhus\Verein\FinanceReports($db,(string)$_SESSION['actor']);
@@ -208,7 +202,6 @@ if(isset($_GET['donation_original'])){$kind=input($_GET,'donation_original');if(
 require __DIR__.'/../src/Documents/DocumentDownloads.php';
 require __DIR__.'/../src/Finance/Tax/TaxFilingDownloads.php';
 require __DIR__.'/../src/Finance/Balance/balance-pdf-download.php';
-$documents=new \Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']);
 require __DIR__.'/../src/Documents/document-workflow-controller.php';
 require __DIR__.'/../src/Finance/Balance/balance-period-download.php';
 require __DIR__.'/../src/Documents/personal-document-downloads.php';
@@ -224,9 +217,16 @@ if(isset($_GET['chat_updates'])){header('Content-Type: application/json');try{$r
 if(isset($_GET['chat_file'])){try{$asset=(new \Kulturhus\Verein\ClubChat($db,(string)$_SESSION['actor']))->file(input($_GET,'chat'),(int)input($_GET,'chat_file'));header('Cache-Control: private, no-store');header('Content-Type: '.$asset['mime']);header('Content-Disposition: attachment; filename="chat-anhang"; filename*=UTF-8\'\''.rawurlencode($asset['name']));echo $asset['bytes'];}catch(DomainException){http_response_code(403);echo 'Anhang nicht verfügbar.';}exit;}
 require __DIR__.'/../src/People/Members/volunteer-downloads.php';
 require __DIR__.'/../src/Governance/activity-report-download.php';
+// These file responses always exit. Keep the authenticated request data,
+// but let another tab use the session during file checks, conversion and transfer.
+if((isset($_GET['invoice_mail_only_original'])||isset($_GET['invoice_mail_original'])||
+    isset($_GET['document_file'])||isset($_GET['inventory_asset']))&&session_status()===PHP_SESSION_ACTIVE){
+    session_write_close();
+}
 if(isset($_GET['invoice_mail_only_original'])){try{$mailBytes=(new \Kulturhus\Verein\InvoiceMailOnly($db,(string)$_SESSION['actor']))->original(input($_GET,'invoice_mail_only_original'));header('Content-Type: application/octet-stream');header('Content-Disposition: attachment; filename="nachricht-original.eml"');echo $mailBytes;}catch(DomainException){http_response_code(403);echo 'Originalmail nicht verfügbar.';}exit;}
 if(isset($_GET['invoice_mail_original'])){try{$mailBytes=(new \Kulturhus\Verein\InvoiceMailView($db,(string)$_SESSION['actor']))->original(input($_GET,'invoice_mail_original'),input($_GET,'mail_key'),input($_GET,'mail_uid'));header('Content-Type: application/octet-stream');header('Content-Disposition: attachment; filename="rechnung-original.eml"');echo $mailBytes;}catch(DomainException){http_response_code(403);echo 'Originalmail nicht verfügbar.';}exit;}
 if(isset($_GET['document_file'])){try{$asset=$documents->downloadFile(input($_GET,'document_file'),(int)input($_GET,'revision'));if(isset($_GET['preview'])&&in_array($asset['mime'],['image/heic','image/heif'],true)){require_once __DIR__.'/../src/Infrastructure/Media/HeicImage.php';$asset['bytes']=\Kulturhus\Verein\HeicImage::preview($asset['bytes'],$asset['mime']);$asset['mime']='image/jpeg';$asset['name']='vorschau.jpg';}$inline=isset($_GET['preview'])&&in_array($asset['mime'],['application/pdf','image/png','image/jpeg'],true);header('Cache-Control: private, no-store');header('Content-Type: '.$asset['mime']);header('Content-Disposition: '.($inline?'inline':'attachment').'; filename="kulturhus-dokument"; filename*=UTF-8\'\''.rawurlencode($asset['name']));echo $asset['bytes'];}catch(DomainException){http_response_code(403);echo 'Dokument nicht verfügbar.';}exit;}
+}
 $inventory=new \Kulturhus\Verein\Inventory($db,(string)$_SESSION['actor']);
 if(isset($_GET['inventory_asset'])){try{$asset=$inventory->file(input($_GET,'inventory_asset'));$download=isset($_GET['download'])||$asset['mime']==='application/pdf';header('Content-Type: '.$asset['mime']);header('Content-Disposition: '.($download?'attachment':'inline').'; filename="inventar-datei"; filename*=UTF-8\'\''.rawurlencode($asset['name']));echo $asset['bytes'];}catch(DomainException){http_response_code(403);echo 'Datei nicht verfügbar.';}exit;}
 if(input($_GET,'tab')==='club-switch'||input($_GET,'view')==='webinars')redirectTo(['view'=>'dashboard']);
@@ -257,6 +257,12 @@ $views=['appearance'=>'Ansicht','help'=>'Hilfe','press'=>'Presse','social'=>'Soc
 if(!isset($views[$view])){$view='dashboard';http_response_code(404);}
 if($view==='dashboard'&&$canWebsite&&!$registry->canRead()&&!$finance->canRead())foreach(['website','social','newsletter','press'] as $candidateModule){if((new \Kulturhus\Verein\EditorialModuleWorkspace($db,(string)$_SESSION['actor'],$candidateModule))->canRead()){$view=$candidateModule;break;}}
 $workspaceAccess=new \Kulturhus\Verein\WorkspaceAccess($db,(string)$_SESSION['actor'],$resolvedClub??null);$workspaceAllowed=$workspaceAccess->allows(array_replace($_GET,['view'=>$view]));if(!$workspaceAllowed&&!isset($_GET['view'])&&!isset($_GET['id'])&&!isset($_GET['new'])){$view='dashboard';$workspaceAllowed=$workspaceAccess->allows(['view'=>'dashboard']);}$error='';$notice=(string)($_SESSION['notice']??'');unset($_SESSION['notice']);
+// Resolve only presentation text with the verified viewer. The command still
+// checks the current actor and role inside its own write transaction.
+$calendarMessages=null;
+if($personalCommand&&$view==='calendar'&&$finishPageRead!==null){
+    $calendarMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();
+}
 // The joined session/role read ends before dispatching the write.
 // Do not carry read locks, viewer caches or a read transaction into a write.
 if ($personalCommand && $finishPageRead!==null) {
@@ -293,7 +299,7 @@ if($view==='documents'&&input($_GET,'tab')==='inspections')$notice=$hseActionTex
 $calendarFieldError=false;
 $calendarText=static fn(string $source):string=>$source;
 if($view==='calendar'&&($nativeManagerEnabled??false)&&isset($nativeAccess)){
- $calendarMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$calendarText=static fn(string $source):string=>\Kulturhus\Native\Language\ManagerMessages::text($source,$calendarMessages);
+ $calendarMessages??=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$calendarText=static fn(string $source):string=>\Kulturhus\Native\Language\ManagerMessages::text($source,$calendarMessages);
 }
 $calendarFormat=static fn(string $source,array $values):string=>\Kulturhus\Native\Language\CalendarMessages::format($source,$values,$calendarText);
 $gemaText=static fn(string $source):string=>$source;
@@ -347,7 +353,27 @@ if(isset($_GET['series_intent'])){
 }
 $pageData=['rows'=>[],'total'=>0,'page'=>1,'pages'=>1,'size'=>25,'filters'=>Registry::filters([])];
 $seriesRuleInput=['frequency'=>input($_POST,'series_frequency','once'),'every'=>input($_POST,'series_every','1'),'until'=>input($_POST,'series_until'),'skip'=>input($_POST,'series_skip')];
-$filters=Registry::filters([]);$form=[];$eventForm=[];[$canRead,$canWrite]=\Kulturhus\Verein\Permissions::navigationRead(static fn()=>[$registry->canRead(),$registry->canWrite()]);
+$filters=Registry::filters([]);$form=[];$eventForm=[];
+// A dashboard may redirect to an editorial module. An empty URL has a
+// per-account start page, which is known only after resolving preferences.
+if($pageBinding!==null && $_GET===[]){
+    $summaryRead=\Kulturhus\Native\Integration\ManagerPage::summaryRead(
+        ['view'=>$view],$_SERVER['REQUEST_METHOD']??'',$_POST,$_FILES
+    );
+}
+$summaryRead=$summaryRead && $workspaceAllowed && $view===($_GET['view']??$view);
+$receiptRead=$receiptRead && $workspaceAllowed && $view==='finance';
+if($receiptRead){
+    $dashboardHandled=$taxLocalRead=false;
+    require __DIR__.'/../src/Web/transfer-controller.php';
+    require __DIR__.'/../src/Finance/Accounting/reimbursement-controller.php';
+}elseif($summaryRead){
+    // Persist the verified viewer and consume the one-shot notice. These
+    // pages only read the CSRF token. Let another tab open the session while
+    // this page still holds its independent SQL authorization locks.
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    $dashboardHandled=$taxLocalRead=false;
+}else{
 require __DIR__.'/../src/Events/event-voucher-management-controller.php';
 require __DIR__.'/../src/Events/event-voucher-mail-controller.php';
 require __DIR__.'/../src/Web/mailing-controller.php';
@@ -396,6 +422,7 @@ require __DIR__.'/../src/Finance/Balance/balance-filing-controller.php';
 $taxLocalHandled=false;$taxLocalRead=false;$taxLocalState=null;$taxLocalError='';$taxLocalOutcome=null;
 if(!$balanceLocalHandled)require __DIR__.'/../src/Finance/Tax/tax-filing-controller.php';
 require __DIR__.'/../src/Finance/Accounting/reimbursement-controller.php';
+}
 try{
  if($_SERVER['REQUEST_METHOD']==='POST'&&!$mailingsHandled&&!$balanceLocalHandled&&!$taxLocalHandled&&!$taxDraftHandled&&!$taxAutoPackageHandled&&!$annualTaxHandled&&!$reimbursementHandled&&!$sepaHandled&&!$transferHandled&&!$coverHandled&&!$debitHandled&&!$reminderHandled&&!$reminderdecisionHandled&&!$automationHandled&&!$billingHandled&&!$personalPriceHandled&&!$assignmentHandled&&!$tariffHandled&&!$preferenceHandled&&!$invoicebankHandled&&!$taxsettingsHandled&&!$mailsettingsHandled&&!$papersettingsHandled&&!$textsettingsHandled&&!$outgoingmailHandled&&!$outgoinginvoiceHandled&&!$outgoingcorrectionHandled&&!$contributionrunHandled&&!$contributiondeliveryHandled&&!$numberingHandled&&!$generalHandled&&!$rolesHandled&&!$dashboardHandled&&!$voucherManagementHandled&&!$memberBankHandled&&!$memberCardHandled&&!$memberBankSettingsHandled&&!$manualApplicationHandled&&!$applicationSetupHandled&&!$donationCollectionsHandled&&!$isBankWorkflow&&!$systemHandled){
   if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['csrf'],$_POST['csrf'])){http_response_code(403);throw new DomainException('Formular abgelaufen. Bitte neu laden.');}
@@ -449,7 +476,7 @@ try{
   }
   if(in_array($action,['settings-assign','donation-contact'],true)&&array_key_exists('contact_browse',$_POST)){
    $contactChoiceState=\Kulturhus\Verein\ContactChoicePicker::restore($_POST);$choiceAction=$contactChoiceState['action'];
-   if(!$workspaceAllowed||($choiceAction==='settings-assign'&&(!$canWrite||$view!=='settings'||!$settings->canManage()))||($choiceAction==='donation-contact'&&(!$canRead||!in_array($view,['finance','donations'],true)||!$finance->canWrite())))throw new DomainException('Keine Berechtigung für diese Kontaktauswahl.');
+   if(!$workspaceAllowed||($choiceAction==='settings-assign'&&(!$registry->canWrite()||$view!=='settings'||!$settings->canManage()))||($choiceAction==='donation-contact'&&(!$registry->canRead()||!in_array($view,['finance','donations'],true)||!$finance->canWrite())))throw new DomainException('Keine Berechtigung für diese Kontaktauswahl.');
    $registry->contactChoicePage($contactChoiceState);$action='contact-choice-browse';$_POST['action']=$action;
   }
 
@@ -752,7 +779,7 @@ try{
    case 'save-application-settings':throw new DomainException('Einrichtung im ursprünglich geöffneten Bereich prüfen.',422);
    case 'review-application':\Kulturhus\Verein\Web\ApplicationReviewForm::save($intake,$_GET,$_POST);$_SESSION['notice']='Antragsentscheidung gespeichert.';redirectTo(['view'=>'portal','tab'=>'application','application'=>$id,'status'=>input($_GET,'status','pending'),'applications_q'=>input($_GET,'applications_q'),'applications_page'=>input($_GET,'applications_page','1')]);
    case 'set-favourite':$occasionCommand=\Kulturhus\Verein\Web\OccasionForm::favourite($_GET,$_POST);$registry->setFavourite($occasionCommand['id'],$occasionCommand['enabled']);$_SESSION['notice']=$occasionCommand['enabled']?'Als persönlicher Favorit gespeichert.':'Aus deinen Favoriten entfernt.';redirectTo($occasionCommand['route']);
-   case 'save-anniversary-rules':$occasionRuleDraft=\Kulturhus\Verein\Web\OccasionForm::draft($_GET,$_POST);if($occasionRuleDraft['editing']){if(!$canWrite)throw new DomainException('Mitglieder-Schreibrecht erforderlich.',403);break;}$rules=\Kulturhus\Verein\Web\OccasionForm::rules($occasionRuleDraft);$registry->saveAnniversaryRules($rules,(int)$occasionRuleDraft['version']);$_SESSION['notice']='Jubiläumsregeln gespeichert.';redirectTo(['view'=>'members-extra','tab'=>'anniversaries']);
+   case 'save-anniversary-rules':$occasionRuleDraft=\Kulturhus\Verein\Web\OccasionForm::draft($_GET,$_POST);if($occasionRuleDraft['editing']){if(!$registry->canWrite())throw new DomainException('Mitglieder-Schreibrecht erforderlich.',403);break;}$rules=\Kulturhus\Verein\Web\OccasionForm::rules($occasionRuleDraft);$registry->saveAnniversaryRules($rules,(int)$occasionRuleDraft['version']);$_SESSION['notice']='Jubiläumsregeln gespeichert.';redirectTo(['view'=>'members-extra','tab'=>'anniversaries']);
    case 'save-tax-account':
     $taxCatalogueCommand=\Kulturhus\Verein\Web\TaxCatalogueForm::command($_GET,$_POST);
     $finance->saveTaxAccount($taxCatalogueCommand['code'],$taxCatalogueCommand['name'],$taxCatalogueCommand['active'],$taxCatalogueCommand['version'],$taxCatalogueCommand['create_only']);
@@ -778,12 +805,42 @@ try{
      if($previousInvoiceOutcome!==null&&in_array($previousInvoiceOutcome['state'],['saved','conflict'],true)){$invoiceDraftReadState=$previousInvoiceOutcome;$checkBrowseDraft=true;http_response_code($previousInvoiceOutcome['status']);break;}
      $invoiceEntryCandidate=$previousInvoiceOutcome??\Kulturhus\Verein\Web\InvoiceDraftRead::inspect($db,(string)$_SESSION['actor'],$_GET,$_POST);
      if($invoiceEntryCandidate['state']!=='ready'){$invoiceDraftReadState=$invoiceEntryCandidate;$invoiceDraftReadState['legacy_failure']=true;$checkBrowseDraft=true;if($invoiceEntryCandidate['status']===403||$invoiceEntryCandidate['source']===null)http_response_code($invoiceEntryCandidate['status']);break;}
-     $entryId=(new \Kulturhus\Verein\InvoiceInbox($db,(string)$_SESSION['actor']))->create(input($_POST,'inbox_doc'),(int)input($_POST,'inbox_version'),scalarFields($_POST,['description','counterparty','amount','document_date','due_date','category','notes','supplier_contact','supplier_version','confirm_other_invoice','payment_source','reimbursement_contact','invoice_recipient','classification_area','classification_event_kind','classification_asset_kind','classification_special','classification_input_tax','classification_vat_rate'])+['item_refs'=>$_POST['item_refs']??[],'item_positions'=>$_POST['item_positions']??[],'use_invoice_positions'=>input($_POST,'use_invoice_positions'),'positions_reviewed'=>input($_POST,'positions_reviewed'),'positions_rounding_reviewed'=>input($_POST,'positions_rounding_reviewed'),'positions_tax_total'=>input($_POST,'positions_tax_total'),'invoice_positions'=>$_POST['invoice_positions']??[]],input($_POST,'request_key'),input($_POST,'purpose'),input($_POST,'supplier_reference'),$registry);
-     $_SESSION['notice']='Rechnung gespeichert. Original, Kontierung und Positionen sind im Beleg erhalten. Jetzt den Prüf- und Freigabeschritt öffnen.';
+     $entryId=(new \Kulturhus\Verein\InvoiceInbox($db,(string)$_SESSION['actor']))->create(input($_POST,'inbox_doc'),(int)input($_POST,'inbox_version'),scalarFields($_POST,['description','counterparty','amount','document_date','due_date','category','notes','supplier_contact','supplier_version','confirm_other_invoice','payment_source','club_paid_on','club_payment_note','reimbursement_contact','invoice_recipient','classification_rules','classification_area','classification_event_kind','classification_asset_kind','classification_special','classification_input_tax','classification_vat_rate'])+['item_refs'=>$_POST['item_refs']??[],'item_positions'=>$_POST['item_positions']??[],'use_invoice_positions'=>input($_POST,'use_invoice_positions'),'positions_reviewed'=>input($_POST,'positions_reviewed'),'positions_rounding_reviewed'=>input($_POST,'positions_rounding_reviewed'),'positions_tax_total'=>input($_POST,'positions_tax_total'),'invoice_positions'=>$_POST['invoice_positions']??[]],input($_POST,'request_key'),input($_POST,'purpose'),input($_POST,'supplier_reference'),$registry);
+     $_SESSION['notice']=match(input($_POST,'payment_source')){
+      'club'=>'Rechnung gespeichert und Zahlung gemeldet. Bitte keine zweite Zahlung veranlassen. Prüfen Sie die Rechnung und ordnen Sie die Zahlung zu.',
+      'private_advance'=>'Rechnung und private Auslage gespeichert. Prüfen Sie die Erstattung an das Mitglied.',
+      default=>'Rechnung gespeichert. Vergleichen Sie die Angaben mit dem Original. Die Freigabe überweist kein Geld.'
+     };
      redirectTo(['view'=>'finance','tab'=>'receipts','entry'=>$entryId]);
     }
     $recordedReceiptSource=input($_POST,'target_transaction')!==''?$finance->transactionDetail(input($_POST,'target_transaction')):null;if($recordedReceiptSource&&(($recordedReceiptSource['cents']<0)!==(input($_POST,'kind')==='expense')))throw new DomainException('Belegart und Zahlungsrichtung des vorhandenen Umsatzes müssen zusammenpassen.');
-    require_once __DIR__.'/../src/Finance/Accounting/ManualFinanceAttachment.php';$manualReceipt=\Kulturhus\Verein\ManualFinanceAttachment::request($_FILES,input($_POST,'inbox_doc'));$paymentSource=input($_POST,'payment_source','none');$reimbursementContact=input($_POST,'reimbursement_contact');$invoiceRecipient=input($_POST,'invoice_recipient');$entryData=scalarFields($_POST,['kind','description','counterparty','amount','document_date','due_date','category','notes','payment_source','reimbursement_contact','invoice_recipient'])+['positions'=>Finance::positionsFromForm($_POST)];if($paymentSource==='private_advance'&&($reimbursementContact===''||!isset(\Kulturhus\Verein\ExpenseReimbursements::RECIPIENTS[$invoiceRecipient])))throw new DomainException('Für eine private Vorleistung Mitglied und Rechnungsempfänger auswählen.');$entryId=$finance->createEntry($entryData,input($_POST,'request_key'),function($created)use($db,$registry,$manualReceipt,$paymentSource,$reimbursementContact,$invoiceRecipient,$recordedReceiptSource){if($recordedReceiptSource){$sourceFinance=new Finance($db,(string)$_SESSION['actor']);if(!$sourceFinance->canWrite())throw new DomainException('Aktuelles Finanz-Bearbeitungsrecht für den Beleg erforderlich.');$sourceFinance->transactionDetail($recordedReceiptSource['id'],true);}if($paymentSource==='private_advance')(new \Kulturhus\Verein\ExpenseReimbursements($db,(string)$_SESSION['actor']))->createForEntry($created,$reimbursementContact,$invoiceRecipient,input($_POST,'request_key'));if($manualReceipt)\Kulturhus\Verein\ManualFinanceAttachment::store($db,(string)$_SESSION['actor'],$created,$manualReceipt,input($_POST,'request_key'));if(input($_POST,'gema_event')!=='')(new \Kulturhus\Verein\EventGema($db,(string)$_SESSION['actor'],$registry))->linkInvoice(input($_POST,'gema_event'),(int)input($_POST,'gema_version'),$created);if(input($_POST,'inbox_doc')!=='')(new \Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']))->linkExpense(input($_POST,'inbox_doc'),(int)input($_POST,'inbox_version'),$created);});$_SESSION['notice']=$recordedReceiptSource?'Beleg gespeichert. Jetzt mit dem ausgewählten Umsatz verbinden. Der Buchsaldo bleibt gleich.':'Beleg erfasst. Vorhandene Transaktion auswählen oder eine neue Zahlung erfassen.';redirectTo($recordedReceiptSource?array_replace(receiptPaymentContext($entryId,$_GET),['candidate'=>$recordedReceiptSource['id'],'match_account'=>$recordedReceiptSource['account_id']]):['view'=>'finance','tab'=>'receipts','entry'=>$entryId,'account'=>input($_POST,'target_account'),'candidate'=>'']);
+    require_once __DIR__.'/../src/Finance/Accounting/ManualFinanceAttachment.php';$manualReceipt=\Kulturhus\Verein\ManualFinanceAttachment::request($_FILES,input($_POST,'inbox_doc'));$paymentSource=input($_POST,'payment_source','none');$reimbursementContact=input($_POST,'reimbursement_contact');$invoiceRecipient=input($_POST,'invoice_recipient');$entryData=scalarFields($_POST,['kind','description','counterparty','amount','document_date','due_date','category','notes','payment_source','reimbursement_contact','invoice_recipient'])+['positions'=>Finance::positionsFromForm($_POST)];if($paymentSource==='private_advance'&&($reimbursementContact===''||!isset(\Kulturhus\Verein\ExpenseReimbursements::RECIPIENTS[$invoiceRecipient])))throw new DomainException('Für eine private Vorleistung Mitglied und Rechnungsempfänger auswählen.');
+    // Composite actions still run together under the existing writer.
+    $attach=$recordedReceiptSource||$paymentSource==='private_advance'||$manualReceipt
+        ||input($_POST,'gema_event')!==''||input($_POST,'inbox_doc')!=='';
+    $afterCreate=$attach?function($created)use($db,$registry,$manualReceipt,$paymentSource,$reimbursementContact,$invoiceRecipient,$recordedReceiptSource){
+        if($recordedReceiptSource){
+            $sourceFinance=new Finance($db,(string)$_SESSION['actor']);
+            if(!$sourceFinance->canWrite())throw new DomainException('Aktuelles Finanz-Bearbeitungsrecht für den Beleg erforderlich.');
+            $sourceFinance->transactionDetail($recordedReceiptSource['id'],true);
+        }
+        if($paymentSource==='private_advance'){
+            (new \Kulturhus\Verein\ExpenseReimbursements($db,(string)$_SESSION['actor']))->createForEntry($created,$reimbursementContact,$invoiceRecipient,input($_POST,'request_key'));
+        }
+        if($manualReceipt)\Kulturhus\Verein\ManualFinanceAttachment::store($db,(string)$_SESSION['actor'],$created,$manualReceipt,input($_POST,'request_key'));
+        if(input($_POST,'gema_event')!==''){
+            (new \Kulturhus\Verein\EventGema($db,(string)$_SESSION['actor'],$registry))->linkInvoice(input($_POST,'gema_event'),(int)input($_POST,'gema_version'),$created);
+        }
+        if(input($_POST,'inbox_doc')!==''){
+            (new \Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']))->linkExpense(input($_POST,'inbox_doc'),(int)input($_POST,'inbox_version'),$created);
+        }
+    }:null;
+    $entryId=$finance->createEntry($entryData,input($_POST,'request_key'),$afterCreate);
+    if(!$recordedReceiptSource&&$paymentSource==='club'&&input($_POST,'kind')==='expense'){
+        $_SESSION['notice']='Beleg gespeichert. Ordnen Sie die bereits erfolgte Zahlung zu. Bitte nicht erneut überweisen.';
+        redirectTo(array_replace(receiptPaymentContext($entryId,$_GET),['account'=>input($_POST,'target_account'),'manual_payment'=>'1']));
+    }
+    $_SESSION['notice']=$recordedReceiptSource?'Beleg gespeichert. Jetzt mit dem ausgewählten Umsatz verbinden. Der Buchsaldo bleibt gleich.':'Beleg erfasst. Vorhandene Transaktion auswählen oder eine neue Zahlung erfassen.';redirectTo($recordedReceiptSource?array_replace(receiptPaymentContext($entryId,$_GET),['candidate'=>$recordedReceiptSource['id'],'match_account'=>$recordedReceiptSource['account_id']]):['view'=>'finance','tab'=>'receipts','entry'=>$entryId,'account'=>input($_POST,'target_account')]);
    case 'payment-tags-assign':case 'payment-tags-save':
     $paymentTagResult=\Kulturhus\Verein\Web\PaymentTagForm::handle(new \Kulturhus\Verein\PaymentTags($db,(string)$_SESSION['actor']),$_GET,$_POST);
     if($paymentTagResult!==null)redirectTo(bankTransactionContext(input($_POST,'transaction_id'),$_GET)+['tag_receipt'=>$paymentTagResult['event']['id'],'_anchor'=>'payment-tags']);
@@ -993,12 +1050,35 @@ try{
     if(input($_POST,'counter_id')===''&&input($_POST,'new_counter_confirm')!=='1'&&!$finance->reversalSource($id)['entry']['reversed_on'])throw new DomainException('Weitere tatsächlich erfolgte, noch nicht erfasste Gegenbewegung ausdrücklich bestätigen.');
     $reverseCounterReview=input($_POST,'counter_review');if(input($_POST,'counter_id')===''&&$reverseCounterReview===''&&!$finance->reversalSource($id)['entry']['reversed_on'])throw new DomainException('Aktuellen Korrekturstand und passende Gegenbewegungen zuerst prüfen.',409);$finance->reverse($id,(int)input($_POST,'version'),input($_POST,'reversed_on'),input($_POST,'reason'),input($_POST,'counter_id'),(int)input($_POST,'counter_version'),$reverseCounterReview!==''?$reverseCounterReview:null);$_SESSION['notice']=\Kulturhus\Native\Language\FinanceBankMessages::text(input($_POST,'counter_id')!==''?'Vorhandene Gegenbewegung dem Originalbeleg zugeordnet. Der Kontostand bleibt erhalten.':'Tatsächliche Gegenbewegung mit Originalbezug gespeichert. Es wurde kein Geld überwiesen.',isset($nativeAccess)?(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages():[]);redirectTo(receiptPaymentContext($id,$_GET,false));
    case 'close-cashbook':$finance->closeCashbook(input($_POST,'account'),input($_POST,'through'),input($_POST,'counted'));$_SESSION['notice']='Kassenzeitraum abgeschlossen. Rückdatierte Änderungen sind gesperrt.';redirectTo(['view'=>'finance','tab'=>'bank','account'=>input($_POST,'account')]);
-   case 'cash-export':$csv=$finance->exportCashbook(input($_POST,'account'),input($_POST,'from'),input($_POST,'to'));documentDownload($documents,'kulturhus-kassenbuch.csv',$csv,['title'=>'Kassenbuch '.input($_POST,'from').' – '.input($_POST,'to'),'kind'=>'export','scope'=>'finance','links'=>['account:'.input($_POST,'account')]],scalarFields($_POST,['account','from','to']));
+   case 'cash-export':
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    $csv=$finance->exportCashbook(input($_POST,'account'),input($_POST,'from'),input($_POST,'to'));documentDownload($documents,'kulturhus-kassenbuch.csv',$csv,['title'=>'Kassenbuch '.input($_POST,'from').' – '.input($_POST,'to'),'kind'=>'export','scope'=>'finance','links'=>['account:'.input($_POST,'account')]],scalarFields($_POST,['account','from','to']));
    case 'member-import-upload':case 'member-import-preview':case 'member-import-apply':case 'member-import-discard':case 'member-import-bank-begin':case 'member-import-bank-confirm':case 'member-excel-export':case 'member-excel-bank-begin':case 'member-excel-bank-confirm':case 'member-excel-bank-download':case 'member-excel-bank-cancel':require __DIR__.'/../src/People/Members/MemberImportActions.php';break;
    case 'datev-preview':require_once __DIR__.'/../src/Finance/Accounting/DatevExport.php';$datevInput=\Kulturhus\Verein\Web\FinanceExportForm::datev($_POST);$datevCheck=(new \Kulturhus\Verein\DatevExport($db,(string)$_SESSION['actor']))->preview($datevInput);$_SESSION['datev_export']=['actor'=>$_SESSION['actor'],'options'=>$datevCheck['options'],'hash'=>$datevCheck['hash']];redirectTo(['view'=>'finance','tab'=>'export','datev'=>1]);
-   case 'datev-download':require_once __DIR__.'/../src/Finance/Accounting/DatevExport.php';$datevSaved=$_SESSION['datev_export']??[];if(($datevSaved['actor']??'')!==$_SESSION['actor'])throw new DomainException('Zuerst eine DATEV-Vorschau erstellen.');$bytes=(new \Kulturhus\Verein\DatevExport($db,(string)$_SESSION['actor']))->download($datevSaved['options'],input($_POST,'preview_hash'));header('Content-Type: text/csv; charset=UTF-8');header('Content-Disposition: attachment; filename="EXTF_Kulturhus_Zahlungen.csv"');echo $bytes;exit;
-   case 'finance-bundle':$bundle=(new \Kulturhus\Verein\FinanceBundle($db,(string)$_SESSION['actor']))->build(\Kulturhus\Verein\Web\FinanceExportForm::documents($_POST,$view==='finance'&&($_GET['tab']??null)==='export'));header('Content-Type: application/zip');header('Content-Disposition: attachment; filename="kulturhus-belegpaket.zip"');header('X-Kulturhus-Missing-Files: '.$bundle['missing']);echo $bundle['bytes'];exit;
-   case 'finance-export':$csv=$finance->export(\Kulturhus\Verein\Web\FinanceExportForm::documents($_POST,$view==='finance'&&($_GET['tab']??null)==='export'));documentDownload($documents,'kulturhus-finanzliste.csv',$csv,['title'=>'Finanzliste · '.date('d.m.Y'),'kind'=>'export','scope'=>'finance'],scalarFields($_POST,['kind','status','from','to','q','account','direction']));
+   case 'datev-download':
+    require_once __DIR__.'/../src/Finance/Accounting/DatevExport.php';
+    $datevSaved=$_SESSION['datev_export']??[];
+    if(($datevSaved['actor']??'')!==$_SESSION['actor'])throw new DomainException('Zuerst eine DATEV-Vorschau erstellen.');
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    $bytes=(new \Kulturhus\Verein\DatevExport($db,(string)$_SESSION['actor']))->download($datevSaved['options'],input($_POST,'preview_hash'));
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="EXTF_Kulturhus_Zahlungen.csv"');
+    echo $bytes;exit;
+   case 'finance-bundle':
+   case 'finance-export':
+    $exportFilters=\Kulturhus\Verein\Web\FinanceExportForm::documents($_POST,$view==='finance'&&($_GET['tab']??null)==='export');
+    // CSRF and form validation are complete. The export services still verify
+    // current finance and document permissions and record their own audit.
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+    if($action==='finance-bundle'){
+     $bundle=(new \Kulturhus\Verein\FinanceBundle($db,(string)$_SESSION['actor']))->build($exportFilters);
+     header('Content-Type: application/zip');
+     header('Content-Disposition: attachment; filename="kulturhus-belegpaket.zip"');
+     header('X-Kulturhus-Missing-Files: '.$bundle['missing']);
+     echo $bundle['bytes'];exit;
+    }
+    $csv=$finance->export($exportFilters);
+    documentDownload($documents,'kulturhus-finanzliste.csv',$csv,['title'=>'Finanzliste · '.date('d.m.Y'),'kind'=>'export','scope'=>'finance'],scalarFields($_POST,['kind','status','from','to','q','account','direction']));
    case 'supplier-bank-save':
    case 'supplier-bank-remove':
     require_once __DIR__.'/../src/Finance/Invoices/InvoiceSupplierContacts.php';
@@ -1267,6 +1347,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'&&input($_POST,'action')==='native-module'
  catch(Throwable){/* Original rejection remains visible without changing a send intention. */}
 }
 if($_SERVER['REQUEST_METHOD']==='POST'&&input($_POST,'action')==='website-native'&&input($_POST,'response_format')==='json'){http_response_code(http_response_code()>=400?http_response_code():400);header('Content-Type: application/json; charset=utf-8');echo json_encode(['ok'=>false,'error'=>$error?:'Upload fehlgeschlagen.'],JSON_THROW_ON_ERROR);exit;}
+// Only a rendered page needs member navigation. Redirects skip this read entirely.
+[$canRead,$canWrite]=\Kulturhus\Verein\Permissions::navigationRead(static fn()=>[$registry->canRead(),$registry->canWrite()]);
 if(!$workspaceAllowed){http_response_code(403);$error='Dieser Bereich ist für deinen Zugang nicht freigegeben.';}
 if($view==='free'){try{$freeAccess=new \Kulturhus\Verein\FreeTables($db,(string)$_SESSION['actor']);if(input($_GET,'sheet')!=='')$freeAccess->table(input($_GET,'sheet'));if(isset($_GET['new_table'])&&\Kulturhus\Verein\Permissions::actor($db,(string)$_SESSION['actor'])['members_access']!=='write')throw new DomainException('Nur die Vereinsverwaltung kann neue Listen anlegen.');}catch(DomainException $ex){http_response_code(403);$error=\Kulturhus\Native\Language\FreeListMessages::failure($ex,$freeInterfaceText);}}
 if($view==='minutes'){try{$minutesAccess=new \Kulturhus\Verein\Minutes($db,(string)$_SESSION['actor']);if(!$minutesAccess->canRead())throw new DomainException('Keine Berechtigung für Protokolle.',403);$minutesSource=\Kulturhus\Verein\Web\MinutesForm::query($_GET);if($_POST===[]&&$minutesSource['mid']!=='')$minutesAccess->entry($minutesSource['mid']);}catch(DomainException $ex){if(http_response_code()<400)http_response_code(\Kulturhus\Verein\Web\MinutesPageState::status($ex));$error=$error?:$ex->getMessage();}}
@@ -1415,11 +1497,21 @@ $period=input($_GET,'period','6');if(!in_array($period,['3','6','12'],true))$per
 $reportEnd=\Kulturhus\Verein\Finance::today();$reportStart=(new DateTimeImmutable($reportEnd,new DateTimeZone('Europe/Berlin')))->modify('first day of this month')->modify('-'.((int)$period-1).' months')->format('Y-m-d');
 $overview=['months'=>[],'income'=>0,'expense'=>0,'donations'=>0,'receivables'=>0,'payables'=>0];
 if($canFinance&&$view!=='dashboard'&&!$taxLocalRead){try{
- if(in_array($view,['finance','donations'],true)&&!($view==='finance'&&$tab==='inbox'))$preloadedFinanceAccounts=$accountRows=$finance->paymentAccounts();
  if(in_array($view,['finance','donations'],true)&&!($view==='finance'&&$tab==='inbox')){
+  $preloadedFinanceAccounts=$accountRows=($summaryRead||$receiptRead) ? $finance->paymentAccountOptions() : $finance->paymentAccounts();
   $ff=scalarFields($_GET,['kind','status','from','to','q','account','direction']);
   if($view==='donations')$ff['kind']='donation';if($tab==='contributions')$ff['kind']='contribution';
-  if($financialOriginalSource['state']!=='none'){$financialOriginalSource=(new \Kulturhus\Verein\Web\FinancialOriginalSource($db,(string)$_SESSION['actor']))->read($financialOriginalSource);if($financialOriginalSource['state']==='ready'&&$financialOriginalSource['kind']==='receipt')$financeEntry=$financialOriginalSource['row'];}
+  if($financialOriginalSource['state']!=='none'){
+      $originalReader=new \Kulturhus\Verein\Web\FinancialOriginalSource($db,(string)$_SESSION['actor']);
+      $financeEntry=$receiptRead && $financialOriginalSource['state']==='requested'
+          ?$finance->receiptPreview($financialOriginalSource['raw'],$transferRoute && $error===''):null;
+      if($financeEntry!==null){
+          $pendingOriginal=$financialOriginalSource;
+      }else{
+          $financialOriginalSource=$originalReader->read($financialOriginalSource);
+          if($financialOriginalSource['state']==='ready'&&$financialOriginalSource['kind']==='receipt')$financeEntry=$financialOriginalSource['row'];
+      }
+  }
   elseif(input($_GET,'entry')!=='')$financeEntry=$finance->entry(input($_GET,'entry'));
   elseif($view==='donations'&&$tab==='goods'){$goodsCatalogue=$finance->goodsPage($_GET['goods_page']??1,$_GET['goods_q']??'',$_GET['goods_origin']??'',$_GET['goods_evidence']??'',$_GET['goods_sort']??'recent',$_GET['goods_columns']??'summary');$goodsRows=$goodsCatalogue['rows'];}
   elseif(($view==='finance'&&in_array($tab,['receipts','contributions'],true))||($view==='donations'&&in_array($tab,['','money'],true))){$ff=\Kulturhus\Verein\Web\FinanceCatalogueFilters::read($_GET,$view,$tab);$financeCatalogue=$finance->entriesPage($ff,$_GET['page']??1,$_GET['sort']??'document_date',$_GET['order']??'desc',\Kulturhus\Verein\Web\FinanceCatalogueFilters::pageSize($_GET));$financeRows=$financeCatalogue['rows'];}
@@ -1436,6 +1528,20 @@ if($view==='dashboard'&&$workspaceAllowed){
  if($dashboardHandled)$error=\Kulturhus\Native\Language\DashboardMessages::text($error,$dashboardMessages);
  if($notice==='Einführung als gelesen gespeichert.')$notice=\Kulturhus\Native\Language\DashboardMessages::text($notice,$dashboardMessages);
 }
+if($receiptRead){
+    if($notice!=='')require __DIR__.'/../src/Web/donation-form-page.php';
+    require __DIR__.'/../src/Web/donation-contact-page.php';
+    $deferReceiptTransfer=isset($pendingOriginal) && $financeEntry['kind']==='expense';
+    if($deferReceiptTransfer){
+        $transferMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();
+    }else{
+        require __DIR__.'/../src/Web/transfer-page.php';
+    }
+}elseif($summaryRead && $view==='finance' && $tab==='inbox'){
+    // Resolve the selected document or mail and its failure status before rendering.
+    require __DIR__.'/../src/Web/invoice-inbox-source-page.php';
+    require __DIR__.'/../src/Web/invoice-mail-source-page.php';
+}elseif(!$summaryRead){
 require __DIR__.'/../src/Web/role-page.php';
 require __DIR__.'/../src/Web/general-settings-page.php';
 require __DIR__.'/../src/Web/donation-form-page.php';
@@ -1472,6 +1578,7 @@ require __DIR__.'/../src/Web/billing-page.php';
 require __DIR__.'/../src/Web/personal-price-page.php';
 require __DIR__.'/../src/Web/assignment-page.php';
 require __DIR__.'/../src/Web/tariff-page.php';
+}
 if($error===''&&!($checkBrowseDraft??false)&&class_exists(\Kulturhus\Verein\LiveUploads::class,false))\Kulturhus\Verein\LiveUploads::finish();
 if($nativeManagerEnabled){
  $nativeView=\Kulturhus\Native\Integration\Routes::view(array_replace($_GET,['view'=>$view]));
@@ -1566,9 +1673,9 @@ if(isset($nativeAccess)&&(isset($_GET['edit_positions'])||input($_POST,'action')
 if(isset($nativeAccess)&&input($_POST,'action')==='outgoing-hybrid-save'){$outgoingElectronicMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\OutgoingElectronicMessages::text($error,$outgoingElectronicMessages);$notice=\Kulturhus\Native\Language\OutgoingElectronicMessages::text($notice,$outgoingElectronicMessages);}
 if(isset($nativeAccess)&&(isset($_GET['outgoing_einvoice'])||input($_POST,'action')==='outgoing-einvoice-save')){$xinvoiceMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\XInvoiceMessages::text($error,$xinvoiceMessages);$notice=\Kulturhus\Native\Language\XInvoiceMessages::text($notice,$xinvoiceMessages);}
 if($view==='finance'&&$tab==='tax'&&input($_GET,'tax_filings')==='1'&&isset($nativeAccess)){$filingActionMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\TaxFilingMessages::text($error,$filingActionMessages);$notice=\Kulturhus\Native\Language\TaxFilingMessages::text($notice,$filingActionMessages);}
-if(isset($nativeAccess)&&in_array(input($_POST,'action'),[...\Kulturhus\Verein\BalanceSourceDecisionForm::ACTIONS,...\Kulturhus\Verein\BalancePostingForm::ACTIONS,...\Kulturhus\Verein\BalanceYearClosingForm::ACTIONS,...\Kulturhus\Verein\BalanceSetupForm::ACTIONS,...\Kulturhus\Verein\BalanceMappingForm::ACTIONS],true)){$annualSourceMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\BalanceFilingMessages::text($error,$annualSourceMessages);$notice=\Kulturhus\Native\Language\BalanceFilingMessages::text($notice,$annualSourceMessages);}
+if(isset($nativeAccess,$_POST['action'])&&in_array(input($_POST,'action'),[...\Kulturhus\Verein\BalanceSourceDecisionForm::ACTIONS,...\Kulturhus\Verein\BalancePostingForm::ACTIONS,...\Kulturhus\Verein\BalanceYearClosingForm::ACTIONS,...\Kulturhus\Verein\BalanceSetupForm::ACTIONS,...\Kulturhus\Verein\BalanceMappingForm::ACTIONS],true)){$annualSourceMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\BalanceFilingMessages::text($error,$annualSourceMessages);$notice=\Kulturhus\Native\Language\BalanceFilingMessages::text($notice,$annualSourceMessages);}
 if(isset($nativeAccess)&&input($_POST,'action')==='balance-close'&&$error!=='')try{$yearClosingInput=\Kulturhus\Verein\BalanceYearClosingForm::metadata($_POST);$error=(new \Kulturhus\Verein\BalanceYearClosingRead($db,(string)$_SESSION['actor']))->failure($error,$yearClosingInput['year'],$annualSourceMessages??[]);}catch(DomainException){}
-if(isset($nativeAccess)&&input($_POST,'action')===\Kulturhus\Verein\BalanceMappingForm::ACTION&&$error!=='')try{$mappingErrorInput=\Kulturhus\Verein\BalanceMappingForm::metadata($_POST);$error=(new \Kulturhus\Verein\BalanceMappingCurrentRead($db,(string)$_SESSION['actor']))->failure($error,$mappingErrorInput['year'],$annualSourceMessages??[]);}catch(DomainException){}
+if(isset($nativeAccess,$_POST['action'])&&input($_POST,'action')===\Kulturhus\Verein\BalanceMappingForm::ACTION&&$error!=='')try{$mappingErrorInput=\Kulturhus\Verein\BalanceMappingForm::metadata($_POST);$error=(new \Kulturhus\Verein\BalanceMappingCurrentRead($db,(string)$_SESSION['actor']))->failure($error,$mappingErrorInput['year'],$annualSourceMessages??[]);}catch(DomainException){}
 $renderedManagerPage=require \Kulturhus\Verein\Web\Templates::path('layout');
 } finally {
     if ($finishPageRead !== null) $finishPageRead();
@@ -1576,4 +1683,4 @@ $renderedManagerPage=require \Kulturhus\Verein\Web\Templates::path('layout');
 // Slow clients and HTML post-processing must not keep the viewer's locks.
 // The layout has finished consuming flash notices and writing draft state.
 if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
-echo \Kulturhus\Verein\ManagerPageAssets::versionHtml($renderedManagerPage,$managerAssets);
+echo \Kulturhus\Verein\ManagerPageAssets::versionHtml($renderedManagerPage,$managerAssets,$managerMetadataBytes);

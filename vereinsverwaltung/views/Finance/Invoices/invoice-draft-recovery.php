@@ -27,6 +27,9 @@ $draftDisplay=static function(mixed$value,string$field='')use(&$draftDisplay,$dr
 <h2><?=e($invoiceDraftText('Rechnungsentwurf fortsetzen'))?></h2><p role="status"><?=e($invoiceDraftText($draft['message']))?></p>
 <?php if($draft['state']==='incomplete'):?><p><?=e($invoiceEntryText('Die übermittelten Angaben sind unvollständig. Gehe im Browser zu deinen vollständigen Originaleingaben zurück und lasse die Formulargrenze prüfen. Aus diesem Teilstand kann keine Ausgabe gespeichert werden.'))?></p><?php else:?><p><?=e($invoiceDraftText('Die Angaben und ihre ursprünglichen Versionen bleiben erhalten. Keine andere Rechnung und kein neuer Vorgang wird zur Bestätigung eingesetzt.'))?></p><?php endif?>
 <?php if($draft['document']!==null):?><p><a class="btn btn-outline theme-secondary" target="_blank" rel="noopener" href="<?=e(url($draft['original']))?>"><?=e($invoiceDraftText('Dieselbe Originalrechnung in neuem Tab lesen'))?></a></p><?php endif?>
+<?php if($draft['document']===null&&($draft['source']['status']??403)!==403&&is_string($draft['source']['retry']['inbox_doc']??null)):?>
+<p><a class="btn btn-outline theme-secondary" target="_blank" rel="noopener" data-invoice-inbox-retry href="<?=e(url($draft['source']['retry']))?>"><?=e($invoiceDraftText('Dieselbe Originalrechnung in neuem Tab lesen'))?></a></p>
+<?php endif?>
 <?php if($draft['document']===null&&($draft['source']['status']??403)!==403&&is_array($draft['source']['submitted']??null)):?>
 <p><a class="btn btn-outline theme-secondary" target="_blank" rel="noopener" data-invoice-draft-submitted href="<?=e(url($draft['source']['submitted']))?>"><?=e($invoiceDraftText('Formularrechnung separat im neuen Tab lesen'))?></a></p>
 <?php if($finance->canWrite()&&\Kulturhus\Verein\Web\InvoiceDraftRead::canRepeat($draftRaw)):?><form method="post" action="<?=e(url($draft['source']['submitted']))?>" data-invoice-draft-source-review>

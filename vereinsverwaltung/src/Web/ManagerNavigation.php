@@ -97,7 +97,17 @@ final class ManagerNavigation
    ]],
    ['id'=>'settings','label'=>'Einstellungen','icon'=>'settings','items'=>array_map(static fn($g)=>$item('settings:'.$g['id'],$g['label'],array_column($g['routes'],1)),self::settings())],
   ];
-  foreach($groups as &$group){foreach($group['items'] as &$row){$allowed=array_values(array_filter($row['routes'],static fn($r)=>self::destination($access,$r)));$row['route']=$allowed[0]??null;}unset($row);$group['items']=array_values(array_filter($group['items'],static fn($r)=>$r['route']!==null));}unset($group);
+  foreach($groups as &$group){
+   foreach($group['items'] as &$row){
+    $row['route']=null;
+    foreach($row['routes'] as $route){
+     if(self::destination($access,$route)){$row['route']=$route;break;}
+    }
+   }
+   unset($row);
+   $group['items']=array_values(array_filter($group['items'],static fn($r)=>$r['route']!==null));
+  }
+  unset($group);
   $groups=array_values(array_filter($groups,static fn($g)=>count($g['items'])>0));return $languageCatalog?\Kulturhus\Native\Language\ManagerLabels::groups($groups,$languageCatalog->messages()):$groups;
  }
  public static function search(WorkspaceAccess $access,?\Kulturhus\Native\Language\Catalog $languageCatalog=null):array

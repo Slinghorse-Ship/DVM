@@ -217,8 +217,9 @@ trait InventoryAssignments
             if($source==='goods')$finance->goodsEntry($id);
             if($source==='cash'&&$finance->account($id)['kind']!=='cash')throw new DomainException('Finanzquelle für die Inventarzuordnung prüfen.',422);
             $where=' FROM inventory_items WHERE club_id=? AND deleted_at IS NULL AND '.$field.'=?';$args=[$a['club_id'],$id];
-            $count=(int)$this->query('SELECT COUNT(*)'.$where,$args)->fetchColumn();$pages=max(1,(int)ceil($count/6));$page=min((int)$page,$pages);
-            $rows=$this->query('SELECT id,name,code,active'.$where.' ORDER BY name,code,id LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll();
+            $knownEmpty=$source==='expense' && $finance->emptyReceiptPanel($id,'inventory');
+            $count=$knownEmpty?0:(int)$this->query('SELECT COUNT(*)'.$where,$args)->fetchColumn();$pages=max(1,(int)ceil($count/6));$page=min((int)$page,$pages);
+            $rows=$count===0?[]:$this->query('SELECT id,name,code,active'.$where.' ORDER BY name,code,id LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll();
             if($owned)$this->db->commit();
             $now=Permissions::actor($this->db,$this->actorId);
             if($now['club_id']!==$a['club_id']||!in_array($now['finance_access'],['read','write'],true))throw new DomainException('Finanzzugang geändert. Inventarzuordnung neu öffnen.',403);

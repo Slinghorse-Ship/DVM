@@ -26,8 +26,27 @@ $partialCertificate=$receipts->issue(array_replace($forms->defaults('money',$par
 check($forms->sourceDetails('money',$partial,$payments[0])['claimed']!==[]&&$forms->sourceDetails('money',$partial,$payments[1])['claimed']===[],'one certified partial payment leaves the other payment usable');
 $receipts->cancel(json_decode($docs->file($partialCertificate)['snapshot'],true)['receipt_number'],'Synthetic correction');check($forms->sourceDetails('money',$partial,$payments[0])['claimed']===[],'cancelled certificate releases the source for replacement');
 $tax['membership_deductible']='yes';$financeSettings->save('tax',$tax,$financeSettings->section('tax')['version']);
-for($i=0;$i<105;$i++){$orphan=$finance->createEntry(array_replace($moneyData,['kind'=>'contribution','category'=>'membership','document_date'=>'2026-09-01','due_date'=>'2026-09-01']),$key());$finance->recordPayment($orphan,1,$paidAccount,'2026-09-01');}
-check(count($forms->sourceChoices('money')['rows'])===3,'105 newer contributions without a payer cannot displace eligible donations');
+// Keep all 105 contributions newer than the donations, without assigning a member.
+// On one account and date the duplicate guard checks both payee and description.
+$eligibleBefore=$forms->sourceChoices('money')['rows'];
+$paymentCount=static fn():int=>(int)$db->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn();
+$beforeOrphans=$paymentCount();
+for($i=1;$i<=105;$i++){
+    $unlinked=array_replace($moneyData,[
+        'kind'=>'contribution','category'=>'membership','document_date'=>'2026-09-01','due_date'=>'2026-09-01',
+        'description'=>'Synthetic unlinked contribution '.$i,'counterparty'=>'Synthetic sender '.$i,
+    ]);
+    $orphan=$finance->createEntry($unlinked,$key());
+    $finance->recordPayment($orphan,1,$paidAccount,'2026-09-01');
+}
+check($paymentCount()===$beforeOrphans+105,'all 105 independent contribution payments were recorded');
+check(count($eligibleBefore)===3&&$forms->sourceChoices('money')['rows']===$eligibleBefore,'105 newer contributions without a payer cannot displace eligible donations');
+$duplicate=$finance->createEntry($unlinked,$key());
+$duplicateBlocked=false;
+try{$finance->recordPayment($duplicate,1,$paidAccount,'2026-09-01');}
+catch(DomainException $error){$duplicateBlocked=str_contains($error->getMessage(),'passende Zahlung bereits im Konto');}
+check($duplicateBlocked,'the duplicate guard rejects an identical contribution payment');
+check($paymentCount()===$beforeOrphans+105&&!$finance->allocations($duplicate),'duplicate attempt adds neither money nor an allocation');
 $counts=$db->query('SELECT (SELECT COUNT(*) FROM finance_entries) entries,(SELECT COUNT(*) FROM finance_transactions) payments,(SELECT COUNT(*) FROM goods_donations) goods,(SELECT COUNT(*) FROM documents) documents,(SELECT COUNT(*) FROM audit_events) audits')->fetch();
 $forms->sourceChoices('money');$forms->sourceDetails('goods',$goods);check($db->query('SELECT (SELECT COUNT(*) FROM finance_entries) entries,(SELECT COUNT(*) FROM finance_transactions) payments,(SELECT COUNT(*) FROM goods_donations) goods,(SELECT COUNT(*) FROM documents) documents,(SELECT COUNT(*) FROM audit_events) audits')->fetch()===$counts,'search and selection do not write domain records or audit');
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok','source picker database integrity');echo ($checks-$start)." source picker checks passed\n";

@@ -47,17 +47,32 @@ trait DuesReview
 
     public function duesHints(array $t,array $choices,?array $lookup=null):array
     {
+        return $this->paymentHints($t,$choices,$lookup??$this->duesIndex($choices),false);
+    }
+
+    /** A filter only needs a name match and, for uncertain amounts, whether
+     * any full name or relative matches. Visible suggestions use every score. */
+    private function paymentHints(array $t,array $choices,array $lookup,bool $classify,bool $all=false):array
+    {
+        $text=(bool)preg_match('/beitr[aä]g|mitglied|jahresbeitr|familienbeit/iu',$t['description']);
+        if($classify&&$text)return ['text'=>true];
         preg_match_all('/(?<!\d)20\d{2}(?!\d)/u',$t['description'],$m);
         $years=array_values(array_unique(array_filter($m[0],static fn($y)=>(int)$y>=2020&&(int)$y<=(int)substr(self::today(),0,4)+1)));
         $year=count($years)===1?$years[0]:substr($t['booked_on'],0,4);
         $words=self::duesWords($t['counterparty'].' '.$t['description']);
-        $hints=[];$lookup??=$this->duesIndex($choices);$keys=[];
-        foreach($words as $word)$keys+=$lookup['index'][$word]??[];
         $rate=isset($lookup['rates'][(int)$t['remaining_cents']]);
+        $strongOnly=$classify&&!$all&&!$rate;
+        $hints=[];$keys=[];
+        // Without a matching amount, only an unallocated payment with a
+        // full name (at least two distinct words) can pass the filter.
+        if(count($years)<=1 && (!$strongOnly||(!$t['allocated_cents']&&count($words)>=2))){
+            foreach($words as $word)$keys+=$lookup['index'][$word]??[];
+        }
         foreach($keys as $key=>$_){
             $payer=$choices[$key];
-            if(count($years)>1||!self::inDuesYear($lookup['periods'][$payer['id']]??[],(int)$year))continue;
+            if(!self::inDuesYear($lookup['periods'][$payer['id']]??[],(int)$year))continue;
             [$parts,$familyWords,$people]=$lookup['names'][$key];
+            if($strongOnly&&!$people&&count($parts)<2)continue;
             $matched=array_intersect($parts,$words);
             // A shared first name alone is too weak to suggest a payer.
             if(count($matched)===1&&count($parts)>1&&isset($matched[0]))$matched=[];
@@ -68,26 +83,28 @@ trait DuesReview
                 if(!self::inDuesYear($lookup['periods'][$personId]??[],(int)$year))continue;
                 if(count($person)>=2&&!array_diff($person,$words)){$relative=true;break;}
             }
+            if($strongOnly&&!$full&&!$relative)continue;
             $amount=(int)$payer['amount_cents']===(int)$t['remaining_cents'];
 
             if($full||$relative||$matched||$family){
                 $hints[$key]=['reason'=>$full?'Name passt':($relative?'Name eines Familienmitglieds passt':($family?'Familienname ähnlich':'Teil des Namens passt')),
                     'score'=>($full?6:($relative?5:($family?3:2)))+($amount?1:0)];
+                if($classify)break;
             }
         }
-        uasort($hints,static fn($a,$b)=>$b['score']<=>$a['score']);
-        return ['names'=>$hints,'rate'=>$rate,'text'=>(bool)preg_match('/beitr[aä]g|mitglied|jahresbeitr|familienbeit/iu',$t['description']),
-            'year'=>count($years)===1?$years[0]:substr($t['booked_on'],0,4),'explicit'=>count($years)===1,'multiple'=>count($years)>1];
+        if(!$classify)uasort($hints,static fn($a,$b)=>$b['score']<=>$a['score']);
+        return ['names'=>$hints,'rate'=>$rate,'text'=>$text,
+            'year'=>$year,'explicit'=>count($years)===1,'multiple'=>count($years)>1];
     }
 
-    public function possibleDues(string $account,string $search,string $year,bool $all,mixed $page=1):array
+    public function possibleDues(string $account,string $search,string $year,bool $all,mixed $page=1,bool $overviewOnly=false):array
     {
         $page=self::cataloguePage($page);
         $snapshot=!$this->db->inTransaction();
-        return $this->bankCatalogueRead(function()use($account,$search,$year,$all,$page,$snapshot){
+        return $this->bankCatalogueRead(function()use($account,$search,$year,$all,$page,$snapshot,$overviewOnly){
             $actor=$this->actor(true);$club=$actor['club_id'];
             // This is a preview. The matching transaction rechecks the account under lock.
-            $banks=array_column(array_filter($this->accountRows($actor,$snapshot),static fn($a)=>$a['active']&&$a['kind']==='offline'),'id');
+            $banks=array_column(array_filter($this->activeAccountOptions($actor,$snapshot),static fn($a)=>$a['kind']==='offline'),'id');
             if($account!==''&&!in_array($account,$banks,true))throw new DomainException('Aktives Bankkonto wählen.');
             if($year!==''&&!preg_match('/^20\d\d$/D',$year))throw new DomainException('Jahr prüfen.');
             $search=self::field(['q'=>$search],'q',150);
@@ -113,24 +130,39 @@ trait DuesReview
                     $where[]='t.id NOT IN ('.implode(',',array_fill(0,count($deposits),'?')).')';
                     $args=array_merge($args,array_keys($deposits));
                 }
+                [$consumed,$fundingArgs]=PaymentFunding::catalogueConsumption($this->db,$club);
+                $args=[...$fundingArgs,...$args];
                 $sql='SELECT t.id,t.version,t.account_id,t.booked_on,t.cents,t.counterparty,t.description,a.name account_name,a.kind account_kind,'
-                    .$this->transactionAllocatedSql().' AS allocated_cents FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id WHERE '
+                    .$consumed.' AS allocated_cents FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id WHERE '
                     .implode(' AND ',$where).' HAVING allocated_cents<cents';
                 // Explicit dues text is always eligible. Only ambiguous rows require name and rate
                 // classification before paging. Keep their positions, not hydrated member lists.
                 $ranked="SELECT b.*,ROW_NUMBER() OVER(ORDER BY booked_on DESC,id) AS pos,COUNT(*) OVER() AS n FROM ($sql) b";
-                $q=$this->db->prepare("SELECT pos,n,counterparty,description,cents,allocated_cents,booked_on FROM ($ranked) r
-                    WHERE pos=1 OR NOT (LOWER(description) REGEXP 'beitr[aä]g|mitglied|jahresbeitr|familienbeit') ORDER BY pos");
-                $q->execute($args);$lookup=null;$excluded=[];$size=0;
+                // Keep the requested page and at most one page of replacements
+                // while PHP classifies ambiguous payments. Only these rows need
+                // account details. The total before exclusions clamps oversized pages.
+                $preview="SELECT r.*,((pos-1) DIV 20) BETWEEN LEAST(?,(n-1) DIV 20) AND ? AS wanted,
+                            pos=1 OR NOT (LOWER(description) REGEXP 'beitr[aä]g|mitglied|jahresbeitr|familienbeit') AS classify
+                          FROM ($ranked) r";
+                $q=$this->db->prepare("SELECT IF(wanted,id,NULL) id,IF(wanted,version,NULL) version,
+                    IF(wanted,account_id,NULL) account_id,booked_on,cents,counterparty,description,
+                    IF(wanted,account_name,NULL) account_name,IF(wanted,account_kind,NULL) account_kind,
+                    allocated_cents,pos,n,wanted,classify FROM ($preview) candidates
+                    WHERE wanted OR classify ORDER BY pos");
+                $q->execute([$page-1,$all?$page-1:$page,...$args]);
+                $lookup=null;$excluded=[];$size=0;$candidates=[];
                 foreach($q as $t){
                     $size=(int)$t['n'];
                     if($lookup===null){$choices=$this->duesPayers();$lookup=$this->duesIndex($choices);}
+                    $classify=$t['classify'];$wanted=$t['wanted'];
+                    unset($t['classify'],$t['wanted']);
+                    if($wanted)$candidates[(int)$t['pos']]=$t;
+                    if(!$classify)continue;
                     $t['remaining_cents']=(int)$t['cents']-(int)$t['allocated_cents'];
-                    $info=$this->duesHints($t,$choices,$lookup);
+                    $info=$this->paymentHints($t,$choices,$lookup,true,$all);
                     if($info['text'])continue;
                     $type=$info['names']?'name':($info['rate']?'rate':'other');
-                    $strong=$info['names']&&max(array_column($info['names'],'score'))>=5;
-                    if(!$all&&($type==='other'||($type==='name'&&!$info['rate']&&(!$strong||$t['allocated_cents'])))){
+                    if(!$all&&$type==='other'){
                         $excluded[]=(int)$t['pos'];continue;
                     }
                     ++$counts[$type];
@@ -147,15 +179,32 @@ trait DuesReview
                     }
                     $positions=[];
                     for($pos=$first;$pos<=$last;++$pos)if(!isset($skip[$pos]))$positions[]=$pos;
-                    $q=$this->db->prepare("SELECT * FROM ($ranked) r WHERE pos IN (".implode(',',array_fill(0,count($positions),'?')).") ORDER BY pos");
-                    $q->execute([...$args,...$positions]);
-                    foreach($q as $t){
+                    $selected=array_intersect_key($candidates,array_flip($positions));
+                    if(count($selected)!==count($positions)){
+                        // A large shift after exclusions needs the exact page from
+                        // the same snapshot. Never fill gaps with unrelated rows.
+                        $q=$this->db->prepare("SELECT * FROM ($ranked) r WHERE pos IN (".implode(',',array_fill(0,count($positions),'?')).") ORDER BY pos");
+                        $q->execute([...$args,...$positions]);
+                        $selected=$q->fetchAll();
+                    }
+                    foreach($selected as $t){
                         unset($t['pos'],$t['n']);
                         $t['remaining_cents']=(int)$t['cents']-(int)$t['allocated_cents'];
                         $info=$this->duesHints($t,$choices,$lookup);
+                        // Three ranked suggestions preserve the visible names, ties
+                        // and ambiguity. Opening the form always loads every option.
+                        if($overviewOnly)$info['names']=array_slice($info['names'],0,3,true);
                         $type=$info['text']?'text':($info['names']?'name':($info['rate']?'rate':'other'));
                         $rows[]=$t+['hints'=>$info,'reason'=>$type];
                     }
+                }
+                if($overviewOnly){
+                    $shown=[];
+                    foreach($rows as $row){
+                        $hint=$row['hints'];
+                        foreach($hint['names'] as $key=>$_)$shown[(int)$hint['year']][$choices[$key]['id']]=true;
+                    }
+                    foreach($shown as $y=>$ids)$states[$y]=$this->memberPaymentStates(array_keys($ids),$y);
                 }
                 foreach($rows as $i=>$t){
                     $info=$t['hints'];$rows[$i]['certain']=false;

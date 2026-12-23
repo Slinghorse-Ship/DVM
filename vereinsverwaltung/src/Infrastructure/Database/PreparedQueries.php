@@ -51,6 +51,25 @@ final class PreparedQueries
         return $affected;
     }
 
+    /** Six choices per page. The seventh match tells us whether an exact
+     * count is needed. Only internal SQL fragments, with all filter values bound. */
+    public static function choices(PDO $db,string $columns,string $source,string $order,array $args,int $page):array
+    {
+        $size=6;
+        $select="SELECT $columns $source ORDER BY $order";
+        if($page===1){
+            $rows=self::run($db,$select.' LIMIT '.($size+1),$args)->fetchAll(PDO::FETCH_ASSOC);
+            if(count($rows)<=$size)return ['rows'=>$rows,'page'=>1,'pages'=>1,'total'=>count($rows)];
+            array_pop($rows);
+        }
+        $total=(int)self::run($db,"SELECT COUNT(*) $source",$args)->fetchColumn();
+        $window=\Kulturhus\Verein\Pagination::window($total,$page,$size);
+        if($page!==1||$total<=$size){
+            $rows=$total?self::run($db,$select." LIMIT $size OFFSET ".$window['offset'],$args)->fetchAll(PDO::FETCH_ASSOC):[];
+        }
+        return ['rows'=>$rows,'page'=>$window['page'],'pages'=>$window['pages'],'total'=>$total];
+    }
+
     /** Fixed SQL fragments only. Count and fetch the same locked rows. An empty
      * offset beyond page one carries no window value, so recover its total. */
     public static function lockedPage(PDO $db,string $columns,string $source,string $order,array $args,
