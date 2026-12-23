@@ -17,7 +17,7 @@ $financeNavTab=$tab?:($view==='donations'?'money':($view==='finance'?'bank':''))
 $financeNavIsCurrent=static fn(array $route):bool=>($view===$route['view']||($view==='finance'&&$route['view']==='donations'))&&$financeNavTab===$route['tab']&&(!isset($route['section'])||input($_GET,'section')===$route['section']);
 $financeNavCurrentLabel='';foreach($financeNavChildren as $item)if($financeNavIsCurrent($item['route'])){$financeNavCurrentLabel=$item['label'];break;}
 ?>
-<details class="finance-area-menu">
+<details class="finance-area-menu" open>
 <summary><span><?= e($financeNavCurrentLabel) ?></span><span class="finance-area-menu-hint"><?= e($financeNavText('choose_page')) ?></span></summary>
 <nav class="module-tabs finance-sub-nav nav" aria-label="<?= e($financeNavText('pages')) ?>">
 <?php foreach($financeNavChildren as $item):$r=$item['route'];$current=$financeNavIsCurrent($r); ?>

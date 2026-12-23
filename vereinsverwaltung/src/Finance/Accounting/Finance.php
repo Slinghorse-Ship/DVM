@@ -45,6 +45,12 @@ final class Finance
         if(!in_array($a['finance_access'],$write?['write']:['read','write'],true))throw new DomainException('Keine ausreichende Finanzberechtigung.');
         return $a;
     }
+    private function bankActor(bool $write=false):array
+    {
+        $actor=$this->actor($write);
+        if(!MenuRights::allows($actor,['view'=>'finance','tab'=>'bank'],$write))throw new DomainException('Bankberechtigung erforderlich.',403);
+        return $actor;
+    }
     public function canRead():bool{try{$this->actor();return true;}catch(DomainException){return false;}}
     public function canWrite():bool{try{$this->actor(true);return true;}catch(DomainException){return false;}}
     /** Names only, for the authenticated finance writer's transaction entry. No implicit member assignment. */
@@ -103,7 +109,7 @@ final class Finance
     }
     private function createAccountLocked(string $name,string $kind,string $opening,string $date):string
     {
-            $a=$this->actor();$name=trim($name);self::date($date);$cents=self::openingCents($opening,$kind);
+            $a=$this->bankActor(true);$name=trim($name);self::date($date);$cents=self::openingCents($opening,$kind);
             if($date>$this->businessDay())throw new DomainException('Der Anfangsbestand darf nicht in der Zukunft liegen.');
             if($name===''||!mb_check_encoding($name,'UTF-8')||mb_strlen($name,'UTF-8')>150||preg_match('/[\x00-\x1f\x7f]/',$name)||!in_array($kind,['cash','offline'],true))throw new DomainException('Kontoname oder Kontoart prüfen.');
             $q=$this->db->prepare('SELECT 1 FROM finance_accounts WHERE club_id=? AND name=?');$q->execute([$a['club_id'],$name]);if($q->fetchColumn())throw new DomainException('Kontoname bereits vergeben.');
@@ -149,7 +155,7 @@ final class Finance
     public function deleteAccount(string $id,string $confirmName,?int $version=null): void
     {
         $this->transaction(function()use($id,$confirmName,$version){
-            $a=$this->actor(true);$q=$this->db->prepare('SELECT * FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE');$q->execute([$a['club_id'],$id]);$account=$q->fetch();
+            $a=$this->bankActor(true);$q=$this->db->prepare('SELECT * FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE');$q->execute([$a['club_id'],$id]);$account=$q->fetch();
             if(!$account)throw new DomainException('Konto nicht verfügbar.');
             if(!hash_equals((string)$account['name'],trim($confirmName)))throw new DomainException('Zur Sicherheit den Kontonamen exakt eingeben.');
             $current=(int)$this->accountSettings($id)['version'];if($version!==null&&$version!==$current)throw new DomainException('Kontoeinstellungen wurden inzwischen geändert. Bitte neu laden.');
@@ -165,7 +171,12 @@ final class Finance
     {
         $this->actor();return true;
     }
-    public function paymentAccounts():array{return array_values(array_filter($this->accounts(),fn($a)=>$a['active']));}
+    public function paymentAccounts():array
+    {
+        $actor=$this->actor();
+        if(($actor['menu_limits']['finance:bank']??null)==='none')return [];
+        return array_values(array_filter($this->accountRows($actor,false),fn($a)=>$a['active']));
+    }
     public function accountSettings(string $id):array
     {
         $a=$this->actor();
@@ -199,7 +210,7 @@ final class Finance
     }
     public function saveAccountSettings(string $id,int $version,bool $active,string $taxAccount,bool $fintsRead=true,bool $fintsWrite=false,?string $name=null,?string $kind=null,?string $opening=null,?string $openedOn=null):void
     {
-        $this->transaction(function()use($id,$version,$active,$taxAccount,$fintsRead,$fintsWrite,$name,$kind,$opening,$openedOn){$a=$this->actor(true);
+        $this->transaction(function()use($id,$version,$active,$taxAccount,$fintsRead,$fintsWrite,$name,$kind,$opening,$openedOn){$a=$this->bankActor(true);
             // Serialize settings and name changes, including the first settings row.
             $q=$this->db->prepare('SELECT * FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE');$q->execute([$a['club_id'],$id]);$account=$q->fetch();if(!$account)throw new DomainException('Konto nicht verfügbar.');$previousName=$account['name'];
             $old=$this->accountSettings($id);if((int)$old['version']!==$version)throw new DomainException('Kontoeinstellungen wurden inzwischen geändert. Bitte neu laden.');if($fintsWrite&&!$fintsRead)throw new DomainException('FinTS-Schreiben benötigt auch FinTS-Lesen.');
@@ -282,7 +293,7 @@ final class Finance
     }
     public function accounts():array
     {
-        return $this->accountRows($this->actor(),false);
+        return $this->accountRows($this->bankActor(),false);
     }
 
     // Aggregate the club's ledger once even when the optimizer would scan
@@ -309,6 +320,7 @@ final class Finance
 
     private function activeAccountOptions(array $actor,bool $snapshot):array
     {
+        if(($actor['menu_limits']['finance:bank']??null)==='none')return [];
         $club=$actor['club_id'];
         if($this->db instanceof MySqlDatabaseConnection && ($page=$this->db->pageRead())!==null){
             $this->pageAccountOptions??=new \WeakMap();
@@ -338,6 +350,7 @@ final class Finance
     /** Fetch settings once per club. Read-only previews use the transaction snapshot. */
     private function accountRows(array $actor,bool $snapshot):array
     {
+        if(($actor['menu_limits']['finance:bank']??null)==='none')return [];
         $club=$actor['club_id'];
         if($this->db instanceof MySqlDatabaseConnection && ($page=$this->db->pageRead())!==null){
             // The account selector and the review share one read-only snapshot.
@@ -1078,7 +1091,7 @@ final class Finance
     }
     public function cashbook(string $id,string $from,string $to):array
     {
-        $account=$this->account($id);if($account['kind']!=='cash')throw new DomainException('Dieses Konto ist keine Barkasse.');self::date($from);self::date($to);if($from>$to||$from<$account['opened_on'])throw new DomainException('Kassenzeitraum prüfen: Beginn frühestens bei Kontoeröffnung.');
+        $this->bankActor();$account=$this->account($id);if($account['kind']!=='cash')throw new DomainException('Dieses Konto ist keine Barkasse.');self::date($from);self::date($to);if($from>$to||$from<$account['opened_on'])throw new DomainException('Kassenzeitraum prüfen: Beginn frühestens bei Kontoeröffnung.');
         $opening=(int)$account['opening_cents'];$balance=$opening;$rows=[];$income=0;$expense=0;
         foreach($this->accountMovements($this->actor(),[$account['id']])[$account['id']]??[] as $r){if($r['day']<$from){$opening+=(int)$r['cents'];$balance=$opening;continue;}if($r['day']>$to)break;$balance+=(int)$r['cents'];$r['balance']=$balance;$rows[]=$r;if($r['cents']>=0)$income+=(int)$r['cents'];else $expense-=(int)$r['cents'];}
         $a=$this->actor();$q=$this->db->prepare('SELECT * FROM cash_closures WHERE club_id=? AND account_id=? ORDER BY closed_through DESC');$q->execute([$a['club_id'],$id]);return ['account'=>$account,'from'=>$from,'to'=>$to,'opening'=>$opening,'closing'=>$balance,'income'=>$income,'expense'=>$expense,'rows'=>$rows,'closures'=>$q->fetchAll()];

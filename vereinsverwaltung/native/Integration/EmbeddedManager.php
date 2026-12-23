@@ -75,10 +75,18 @@ final class EmbeddedManager
             if($form->hasAttribute('action')&&$form->getAttribute('action')!=='')$form->setAttribute('action',Routes::translate($form->getAttribute('action')));
             $form->setAttribute('data-native-form','');
         }
+        $jump='';
+        if($view==='media'){
+            $search=$xpath->query('.//form[contains(concat(" ",normalize-space(@class)," ")," content-list-filters ")]//input[@name="q"]',$content)->item(0);
+            if($search){
+                $search->setAttribute('id','gallery-search');
+                $jump='<a href="#gallery-search" class="btn btn-outline theme-secondary gallery-search-link">'.Html::e($this->manager->interfaceText('Alben suchen')).'</a>';
+            }
+        }
         $html='';foreach($content->childNodes as $child)$html.=$dom->saveHTML($child);
-        return '<section id="workspace" class="native-manager-embedded" data-view="'.Html::e($view).'" data-model-url="'.Html::e(Routes::endpoint('model-fields')).'" data-reference-url="'.Html::e(Routes::endpoint('reference-options')).'">'.$this->websiteTabs($view,$id).$html.'</section>'.($view==='media'?Gallery::lightbox($this->manager->contentInterfaceText(...)):'');
+        return '<section id="workspace" class="native-manager-embedded" data-view="'.Html::e($view).'" data-model-url="'.Html::e(Routes::endpoint('model-fields')).'" data-reference-url="'.Html::e(Routes::endpoint('reference-options')).'">'.$this->websiteTabs($view,$id,$jump).$html.'</section>'.($view==='media'?Gallery::lightbox($this->manager->contentInterfaceText(...)):'');
     }
-    private function websiteTabs(string $view,string $id): string
+    private function websiteTabs(string $view,string $id,string $jump): string
     {
         if(!in_array($view,['overview','website','navigation','news','media','events','model','settings'],true))return '';
         $this->access->require('website','read');
@@ -86,10 +94,10 @@ final class EmbeddedManager
         try{$this->access->require('website','manage');$tabs['model']='Felder & Vorlagen';$tabs['settings']='Design & Verbindungen';}catch(\DomainException){}
         $compact=$view!=='overview';
         $t=$this->manager->interfaceText(...);
-        $html='<header class="website-workspace-header"'.($compact?' data-website-detail':'').'><div><h1 tabindex="-1">'.Html::e($t('Website')).'</h1><p>'.Html::e($t('Website & Redaktion · Inhalte, Menü und Veröffentlichungen')).'</p></div><a class="btn btn-solid theme-secondary button secondary" href="/" target="_blank" rel="noopener"'.($compact?' aria-label="'.Html::e($t('Website ansehen ↗')).'"':'').'>'.Html::e($t($compact?'Website ↗':'Website ansehen ↗')).'</a></header><nav class="nav module-tabs section-sub-nav" aria-label="'.Html::e($t('Website verwalten')).'">';
+        $html='<header class="website-workspace-header"'.($compact?' data-website-detail':'').'><div><h1 tabindex="-1">'.Html::e($t('Website')).'</h1><p>'.Html::e($t('Website & Redaktion · Inhalte, Menü und Veröffentlichungen')).'</p></div><a class="btn btn-solid theme-secondary button secondary" href="/" target="_blank" rel="noopener"'.($compact?' aria-label="'.Html::e($t('Website ansehen ↗')).'"':'').'>'.Html::e($t($compact?'Website ↗':'Website ansehen ↗')).'</a></header>'.$jump.'<nav class="nav module-tabs section-sub-nav" aria-label="'.Html::e($t('Website verwalten')).'">';
         $ticketWorkspace=$view==='events'&&($_GET['tickets']??null)==='1';
         foreach($tabs as $target=>$label){$selected=$target===$view&&!($target==='events'&&$ticketWorkspace);$html.='<a class="nav-link'.($selected?' active':'').'" data-nav href="'.Html::e(Routes::url($target)).'"'.($selected?' aria-current="page"':'').'>'.Html::e($t($label)).'</a>';if($target==='events')$html.='<a class="nav-link'.($ticketWorkspace?' active':'').'" data-nav href="'.Html::e(Routes::url('events').'&tickets=1').'"'.($ticketWorkspace?' aria-current="page"':'').'>'.Html::e($t('Tickets verwalten')).'</a>';}
 
-        return $compact||($view==='media'&&in_array($_GET['section']??'',['library','removed','storage','files'],true)) ? str_replace('<nav class="nav module-tabs section-sub-nav"', '<details class="website-area-menu"><summary>'.Html::e($t($ticketWorkspace?'Tickets verwalten':($tabs[$view]??'Website'))).' · '.Html::e($t('Websitebereiche')).'</summary><nav class="nav module-tabs section-sub-nav"', $html).'</nav></details>' : $html.'</nav>';
+        return $compact||($view==='media'&&in_array($_GET['section']??'',['library','removed','storage','files'],true)) ? str_replace('<nav class="nav module-tabs section-sub-nav"', '<details class="website-area-menu" open><summary>'.Html::e($t($ticketWorkspace?'Tickets verwalten':($tabs[$view]??'Website'))).' · '.Html::e($t('Websitebereiche')).'</summary><nav class="nav module-tabs section-sub-nav"', $html).'</nav></details>' : $html.'</nav>';
     }
 }

@@ -14,7 +14,8 @@ final class ManagerWorkflowAccess implements \Kulturhus\Verein\DocumentWorkflow\
     {
         if($this->guard!==null)($this->guard)();
         $a=Permissions::actor($this->db,$this->actorId);
-        return ['id'=>$a['id'],'club_id'=>$a['club_id'],'access'=>$a['role']==='editor'?'none':(BoardAccess::allowed($this->db,$a['id'])?'write':$a['documents_access'])];
+        $base=$a['role']==='editor'?'none':(BoardAccess::allowed($this->db,$a['id'])?'write':$a['documents_access']);
+        return ['id'=>$a['id'],'club_id'=>$a['club_id'],'access'=>MenuRights::cap($base,$a['menu_limits']['organisation:workflows']??'write')];
     }
     public function participants(): array
     {

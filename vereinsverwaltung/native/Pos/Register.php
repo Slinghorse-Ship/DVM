@@ -5,7 +5,7 @@ use Kulturhus\Native\Shared\{Db,Identity};
 use Kulturhus\Native\Communication\Content;
 use Kulturhus\Native\Payments\Money;
 use Kulturhus\Native\Integration\ManagerBridge;
-use Kulturhus\Verein\{Permissions,Finance,EventVouchers};
+use Kulturhus\Verein\{Permissions,Finance,EventVouchers,MenuRights};
 /** Club ledger uses manager identities. Helpers get only their assigned event register. */
 final class Register
 {
@@ -19,7 +19,13 @@ final class Register
         $a=Db::run($this->db,'SELECT * FROM actors WHERE id=?'.$lock,[$this->actorId])->fetch();
         if(!$a||!$a['active']||$a['role']==='editor')throw new \DomainException('Kassenzugang gesperrt.');
         $assignment=Db::run($this->db,'SELECT role_id FROM settings_role_assignments WHERE club_id=? AND actor_id=?'.$lock,[$a['club_id'],$a['id']])->fetchColumn();
-        $level=$assignment?Db::run($this->db,'SELECT finance_access FROM settings_roles WHERE club_id=? AND id=?'.$lock,[$a['club_id'],$assignment])->fetchColumn():($a['role']==='treasurer'?'write':'none');
+        $level=$a['role']==='treasurer'?'write':'none';
+        if($assignment){
+            $role=Db::run($this->db,'SELECT r.finance_access,'.MenuRights::COLUMN.' FROM settings_roles r'.MenuRights::JOIN.' WHERE r.club_id=? AND r.id=?'.$lock,[$a['club_id'],$assignment])->fetch(PDO::FETCH_ASSOC);
+            $limits=MenuRights::stored($role['menu_limits']??null);
+            if(!$a['is_superuser']&&isset($limits['portal:vouchers']))throw new \DomainException('Keine Kassenberechtigung.');
+            $level=MenuRights::cap($role['finance_access']??'none',$limits['finance:bank']??'write');
+        }
         $finance=$a['is_superuser']||$level==='write';
         if(!$finance&&($manage||$event===null||!Db::run($this->db,'SELECT 1 FROM event_voucher_helpers WHERE club_id=? AND event_id=? AND actor_id=?'.$lock,[$a['club_id'],$event,$a['id']])->fetchColumn()))throw new \DomainException('Keine Kassenberechtigung für diese Veranstaltung.');
         $a['_finance']=$finance;return $a;

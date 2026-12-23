@@ -5,6 +5,7 @@ namespace Kulturhus\Native\Language;
 final class ContentMessages
 {
  public const ENGLISH=[
+  'Finanzeinstellungen'=>'Finance settings',
   'Alle Story-Bilder dieser Fassung zuerst speichern und prüfen.'=>'Save and review all story images for this version first.',
   'Story anlegen'=>'Create story','Angaben zur Story'=>'Story details','Weitere Story-Angaben'=>'More story details','Zusätzliche Angaben (optional)'=>'Additional details (optional)',
   'Bildstudio'=>'Image studio','Story gestalten'=>'Design story','Gestalte das Story-Bild im Hochformat. Danach die Veröffentlichung prüfen.'=>'Design the portrait story image. Then review publication.',

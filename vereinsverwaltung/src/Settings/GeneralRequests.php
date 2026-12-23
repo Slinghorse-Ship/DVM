@@ -27,6 +27,7 @@ final class GeneralRequests
     {
         if(!GeneralValues::supports($section)&&!in_array($section,['numbers','bank','tax',\Kulturhus\Verein\FinancePreferences::SECTION],true))throw new DomainException('Eigenen Einstellungsbereich auswählen.',422);
         $actor=Permissions::actor($this->db,$this->actorId);
+        if(!\Kulturhus\Verein\MenuRights::allows($actor,\Kulturhus\Verein\MenuRights::setting($section),$write))throw new DomainException('Keine Berechtigung für diese Einstellung.',403);
         if(in_array($section,['numbers','bank','tax',\Kulturhus\Verein\FinancePreferences::SECTION],true)){
             if($actor['role']==='editor'||!in_array($actor['finance_access'],$write?['write']:['read','write'],true))throw new DomainException(match($section){'numbers'=>'Aktuelle Finanzberechtigung für Nummernkreise erforderlich.','bank'=>'Aktuelle Finanzberechtigung für Rechnungsbankdaten erforderlich.','tax'=>'Aktuelle Finanzberechtigung für Steuereinstellungen erforderlich.',default=>'Aktuelle Finanzberechtigung für Finanz-Vorauswahl erforderlich.'},403);
             return$actor;

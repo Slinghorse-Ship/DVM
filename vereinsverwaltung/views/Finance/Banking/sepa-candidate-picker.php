@@ -15,7 +15,7 @@ $candidateSelection=$sepaService->selection($_POST['entries']??[]);$visibleIds=a
 <button class="btn btn-outline theme-secondary" name="candidate_move" value="all" formnovalidate>Alle auf dieser Seite auswählen</button>
 <?php if($candidateList['page']>1): ?><button class="btn btn-outline theme-secondary" name="candidate_move" value="previous" formnovalidate>Vorherige Rechnungen</button><?php endif ?>
 <?php if($candidateList['page']<$candidateList['pages']): ?><button class="btn btn-outline theme-secondary" name="candidate_move" value="next" formnovalidate>Nächste Rechnungen</button><?php endif ?>
-<label>Rechnungsseite<input class="form-control" type="number" name="candidate_page" min="1" max="<?= (int)$candidateList['pages'] ?>" value="<?= (int)$candidateList['page'] ?>"></label>
+<label>Rechnungsseite<?= managerPageSelect('candidate_page',(string)((int)$candidateList['page']),(int)($candidateList['pages']??1)) ?></label>
 <button class="btn btn-outline theme-secondary" formnovalidate>Rechnungsseite anzeigen</button>
 <button class="btn btn-outline theme-secondary" name="candidate_move" value="clear" formnovalidate>Gesamte Auswahl leeren</button></div>
 </fieldset>

@@ -18,6 +18,7 @@ $finance=new Finance($db,'own-list-admin');$expense=$finance->createEntry(['kind
 $db->exec("INSERT INTO actors(id,club_id,role,is_superuser)VALUES('own-help-editor','own-list-club','editor',0)");
 $document=$documents->document($doc);$tables=array_values(array_diff($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN),['native_auth_sessions','native_auth_limits','native_language_preferences']));$originalWhole=ownOriginalDatabaseHash($db,$tables);
 require __DIR__.'/support/task-help-models.php';
+if(getenv('DVM_MENU_PAGES_BROWSER')==='1'){require __DIR__.'/support/menu-pages-fixture.php';return;}
 $browser=getenv('DVM_TASK_HELP_BROWSER')==='1';$result=null;if(ob_get_level()>0)ob_end_flush();
 if($browser){
  require __DIR__.'/support/free-list-interface-browser-fixture.php';$fixture=ownFreeListInterfaceBrowser($db,['doc'=>$doc,'other'=>$other,'private'=>$private,'foreign'=>$foreign,'expense'=>$expense,'document_version'=>$document['version'],'original_title'=>$document['title']]);$fixture['input']['topic_steps']=array_map(static fn(array$topic):int=>count($topic['steps']),Kulturhus\Verein\Web\TaskHelp::TOPICS);$root=$fixture['input']['root'];$input=$root.'/task-help-input.json';file_put_contents($input,json_encode($fixture['input'],JSON_THROW_ON_ERROR));$before=ownOriginalDatabaseHash($db,$tables);$keys=[];foreach(['auth','private']as$name)$keys[$name]=hash_file('sha256',$root.'/'.$name.'.key');

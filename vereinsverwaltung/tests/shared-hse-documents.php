@@ -18,9 +18,33 @@ fwrite($pipes[0],$pdf['bytes']);fclose($pipes[0]);
 if(proc_close($process)!==0)throw new RuntimeException('Reference PDF dimensions or colours differ.');
 $attachment=$store->addAttachment($first,2,'Original-HSE-Anlage.pdf',$pdf['bytes']);
 $store->transition($first,3,'submit');$store->transition($first,4,'approve');
+$registry=new \Kulturhus\Verein\Registry($db,'hse-author');
+$contact=$registry->saveContact(null,0,'person','Muster Mitglied','','');
+$registry->addMembership($contact,'M-001','passiv','2020-01-01',false);
+$db->prepare("UPDATE actors SET contact_id=? WHERE id='hse-member'")->execute([$contact]);
 $central=new Documents($db,'hse-author');$original=$central->upload('Originalablage.txt','Unverändertes Zentraloriginal',['title'=>'Originalablage','kind'=>'other','scope'=>'orga'],bin2hex(random_bytes(16)));
 $catalog=new DocumentLibrary($central,$author);$readCatalog=new DocumentLibrary(new Documents($db,'hse-reader'),$reader);
 $n=0;function check(bool $v,string $label):void{global $n;if(!$v)throw new RuntimeException($label);$n++;echo "PASS $label\n";}function denied(callable $f,string $label):void{try{$f();}catch(DomainException){check(true,$label);return;}throw new RuntimeException($label);}
+$portal=new \Kulturhus\Verein\Documents\MemberAssessments($db,'hse-member');
+check(array_column($portal->page()['rows'],'id')===[$first],'member portal lists only current approved assessments');
+require_once dirname(__DIR__).'/src/Web/View.php';
+$memberHtml=static function(array $query)use($db):string{
+    $old=$_GET;$_GET=$query;$_SESSION['actor']='hse-member';
+    $sgI=static fn($s)=>$s;
+    ob_start();try{require __DIR__.'/../views/Documents/member-assessments.php';return ob_get_contents();}finally{ob_end_clean();$_GET=$old;}
+};
+check(str_contains($memberHtml([]),'assessment_version=5'),'safety page links to an exact version');
+$memberPage=$memberHtml(['assessment'=>$first,'assessment_version'=>'5']);
+check(str_contains($memberPage,'Kabelbrücken')&&!str_contains($memberPage,'Synthetische Verantwortung')&&!str_contains($memberPage,'wf_export'),'member sees readable controls without the internal export');
+$summary=$portal->read($first,'5');
+check($summary['risks'][0]['controls']==='Kabelbrücken'&&$summary['risks'][0]['impact']==='Sturz'&&str_starts_with($summary['risks'][0]['residual'],'2 / 25'),'member sees hazard controls and residual risk');
+check(!str_contains(json_encode($summary),'Synthetische Verantwortung')&&!isset($summary['attachments'],$summary['signatures'],$summary['created_by']),'member summary omits people, attachments and signatures');
+denied(fn()=>$portal->read($first,4),'obsolete review version stays private');
+denied(fn()=>$portal->read($ids[1],1),'unapproved document stays private');
+foreach(['hse-foreign','hse-editor','hse-reader'] as $other)denied(fn()=>(new \Kulturhus\Verein\Documents\MemberAssessments($db,$other))->read($first,5),'member projection checks tenant, editor and membership '.$other);
+$db->prepare("UPDATE memberships SET status='ehemalig', ends_on='2022-01-01' WHERE contact_id=?")->execute([$contact]);
+denied(fn()=>$portal->read($first,5),'expired membership loses portal access');
+$db->prepare("UPDATE memberships SET status='passiv', ends_on=NULL WHERE contact_id=?")->execute([$contact]);
 $before=['files'=>(int)$db->query('SELECT COUNT(*) FROM document_files')->fetchColumn(),'documents'=>(int)$db->query('SELECT COUNT(*) FROM documents')->fetchColumn(),'hse_files'=>(int)$db->query('SELECT COUNT(*) FROM dwf_attachments')->fetchColumn()];
 $one=$catalog->page(['scope'=>'hse'],1);$two=$catalog->page(['scope'=>'hse'],2);
 check($one['total']===27&&count($one['rows'])===25&&count($two['rows'])===2,'26 original assessments and one attachment share a paginated HSE view');
@@ -52,6 +76,8 @@ $member->signatures->sign($request['id'],$owned['document_sha256'],true,$png);$m
 check(count($member->ownFiles())===1&&str_starts_with($member->ownFile($request['id'])['bytes'],'%PDF-'),'member retains only their signed frozen PDF including original attachment');
 check(!$member->allows()&&$member->allows(true),'personal signing grant does not become module-wide document access');
 $store->transition($first,5,'reopen');$store->removeAttachment($first,6,$attachment);
+check($portal->page()['total']===0,'reopened document disappears from member list');
+denied(fn()=>$portal->read($first,5),'old approval link stops working on reopen');
 check($catalog->page(['scope'=>'hse','kind'=>'assessment-attachment'])['total']===0,'removed attachment leaves current view without deleting historical source');
 check($store->attachment($first,$attachment,5)['bytes']===$pdf['bytes']&&str_starts_with($member->ownFile($request['id'])['bytes'],'%PDF-'),'historical original and personal frozen signed PDF remain available through their existing protected source');
 $db->exec("UPDATE actors SET active=0 WHERE id='hse-author'");check(!$catalog->canHse(),'disabled account loses HSE catalogue permission');denied(fn()=>$store->attachment($first,$attachment,5),'disabled account cannot use a previously obtained file link');

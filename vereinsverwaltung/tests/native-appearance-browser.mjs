@@ -69,21 +69,21 @@ try{
   await choose(page,origin,'focus','dark','comfortable');
   if(app==='integrated'&&js)for(const initialWidth of[1440,390]){
    await page.setViewportSize({width:initialWidth,height:900});await page.goto(origin+'/vereinsverwaltung/?view=settings');const picker=page.locator('.module-navigation').first();await picker.waitFor();
-   check(await picker.evaluate(node=>!node.open)&&await picker.locator('summary').isVisible(),'section menu starts as one compact current-area picker at '+initialWidth);
+   check(await picker.evaluate(node=>node.open)&&await picker.locator('nav a').first().isVisible(),'section links are visible on arrival at '+initialWidth);
    await page.screenshot({path:artifacts+'/compact-section-collapsed-'+initialWidth+'.png'});
-   await picker.locator('summary').focus();await page.keyboard.press('Enter');check(await picker.evaluate(node=>node.open),'keyboard Enter opens the area picker at '+initialWidth);
+   await picker.locator('summary').focus();await page.keyboard.press('Enter');check(await picker.evaluate(node=>!node.open),'keyboard can collapse the area menu');await page.keyboard.press('Enter');check(await picker.evaluate(node=>node.open),'keyboard Enter opens the area picker at '+initialWidth);
    await picker.locator('nav a').first().focus();await page.keyboard.press('Escape');check(await picker.evaluate(node=>!node.open&&document.activeElement===node.querySelector('summary')),'Escape from a menu link closes and restores summary focus at '+initialWidth);
    await page.evaluate(()=>window.ownPreservedNavigation=document.querySelector('#navigation'));await page.keyboard.press('Space');check(await picker.evaluate(node=>node.open),'keyboard Space opens the area picker at '+initialWidth);await picker.getByRole('link',{name:'Beiträge & Nummern',exact:true}).click();await page.waitForURL(url=>url.searchParams.get('tab')==='rates');await page.waitForFunction(()=>document.querySelector('.module-nav-current')?.textContent==='Beitragssätze');
    check(await page.evaluate(()=>document.querySelector('#navigation')===window.ownPreservedNavigation),'real area change preserves the left navigation element at '+initialWidth);
-   const activePicker=page.locator('.module-navigation').first();check(await activePicker.evaluate(node=>!node.open),'newly loaded section closes its picker and names the active subpage');await activePicker.locator('summary').click();const links=activePicker.locator('nav a');check(await links.evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).every(node=>node.getBoundingClientRect().height>=44)),'expanded area and subpage links retain genuine touch targets');
+   const activePicker=page.locator('.module-navigation').first();check(await activePicker.evaluate(node=>node.open),'newly loaded section exposes its sibling pages');const links=activePicker.locator('nav a');check(await links.evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).every(node=>node.getBoundingClientRect().height>=44)),'expanded area and subpage links retain genuine touch targets');
    for(const width of [320,820,1440]){await page.setViewportSize({width,height:900});check(await activePicker.evaluate(node=>node.open),'resizing retains the deliberate open state at '+width);for(const size of [16,32]){views++;await page.evaluate(size=>document.documentElement.style.fontSize=size+'px',size);check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'compact section navigation fits viewport and doubled text '+width+'/'+size);}}
    await page.evaluate(()=>document.documentElement.style.fontSize='');await page.setViewportSize({width:initialWidth,height:900});await page.screenshot({path:artifacts+'/compact-section-menu-'+initialWidth+'.png'});await activePicker.locator('nav a').first().focus();await page.keyboard.press('Escape');check(await activePicker.evaluate(node=>!node.open),'expanded picker closes on Escape at '+initialWidth);await page.goto(account(origin));
   }
   if(app==='integrated'&&js){
    await page.setViewportSize({width:1440,height:900});await page.goto(origin+'/vereinsverwaltung/?view=press&section=templates');const pressPicker=page.locator('.communication-area-menu.module-navigation');await pressPicker.waitFor();
    check(await pressPicker.count()===1&&await pressPicker.locator('.module-navigation').count()===0,'desktop press reuses its existing area menu without nesting another selector');
-   check(await pressPicker.locator('.module-nav-current').innerText()==='Vorlagen'&&await pressPicker.evaluate(node=>!node.open),'desktop press names its actual active subpage in one closed picker');
-   await pressPicker.locator('summary').focus();await page.keyboard.press('Enter');await readableAdministration(page,'desktop press area picker');await pressPicker.locator('nav a').first().focus();await page.keyboard.press('Escape');check(await pressPicker.evaluate(node=>!node.open&&document.activeElement===node.querySelector('summary')),'desktop press uses the same keyboard and Escape behavior');await page.goto(account(origin));
+   check(await pressPicker.locator('.module-nav-current').innerText()==='Vorlagen'&&await pressPicker.evaluate(node=>node.open),'desktop press names its actual active subpage with visible links');
+   await pressPicker.locator('summary').focus();await readableAdministration(page,'desktop press area picker');await pressPicker.locator('nav a').first().focus();await page.keyboard.press('Escape');check(await pressPicker.evaluate(node=>!node.open&&document.activeElement===node.querySelector('summary')),'desktop press uses the same keyboard and Escape behavior');await page.goto(account(origin));
   }
   if(app==='integrated'){
    for(const [query,navSelector,expected]of[
@@ -108,11 +108,11 @@ try{
     }else if(js){
      const picker=nav.locator('xpath=ancestor::details[contains(@class,"module-navigation")]');await picker.waitFor();
      check(await picker.count()===1&&await picker.locator('.module-navigation').count()===0,'one unnested area picker owns '+navSelector);
-     check(await picker.evaluate(node=>!node.open)&&(await picker.locator('.module-nav-current').innerText()).includes(expected),'closed picker states its current area '+expected);
+     check(await picker.evaluate(node=>node.open)&&(await picker.locator('.module-nav-current').innerText()).includes(expected),'visible menu states its current area '+expected);
      if(query.tab==='roles')check(await page.locator('nav.section-main-nav').count()===1&&await page.locator('nav.section-sub-nav').count()===1,'roles reuse the common settings navigation without duplicate rows');
      if(query.view==='finance')check(await page.locator('details.finance-area-menu').count()===0&&await picker.locator('nav.finance-sub-nav').count()===1,'finance puts the existing subpages into the same picker');
 
-     await picker.locator('summary').click();await readableAdministration(page,'shared '+query.view+' area menu');
+     check(await nav.getByRole('link').first().isVisible(),'area links visible on arrival');await readableAdministration(page,'shared '+query.view+' area menu');
      const current=picker.locator('a[aria-current]').last();const palette=await current.evaluate(node=>{const s=getComputedStyle(node),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');ctx.fillStyle=s.backgroundColor;ctx.fillRect(0,0,1,1);return[...ctx.getImageData(0,0,1,1).data];});check(palette[2]>palette[1],'active shared menu uses the administrator blue palette for '+query.view);
      for(const width of[390,1440]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.documentElement.style.fontSize='32px');check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'shared menu fits enlarged text '+query.view+'/'+width);}
      await page.evaluate(()=>document.documentElement.style.fontSize='');

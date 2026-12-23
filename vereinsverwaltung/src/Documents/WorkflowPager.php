@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein\Documents;
 
-/** Ordinary GET navigation, including jump-to-page without an unbounded list of page options. */
+/** Ordinary GET navigation, with direct links to the first and last pages. */
 final class WorkflowPager
 {
     public static function render(?array $page,string $parameter,array $query,callable $text,?string $labelOverride=null):string
@@ -15,10 +15,8 @@ final class WorkflowPager
         $html='<nav class="dwf-pagination" aria-label="'.$escape($text($label)).'"><p role="status">'.$escape($format('{count} Einträge · Seite {page} von {pages}',['count'=>$page['total'],'page'=>$page['page'],'pages'=>$page['pages']])).'</p><div class="dwf-actions">';
         if($page['page']>1)$html.='<a class="btn btn-outline theme-secondary dwf-button dwf-secondary" href="'.$escape($href($page['page']-1)).'">'.$escape($text('Vorherige Seite')).'</a>';
         if($page['page']<$page['pages'])$html.='<a class="btn btn-outline theme-secondary dwf-button dwf-secondary" href="'.$escape($href($page['page']+1)).'">'.$escape($text('Nächste Seite')).'</a>';
-        if($page['pages']>1){
-            $html.='<form method="get" class="dwf-page-jump">';foreach($query as$key=>$value)if($key!==$parameter&&is_scalar($value))$html.='<input type="hidden" name="'.$escape($key).'" value="'.$escape($value).'">';
-            $html.='<label>'.$escape($text('Seite')).'<input class="form-control" type="number" name="'.$escape($parameter).'" min="1" max="'.$escape($page['pages']).'" value="'.$escape($page['page']).'" required></label><button class="btn btn-outline theme-secondary dwf-button">'.$escape($text('Seite öffnen')).'</button></form>';
-        }
+        foreach(array_unique([1,$page['pages']]) as $n)if(abs($n-$page['page'])>1)
+            $html.='<a class="btn btn-outline theme-secondary dwf-button dwf-secondary" href="'.$escape($href($n)).'">'.$escape($text('Seite')).' '.$n.'</a>';
         return $html.'</div></nav>';
     }
 }

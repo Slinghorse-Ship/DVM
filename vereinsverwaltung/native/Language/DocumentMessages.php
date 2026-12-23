@@ -5,6 +5,13 @@ namespace Kulturhus\Native\Language;
 final class DocumentMessages
 {
  public const ENGLISH=[
+    'Hier fehlt die Datei. Wähle einen Vorgang und ergänze den Beleg.'=>'The file is missing. Choose a record and attach the document.',
+    'Die Datei ist schon da. Öffne sie und wähle den passenden Vorgang.'=>'The file is here. Open it and choose the matching record.',
+    'Hier findest du archivierte Dokumente.'=>'Find archived documents here.',
+    'Wähle einen Bereich oder suche unten nach einem Dokument.'=>'Choose an area or search for a document below.',
+    'Vereinsbereich'=>'Club area',
+    'Anzeigen'=>'Show',
+
   'Version {revision}'=>'Version {revision}',
   'Wähle im Feld „Status“ den gewünschten Zustand, begründe die Statusänderung kurz und klicke „Änderungen speichern“. Die Datei und ihr Verlauf bleiben erhalten.'=>'Choose the desired status, briefly explain the status change and select “Save changes”. The file and its history remain available.',
   'PDF erzeugen'=>'Generate PDF',

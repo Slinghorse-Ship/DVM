@@ -18,7 +18,7 @@ $pickerOptions=array_intersect_key($sourceOptions,array_fill_keys(['keep','none'
 <div class="iv-financial-source-pages">
 <?php if($sourcePickerList['page']>1): ?><button class="btn btn-outline theme-secondary" name="action" value="inventory-source-browse" formaction="<?= e(url($sourcePickerRoute+['source_move'=>'previous'])) ?>#inventory-purchase" formnovalidate><?= e($sourceText('Vorherige Belege')) ?></button><?php endif ?>
 <?php if($sourcePickerList['page']<$sourcePickerList['pages']): ?><button class="btn btn-outline theme-secondary" name="action" value="inventory-source-browse" formaction="<?= e(url($sourcePickerRoute+['source_move'=>'next'])) ?>#inventory-purchase" formnovalidate><?= e($sourceText('Nächste Belege')) ?></button><?php endif ?>
-<label><?= e($sourceText('Belegseite')) ?><input class="form-control" type="number" name="source_picker_page" min="1" max="<?= (int)$sourcePickerList['pages'] ?>" value="<?= (int)$sourcePickerList['page'] ?>"></label>
+<label><?= e($sourceText('Belegseite')) ?><?= managerPageSelect('source_picker_page',(string)((int)$sourcePickerList['page']),(int)($sourcePickerList['pages']??1)) ?></label>
 <button class="btn btn-outline theme-secondary" name="action" value="inventory-source-browse" formaction="<?= e($browseBase) ?>#inventory-purchase" formnovalidate><?= e($sourceText('Belegseite anzeigen')) ?></button>
 </div>
 </fieldset>

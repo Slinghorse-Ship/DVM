@@ -10,7 +10,7 @@
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',watch,{once:true});else watch();
 })();
 
-/* One compact area picker at every screen size, using the existing permitted links. */
+/* Show the permitted destinations immediately. Keep a deliberate collapse until navigation. */
 (()=>{'use strict';
  const selector='main nav.section-main-nav,main nav.finance-main-nav,main nav.workspace-tabs,main nav.people-nav,main nav.inventory-navigation,main nav.module-tabs,main nav.editorial-hub-nav,main nav.dwf-tabs';
  function enhance(){
@@ -21,11 +21,10 @@
    const hub=nav.parentElement?.matches('.editorial-hub-bar')?nav.parentElement:null;
    const hubChild=hub?.nextElementSibling?.matches('nav.editorial-hub-secondary')?hub.nextElementSibling:null;
    const child=finance?.querySelector(':scope > nav.finance-sub-nav')||hubChild||(adjacent?.matches('nav.section-sub-nav,nav.finance-sub-nav,nav.module-tabs:not([data-invoice-overview-tabs])')?adjacent:null);
-   const isScope=child?.matches('nav.document-scope-nav');
-   const current=(!isScope&&child?.querySelector('a[aria-current]'))||nav.querySelector('a[aria-current]')||nav.querySelector('a');if(!current)return;
+   const current=child?.querySelector('a[aria-current]')||nav.querySelector('a[aria-current]')||nav.querySelector('a');if(!current)return;
    const existing=nav.parentElement?.matches('details.communication-area-menu,details.website-area-menu')?nav.parentElement:null;
    const picker=existing||document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('span'),label=document.createElement('span'),selected=document.createElement('strong'),links=document.createElement('div');
-   picker.classList.add('module-navigation');picker.open=false;label.className='module-nav-label';label.textContent=nav.getAttribute('aria-label')||(document.documentElement.lang.startsWith('en')?'Choose area':'Bereich auswählen');selected.className='module-nav-current';selected.textContent=current.textContent.trim();if(isScope){const scope=child.querySelector('a[aria-current]');if(scope)selected.textContent+=' · '+scope.textContent.trim();}text.append(label,selected);summary.append(text);links.className='module-navigation-links';if(existing)existing.querySelector(':scope > summary')?.remove();else nav.before(picker);picker.append(summary,links);links.append(nav);if(child)links.append(child);if(finance)finance.remove();
+   picker.classList.add('module-navigation');picker.open=true;label.className='module-nav-label';label.textContent=nav.getAttribute('aria-label')||(document.documentElement.lang.startsWith('en')?'Choose area':'Bereich auswählen');selected.className='module-nav-current';selected.textContent=current.textContent.trim();text.append(label,selected);summary.append(text);links.className='module-navigation-links';if(existing)existing.querySelector(':scope > summary')?.remove();else nav.before(picker);picker.append(summary,links);links.append(nav);if(child)links.append(child);if(finance)finance.remove();
    summary.addEventListener('keydown',event=>{if(event.key==='Escape'){picker.open=false;summary.focus();}});
    picker.addEventListener('keydown',event=>{if(event.key==='Escape'){picker.open=false;summary.focus();}});
   });

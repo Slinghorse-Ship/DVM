@@ -65,13 +65,19 @@ try{
   if(app==='integrated')for(const [width,height]of [[320,720],[390,844],[820,1024]])for(const font of [16,32]){
    await page.setViewportSize({width,height});const response=await page.goto(origin+'/vereinsverwaltung/?view=website&tab=gallery');check(response.status()===200,'Actual compact gallery opens '+mode+' '+width+' '+font);await page.waitForLoadState('networkidle');await page.evaluate(font=>document.documentElement.style.fontSize=font+'px',font);
    const menu=page.locator('#workspace .website-area-menu'),summary=menu.locator(':scope > summary'),navigation=menu.locator('nav[aria-label="Website verwalten"]');
-   check(await menu.getAttribute('open')===null&&!await navigation.isVisible(),'Actual '+mode+' gallery initially keeps secondary area navigation collapsed');check((await summary.innerText()).includes('Fotogalerie'),'Collapsed area menu identifies the actual gallery');
+   check(await menu.getAttribute('open')!==null&&await navigation.isVisible(),'Actual '+mode+' gallery shows all area links immediately');check((await summary.innerText()).includes('Fotogalerie'),'Area menu identifies the actual gallery');
    const metrics=await page.evaluate(()=>{const header=document.querySelector('.website-workspace-header'),input=document.querySelector('.content-list-filters input[name=q]'),summary=document.querySelector('.website-area-menu>summary');return {heading:header.getBoundingClientRect().height,filterTop:input.getBoundingClientRect().top,summary:summary.getBoundingClientRect().height,scroll:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth};});
-   const label=mode+' '+width+' '+font;layout(metrics.heading<=Math.max(112,4*font),'Compact website heading occupies at most two short rows '+label+' '+metrics.heading);layout(metrics.summary>=44,'Area disclosure retains a 44px control '+label);layout(metrics.scroll<=width+1,'Compact gallery has no sideways overflow '+label);if(font===16)layout(metrics.filterTop<=height-44,'Actual gallery search is reachable in the first phone/tablet screen '+label+' '+metrics.filterTop);
+   const label=mode+' '+width+' '+font;layout(metrics.heading<=Math.max(112,4*font),'Compact website heading occupies at most two short rows '+label+' '+metrics.heading);layout(metrics.summary>=44,'Area disclosure retains a 44px control '+label);layout(metrics.scroll<=width+1,'Compact gallery has no sideways overflow '+label);if(font===16&&metrics.filterTop>height-44){
+    const jump=page.locator('a[href="#gallery-search"]');
+    layout(await jump.isVisible()&&await jump.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight),'Search shortcut visible on first screen '+label);
+    await jump.click();
+    await page.waitForFunction(()=>{const q=document.querySelector('#gallery-search'),r=q.getBoundingClientRect();return document.activeElement===q&&r.top>=0&&r.bottom<=innerHeight;});
+    await page.evaluate(()=>window.scrollTo(0,0));
+   }
    await buttonContrast(page,page.getByRole('link',{name:'Dateien und Bildfassungen',exact:true}),'Actual file-library link '+label);
    if(width===820&&font===32)await page.screenshot({path:artifacts+'/integrated-'+mode+'-compact-gallery-820-32.png',animations:'disabled'});
-   if(mode==='js'){await summary.focus();await summary.press('Enter');}else await summary.click();check(await navigation.isVisible()&&await navigation.getByRole('link').count()===8,'Actual '+mode+' disclosure opens every allowed website target');
-   await navigation.getByRole('link',{name:'Seiten',exact:true}).click();await page.waitForURL(url=>url.searchParams.get('view')==='website'&&url.searchParams.get('tab')==='pages');check(await page.locator('#workspace .website-area-menu').getAttribute('open')===null,'Real '+mode+' area navigation returns to a compact content list without a POST');catalogueViews++;
+   await summary.click();check(!await navigation.isVisible(),'area menu can be collapsed');if(mode==='js'){await summary.focus();await summary.press('Enter');}else await summary.click();check(await navigation.isVisible()&&await navigation.getByRole('link').count()===9,'Actual '+mode+' disclosure opens every allowed website target');
+   await navigation.getByRole('link',{name:'Seiten',exact:true}).click();await page.waitForURL(url=>url.searchParams.get('view')==='website'&&url.searchParams.get('tab')==='pages');check(await page.locator('#workspace .website-area-menu').getAttribute('open')!==null,'Real '+mode+' area navigation keeps the links visible without a POST');catalogueViews++;
   }
   await context.close();
  }

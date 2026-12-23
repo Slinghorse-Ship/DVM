@@ -11,7 +11,7 @@ $pagerText=$catalogueText??static fn(string $value):string=>$value;
  <?php if($catalogue['page']<$catalogue['pages']): ?><a class="btn btn-outline theme-secondary" rel="next" href="<?= e(url(array_replace($catalogueContext,[$cataloguePageKey=>$catalogue['page']+1]))) ?>"><?=e($pagerText('Nächste Seite'))?></a><?php endif ?>
  </nav>
  <form method="get" class="filter-form"><?php foreach($catalogueContext as $key=>$value)if($key!==$cataloguePageKey)echo hidden($key,$value); ?>
- <label><?=e($pagerText('Seite'))?><input class="form-control" type="number" name="<?= e($cataloguePageKey) ?>" min="1" max="<?= (int)$catalogue['pages'] ?>" required value="<?= (int)$catalogue['page'] ?>"></label>
+ <label><?=e($pagerText('Seite'))?><?= managerPageSelect($cataloguePageKey,(string)((int)$catalogue['page']),(int)($catalogue['pages']??1)) ?></label>
  <button class="btn btn-outline theme-secondary"><?=e($pagerText('Seite anzeigen'))?></button>
  </form>
  <?php endif ?>

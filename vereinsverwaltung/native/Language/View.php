@@ -37,19 +37,39 @@ final class View
         $hidden=static function(array $values)use($e):string{$html='';foreach($values as $key=>$value)$html.='<input type="hidden" name="'.$e($key).'" value="'.$e((string)$value).'">';return $html;};
         $form=static fn(array $values=[]):string=>'<form method="post" action="'.$e($endpoint).'">'.$hidden(['csrf'=>$csrf,'locale'=>$locale,'mode'=>$state['mode']]+$values);
         $button=static fn(string $label,string $action):string=>'<button class="btn btn-solid theme-primary" name="action" value="'.$e($action).'" type="submit">'.$e($label).'</button>';
-        $h='<link rel="stylesheet" href="languages.css"><section class="content native-languages"><div class="page-heading"><h1>'.$e($m['languages']).'</h1><nav aria-label="'.$e($m['languages']).'">';
-        foreach(['pages'=>'translation']+($state['can_manage']?['settings'=>'configuration','rights'=>'rights','pack'=>'admin_language']:[]) as $mode=>$label)$h.='<a class="btn btn-outline theme-secondary" href="'.$e($url(['mode'=>$mode,'locale'=>$locale])).'"'.($state['mode']===$mode?' aria-current="page"':'').'>'.$e($m[$label]).'</a>';
-        $h.='</nav></div><details class="language-preference"><summary>'.$e($m['admin_language']).'</summary>'.$form().'<label>'.$e($m['language']).'<select class="form-control" name="admin_locale">';
+        $personal=$state['admin_locale'];
+        foreach($state['admin_languages'] as $language)if($language['code']===$personal){$personal=$language['label'];break;}
+        $tabs=['pages'=>'Seiten übersetzen'];
+        if($state['can_manage'])$tabs+=['settings'=>'Website-Sprachen','rights'=>'Übersetzungsrechte','pack'=>'Oberflächentexte'];
+        $active=in_array($state['mode'],['edit','history'],true)?'pages':$state['mode'];
+        $h='<link rel="stylesheet" href="languages.css"><section class="content native-languages"><div class="page-heading"><h1>'.$e($m['languages']).'</h1></div>';
+        $h.='<details class="language-preference"><summary>'.$e($fixed('Meine Sprache')).' · '.$e($personal).'</summary>'
+            .'<p>'.$e($fixed('Diese Einstellung gilt nur für dein Konto. Die Website bleibt unverändert.')).'</p>'
+            .$form().'<label>'.$e($m['language']).'<select class="form-control" name="admin_locale">';
         foreach($state['admin_languages'] as $language)$h.='<option value="'.$e($language['code']).'"'.($state['admin_locale']===$language['code']?' selected':'').'>'.$e($language['label']).'</option>';
         $h.='</select></label>'.$button($m['save'],'language-preference').'</form></details>';
+        $h.='<nav class="language-tabs" aria-label="'.$e($m['languages']).'">';
+        foreach($tabs as $mode=>$label){
+            $h.='<a class="btn btn-outline theme-secondary" href="'.$e($url(['mode'=>$mode,'locale'=>$locale])).'"'.($active===$mode?' aria-current="page"':'').'>'.$e($fixed($label)).'</a>';
+        }
+        $hint=match($state['mode']){
+            'settings'=>'Aktiviere die Sprachen der Website. Die Ersatzsprache hilft, wenn eine Übersetzung fehlt.',
+            'rights'=>'Wähle die Sprache und danach die Person. Bearbeiten und Veröffentlichen kannst du getrennt erlauben.',
+            'pack'=>'Hier änderst du die Beschriftungen im Vereinsmanager für alle, die diese Sprache verwenden.',
+            'edit'=>'Wähle die Felder aus, die du übersetzen möchtest. Speichere zuerst einen Entwurf.',
+            'history'=>'Hier kannst du frühere Übersetzungen dieser Seite prüfen.',
+            default=>'Wähle die Zielsprache und öffne die Seite, die du übersetzen möchtest.',
+        };
+        $h.='</nav><p class="language-hint">'.$e($fixed($hint)).'</p>';
         if(in_array($state['mode'],['pages','rights','pack'],true)&&$state['languages']){
-            $h.='<form method="get" action="'.$e(strtok($endpoint,'?')).'">';parse_str(parse_url($endpoint,PHP_URL_QUERY)??'',$baseQuery);$h.=$hidden($baseQuery+['mode'=>$state['mode']]).'<label>'.$e($m['language']).'<select name="locale">';
+            $h.='<form method="get" action="'.$e(strtok($endpoint,'?')).'">';parse_str(parse_url($endpoint,PHP_URL_QUERY)??'',$baseQuery);$h.=$hidden($baseQuery+['mode'=>$state['mode']]).'<label>'.$e($fixed('Zielsprache')).'<select name="locale">';
             foreach($state['languages'] as $language)$h.='<option value="'.$e($language['code']).'"'.($locale===$language['code']?' selected':'').'>'.$e($language['label']).'</option>';
-            $h.='</select></label>';if($state['mode']==='pages')$h.='<label>'.$e($m['page']).'<input type="search" name="q" value="'.$e($state['query']??'').'" maxlength="120"></label>';
-            $h.='<button class="btn btn-outline theme-secondary" type="submit">'.$e($m['next']).'</button></form>';
+            $h.='</select></label>';if($state['mode']==='pages')$h.='<label>'.$e($fixed('Seitentitel suchen')).'<input type="search" name="q" value="'.$e($state['query']??'').'" maxlength="120"></label>';
+            $h.='<button class="btn btn-outline theme-secondary" type="submit">'.$e($fixed('Anzeigen')).'</button></form>';
         }
         if($state['mode']==='pages'){
             if(!$state['languages'])$h.='<p>'.$e($m['empty']).'</p>';
+            elseif(empty($state['pages']))$h.='<p role="status">'.$e($fixed('Keine passenden Seiten gefunden.')).'</p>';
             $h.='<ul class="language-page-list">';foreach($state['pages']??[] as $page)$h.='<li><a href="'.$e($url(['mode'=>'edit','locale'=>$locale,'page'=>$page['id']])).'"><strong>'.$e($page['title']).'</strong><span>'.$e($page['slug']).'</span><span>'.$e($m['edit']).' →</span></a></li>';$h.='</ul>';
             if($state['has_more']??false)$h.='<a class="btn btn-outline theme-secondary" href="'.$e($url(['mode'=>'pages','locale'=>$locale,'q'=>$state['query'],'after'=>end($state['pages'])['id']])).'">'.$e($m['next']).'</a>';
         }elseif(in_array($state['mode'],['edit','history'],true)){
@@ -75,11 +95,11 @@ final class View
             $h.=$form(['version'=>$state['settings']['version']]);foreach($state['settings']['config']['languages'] as $i=>$language){$prefix='languages['.$i.']';$h.='<fieldset><legend>'.$e($language['label']).' · '.$e($language['code']).'</legend>'.$hidden([$prefix.'[code]'=>$language['code'],$prefix.'[messages]'=>json_encode($language['messages']?:new \stdClass(),JSON_THROW_ON_ERROR)]).'<label>'.$e($m['title']).'<input name="'.$prefix.'[label]" value="'.$e($language['label']).'" maxlength="80" required></label><label class="language-field-choice"><input type="checkbox" name="'.$prefix.'[enabled]" value="1"'.($language['enabled']?' checked':'').'>'.$e($m['enabled']).'</label><label>'.$e($m['fallback']).'<select name="'.$prefix.'[fallback]"><option value="">—</option>';
                 foreach($state['settings']['config']['languages'] as $fallback)if($fallback['code']!==$language['code'])$h.='<option value="'.$e($fallback['code']).'"'.($language['fallback']===$fallback['code']?' selected':'').'>'.$e($fallback['label']).'</option>';$h.='</select></label></fieldset>';
             }
-            $h.='<fieldset><legend>+</legend><label>'.$e($m['language']).'<input name="new_code" maxlength="16" placeholder="en"></label><label>'.$e($m['title']).'<input name="new_label" maxlength="80" placeholder="English"></label></fieldset>'.$button($m['save'],'language-settings').'</form>';
+            $h.='<fieldset><legend>'.$e($fixed('Sprache hinzufügen')).'</legend><label>'.$e($fixed('Sprachkürzel')).'<input name="new_code" maxlength="16" placeholder="en"></label><label>'.$e($fixed('Anzeigename')).'<input name="new_label" maxlength="80" placeholder="English"></label></fieldset>'.$button($m['save'],'language-settings').'</form>';
         }elseif($state['mode']==='pack'){
             $h.=$form(['version'=>$state['settings']['version'],'pack_page'=>$state['pack_page']]);foreach($state['pack_keys'] as $key)$h.='<label>'.$e($m[$key]).'<input name="message_pack['.$e($key).']" value="'.$e($state['pack'][$key]??'').'" placeholder="'.$e($state['pack_defaults'][$key]).'" maxlength="500"></label>';$h.=$button($m['save'],'language-pack').'</form><nav aria-label="'.$e($m['admin_language']).'">';$last=(int)floor((count(Catalog::keys())-1)/10);foreach(array_values(array_unique(array_filter([$state['pack_page']-1,$state['pack_page'],$state['pack_page']+1],static fn(int $page):bool=>$page>=0&&$page<=$last))) as $page)$h.='<a class="btn btn-outline theme-secondary" href="'.$e($url(['mode'=>'pack','locale'=>$locale,'pack_page'=>$page])).'"'.($page===$state['pack_page']?' aria-current="page"':'').'>'.($page+1).'</a>';$h.='</nav>';
         }elseif($state['mode']==='rights'){
-            $h.='<form method="get" action="'.$e(strtok($endpoint,'?')).'">';parse_str(parse_url($endpoint,PHP_URL_QUERY)??'',$baseQuery);$h.=$hidden($baseQuery+['mode'=>'rights','locale'=>$locale]).'<label>'.$e($m['rights']).'<select name="subject">';foreach($state['people'] as $person)$h.='<option value="'.$e($person['id']).'"'.($state['subject']===$person['id']?' selected':'').'>'.$e($person['name']).'</option>';$h.='</select></label><button class="btn btn-outline theme-secondary" type="submit">'.$e($m['next']).'</button></form>';
+            $h.='<form method="get" action="'.$e(strtok($endpoint,'?')).'">';parse_str(parse_url($endpoint,PHP_URL_QUERY)??'',$baseQuery);$h.=$hidden($baseQuery+['mode'=>'rights','locale'=>$locale]).'<label>'.$e($fixed('Person auswählen')).'<select name="subject">';foreach($state['people'] as $person)$h.='<option value="'.$e($person['id']).'"'.($state['subject']===$person['id']?' selected':'').'>'.$e($person['name']).'</option>';$h.='</select></label><button class="btn btn-outline theme-secondary" type="submit">'.$e($m['next']).'</button></form>';
             if($state['subject']!==''){$h.=$form(['subject'=>$state['subject'],'version'=>$state['rights']['version']]);foreach(['edit','publish'] as $cap)$h.='<label class="language-field-choice"><input name="'.$cap.'" type="checkbox" value="1"'.(in_array($cap,$state['rights']['capabilities'],true)?' checked':'').'>'.$e($m[$cap]).'</label>';$h.=$button($m['save'],'language-rights').'</form>';}
         }return $h.'</section>';
     }

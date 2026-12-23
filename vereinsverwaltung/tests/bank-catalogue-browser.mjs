@@ -35,7 +35,7 @@ try{
   check(new URL(page.url()).searchParams.get('bank_page')===originalPage,'opening original preserves actual bank page');
   check(new URL(page.url()).searchParams.get('bank_from')===scope.bank_from,'opening original preserves date filters');
   if(data.receipt==='receipt-0'){
-   const pager=page.locator('form').filter({has:page.locator('input[name=match_page][type=number]')});await pager.locator('[name=match_page]').fill('51');await pager.getByRole('button',{name:'Seite anzeigen',exact:true}).click();
+   const pager=page.locator('form').filter({has:page.locator('select[name=match_page]')});await pager.locator('[name=match_page]').selectOption('51');await pager.getByRole('button',{name:'Seite anzeigen',exact:true}).click();
   }else{
    const search=page.locator('form').filter({has:page.getByLabel('Beleg suchen',{exact:true})});await search.getByLabel('Beleg suchen',{exact:true}).fill(data.reference);await search.getByRole('button',{name:'Suchen',exact:true}).click();await page.waitForURL(u=>u.searchParams.get('match_q')===data.reference);
   }

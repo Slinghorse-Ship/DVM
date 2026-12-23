@@ -41,6 +41,8 @@ try{
     if($rolePostedDraft['accepted']!==null){$roleFound=$roleRequests->receipt($rolePostedDraft['key']);redirectTo(['view'=>'settings','tab'=>'roles','role_receipt'=>$roleFound['key']]);}
     $roleBeforeDraft=$rolePostedDraft;
     $roleIntent=$_POST['role_intent']??'';
+    $rolePageTarget=null;
+    if(is_string($roleIntent)&&preg_match('/\Abrowse:(role_pick|profile_pick):([1-9][0-9]{0,5})\z/D',$roleIntent,$rolePageTarget))$roleIntent='browse';
     if(!is_string($roleIntent)||!in_array($roleIntent,['preview','current','accept','browse','discard','defaults'],true))throw new DomainException('Gültigen Rollen- oder Kontenvorgang auswählen.',422);
     if($roleIntent==='discard'){
         if($rolePostedDraft['pending'])throw new DomainException('Zuerst den ursprünglichen Änderungsausgang prüfen.',409);
@@ -74,11 +76,18 @@ try{
         redirectTo(['view'=>'settings','tab'=>'roles','role_receipt'=>$roleAccepted['key'],'role_draft'=>$rolePostedDraft['id']]);
     }
     if(!is_array($_POST['role_input']??null))throw new DomainException('Vollständige ursprüngliche Rollenfelder prüfen.',422);
+    if(isset($rolePostedDraft['input']['data']['menu_levels'])&&!isset($_POST['role_input']['data']['menu_levels']))throw new DomainException('Bitte alle Menürechte prüfen.',422);
     if($roleIntent!=='current'&&$rolePostedDraft['review']!==null&&$rolePostedDraft['input']!==$_POST['role_input']){
         $rolePostedDraft['previous'][]=['key'=>$rolePostedDraft['key'],'input'=>$rolePostedDraft['input'],'review'=>$rolePostedDraft['review']];$rolePostedDraft['key']=bin2hex(random_bytes(16));
     }
     $rolePostedDraft['input']=$_POST['role_input'];$rolePostedDraft['review']=null;$rolePostedDraft['conflicted']=false;
     $rolePostedDraft['query']=is_array($_POST['role_choice']??null)?$_POST['role_choice']:[];
+    if($roleIntent==='browse'){
+        foreach(['role_pick','profile_pick'] as $prefix){
+            if(($rolePostedDraft['query'][$prefix.'_q']??'')!==($roleBeforeDraft['query'][$prefix.'_q']??''))$rolePostedDraft['query'][$prefix.'_page']='1';
+            elseif(($rolePageTarget[1]??null)===$prefix)$rolePostedDraft['query'][$prefix.'_page']=$rolePageTarget[2];
+        }
+    }
     $_SESSION['role_drafts'][$rolePostedDraft['id']]=$rolePostedDraft;
     if($roleIntent==='defaults'){
         if($rolePostedDraft['operation']!=='role-save')throw new DomainException('Gültigen Rollen- oder Kontenvorgang auswählen.',422);

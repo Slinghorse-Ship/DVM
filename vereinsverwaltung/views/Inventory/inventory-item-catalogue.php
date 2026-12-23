@@ -19,5 +19,5 @@ $filters=scalarFields($_GET,['q','status','category','group']);$catalogue=$inven
 <nav class="iv-catalogue-pages" aria-label="<?= e($ct('Gegenstandsseiten')) ?>">
 <?php if($catalogue['page']>1): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($itemListRoute+['item_page'=>$catalogue['page']-1])) ?>#inventory-item-catalogue"><?= e($ct('Vorherige')) ?></a><?php endif ?>
 <?php if($catalogue['page']<$catalogue['pages']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($itemListRoute+['item_page'=>$catalogue['page']+1])) ?>#inventory-item-catalogue"><?= e($ct('Nächste')) ?></a><?php endif ?></nav>
-<form method="get" action="#inventory-item-catalogue" class="iv-catalogue-pages"><?php foreach($itemListRoute as$key=>$value)echo hidden($key,$value); ?><label><?= e($ct('Seite')) ?><input class="form-control" type="number" name="item_page" min="1" max="<?= (int)$catalogue['pages'] ?>" value="<?= (int)$catalogue['page'] ?>" required></label><button class="btn btn-outline theme-secondary"><?= e($ct('Seite anzeigen')) ?></button></form>
+<form method="get" action="#inventory-item-catalogue" class="iv-catalogue-pages"><?php foreach($itemListRoute as$key=>$value)echo hidden($key,$value); ?><?= managerPageButtons($catalogue,'item_page',$ct('Seite'),false) ?></form>
 </div></section><script src="inventory-where-filter.js?v=3" defer></script>

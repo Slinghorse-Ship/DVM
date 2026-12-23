@@ -2,3 +2,19 @@
 .native-roles .role-approval input[type=checkbox]{width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;flex:0 0 44px!important}
 .native-roles :is(label,button,summary,dt,dd,legend,h1,h2,h3,p,span){overflow-wrap:anywhere!important;word-break:normal}.native-roles label:not(.role-approval){grid-template-columns:minmax(0,1fr)}.role-native-form,.role-native-rights,.role-review{min-width:0}
 .native-roles .role-settings-nav{display:flex;flex-wrap:wrap;gap:.75rem}.native-roles .role-settings-nav a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:.5rem;max-width:100%;overflow-wrap:anywhere}
+
+.native-roles .role-menu-section{min-width:0;margin:1rem 0;padding:.75rem;border:1px solid currentColor;border-radius:.65rem}
+.native-roles .role-menu-section legend{font-weight:700;max-width:100%;padding:0 .35rem}
+.native-roles .role-menu-group{margin-top:.6rem;min-width:0}
+.native-roles .role-menu-group summary{font-weight:600;gap:.45rem;justify-content:flex-start}
+.native-roles .role-menu-group summary:before{content:'+'}
+.native-roles .role-menu-group[open] summary:before{content:'−'}
+.native-roles .role-menu-bulk:not([hidden]){display:flex;flex-wrap:wrap;gap:.45rem;margin:.5rem 0 1rem}
+.native-roles .role-menu-section .role-native-rights{align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}
+.native-roles .role-menu-section select{min-width:44px;width:100%}
+.native-roles .role-menu-group:not([open])>:not(summary){display:none}
+.native-roles .role-menu-section .role-native-rights label{display:grid;grid-template-columns:minmax(0,1fr);justify-items:stretch}
+@media(max-width:650px){.native-roles .role-menu-section .role-native-rights{grid-template-columns:minmax(0,1fr)}}
+.native-roles .role-menu-group .role-native-rights{display:flex;flex-flow:row wrap;gap:1rem}
+.native-roles .role-menu-group .role-native-rights>label{display:flex!important;flex:1 1 16rem;flex-direction:column;align-items:stretch;min-inline-size:0;max-width:100%}
+.native-roles .role-menu-group .role-native-rights>label>select{width:100%!important;min-width:44px!important;flex:0 0 auto}

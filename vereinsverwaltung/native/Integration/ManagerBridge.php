@@ -6,6 +6,8 @@ use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use PDO;
 use Kulturhus\Native\Shared\{Access,Db};
 use Kulturhus\Verein\ProductionRuntime;
+use Kulturhus\Verein\MenuRights;
+require_once dirname(__DIR__,2).'/src/Auth/MenuRights.php';
 
 // Native-only entry points can bind a session before the manager controller runs.
 require_once dirname(__DIR__,2).'/src/autoload.php';
@@ -372,18 +374,19 @@ final class ManagerBridge
     private function sourceRows(?string $id,bool $lock,?string $loginName=null,?array $logins=null):array
     {
         $legacy=$this->provider==='legacy';
-        $sql='SELECT a.*,r.website_access AS _website,r.settings_access AS _settings,r.press_access AS _press,
+        $sql='SELECT a.*,'.MenuRights::COLUMN.',r.website_access AS _website,r.settings_access AS _settings,r.press_access AS _press,
                 c.name AS _contact,c.archived_at AS _archived,c.id AS _contact_id'.
                 ($legacy?',pw.pw_user_id AS _pw_id,pw.enabled AS _enabled':'').'
             FROM actors a
             LEFT JOIN settings_role_assignments x ON x.actor_id=a.id AND x.club_id=a.club_id
-            LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=a.club_id
+            LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=a.club_id '.MenuRights::JOIN.'
             LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id '.
             ($legacy?'LEFT JOIN processwire_identities pw ON pw.actor_id=a.id ':'').
             'WHERE '.($id!==null?'a.id=?':'a.club_id=?').' ORDER BY a.id'.($lock?' FOR SHARE':'');
         $rows=[];
         foreach(Db::run($this->db,$sql,[$id??$this->club]) as $a){
             if(!(int)$a['active']||($legacy&&$a['_pw_id']!==null&&!(int)$a['_enabled']))continue;
+            $a['menu_limits']=empty($a['is_superuser'])?MenuRights::stored($a['menu_limits']):[];
             $a['website_access']=$a['_website'];
             $a['settings_access']=$a['_settings']??($a['role']==='members'?1:0);
             $a['press_access']=$a['_press']??$a['press_access'];
@@ -424,7 +427,9 @@ final class ManagerBridge
             // recipients and scheduling use the existing module write permission.
             if ($level==='write'&&($module!=='website'||$this->technical($actor)))$result[$module][]='manage';
         }
-        $result['chat']=$actor['role']==='editor'?[]:['read','edit'];
+        $result['chat']=$actor['role']==='editor'?[]:match($actor['menu_limits']['portal:chat']??'write'){
+            'none'=>[], 'read'=>['read'], default=>['read','edit'],
+        };
         $result['accounts']=$this->technical($actor)?['read','manage']:[];
         return $result;
     }

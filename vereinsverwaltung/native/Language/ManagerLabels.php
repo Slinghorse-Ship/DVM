@@ -37,6 +37,9 @@ final class ManagerLabels
     ];
     private const ITEMS=[
         'home'=>['Übersicht','Dashboard'],'people:members'=>['Mitglieder','Members'],'people:contacts'=>['Kontakte','Contacts'],'people:applications'=>['Mitgliedsanträge','Membership applications'],'people:occasions'=>['Geburtstage & Jubiläen','Birthdays & anniversaries'],
+        'tax:entries'=>['Offene Belegzuordnung','Unassigned receipts'],'tax:review'=>['Kassenprüfung','Financial audit'],
+        'tax:annual'=>['Jahresabschluss & Steuern','Annual accounts & taxes'],'tax:accounts'=>['Steuerkonten','Tax accounts'],
+        'tax:keys'=>['Buchungsschlüssel','Posting keys'],'tax:profile'=>['Steuerdaten & Freistellung','Tax details & tax exemption'],
         'finance:bank'=>['Bank & Kasse','Bank & cash'],'finance:inbox'=>['Rechnungseingang','Incoming invoices'],'finance:contributions'=>['Beiträge','Membership fees'],'finance:receipts'=>['Belege & Spenden','Documents & donations'],'finance:reports'=>['Auswertungen & Steuer','Reports & tax'],
         'organisation:documents'=>['Dokumente & Nachweise','Documents & records'],'organisation:workflows'=>['Gefährdungsbeurteilung','Risk assessments'],'organisation:inspections'=>['Gefährdungsprüfung','Safety implementation checks'],'organisation:activity-reports'=>['Tätigkeitsberichte','Activity reports'],'organisation:inventory'=>['Inventar & Ausleihe','Inventory & loans'],'organisation:gema'=>['GEMA','GEMA'],'organisation:lists'=>['Freie Listen','Custom lists'],
         'portal:vouchers'=>['Tickets & Gutscheine','Tickets & vouchers'],'portal:signatures'=>['Meine Unterschriften','My signatures'],'portal:calendar'=>['Kalender','Calendar'],'portal:minutes'=>['Protokolle','Minutes'],'portal:safety'=>['Sicher helfen','Volunteer safety'],'portal:own'=>['Mein Profil & Belege','My profile & documents'],'portal:chat'=>['Chat','Chat'],'portal:messages'=>['E-Mails & Briefe','Emails & letters'],

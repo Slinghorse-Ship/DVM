@@ -19,6 +19,7 @@ final class Settings
     {
         $a=$this->actor();$finance=in_array($section,['bank','tax','numbers','catalog','finance_preferences'],true);
         if($section==='account')return $a;
+        if($write&&!MenuRights::allows($a,MenuRights::setting($section),true))throw new DomainException('Keine Berechtigung für diese Einstellung.',403);
         if($section==='mail'&&$write&&empty($a['is_superuser']))throw new DomainException('Nur der Superuser darf Mailabsender und Postfachangaben ändern.');
         if($finance){if(!in_array($a['finance_access'],$write?['write']:['read','write'],true))throw new DomainException('Finanzberechtigung für diese Einstellungen erforderlich.');}
         elseif(!$a['settings_access'])throw new DomainException('Keine Berechtigung für die Vereinseinstellungen.');
@@ -265,6 +266,13 @@ final class Settings
             $inventory=SettingsSchema::choice($data['inventory_access']??$members,['none','read','write']);$loans=SettingsSchema::choice($data['loans_access']??$members,['none','read','write']);$documents=SettingsSchema::choice($data['documents_access']??$members,['none','read','write']);
             $press=SettingsSchema::choice($data['press_access']??($old['press_access']??'none'),['none','read','write']);
             $minutes=SettingsSchema::choice($data['minutes_access']??($old['minutes_access']??'none'),['none','read','write']);
+            $limits=[];
+            if(array_key_exists('menu_levels',$data)){
+                $limits=MenuRights::limits($data['menu_levels']);
+            }elseif($old){
+                // Older API clients may edit a description without knowing about the menu.
+                $limits=MenuRights::stored((new RoleCatalogue($this->db,$this->actorId))->role($id)['menu_limits']??null);
+            }
             $website=$old['website_access']??null;
             if(array_key_exists('website_custom',$data)||array_key_exists('website_levels',$data)){
                 if(!array_key_exists('website_custom',$data))throw new DomainException('Bitte ausdrücklich auswählen, ob eigene Website-Bereichsfreigaben verwendet werden sollen.');
@@ -277,7 +285,7 @@ final class Settings
                 }
                 $website=$custom?json_encode($matrix,JSON_THROW_ON_ERROR):null;
             }
-            $this->db->prepare('INSERT INTO settings_roles(club_id,id,name,description,members_access,finance_access,settings_access,version,inventory_access,loans_access,documents_access,press_access,minutes_access) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),description=VALUES(description),members_access=VALUES(members_access),finance_access=VALUES(finance_access),settings_access=VALUES(settings_access),version=VALUES(version),inventory_access=VALUES(inventory_access),loans_access=VALUES(loans_access),documents_access=VALUES(documents_access),press_access=VALUES(press_access),minutes_access=VALUES(minutes_access)')->execute([$a['club_id'],$id,$name,$desc,$members,$finance,(int)$settings,$version+1,$inventory,$loans,$documents,$press,$minutes]);$this->db->prepare('UPDATE settings_roles SET website_access=? WHERE club_id=? AND id=?')->execute([$website,$a['club_id'],$id]);$this->ensureManager($a['club_id']);$this->revision($a,'role:'.$id,$version+1,['name'=>$name,'description'=>$desc,'members'=>$members,'finance'=>$finance,'settings'=>$settings,'inventory'=>$inventory,'loans'=>$loans,'documents'=>$documents,'press'=>$press,'minutes'=>$minutes,'website_access'=>$website]);return $id;});
+            $this->db->prepare('INSERT INTO settings_roles(club_id,id,name,description,members_access,finance_access,settings_access,version,inventory_access,loans_access,documents_access,press_access,minutes_access) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),description=VALUES(description),members_access=VALUES(members_access),finance_access=VALUES(finance_access),settings_access=VALUES(settings_access),version=VALUES(version),inventory_access=VALUES(inventory_access),loans_access=VALUES(loans_access),documents_access=VALUES(documents_access),press_access=VALUES(press_access),minutes_access=VALUES(minutes_access)')->execute([$a['club_id'],$id,$name,$desc,$members,$finance,(int)$settings,$version+1,$inventory,$loans,$documents,$press,$minutes]);$this->db->prepare('UPDATE settings_roles SET website_access=? WHERE club_id=? AND id=?')->execute([$website,$a['club_id'],$id]);$this->ensureManager($a['club_id']);$this->revision($a,'role:'.$id,$version+1,['name'=>$name,'description'=>$desc,'members'=>$members,'finance'=>$finance,'settings'=>$settings,'inventory'=>$inventory,'loans'=>$loans,'documents'=>$documents,'press'=>$press,'minutes'=>$minutes,'website_access'=>$website]+($limits?['menu_limits'=>$limits]:[]));return $id;});
     }
     private function ensureManager(string $club):void{$q=$this->db->prepare("SELECT id FROM actors WHERE club_id=? AND active=1 AND role!='editor'");$q->execute([$club]);foreach($q as $r)if(Permissions::actor($this->db,$r['id'])['settings_access'])return;throw new DomainException('Mindestens eine aktive Vereinsverwaltung muss die Einstellungen verwalten können.');}
     public function assignRole(string $user,string $role,int $version,bool $defaults=false):void

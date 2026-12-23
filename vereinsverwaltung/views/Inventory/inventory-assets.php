@@ -14,5 +14,5 @@ $assetFilters=scalarFields($_GET,['category','member','location']);$assets=$inve
 <div><dt><?= e($ct('Wert im Vereinsvermögen')) ?></dt><dd><?= $r['documented_total']===null?e($ct('Nicht enthalten')):euro((int)$r['documented_total']) ?></dd></div></dl></article>
 <?php endforeach;if(!$assets['rows']): ?><p><?= e($ct('Keine Gegenstände gefunden.')) ?></p><?php endif ?></div>
 <nav class="iv-catalogue-pages" aria-label="<?= e($ct('Vermögensseiten')) ?>"><?php foreach([-1=>'Vorherige',1=>'Nächste']as$delta=>$label)if($assets['page']+$delta>=1&&$assets['page']+$delta<=$assets['pages']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($assetListRoute+['asset_page'=>$assets['page']+$delta])) ?>"><?= e($ct($label)) ?></a><?php endif ?></nav>
-<form method="get" class="iv-catalogue-pages"><?php foreach($assetListRoute as$key=>$value)echo hidden($key,$value); ?><label><?= e($ct('Seite')) ?><input class="form-control" type="number" name="asset_page" min="1" max="<?= (int)$assets['pages'] ?>" value="<?= (int)$assets['page'] ?>" required></label><button class="btn btn-outline theme-secondary"><?= e($ct('Seite anzeigen')) ?></button></form>
+<form method="get" class="iv-catalogue-pages"><?php foreach($assetListRoute as$key=>$value)echo hidden($key,$value); ?><?= managerPageButtons($assets,'asset_page',$ct('Seite'),false) ?></form>
 </section>

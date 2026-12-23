@@ -70,7 +70,7 @@ final class RoleInput
 
     private static function data(mixed $value):array
     {
-        $fields=['name','description',...self::RIGHTS,'settings_access','website_custom','website_levels'];
+        $fields=['name','description',...self::RIGHTS,'settings_access','website_custom','website_levels','menu_levels'];
         if(!is_array($value)||array_diff(array_keys($value),$fields))throw new DomainException('Vollständige ursprüngliche Rollenfelder prüfen.',422);
         $name=$value['name']??'';$description=$value['description']??'';
         RoleText::name($name);RoleText::description($description);
@@ -82,6 +82,7 @@ final class RoleInput
         if(!is_array($levels)||array_diff(array_keys($levels),array_keys(EditorialPolicy::AREAS)))throw new DomainException('Ursprüngliche Website-Bereichsfreigaben prüfen.',422);
         $out['website_levels']=[];
         foreach(EditorialPolicy::AREAS as$area=>$label)$out['website_levels'][$area]=self::right($levels[$area]??'');
+        if(array_key_exists('menu_levels',$value))$out['menu_levels']=\Kulturhus\Verein\MenuRights::capture($value['menu_levels']);
         return$out;
     }
 }

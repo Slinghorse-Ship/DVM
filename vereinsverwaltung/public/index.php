@@ -122,6 +122,12 @@ if($nativeManagerEnabled){
     try{require __DIR__.'/../native/Integration/manager-bind.php';}
     catch(PDOException $failure){if(!$memberCardBoundedRead||!in_array((int)($failure->errorInfo[1]??0),[1205,1213,3572],true))throw$failure;\Kulturhus\Verein\Web\MemberCardUnavailablePage::serve($_GET,$_POST,$_SESSION);exit;}
 }
+\Kulturhus\Verein\MenuRequest::bind((string)$_SESSION['actor'],$_GET,$_POST,$_SERVER['REQUEST_METHOD']??'GET');
+if(!\Kulturhus\Verein\MenuRequest::allowed(\Kulturhus\Verein\Permissions::roleActor($db,(string)$_SESSION['actor']))){
+    http_response_code(403);
+    header('Cache-Control: private, no-store');
+    exit('Für diesen Bereich oder diese Änderung fehlt die Berechtigung.');
+}
 // This read needs the current actor and the finance and contact checks only.
 if($personalSupplierOptions)require __DIR__.'/../src/Finance/Invoices/invoice-supplier-options.php';
 if($nativeManagerEnabled&&(isset($_GET['sepa_original'])||isset($_GET['sepa_xml'])||isset($_GET['sepa_order_xml'])||isset($_GET['transfer_original'])||isset($_GET['transfer_xml'])||isset($_GET['transfer_order_xml'])||isset($_GET['cover_original'])||isset($_GET['cover_pdf'])||isset($_GET['cover_preview_pdf'])||isset($_GET['reminder_original'])||isset($_GET['reminder_pdf'])||isset($_GET['reminder_eml'])||isset($_GET['reminder_preview_pdf'])||isset($_GET['reminder_preview_eml'])||isset($_GET['reminder_decision_original']))&&!in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','HEAD'],true)){http_response_code(405);header('Allow: GET, HEAD');header('Content-Type: text/plain; charset=utf-8');header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');exit;}

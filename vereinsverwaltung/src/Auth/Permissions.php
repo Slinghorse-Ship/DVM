@@ -2,11 +2,13 @@
 namespace Kulturhus\Verein;
 use PDO;use DomainException;
 require_once dirname(__DIR__, 1).'/Infrastructure/Runtime/ProductionRuntime.php';
+require_once __DIR__.'/MenuRights.php';
+require_once __DIR__.'/MenuRequest.php';
 final class Permissions
 {
-    private const ROLE_COLUMNS="a.*,fc.actor_id AS _local_finance,r.website_access,r.members_access,r.finance_access,r.settings_access,r.inventory_access,r.loans_access,r.documents_access,COALESCE(r.press_access,a.press_access) AS press_access,COALESCE(r.minutes_access,a.minutes_access,CASE WHEN a.role IN ('member','members','treasurer') THEN 'read' ELSE 'none' END) AS minutes_access";
+    private const ROLE_COLUMNS=MenuRights::COLUMN.",a.*,fc.actor_id AS _local_finance,r.website_access,r.members_access,r.finance_access,r.settings_access,r.inventory_access,r.loans_access,r.documents_access,COALESCE(r.press_access,a.press_access) AS press_access,COALESCE(r.minutes_access,a.minutes_access,CASE WHEN a.role IN ('member','members','treasurer') THEN 'read' ELSE 'none' END) AS minutes_access";
     private const ROLE_JOINS="LEFT JOIN settings_role_assignments x ON x.actor_id=a.id AND x.club_id=a.club_id LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=x.club_id
-            LEFT JOIN actor_capabilities fc ON fc.actor_id=a.id AND fc.capability='local_finance' AND r.finance_access IS NULL";
+            LEFT JOIN actor_capabilities fc ON fc.actor_id=a.id AND fc.capability='local_finance' AND r.finance_access IS NULL".MenuRights::JOIN;
 
     /** The outer locking read includes the token, binding, actor and current role rows. */
     public static function managerPageQuery(bool $withDisplay=true,bool $identityOnly=false,bool $dashboard=false): array
@@ -237,6 +239,12 @@ final class Permissions
     }
     public static function actor(PDO $db,string $id):array
     {
+        $actor=self::roleActor($db,$id);
+        return empty($actor['menu_limits'])?$actor:MenuRequest::scope($actor);
+    }
+    /** Full role for calculating candidate destinations and displaying role assignments. */
+    public static function roleActor(PDO $db,string $id):array
+    {
         if ($db instanceof MySqlDatabaseConnection && ($page=$db->pageRead()) !== null) {
             // readActor takes shared locks on the active actor and effective role.
             self::$pageActors ??= new \WeakMap();
@@ -308,6 +316,9 @@ final class Permissions
         // Only an explicitly assigned central superuser receives full technical rights.
         // Board office and personal voting eligibility are intentionally not inferred here.
         if($a['role']!=='editor'&&!empty($a['is_superuser'])){foreach(['members_access','finance_access','inventory_access','loans_access','press_access','minutes_access'] as $field)$a[$field]='write';$a['settings_access']=1;}
+        $limits=MenuRights::stored($a['menu_limits']??null);
+        unset($a['menu_limits']);
+        if($limits&&empty($a['is_superuser']))$a['menu_limits']=$limits;
         return $a;
     }
 }

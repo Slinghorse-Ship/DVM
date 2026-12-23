@@ -5,6 +5,22 @@ namespace Kulturhus\Native\Language;
 final class HseMessages
 {
  public const ENGLISH=[
+  'Nach der Freigabe sehen aktive und passive Mitglieder die Gefährdungen und Schutzmaßnahmen unter „Sicher helfen“. Prüfe Titel und Einsatztexte auf vertrauliche Angaben. Beim erneuten Bearbeiten verschwindet die Fassung aus dem Portal.'=>'After approval, active and passive members see hazards and protective measures under Safe volunteering. Check the title and safety text for confidential information. Reopening removes this version from the portal.',
+  'Freigegebene Gefährdungsbeurteilungen'=>'Approved risk assessments',
+  'Diese Fassung ist nicht verfügbar.'=>'This version is unavailable.',
+  'Zurück zur Übersicht'=>'Back to overview',
+  'Diese Leseansicht ersetzt keine Unterweisung. Kläre offene Fragen vor dem Einsatz mit der verantwortlichen Person.'=>'This summary does not replace a safety briefing. Ask the person in charge about any open questions before starting.',
+  'Zurzeit sind keine Gefährdungsbeurteilungen freigegeben.'=>'No risk assessments are currently approved.',
+  'Wähle deine Tätigkeit und lies die Schutzmaßnahmen vor deinem Einsatz.'=>'Choose your activity and read the precautions before starting.',
+  'Tätigkeit'=>'Activity',
+  'Ort'=>'Location',
+  'Arbeitsphase'=>'Work phase',
+  'Arbeitsmittel'=>'Equipment',
+  'Gefährdungen'=>'Hazards',
+  'Risikoeinschätzung'=>'Risk rating',
+  'Zusätzliche Maßnahmen'=>'Additional measures',
+  'Einschränkungen'=>'Limitations',
+  'Nächster Prüftermin'=>'Next review',
   'Eine Karte je Gefährdung: Risiko vor Maßnahmen bewerten, Schutzmaßnahmen festlegen und das verbleibende Risiko prüfen. Frist und Erledigungsdatum gehören zur jeweiligen Maßnahme. Die Freigabe erledigt keine Maßnahme.'=>'One card per hazard: assess the initial risk, define protective measures and review the remaining risk. Record the deadline and completion date for each measure. Approval does not complete any measure.',
   'Zuletzt angelegt'=>'Recently created',
   'Eigene veröffentlichte Vorlagen'=>'Published club templates',

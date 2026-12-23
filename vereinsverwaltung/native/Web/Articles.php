@@ -260,7 +260,9 @@ final class Articles
         $h=('<nav class="news-pagination" aria-label="'.Html::e($this->contentText('Beitragsseiten')).'"><p>' . Html::e($this->contentText('Seite')) . ' ').$page.' '.Html::e($this->contentText('von')).' '.$last.'</p>';
         if($page>1)$h.='<a class="btn btn-outline theme-secondary" data-nav href="'.Html::e($url($page-1)).('">' . Html::e($this->contentText('Zurück')) . '</a>');
         if($page<$last)$h.='<a class="btn btn-outline theme-secondary" data-nav href="'.Html::e($url($page+1)).('">' . Html::e($this->contentText('Weiter')) . '</a>');
-        $h.='<form method="get" action="/">'.Html::hidden('view','news').Html::hidden('q',$filters['q']).Html::hidden('status',$filters['status']).Html::hidden('year',$filters['year']).Html::input('page',$this->contentText('Seite öffnen'),(string)$page,'number','min="1" max="'.$last.'" required').('<button class="btn btn-solid theme-primary">' . Html::e($this->contentText('Öffnen')) . '</button></form></nav>');
+        foreach(array_unique([1,$last]) as $n)if(abs($n-$page)>1)
+            $h.='<a class="btn btn-outline theme-secondary" data-nav href="'.Html::e($url($n)).'">'.Html::e($this->contentText('Seite')).' '.$n.'</a>';
+        $h.='</nav>';
         return $h;
     }
 

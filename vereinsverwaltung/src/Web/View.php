@@ -13,6 +13,60 @@ function bankTransactionContext(string $id,array $source):array{$context=bankLis
 function bankImportContext(array $source):array{return bankListContext($source)+['bank_import'=>'1'];}
 function receiptPaymentContext(string $id,array $source,bool $open=true):array{$context=['view'=>'finance','tab'=>'receipts','entry'=>$id]+($open?['payment_match'=>'1']:[])+scalarFields($source,['kind','status','from','to','q','account','direction','sort','order','per_page','page','bank_page','bank_q','assignment','bank_from','bank_to','bank_direction','bank_amount','payment_match','cash_page','match_q','match_page','match_account','candidate','import_record','import_page','import_q','import_state','import_from','import_to','import_mapping','import_transaction'])+\Kulturhus\Verein\Web\InvoiceReceiptReturn::fields($source);if(($source['entry']??null)===$id)$context+=scalarFields($source,['match_draft']);return $context;}
 function csrf():string{return '<input type="hidden" name="csrf" value="'.e($_SESSION['csrf']).'">';}
+/**
+ * Small, constant-size page window. GET links preserve only the caller's filters.
+ * For draft forms the callback supplies an explicit read-only submit value.
+ */
+function managerPager(int $current,int $pages,string $label,callable $target,string $back,string $next,string $submit='',bool $directions=true):string
+{
+    if($pages<2||$current<1||$current>$pages)return '';
+    $items=[1,$current-1,$current,$current+1,$pages];
+    $items=array_unique(array_filter($items,static fn($n)=>$n>=1&&$n<=$pages));
+    $link=static function(int $n,string $text,string $rel='')use($submit,$target):string{
+        $attrs=' class="btn btn-outline theme-secondary" data-page-number="'.$n.'"';
+        if($submit!=='')return '<button type="submit" formnovalidate name="'.e($submit).'" value="'.e($target($n,$rel)).'"'.$attrs.'>'.e($text).'</button>';
+        return '<a href="'.e($target($n)).'"'.($rel?' rel="'.$rel.'"':'').$attrs.'>'.e($text).'</a>';
+    };
+    $html='<nav class="manager-pager" aria-label="'.e($label).'">';
+    if($directions&&$current>1)$html.=$link($current-1,'← '.$back,'prev');
+    $last=0;
+    foreach($items as $n){
+        if($n>$last+1)$html.='<span aria-hidden="true">…</span>';
+        $html.=$n===$current?'<strong aria-current="page">'.$n.'</strong>':$link($n,(string)$n);
+        $last=$n;
+    }
+    if($directions&&$current<$pages)$html.=$link($current+1,$next.' →','next');
+    return $html.'</nav>';
+}
+/** GET forms keep the original, allowlisted hidden fields and submit one page only. */
+function managerPageButtons(array $list,string $field,string $label,bool $directions=true):string
+{
+    $message=static fn($key)=>\Kulturhus\Native\Language\RoleMessages::text($key,$GLOBALS['managerLanguageMessages']??[]);
+    return managerPager((int)($list['page']??$list['page_input']??1),(int)$list['pages'],$label,
+        static fn($n)=>$n,$message('Zurück'),$message('Weiter'),$field,$directions);
+}
+/**
+ * Page selectors inside an unsaved POST draft use its existing browse button.
+ * Keep the submitted value, including any rejected value, available for correction.
+ */
+function managerPageSelect(string $name,string $raw,int $pages,string $form='',bool $readonly=false):string
+{
+    $pages=max(1,$pages);
+    $current=max(1,min($pages,(int)$raw));
+    $numbers=[1,$pages];
+    foreach([1,2,3,4,5,10,50,100,500,1000,10000] as $step){
+        if($current>$step)$numbers[]=$current-$step;
+        if($current+$step<=$pages)$numbers[]=$current+$step;
+    }
+    $numbers[]=$current;
+    sort($numbers,SORT_NUMERIC);
+    $attrs=' name="'.e($name).'"'.($form!==''?' form="'.e($form).'"':'');
+    if($readonly)return '<input type="hidden"'.$attrs.' value="'.e($raw).'"><span>'.e($raw).'</span>';
+    $html='<select class="form-control"'.$attrs.'>';
+    if((string)$current!==$raw)$html.='<option selected value="'.e($raw).'">'.e($raw).'</option>';
+    foreach(array_unique($numbers) as $n)$html.='<option value="'.$n.'"'.((string)$n===$raw?' selected':'').'>'.$n.'</option>';
+    return $html.'</select>';
+}
 function hidden(string $name,mixed $value):string{return '<input type="hidden" name="'.e($name).'" value="'.e($value).'">';}
 function dateDe(?string $v):string{return $v?implode('.',array_reverse(explode('-',$v))):'–';}
 function localDateTime(?string $utc):string{return $utc?(new DateTimeImmutable($utc))->setTimezone(new DateTimeZone('Europe/Berlin'))->format('Y-m-d\TH:i'):'';}

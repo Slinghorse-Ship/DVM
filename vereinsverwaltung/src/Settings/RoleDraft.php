@@ -15,6 +15,7 @@ final class RoleDraft
         $data['website_custom']=($role['website_access']??null)!==null?'1':'0';
         $levels=($role['website_access']??null)!==null?json_decode($role['website_access'],true,32,JSON_THROW_ON_ERROR):[];
         foreach(EditorialPolicy::AREAS as$area=>$label)$data['website_levels'][$area]=$levels[$area]??EditorialPolicy::level($role??$data,$area);
+        $data['menu_levels']=array_replace(array_fill_keys(array_keys(\Kulturhus\Verein\MenuRights::labels()),'inherit'),\Kulturhus\Verein\MenuRights::stored($role['menu_limits']??null));
         return['id'=>$role['id']??'','version'=>(string)($role['version']??0),'data'=>$data];
     }
 

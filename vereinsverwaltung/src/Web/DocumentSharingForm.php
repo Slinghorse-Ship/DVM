@@ -15,7 +15,7 @@ final class DocumentSharingForm
     {
         self::target($query,$post);
         $operation=$post['share_read']??null;
-        if(!is_string($operation)||(!in_array($operation,['contact-search','contact-previous','contact-next','contact-page','shares-search','shares-previous','shares-next','shares-page'],true)&&!preg_match('/\Aselect:[a-zA-Z0-9_-]{1,64}\z/D',$operation)))throw new \DomainException('Persönliche Freigabe vollständig prüfen.',422);
+        if(!is_string($operation)||(!in_array($operation,['contact-search','contact-previous','contact-next','contact-page','shares-search','shares-previous','shares-next','shares-page'],true)&&!preg_match('/\A(?:contact|shares)-page:[1-9][0-9]{0,8}\z/D',$operation)&&!preg_match('/\Aselect:[a-zA-Z0-9_-]{1,64}\z/D',$operation)))throw new \DomainException('Persönliche Freigabe vollständig prüfen.',422);
     }
     public static function state(\PDO $db,string $actor,string $id,array $post,?array $displayedDocument=null):array
     {
@@ -53,7 +53,7 @@ final class DocumentSharingForm
         }else{
             $contacts=str_starts_with($operation,'contact-');$field=$contacts?'contact_page':'share_page';$page=$post[$field]??'1';
             if(!is_string($page)||!preg_match('/\A[1-9][0-9]{0,8}\z/D',$page))throw new \DomainException($contacts?'Kontaktsuche und Seite prüfen.':'Freigabesuche und Seite prüfen.',422);
-            $post[$field]=(string)match(substr($operation,strpos($operation,'-')+1)){'search'=>1,'previous'=>max(1,(int)$page-1),'next'=>min(999999999,(int)$page+1),default=>(int)$page};
+            $post[$field]=str_contains($operation,'-page:')?explode(':',$operation,2)[1]:(string)match(substr($operation,strpos($operation,'-')+1)){'search'=>1,'previous'=>max(1,(int)$page-1),'next'=>min(999999999,(int)$page+1),default=>(int)$page};
         }
         $state=self::state($db,$actor,$query['doc'],$post);
         if($state['errors'])throw new \DomainException($state['errors'][0],422);

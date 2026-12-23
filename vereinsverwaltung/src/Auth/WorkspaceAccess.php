@@ -25,10 +25,17 @@ final class WorkspaceAccess
         if($this->menuDecisions===null||!Permissions::menuReadable($this->db))return $this->checkRoute($route);
         return $this->menuDecisions[serialize($route)]??=$this->checkRoute($route);
     }
+    /** Use alongside the existing area write check for the linked destination. */
+    public function menuAllowsEditing(array $route):bool
+    {
+        return MenuRights::allows(Permissions::roleActor($this->db,$this->actorId),$route,true);
+    }
     private function checkRoute(array $route):bool
     {
         try{
-            $a=Permissions::actor($this->db,$this->actorId);$view=$route['view']??'dashboard';$tab=$route['tab']??'';
+            $a=Permissions::roleActor($this->db,$this->actorId);
+            if(!MenuRights::allows($a,$route))return false;
+            $view=$route['view']??'dashboard';$tab=$route['tab']??'';
             if($a['role']==='editor'&&(in_array($view,['appearance','help'],true)
                 ||($view==='settings'&&in_array($tab,['account','languages'],true))
                 ||($view==='website'&&$tab==='integrations')))return false;

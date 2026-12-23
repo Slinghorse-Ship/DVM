@@ -20,7 +20,7 @@ $sepaRoute=['view'=>'finance','tab'=>'debit','sepa_search'=>$sepaCatalogue['sear
 <?php if($sepaCatalogue['page']>1): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($sepaRoute+['sepa_page'=>$sepaCatalogue['page']-1])) ?>#sepa-order-catalogue">Vorherige</a><?php endif ?>
 <?php if($sepaCatalogue['page']<$sepaCatalogue['pages']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($sepaRoute+['sepa_page'=>$sepaCatalogue['page']+1])) ?>#sepa-order-catalogue">Nächste</a><?php endif ?></nav>
 <form method="get" action="#sepa-order-catalogue" class="actions"><?= hidden('view','finance').hidden('tab','debit').hidden('sepa_search',$sepaCatalogue['search']).hidden('sepa_state',$sepaCatalogue['state']) ?>
-<label>Seite<input class="form-control" type="number" name="sepa_page" min="1" max="<?= (int)$sepaCatalogue['pages'] ?>" value="<?= (int)$sepaCatalogue['page'] ?>" required></label><button class="btn btn-outline theme-secondary">Seite anzeigen</button></form>
+<label>Seite<?= managerPageSelect('sepa_page',(string)((int)$sepaCatalogue['page']),(int)($sepaCatalogue['pages']??1)) ?></label><button class="btn btn-outline theme-secondary">Seite anzeigen</button></form>
 </details>
 <?php if($selectedSepa!==''): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($sepaRoute+['sepa_page'=>$sepaCatalogue['page']])) ?>#sepa-order-catalogue">Zur Auftragsliste</a><?php endif ?>
 <a class="btn btn-outline theme-secondary" href="<?= e(url(['view'=>'finance','tab'=>'debit'])) ?>">Neuen Auftrag vorbereiten</a>

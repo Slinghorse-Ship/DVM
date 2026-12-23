@@ -15,5 +15,5 @@ $state=input($_GET,'state');$borrower=input($_GET,'borrower');$search=input($_GE
 <nav class="iv-catalogue-pages" aria-label="<?= e($ct('Ausleihseiten')) ?>">
 <?php if($catalogue['page']>1): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($loanListBase+['loan_page'=>$catalogue['page']-1])) ?>#inventory-loan-catalogue"><?= e($ct('Vorherige')) ?></a><?php endif ?>
 <?php if($catalogue['page']<$catalogue['pages']): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($loanListBase+['loan_page'=>$catalogue['page']+1])) ?>#inventory-loan-catalogue"><?= e($ct('Nächste')) ?></a><?php endif ?></nav>
-<form method="get" action="#inventory-loan-catalogue" class="iv-catalogue-pages"><?php foreach($loanListBase as$key=>$value)echo hidden($key,$value); ?><label><?= e($ct('Seite')) ?><input class="form-control" type="number" name="loan_page" min="1" max="<?= (int)$catalogue['pages'] ?>" value="<?= (int)$catalogue['page'] ?>" required></label><button class="btn btn-outline theme-secondary"><?= e($ct('Seite anzeigen')) ?></button></form>
+<form method="get" action="#inventory-loan-catalogue" class="iv-catalogue-pages"><?php foreach($loanListBase as$key=>$value)echo hidden($key,$value); ?><?= managerPageButtons($catalogue,'loan_page',$ct('Seite'),false) ?></form>
 </section>

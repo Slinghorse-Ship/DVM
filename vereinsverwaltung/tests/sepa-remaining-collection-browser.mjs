@@ -70,7 +70,7 @@ try{
     await page.locator('[name="data[account]"]').selectOption(fixture.data.contract.account);
     await page.locator('[name="data[collection_date]"]').fill(fixture.data.contract.date);await page.locator('[name="data[notice_date]"]').fill(fixture.data.contract.notice);
     await page.locator('[name="data[reason]"]').fill('\nOwn actual remaining40 collection ä🙂\r\n');await page.locator('[name="data[evidence]"]').fill('Own timely communicated synthetic notice40; no external mail or bank request');
-    await page.locator('[name=sepa_candidate_q]').fill(source.number);await page.locator('[name=sepa_candidate_page]').fill('1');await post(page,'sepa','selection');
+    await page.locator('[name=sepa_candidate_q]').fill(source.number);await page.locator('[name=sepa_candidate_page]').selectOption('1');await post(page,'sepa','selection');
     const candidate=page.locator('[data-sepa-candidate="'+source.entry+'"]');
     check(await candidate.locator('input[type=checkbox]').isEnabled()&&await candidate.locator('[data-sepa-candidate-funding]').count()===1&&(await candidate.innerText()).includes('40,00')&&(await candidate.innerText()).includes(profile.locale==='en'?'Still to collect':'Noch einzuziehen'),'actual candidate permits only the remaining40 while explaining original100 and prior60');
     await candidate.locator('input[type=checkbox]').check();await post(page,'sepa','preview');

@@ -21,7 +21,7 @@ final class ManagerNavigation
  {
   return [
    ['id'=>'club','label'=>'Verein & Zugänge','routes'=>[['Vereinsdaten',['view'=>'settings']],['Rollen & Rechte',['view'=>'settings','tab'=>'roles']],['Postfächer & Versand',['view'=>'settings','section'=>'mail']],['Zusatzfelder',['view'=>'settings','section'=>'fields']],['Briefanreden',['view'=>'settings','section'=>'salutations']],['Mitgliederausweise & Wallet',['view'=>'settings','tab'=>'member-cards']]]],
-   ['id'=>'rates','label'=>'Beiträge & Nummern','routes'=>[['Beitragssätze',['view'=>'settings','tab'=>'rates']],['Nummernkreis',['view'=>'settings','tab'=>'numbers']],['Leistungen',['view'=>'settings','tab'=>'services']],['Bankverbindung',['view'=>'settings','section'=>'bank']],['SEPA für Mitglieder',['view'=>'settings','tab'=>'sepa']]]],
+   ['id'=>'rates','label'=>'Beiträge & Nummern','routes'=>[['Beitragssätze',['view'=>'settings','tab'=>'rates']],['Nummernkreis',['view'=>'settings','tab'=>'numbers']],['Leistungen',['view'=>'settings','tab'=>'services']],['Bankverbindung',['view'=>'settings','section'=>'bank']],['SEPA für Mitglieder',['view'=>'settings','tab'=>'sepa']],['Finanzeinstellungen',['view'=>'settings','section'=>'finance_preferences']]]],
    ['id'=>'templates','label'=>'Vorlagen & Briefpapier','routes'=>[['Textbausteine',['view'=>'settings','tab'=>'texts']],['Briefpapier',['view'=>'settings','tab'=>'paper']]]],
    ['id'=>'status','label'=>'Systemstatus','routes'=>[['Status & Verfügbarkeit',['view'=>'settings','tab'=>'status']],['Cache',['view'=>'settings','tab'=>'cache']],['Erweiterungen',['view'=>'settings','tab'=>'extensions']],['API-Zugänge',['view'=>'settings','tab'=>'api']],['Systemverwaltung',['view'=>'settings','tab'=>'system']]]],
    ['id'=>'languages','label'=>'Sprachen','routes'=>[['Website & Sprache',['view'=>'settings','tab'=>'languages']]]],
@@ -50,7 +50,7 @@ final class ManagerNavigation
    if($tab==='booking-keys')return 'tax:keys';
    if($tab===''&&($route['section']??'')==='tax')return 'tax:profile';
   }
-  if($view==='settings')return $tab==='account'?'personal:account':'settings:'.(in_array($tab,['status','cache','extensions','api','system'],true)?'status':($tab==='languages'?'languages':(in_array($tab,['rates','numbers','services','sepa'],true)||($route['section']??'')==='bank'?'rates':(in_array($tab,['texts','paper'],true)?'templates':'club'))));
+  if($view==='settings')return $tab==='account'?'personal:account':'settings:'.(in_array($tab,['status','cache','extensions','api','system'],true)?'status':($tab==='languages'?'languages':(in_array($tab,['rates','numbers','services','sepa'],true)||in_array($route['section']??'',['bank','finance_preferences'],true)?'rates':(in_array($tab,['texts','paper'],true)?'templates':'club'))));
   if($id=FinanceNavigation::active($route))return 'finance:'.$id;
   if($view==='documents'&&$tab==='activity-reports')return 'organisation:activity-reports';
   if($people=PeopleNavigation::groupFor($route))return 'people:'.$people;
@@ -71,8 +71,10 @@ final class ManagerNavigation
     $item('people:applications','Mitgliedsanträge',[['view'=>'portal','tab'=>'application']]),
     $item('people:occasions','Geburtstage & Jubiläen',[['view'=>'members','list'=>'birthdays'],['view'=>'members-extra','tab'=>'anniversaries']]),
    ]],
-   ['id'=>'finance','label'=>'Finanzen','icon'=>'bank','items'=>array_map(static fn($g)=>$item('finance:'.$g['id'],$g['label'],array_column($g['children'],'route')),FinanceNavigation::groups())],
-   ['id'=>'tax','label'=>'Steuer','icon'=>'file','items'=>array_map(static fn($p)=>$item('tax:'.$p[0],$p[1],[$p[2]]),self::taxPages())],
+   ['id'=>'finance','label'=>'Finanzen','icon'=>'bank','items'=>array_merge(
+    array_map(static fn($g)=>$item('finance:'.$g['id'],$g['label'],array_column($g['children'],'route')),FinanceNavigation::groups()),
+    array_map(static fn($p)=>$item('tax:'.$p[0],$p[1],[$p[2]]),self::taxPages())
+   )],
    ['id'=>'organisation','label'=>'Organisation','icon'=>'file','items'=>[
     $item('organisation:documents','Dokumente & Nachweise',[['view'=>'documents'],['view'=>'documents','tab'=>'checks']]),
     $item('organisation:workflows','Gefährdungsbeurteilung',[['view'=>'documents','tab'=>'workflows']]),
@@ -84,12 +86,12 @@ final class ManagerNavigation
    ['id'=>'portal','label'=>'Vereinsportal','icon'=>'mail','items'=>[
     $item('portal:vouchers','Tickets & Gutscheine',[['view'=>'portal','tab'=>'vouchers'],['view'=>'pos']]),
     $item('portal:signatures','Meine Unterschriften',[['view'=>'portal','tab'=>'signatures']]),
+    $item('portal:chat','Chat',[['view'=>'chat']]),
     $item('portal:calendar','Kalender',[['view'=>'calendar']]),$item('portal:minutes','Protokolle',[['view'=>'minutes']]),
     $item('portal:safety','Sicher helfen',[['view'=>'portal','tab'=>'safety']]),$item('portal:own','Mein Profil & Belege',[['view'=>'portal','tab'=>'own'],['view'=>'portal','tab'=>'documents'],['view'=>'portal','tab'=>'bank']]),
    ]],
    ['id'=>'website','label'=>'Website','icon'=>'globe','items'=>array_map(static fn($g)=>$item('website:'.$g['id'],$g['label'],array_column($g['routes'],1)),self::website())],
    ['id'=>'communication','label'=>'Kommunikation','icon'=>'mail','items'=>[
-    $item('portal:chat','Chat',[['view'=>'chat']]),
     $item('portal:messages','E-Mails & Briefe',[['view'=>'messages']]),
     $item('social:contents','Social Media',[['view'=>'social','section'=>'planning']]),
     $item('newsletter:contents','Newsletter',[['view'=>'newsletter','section'=>'contents']]),

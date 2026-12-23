@@ -70,7 +70,7 @@ final class RoleState
                 $user=$state['selected_user'];
                 $state['effective']=$part('effective',function()use($user):array{
                     if(!(bool)$user['active'])return['available'=>false,'actor'=>null,'website'=>[]];
-                    $current=Permissions::actor($this->db,$user['id']);$website=[];
+                    $current=Permissions::roleActor($this->db,$user['id']);$website=[];
                     foreach(EditorialPolicy::AREAS as$area=>$label)$website[$area]=WebsiteWorkspace::effectiveLevel($this->db,$current,$area);
                     return['available'=>true,'actor'=>$current,'website'=>$website];
                 });

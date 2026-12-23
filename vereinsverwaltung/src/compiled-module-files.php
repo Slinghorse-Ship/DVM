@@ -349,6 +349,8 @@ return [
     'MailPolicy.php'=>'Communication/MailPolicy.php',
     'MailingContent.php'=>'Communication/MailingContent.php',
     'ManagerDocumentWorkflows.php'=>'Documents/ManagerDocumentWorkflows.php',
+    'MenuRequest.php'=>'Auth/MenuRequest.php',
+    'MenuRights.php'=>'Auth/MenuRights.php',
     'NavigationFacts.php'=>'Auth/NavigationFacts.php',
     'ManagerNavigation.php'=>'Web/ManagerNavigation.php',
     'ManagerNotifications.php'=>'Web/ManagerNotifications.php',

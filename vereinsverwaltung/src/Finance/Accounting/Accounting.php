@@ -102,7 +102,9 @@ trait Accounting
     }
     public function saveTaxAccount(string $code,string $name,bool $active,int $version,bool $createOnly=false):void
     {
-        $this->transaction(function()use($code,$name,$active,$version,$createOnly){$a=$this->actor(true);$name=trim($name);
+        $this->transaction(function()use($code,$name,$active,$version,$createOnly){$a=$this->actor(true);
+            if(!MenuRights::allows($a,['view'=>'settings','tab'=>'tax-accounts'],true))throw new DomainException('Keine Berechtigung für Steuerkonten.',403);
+            $name=trim($name);
             if(!preg_match('/^[0-79][0-9]{4}$/D',$code)||$name===''||strlen($name)>200)throw new DomainException('Fünfstellige Kontonummer und Bezeichnung prüfen.');
             $category=TaxCatalog::group($code);$current=$this->clubAccounts($a['club_id'],TaxCatalog::YEAR,[$code])[$code]??null;
             if($createOnly&&$current)throw new DomainException('Kontonummer bereits vorhanden. Zum Ändern den bestehenden Eintrag öffnen.');

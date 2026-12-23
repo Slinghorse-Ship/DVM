@@ -5,6 +5,27 @@ namespace Kulturhus\Native\Language;
 final class WorkspaceMessages
 {
     public const ENGLISH = [
+        'Meine Sprache' => 'My language',
+        'Seiten übersetzen' => 'Translate pages',
+        'Website-Sprachen' => 'Website languages',
+        'Übersetzungsrechte' => 'Translation permissions',
+        'Oberflächentexte' => 'Interface text',
+        'Diese Einstellung gilt nur für dein Konto. Die Website bleibt unverändert.' => 'This setting applies only to your account. The website stays the same.',
+        'Aktiviere die Sprachen der Website. Die Ersatzsprache hilft, wenn eine Übersetzung fehlt.' => 'Enable website languages. The fallback language helps when a translation is missing.',
+        'Wähle die Sprache und danach die Person. Bearbeiten und Veröffentlichen kannst du getrennt erlauben.' => 'Choose a language, then a person. Allow editing and publishing separately.',
+        'Hier änderst du die Beschriftungen im Vereinsmanager für alle, die diese Sprache verwenden.' => 'These labels apply to everyone using the club manager in this language.',
+        'Wähle die Felder aus, die du übersetzen möchtest. Speichere zuerst einen Entwurf.' => 'Choose the fields to translate. Save a draft first.',
+        'Hier kannst du frühere Übersetzungen dieser Seite prüfen.' => 'Review previous translations of this page.',
+        'Wähle die Zielsprache und öffne die Seite, die du übersetzen möchtest.' => 'Choose a target language and open the page you want to translate.',
+        'Zielsprache' => 'Target language',
+        'Seitentitel suchen' => 'Search by page title',
+        'Anzeigen' => 'Show',
+        'Keine passenden Seiten gefunden.' => 'No matching pages found.',
+        'Sprache hinzufügen' => 'Add language',
+        'Sprachkürzel' => 'Language code',
+        'Anzeigename' => 'Display name',
+        'Person auswählen' => 'Choose a person',
+
         'Sprachen' => 'Languages',
         'Neu laden' => 'Reload',
         'Sprachübersicht' => 'Language overview',

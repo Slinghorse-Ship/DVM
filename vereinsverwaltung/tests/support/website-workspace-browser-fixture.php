@@ -53,12 +53,12 @@ function ownWebsiteWorkspaceBrowser(PDO $db):array
             $cookies=[];foreach($response as$header)if(str_starts_with(strtolower($header),'set-cookie:'))$cookies[]=trim(substr($header,11));
             return ['status'=>(int)$match[1],'body'=>$body,'cookies'=>$cookies,'headers'=>$response];
         };
-        $sessionFiles=static fn():array=>glob($fixture['root'].'/manager-sessions/sess_*')?:[];
+        $sessionFiles=static fn():array=>glob($fixture['root'].'/manager-sessions/public-forms/sess_*')?:[];
         $beforeSessions=$sessionFiles();$head=$request('HEAD','/mitglied-werden/');
         $assertHttp($head['status']===200&&$head['body']===''&&$head['cookies']===[]&&$sessionFiles()===$beforeSessions,'Anonymous membership HEAD is successful without opening a session or issuing a cookie.');
-        $ordinary=$request('GET','/site/own-workspace-public/');
+        $ordinary=$request('GET','/own-workspace-public/');
         $assertHttp($ordinary['status']===200&&str_contains($ordinary['body'],'Original public content without a session.')&&$ordinary['cookies']===[]&&$sessionFiles()===$beforeSessions,'Ordinary published GET stays free of membership sessions.');
-        $form=$request('GET','/mitglied-werden/');$cookie='';foreach($form['cookies']as$c)if(preg_match('/^KH_NATIVE_MANAGER=([^;]+)/',$c,$m))$cookie='KH_NATIVE_MANAGER='.$m[1];
+        $form=$request('GET','/mitglied-werden/');$cookie='';foreach($form['cookies']as$c)if(preg_match('/^KH_PUBLIC_FORM=([^;]+)/',$c,$m))$cookie='KH_PUBLIC_FORM='.$m[1];
         $assertHttp($form['status']===200&&$cookie!==''&&count($sessionFiles())===count($beforeSessions)+1,'Anonymous membership GET creates the genuine private PHP form session.');
         $document=new DOMDocument();@$document->loadHTML($form['body'],LIBXML_NONET);$xpath=new DOMXPath($document);$fields=[];foreach(['csrf','request_key','configuration_version']as$key)$fields[$key]=$xpath->query('//form[contains(@class,"kh-membership-form")]//input[@name="'.$key.'"]')->item(0)?->getAttribute('value')??'';
         $assertHttp(strlen($fields['csrf'])===64&&preg_match('/^[a-f0-9]{32}$/D',$fields['request_key'])===1&&$fields['configuration_version']==='1','The actual public form carries a real session CSRF, fresh request identity and original configuration version.');

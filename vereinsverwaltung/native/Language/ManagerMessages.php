@@ -10,6 +10,8 @@ final class ManagerMessages
         'Mitgliederausweis'=>'Membership card','Mitgliederausweise & Wallet'=>'Membership cards & Wallet',
         'Hilfe'=>'Help','Hilfe in neuem Tab öffnen'=>'Open help in a new tab',
         'Hilfe · Bank, Rechnungen und Mitglieder'=>'Help · banking, invoices and members',
+        'Steuern'=>'Taxes',
+        'Alben suchen'=>'Search albums',
         'Zum Inhalt'=>'Skip to content','Menü schließen'=>'Close menu','Menü'=>'Menu',
         'Hauptnavigation'=>'Main navigation','Funktion finden'=>'Find a feature',
         'z. B. Rechnung, Mitglied, GEMA'=>'e.g. invoice, member, GEMA','Mein Konto'=>'My account',

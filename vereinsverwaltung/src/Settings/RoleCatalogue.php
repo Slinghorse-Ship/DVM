@@ -39,7 +39,7 @@ final class RoleCatalogue
     public function role(string $id):array
     {
         return$this->currentRead(function()use($id):array{
-            $a=$this->actor();$q=$this->db->prepare('SELECT * FROM settings_roles WHERE club_id=? AND id=?'.$this->currentLock());$q->execute([$a['club_id'],$id]);$row=$q->fetch(PDO::FETCH_ASSOC);if(!$row)throw new DomainException('Eigene Rolle auswählen.');return$row;
+            $a=$this->actor();$q=$this->db->prepare('SELECT r.*,'.MenuRights::COLUMN.' FROM settings_roles r'.MenuRights::JOIN.' WHERE r.club_id=? AND r.id=?'.$this->currentLock());$q->execute([$a['club_id'],$id]);$row=$q->fetch(PDO::FETCH_ASSOC);if(!$row)throw new DomainException('Eigene Rolle auswählen.');if(!isset($row['menu_limits']))unset($row['menu_limits']);return$row;
         });
     }
     private function accountsSql():array
