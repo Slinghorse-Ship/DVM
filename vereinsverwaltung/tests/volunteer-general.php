@@ -93,7 +93,12 @@ $chairVersion=(int)$db->query("SELECT version FROM admission_board WHERE club_id
 $boardGrants=new \Kulturhus\Verein\AdmissionVotes($db,'admin');$boardGrants->grant('chair',$chairVersion,'1. Vorstand',true,true);
 check((int)$db->query("SELECT version FROM admission_board WHERE club_id='a' AND actor_id='chair'")->fetchColumn()===$chairVersion,'real confirmation records provenance without changing legacy office version');
 $image=imagecreatetruecolor(200,60);imagefill($image,0,0,imagecolorallocate($image,255,255,255));imageline($image,20,40,180,15,imagecolorallocate($image,20,20,20));ob_start();imagepng($image);$signature=(string)ob_get_clean();(new \Kulturhus\Verein\BoardSignature($db,'admin'))->save($signature,0,true);
-$signed=$service->build($active,$input);check($signed['signature_used']&&isset($signed['signature']),'authorized board automatically inserts stored signature');file_put_contents($root.'/signed.pdf',DocumentPreview::pdf($signed));
+$hygiene=new VolunteerForm($db,'admin');
+$hygieneInput=['birthday'=>'1990-04-03']+$input;
+$hygieneData=$hygiene->build($active,$hygieneInput);
+$signed=$service->build($active,$input);
+check($hygieneData['signature_used']&&$hygieneData['signature_owner_proof']===$signed['signature_owner_proof']&&$hygieneData['signature']===$signed['signature'],'same authorized signature automatically applied to hygiene and membership certificates');
+check($signed['signature_used']&&isset($signed['signature']),'authorized board automatically inserts stored signature');file_put_contents($root.'/signed.pdf',DocumentPreview::pdf($signed));
 check($signed['volunteer_general']['signer']['name']==='Erika Beispielvorstand'&&$signed['signature_owner_proof']['upload_sequence']>$signed['signature_owner_proof']['office_sequence'],'signed sample binds current fictional chair to later real upload');
 check(VolunteerForm::digest($signed)!==VolunteerForm::digest(array_replace($signed,['signature_owner_proof'=>[]])),'signature provenance participates in preview digest');
 check(!$self->build($active,$input)['signature_used'],'stored signature remains unavailable to self-service');
@@ -115,6 +120,7 @@ try{
 $boardGrants->grant('chair',$chairVersion,'1. Vorstand',false,false);
 $successorVersion=(int)$db->query("SELECT version FROM admission_board WHERE club_id='a' AND actor_id='successor'")->fetchColumn();
 $boardGrants->grant('successor',$successorVersion,'1. Vorstand',true,true);
+denied(fn()=>$hygiene->build($active,$hygieneInput),'old chair cannot sign a new hygiene form after office change');
 denied(fn()=>$service->build($active,$input),'old chair signature cannot be printed below successor name');
 $unsignedSuccessor=$service->build($active,$input,false);
 check(!$unsignedSuccessor['signature_used']&&$unsignedSuccessor['volunteer_general']['signer']['name']==='Robin Ersatzvorstand','unsigned successor draft remains usable');
@@ -123,6 +129,7 @@ denied(fn()=>$service->build($active,$input),'resaving unchanged paper does not 
 $signatureStore=new \Kulturhus\Verein\BoardSignature($db,'admin');$signatureStore->save($signature,$signatureStore->state()['version'],true);
 $renewed=$service->build($active,$input);
 check($renewed['signature_used']&&$renewed['volunteer_general']['signer']['name']==='Robin Ersatzvorstand'&&$renewed['signature_owner_proof']['asset_id']!==$signed['signature_owner_proof']['asset_id'],'explicit new upload allows current successor name even with identical image bytes');
+check($hygiene->build($active,$hygieneInput)['signature_owner_proof']===$renewed['signature_owner_proof'],'one new upload updates both kinds of certificate');
 check($renewed['signature_owner_proof']['upload_sequence']>$renewed['signature_owner_proof']['office_sequence'],'renewed upload follows successor office confirmation');
 denied(fn()=>$service->save($active,$input,true,bin2hex(random_bytes(16)),VolunteerForm::digest($signed)),'old signed preview cannot be saved after succession and renewed upload');
 $paper=$settings->section('paper');$settings->save('paper',$paper['data'],$paper['version']);

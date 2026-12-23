@@ -20,11 +20,21 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
  const unconfirm=el=>{field(el,'proofConfirmed').checked=false;};
  let reviewed=null;
  function sourceVisibility(){
-  const required=!fields.withdrawal.value||(!fields.deposit.value&&cents(fields.returned.value)>0);
+  const balance=fields.withdrawal.value==='balance',mode=fields.restMode.value;
+  const required=!fields.withdrawal.value||(mode==='club'&&cents(fields.returned.value)>0);
+  q('[data-balance-help]').hidden=!balance;
+  q('[data-retain-help]').hidden=mode!=='event';
+  q('[data-deposit]').hidden=mode!=='bank';
+  fields.deposit.required=mode==='bank';
+  const create=fields.target.querySelector('option[value="new"]');
+  if(create){
+   create.disabled=balance;
+   if(balance&&fields.target.value==='new')fields.target.selectedIndex=1;
+  }
   q('[data-source]').hidden=!required;
   if(fields.opening)fields.opening.disabled=!required;
-  q('[data-atm-help]').hidden=!fields.withdrawal.value;
-  q('[data-deposit-help]').hidden=!fields.deposit.value;
+  q('[data-atm-help]').hidden=balance||!fields.withdrawal.value;
+  q('[data-deposit-help]').hidden=mode!=='bank';
  }
  function update(){
   sourceVisibility();
@@ -209,7 +219,7 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
   if(previous&&!preset)entry.focus();
  }
  function payload(){
-  const data=Object.fromEntries(['source','target','holder','date','returnedOn','opening','advance','returned'].map(k=>[k,fields.namedItem(k)?.value.trim()||'']));
+  const data=Object.fromEntries(['restMode','source','target','holder','date','returnedOn','opening','advance','returned'].map(k=>[k,fields.namedItem(k)?.value.trim()||'']));
   if(fields.opening?.disabled)data.opening='';
   for(const name of ['withdrawal','deposit']){
    const select=fields.namedItem(name);
@@ -247,6 +257,7 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
  fields.date.onchange=()=>{refreshDates();update();};
  function chooseBank(select,date,amount){
   const opt=select.selectedOptions[0];
+  if(opt.value==='balance'){amount.readOnly=date.readOnly=false;amount.value='';update();return;}
   amount.readOnly=date.readOnly=!!opt.value;
   amount.value=opt.value?(Number(opt.dataset.amount)/100).toFixed(2).replace('.',','):'';
   if(opt.value){
@@ -259,6 +270,11 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
   update();
  }
  fields.withdrawal.onchange=()=>chooseBank(fields.withdrawal,fields.date,fields.advance);
+ fields.restMode.onchange=()=>{
+  if(fields.deposit.value){fields.deposit.value='';fields.deposit.onchange();}
+  update();
+ };
+ const remaining=(mode,value)=>!value?'Kein Restgeld':euro(value)+({event:' bleiben in der Veranstaltungskasse',bank:' auf das Bankkonto eingezahlt',club:' in die Vereinskasse gelegt'}[mode]);
  fields.deposit.onchange=()=>chooseBank(fields.deposit,fields.returnedOn,fields.returned);
  confirm.onchange=()=>{save.disabled=!confirm.checked||!reviewed;};
  q('[data-add]').onclick=()=>add();
@@ -285,9 +301,11 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
   }
   const list=q('[data-list]');list.replaceChildren();
   const line=text=>{const p=document.createElement('p');p.textContent=text;list.append(p);};
-  if(data.withdrawal)line('Vorhandene Abhebung · '+fields.withdrawal.selectedOptions[0].textContent);
+  if(data.withdrawal==='balance')line('Vorhandener Bestand · '+(fields.target.selectedOptions?.[0]?.textContent||'Veranstaltungskasse'));
+  else if(data.withdrawal)line('Vorhandene Abhebung · '+fields.withdrawal.selectedOptions[0].textContent);
+  if(data.restMode==='club'&&rest>0)line('Rückgabe an '+(fields.source.selectedOptions?.[0]?.textContent||'Vereinskasse'));
   if(data.deposit)line('Vorhandene Einzahlung · '+fields.deposit.selectedOptions[0].textContent);
-  line(data.holder+' · '+data.date+' · '+euro(advance)+' entnommen'+(data.opening?' aus '+euro(cents(data.opening))+' Anfangsbestand':''));
+  line(data.holder+' · '+data.date+' · '+euro(advance)+(data.withdrawal==='balance'?' aus vorhandenem Bestand':' entnommen')+(data.opening?' aus '+euro(cents(data.opening))+' Anfangsbestand':''));
   data.rows.forEach((row,i)=>{
    const el=items.children[i];
    const recipient=row.name?(row.contact==='once'?row.name:'Neuer Kontakt '+row.name):field(el,'contact').selectedOptions[0].textContent;
@@ -296,7 +314,7 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
    if(!row.entry)line((row.sphere?field(el,'sphere').selectedOptions[0].textContent:'Bereich offen')+' · '+(row.account?field(el,'account').selectedOptions[0].textContent:'Konto offen')+' · '+(row.proof==='original'?'Originalbeleg, Steuer laut Beleg '+row.tax+' %':'Ohne Vorsteuerabzug'));
    if(row.legalName)line((row.proof==='own'?'Eigenbeleg':'Barquittung')+' · '+row.legalName+' · '+row.legalAddress+(row.reason?' · '+row.reason:''));
   });
-  line(euro(total)+' ausgegeben · '+euro(rest)+' am '+data.returnedOn+' zurückgegeben.');
+  line(euro(total)+' ausgegeben · '+remaining(data.restMode,rest)+' · '+data.returnedOn);
   reviewed=JSON.stringify(data);q('[data-final]').hidden=false;q('[data-final]').scrollIntoView({block:'nearest'});
  };
  save.onclick=async()=>{
@@ -308,7 +326,7 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
    const result=await response.json();
    if(!response.ok||result.error)throw Error(result.error||'Bitte Kassenbuch prüfen.');
    const link=document.createElement('a');link.href='?view=finance&tab=bank&account='+encodeURIComponent(result.account);link.textContent='Kassenbuch öffnen';
-   form.replaceChildren('Gespeichert. '+euro(result.paid)+' bezahlt, '+euro(result.returned)+' zurückgegeben. ',link);
+   form.replaceChildren('Gespeichert. '+euro(result.paid)+' bezahlt, '+remaining(result.restMode,result.returned+result.retained)+'. ',link);
    const info=document.createElement('p');info.textContent='Rechnungen, Kassenbons oder unterschriebene Originale jetzt beim jeweiligen Beleg ergänzen. Unterschriebene Originale aufbewahren.';
    form.append(info);
    for(const d of result.details){
@@ -330,6 +348,7 @@ window.KulturhusPage.register('cash-settlement', ctx=>{
   finally{form.inert=false;}
  };
  add();
+ if(fields.deposit.value)fields.restMode.value='bank';
  if(fields.withdrawal.value)fields.withdrawal.onchange();
  if(fields.deposit.value)fields.deposit.onchange();
 });

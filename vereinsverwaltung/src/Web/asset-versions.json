@@ -127,7 +127,7 @@
   "public/calendar-recipient-choices.js": "e56f5e87d2c9707d",
   "public/calendar-sources.css": "30c0195b90450c3e",
   "public/cash-settlement.css": "9e13b26c028bd31b",
-  "public/cash-settlement.js": "7636a315c872f861",
+  "public/cash-settlement.js": "23465d1b29f859c7",
   "public/catalog-import.css": "d53d797a5e4f883f",
   "public/catalog-import.js": "4c2232ebf2c104ae",
   "public/catalog-pricing.css": "59aa0e4872893206",
@@ -248,7 +248,7 @@
   "public/languages.css": "963afca5f1179404",
   "public/live-search.js": "48c8eb97a79c52cd",
   "public/live-uploads.css": "fd50de3f14228ec7",
-  "public/live-uploads.js": "3122b929ce6495e1",
+  "public/live-uploads.js": "0ce12dfdbc493019",
   "public/mailbox-client.js": "d2ba10cacf90f830",
   "public/mailbox-workflows.css": "69040c4e7783ac2d",
   "public/mailing-recipients.css": "a7e0445adbe84b2b",
@@ -308,7 +308,7 @@
   "public/select-search.js": "1e6d3cabb7950245",
   "public/settings-text-preview.css": "d2f74379088dc04e",
   "public/settings-text-preview.js": "dee482c80f59c3dd",
-  "public/settings.css": "2588fc911a2080c0",
+  "public/settings.css": "005757f701f0cd29",
   "public/settings.js": "bdc673167853140e",
   "public/simple-lists.css": "ac656b645b63e0f4",
   "public/simple-lists.js": "16af869778104418",
@@ -358,5 +358,5 @@
   "resources/reel-aac/native-aac-worker.js": "10faec5e246aa1e0",
   "tests/dialogs-ui.js": "a3f4f5bad5edec2d",
   "tests/document-deletion-ui.js": "831713cc85467fad",
-  "@website": "1d166dd8e8932fcd65c641cf3a7ff3f4915f6d821277f228389857060b90d308"
+  "@website": "12bc97aac42a66dadc37eaabbaa47f75c535ed277a565232050aef6e9d698c11"
 }

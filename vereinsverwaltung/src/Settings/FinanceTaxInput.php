@@ -21,7 +21,9 @@ final class FinanceTaxInput
     }
     public static function initial(array $state):array
     {
-        return self::capture(['version'=>(string)$state['version'],'data'=>array_replace(SettingsSchema::defaults('tax'),$state['data'])]);
+        $data=array_replace(SettingsSchema::defaults('tax'),$state['data']);
+        if($data['receipt_notified_on']==='')$data['electronic_receipts']=false;
+        return self::capture(['version'=>(string)$state['version'],'data'=>$data]);
     }
     public static function normalize(array $data):array
     {
@@ -38,6 +40,8 @@ final class FinanceTaxInput
                 $out[$key]=$value;
             }catch(DomainException $failure){throw new DomainException($label.': '.$failure->getMessage(),422,$failure);}
         }
+        if($out['electronic_receipts']&&($out['receipt_notified_on']<'1900-01-01'||$out['receipt_notified_on']>\Kulturhus\Verein\Finance::today()))
+            throw new DomainException('Bitte das tatsächliche Anzeigedatum eingeben. Es darf nicht in der Zukunft liegen.',422);
         if($out['input_tax_eligibility']==='no')$out['input_tax_default']='none';
         return $out;
     }

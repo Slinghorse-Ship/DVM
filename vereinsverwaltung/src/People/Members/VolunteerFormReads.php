@@ -31,17 +31,7 @@ trait VolunteerFormReads
 
     private function currentSignature(): ?array
     {
-        if (!$this->canSign()) throw new DomainException('Die hinterlegte Unterschrift darf hier nur der erste Vorstand oder Superuser verwenden.');
-        $actor = Permissions::actor($this->db, $this->actor);
-        $paper = $this->query("SELECT payload FROM club_settings WHERE club_id=? AND section='paper'".$this->currentLock(), [$actor['club_id']])->fetchColumn();
-        $settings = $paper === false ? [] : json_decode($paper, true, 512, JSON_THROW_ON_ERROR);
-        $id = $settings['signature'] ?? '';
-        if ($id === '') return null;
-        $asset = $this->query('SELECT id,mime,bytes,sha256 FROM settings_assets WHERE club_id=? AND id=?'.$this->currentLock(), [$actor['club_id'], $id])->fetch();
-        if (!$asset || !is_string($asset['bytes']) || !hash_equals($asset['sha256'], hash('sha256', $asset['bytes']))) {
-            throw new DomainException('Die hinterlegte Unterschrift ist nicht verfügbar. Bitte neu hochladen.');
-        }
-        return $asset;
+        return (new BoardSignature($this->db,$this->actor))->asset();
     }
 
     /** Bounded current metadata for a deliberate native person selection; no profile bodies. */

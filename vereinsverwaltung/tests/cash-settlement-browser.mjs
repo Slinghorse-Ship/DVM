@@ -27,7 +27,7 @@ try{
  const root=page.locator('[data-cash-settlement]'),rows=root.locator('[data-expenses] fieldset');
  await rows.first().waitFor();console.log('PASS real settlement view');
  assert.equal(await root.locator('[name=withdrawal]').inputValue(),id);
- assert.equal(await root.locator('[name=advance]').inputValue(),'900,00');
+ assert.equal(await root.locator('[name=advance]').inputValue(),'1000,00');
  await root.locator('[name=holder]').fill('Kasse Test');
  await root.locator('[data-occasion]').fill('Sommerfest Test');
  await root.locator('[data-bundle]').click();assert.equal(await rows.count(),3);
@@ -73,6 +73,13 @@ try{
  await input(1,'legalName').fill('Test Musiker 2');
  assert.equal(await input(1,'proofConfirmed').isChecked(),false);
  await input(1,'proofConfirmed').check();
+ const mode=root.locator('[name=restMode]');
+ assert.equal(await mode.inputValue(),'club');
+ await mode.selectOption('bank');
+ assert.ok(await root.locator('[name=deposit]').isVisible());
+ await mode.selectOption('event');
+ assert.ok(await root.locator('[data-retain-help]').isVisible());
+ assert.ok(await root.locator('[name=deposit]').isHidden());
  await root.locator('[data-use-rest]').click();
  await root.locator('[data-review]').click();
  assert.equal(await root.locator('[data-final]').isVisible(),true,await root.locator('[data-message]').innerText());
@@ -87,7 +94,7 @@ try{
  const response=await waiting,body=await response.text();
  assert.equal(response.status(),200,body.slice(0,200));
  const result=JSON.parse(body);
- assert.equal(result.paid,90000);assert.equal(result.returned,0);assert.equal(result.details.length,3);
+ assert.equal(result.paid,90000);assert.equal(result.returned,0);assert.equal(result.retained,10000);assert.equal(result.details.length,3);
  assert.equal(await root.getByText('Original hochladen').count(),3);
  const pdf=root.getByText('PDF-Kopie ohne Unterschrift');await pdf.waitFor();
  const bytes=await page.request.get(new URL(await pdf.getAttribute('href'),base).href);

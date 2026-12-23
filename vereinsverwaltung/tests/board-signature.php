@@ -16,6 +16,9 @@ $first->save($png.'TRAILING-UNTRUSTED-CONTENT',1,true);$asset=$first->asset();ch
 $oldId=$asset['id'];$first->save($jpg,2,true);$current=$first->asset();check($current['id']!==$oldId&&$current['mime']==='image/png'&&getimagesizefromstring($current['bytes'])['mime']==='image/png','JPEG decoded and converted to canonical PNG');check($db->query("SELECT count(*) FROM settings_assets WHERE id='$oldId'")->fetchColumn()==1,'prior signature asset retained');$before=$state();denied(fn()=>$first->save($png,2,true),'stale update rejected after replacement');check($state()===$before,'stale replacement does not append assets or audit');
 $foreign=new BoardSignature($db,'foreign-first');check($foreign->asset()===null,'other club cannot see signature');$foreign->save($png,0,true);check($foreign->asset()['id']!==$first->asset()['id'],'clubs keep separate signatures');check((new BoardSignature($db,'super'))->canUse(),'explicit superuser retains authorized access');
 $before=$state();$role=$db->query("SELECT enabled FROM admission_board WHERE actor_id='first'")->fetchColumn();$db->exec("UPDATE admission_board SET enabled=0 WHERE actor_id='first'");denied(fn()=>$first->save($png,3,true),'revoked board right takes effect on existing service');check($state()===$before,'revoked save leaves storage unchanged');
+$super=new Settings($db,'super');$superPaper=$super->section('paper');
+denied(fn()=>$super->save('paper',$superPaper['data'],$superPaper['version'],['signature'=>$png]),'even administrators must use the single reviewed signature upload');
+denied(fn()=>$super->save('paper',['signature'=>$oldId]+$superPaper['data'],$superPaper['version']),'cannot reselect a historical signature through letterhead settings');
 // Historical Settings entry point must not allow general settings roles to change signature.
 $legacy=new Settings($db,'settings-only');$legacyPaper=$legacy->section('paper');
 $before=$state();

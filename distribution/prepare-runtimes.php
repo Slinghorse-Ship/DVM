@@ -41,7 +41,7 @@ try {
     if(in_array('eric',$groups,true))$selected[]='eric-runtime';
     $components=[];foreach($verified['linux']['components']as$c)if(in_array($c['id'],$selected,true))$components[$c['id']]=$c;
     if (in_array('eric', $groups, true) && !isset($components['eric-runtime'])) {
-        throw new DomainException('ERiC fehlt im Quellcode. Bitte für ELSTER das vollständige DVM-Release DVM-2026.12.23.zip verwenden. Anleitung in docs/ZUSATZLAUFZEITEN.md. Ohne ELSTER die Gruppe eric weglassen.');
+        throw new DomainException('ERiC fehlt im Quellcode. Bitte für ELSTER das vollständige DVM-Release DVM-2026.12.23.1.zip verwenden. Anleitung in docs/ZUSATZLAUFZEITEN.md. Ohne ELSTER die Gruppe eric weglassen.');
     }
     if(array_diff($selected,array_keys($components)))throw new RuntimeException('Selected runtime package incomplete.');
     PackageStore::directory($target);chmod($target,0700);PackageStore::directory($target.'/runtime');PackageStore::directory($target.'/.stage');

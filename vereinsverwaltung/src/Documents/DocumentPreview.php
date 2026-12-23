@@ -51,6 +51,14 @@ final class DocumentPreview
         return self::render([], $bytes);
     }
 
+    public static function checkDonationScan(string $scan,string $original):void
+    {
+        if(!str_starts_with($scan,'%PDF-')||!str_contains(substr($scan,-2048),'%%EOF')||$scan===$original)
+            throw new DomainException('Bitte das unterschriebene PDF auswählen. Die unveränderte Druckvorlage reicht nicht.');
+        try{self::render(['check_scan'=>true],pack('N',strlen($original)).$original.$scan);}
+        catch(DomainException $ex){throw new DomainException('Bitte den vollständigen unterschriebenen PDF-Scan mit allen Seiten prüfen. Die Druckvorlage kann nicht als Scan verwendet werden.',422,$ex);}
+    }
+
     public static function pdf(array $document):string
     {
         return self::render($document, null);
@@ -87,7 +95,9 @@ final class DocumentPreview
             if(isset($document['balance_report']))$renderer='render-balance-report.py';
             if(isset($document['document_workflow']))$renderer='render-document-workflow.py';
             if($original!==null)$renderer='protect_donation.py';
-            $process=proc_open([$python,'-X','utf8',dirname(__DIR__, 1).'/../tools/'.$renderer],[0=>['pipe','r'],1=>['file',$base.'.pdf','w'],2=>['file',$base.'.err','w']],$pipes,dirname(__DIR__, 1),null,['bypass_shell'=>true]);if(!is_resource($process))throw new DomainException('PDF-Erstellung nicht gestartet.');
+            $command=[$python,'-X','utf8',dirname(__DIR__, 1).'/../tools/'.$renderer];
+            if($original!==null&&!empty($document['check_scan']))$command[]='--check-scan';
+            $process=proc_open($command,[0=>['pipe','r'],1=>['file',$base.'.pdf','w'],2=>['file',$base.'.err','w']],$pipes,dirname(__DIR__, 1),null,['bypass_shell'=>true]);if(!is_resource($process))throw new DomainException('PDF-Erstellung nicht gestartet.');
             $written=0;while($written<strlen($input)){$n=fwrite($pipes[0],substr($input,$written,65536));if($n===false||$n===0)throw new DomainException('PDF-Daten konnten nicht übergeben werden.');$written+=$n;}fclose($pipes[0]);unset($pipes[0]);
             $deadline=microtime(true)+20;do{$status=proc_get_status($process);if(!$status['running'])break;if(microtime(true)>$deadline){proc_terminate($process);throw new DomainException('PDF-Erstellung dauerte zu lange.');}usleep(50000);}while(true);
             proc_close($process);$process=null;$bytes=(string)file_get_contents($base.'.pdf');

@@ -40,5 +40,27 @@ foreach(['de','en']as$locale)foreach(['own-list-admin','own-outgoing-electronic-
     $xp=$render($cases['lost'],$actor,$lost);$check($xp->evaluate('string(//textarea[@name="donor"])')===$lost['donor']&&$xp->evaluate('string(//textarea[@name="purpose"])')===$lost['purpose']&&$xp->evaluate('count(//*[@data-donation-source-unavailable])')===1.0,'actual unavailable source view retains every whole own original draft field');$xp=$render($cases['stale'],$actor,$post,$compared);$check($xp->evaluate('string(//input[@name="source_version"]/@value)')===$post['source_version']&&$xp->evaluate('count(//*[@data-donation-comparison])')===1.0,'actual comparison view keeps original version with a separate current summary');$check(ownOriginalDatabaseHash($db,$tables)===$before,'all actual source certificate and error views preserve every whole business row and schema');
 }
 foreach(['money','goods']as$kind)$check($documents->file($cases[$kind.'-issued']['document'],1)===$cases[$kind.'-issued']['original'],'actual statutory original PDF and whole snapshot remain byte exact');
+if(getenv('DVM_DONATION_SIGNING_BROWSER')==='1'){
+    require_once __DIR__.'/support/free-list-interface-browser-fixture.php';
+    $db->exec("INSERT INTO admission_board VALUES('own-list-club','own-list-admin','1. Vorstand',1,1)");
+    $db->prepare("INSERT INTO club_settings VALUES('own-list-club','account:own-list-admin',?,1,?)")
+       ->execute([json_encode(['display_name'=>'Own synthetic authority']),gmdate('c')]);
+    $db->prepare("INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES('own-list-club','own-list-admin','admission.board.permission','own-list-admin',1,?)")->execute([gmdate('c')]);
+    $doc=$cases['goods-issued']['document'];
+    $fixture=ownFreeListInterfaceBrowser($db,['doc'=>$doc]);
+    try{
+        $process=proc_open(['node',__DIR__.'/donation-signing-browser.mjs'],[0=>['pipe','r'],1=>STDOUT,2=>STDERR],$pipes);
+        fwrite($pipes[0],json_encode($fixture['input'],JSON_THROW_ON_ERROR));fclose($pipes[0]);
+        $check(proc_close($process)===0,'real online review, mobile layout and signed PDF upload');
+    }finally{foreach($fixture['servers']as[$server,$log]){proc_terminate($server);proc_close($server);fclose($log);}}
+    $approval=(new \Kulturhus\Verein\DonationSignature($db,'own-list-admin'))->procedure($settings->section('tax')['data']);
+    $check(($approval['notified_on']??null)==='2025-02-04','ordinary settings form saves dated board authorization');
+    $signed=(new \Kulturhus\Verein\DonationSigning($db,'own-list-admin'))->state($doc);
+    $check($signed['review']&&$signed['paper']&&$signed['scan']&&$documents->file($doc,1)===$cases['goods-issued']['original'],'separate personal approval and scan preserve original');
+    $statuses=(new \Kulturhus\Verein\DonationSigning($db,'own-list-admin'))->summaries([['id'=>$signed['receipt']]]);
+    $check($statuses[$signed['receipt']]['ready'],'list confirms uploaded signed scan');
+    $receipts->cancel($signed['receipt'],'Synthetic cancellation');
+    $check($documents->document($signed['review'])['state']==='archived'&&$documents->document($signed['paper'])['state']==='archived'&&$documents->document($signed['scan'])['state']==='archived','cancellation archives linked review and signed scan together');
+}
 if(getenv('DVM_DONATION_FORM_BROWSER')==='1')require __DIR__.'/support/donation-form-interface-browser-fixture.php';
 echo json_encode(['suite'=>'native-donation-form-interface','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

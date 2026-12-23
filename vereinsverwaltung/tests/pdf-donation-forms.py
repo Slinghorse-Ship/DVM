@@ -5,6 +5,7 @@ synthetic sample PDFs and renders them to PNG with pypdfium2 for visual review.
 """
 
 import argparse
+import base64
 import hashlib
 import importlib.util
 import io
@@ -73,6 +74,33 @@ class DonationFormPdfTests(unittest.TestCase):
                 self.assertEqual(list(output.pages[0].mediabox), list(original.mediabox))
                 self.assertIn(original.extract_text(), output.pages[0].extract_text())
                 self.assertEqual(hashlib.sha256(before).hexdigest(), hashlib.sha256(source.read_bytes()).hexdigest())
+
+    def test_facsimile_on_official_money_form_only(self):
+        from PIL import Image, ImageDraw
+        ink = Image.new("RGB", (380, 90), "white")
+        ImageDraw.Draw(ink).line([(10, 10), (120, 78), (200, 15), (350, 60)], fill="navy", width=5)
+        image = io.BytesIO()
+        ink.save(image, format="PNG")
+        data = sample("money")
+        data.update(kind="donation_receipt", receipt_number="ZB-2026-ABCDEF123456",
+                    signature_mode="board_facsimile", signature_image=base64.b64encode(image.getvalue()).decode(),
+                    procedure={"signer": "test", "attested": True, "notified_on": "2025-02-04",
+                               "sha256": hashlib.sha256(image.getvalue()).hexdigest()})
+        pdf = renderer.render(data)
+        original = PdfReader(renderer.SOURCE_DIR / "money-original.pdf").pages[0]
+        page = PdfReader(io.BytesIO(pdf)).pages[0]
+        self.assertIn(original.extract_text(), page.extract_text())
+        self.assertIn("Die maschinelle Erstellung wurde dem Finanzamt am 04.02.2025 angezeigt.", page.extract_text())
+        with pdfplumber.open(io.BytesIO(pdf)) as doc:
+            stamp, = doc.pages[0].images
+            self.assertGreaterEqual(stamp["top"], 655)
+            self.assertLessEqual(stamp["bottom"], 689)
+        data["donation_form"]["waiver"] = "yes"
+        with self.assertRaises(ValueError):
+            renderer.render(data)
+        data["donation_form"] = sample("goods")["donation_form"]
+        with self.assertRaises(ValueError):
+            renderer.render(data)
 
     def test_draft_notice_and_values_extract_correctly(self):
         for kind in ("money", "goods"):

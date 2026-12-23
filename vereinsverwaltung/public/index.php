@@ -705,9 +705,25 @@ try{
    case 'donation-preview':
     \Kulturhus\Verein\Web\DonationFormState::target($_POST,$_GET);
     $draft=(new \Kulturhus\Verein\DonationForms($db,(string)$_SESSION['actor']))->build($_POST);$bytes=\Kulturhus\Verein\DocumentPreview::pdf($draft);header('Content-Type: application/pdf');header('Content-Disposition: inline; filename="entwurf-zuwendungsbestaetigung.pdf"');echo $bytes;exit;
+   case 'donation-sign-review':case 'donation-sign-upload':case 'donation-paper-archive':
+    $id=input($_POST,'doc');
+    if($id===''||input($_GET,'view')!=='documents'||input($_GET,'doc')!==$id)throw new DomainException('Bitte die ursprüngliche Bescheinigung öffnen.');
+    $signing=new \Kulturhus\Verein\DonationSigning($db,(string)$_SESSION['actor']);
+    if(input($_POST,'action')==='donation-sign-review'){
+        if(isset($_POST['drawing']))throw new DomainException('Bitte das Dokument neu öffnen. Für die interne Prüfung genügt ein Haken.');
+        $signing->approve($id,input($_POST,'receipt_id'),input($_POST,'checked'));
+        $_SESSION['notice']='Interne Prüfung gespeichert. Die Unterschrift von Hand steht noch aus.';
+    }elseif(input($_POST,'action')==='donation-paper-archive'){
+        $signing->paper($id,input($_POST,'receipt_id'),input($_POST,'paper_checked'),input($_POST,'location'));
+        $_SESSION['notice']='Papierablage dokumentiert. Das unterschriebene Doppel im Verein aufbewahren.';
+    }else{
+        $signing->upload($id,input($_POST,'receipt_id'),input($_POST,'checked'),$_FILES['signed_receipt']??[]);
+        $_SESSION['notice']='Unterschriebene Fassung hinterlegt.';
+    }
+    redirectTo(['view'=>'documents','doc'=>$id]);
    case 'donation-issue':
     \Kulturhus\Verein\Web\DonationFormState::target($_POST,$_GET);
-    $documentId=(new \Kulturhus\Verein\DonationReceipts($db,(string)$_SESSION['actor']))->issue($_POST,input($_POST,'request_key'));$_SESSION['notice']='Zuwendungsbescheinigung gespeichert. Bitte ausdrucken, eigenhändig unterschreiben und das unterschriebene Doppel aufbewahren.';redirectTo(['view'=>'documents','doc'=>$documentId]);
+    $documentId=(new \Kulturhus\Verein\DonationReceipts($db,(string)$_SESSION['actor']))->issue($_POST,input($_POST,'request_key'));$_SESSION['notice']='Zuwendungsbescheinigung gespeichert. Der Unterschriftsstatus steht direkt am Dokument.';redirectTo(['view'=>'documents','doc'=>$documentId]);
    case 'donation-cancel':
     (new \Kulturhus\Verein\DonationReceipts($db,(string)$_SESSION['actor']))->cancel(input($_POST,'receipt_id'),input($_POST,'reason'));$_SESSION['notice']='Bescheinigung storniert. Bereits ausgehändigte Exemplare müssen zurückgerufen werden.';redirectTo(['view'=>'settings','tab'=>'donation-forms','kind'=>input($_POST,'kind'),'source_id'=>input($_POST,'source_id')]);
    case 'donation-save':

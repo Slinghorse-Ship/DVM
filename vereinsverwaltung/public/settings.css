@@ -20,3 +20,9 @@
 
 .paper-preview-area .paper-preview-title{background:#f3f6f3!important;color:#263748!important;padding:8px;border-radius:6px}.app .document-sheet :is(h1,h2,h3,h4,p,span,strong,div,small,td,th,li){color:inherit!important}
 .settings-content .settings-row{background:var(--admin-surface,#fbfcfe);color:var(--admin-ink,#172438);border-color:var(--admin-line,#d6deea)}.settings-content .settings-row :is(legend,label){color:var(--admin-ink,#172438)!important}
+
+.form-grid>.receipt-notification.form-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:12px 20px;min-width:0;padding:16px;border:1px solid #ccd7e2;border-radius:8px;scroll-margin-top:6rem}
+.form-grid>.receipt-notification.form-grid>label{grid-column:auto;min-width:0;overflow-wrap:anywhere}
+.receipt-notification>p{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
+.receipt-notification input[type=date]{min-width:0;max-width:100%;width:100%;box-sizing:border-box}
+@media(max-width:760px){.form-grid>.receipt-notification.form-grid{grid-template-columns:minmax(0,1fr);padding:12px}}

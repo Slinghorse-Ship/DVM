@@ -604,7 +604,10 @@ final class Documents
     }
     private function checkCertificate(array $r):void
     {
-        if($r['origin']==='generated'&&$r['kind']==='certificate'&&$this->q('SELECT 1 FROM donation_receipts WHERE club_id=? AND document_id=?',[$r['club_id'],$r['id']])->fetchColumn())throw new DomainException('Ausgestellte Bescheinigungen bleiben unverändert. Korrekturen erfolgen durch Storno am Spendenbeleg.');
+        if($r['origin']==='generated'&&$r['kind']==='certificate'&&$this->q("SELECT 1 FROM donation_receipts WHERE club_id=? AND document_id=?
+            UNION ALL SELECT 1 FROM document_files WHERE club_id=? AND document_id=? AND revision=1
+            AND JSON_UNQUOTE(JSON_EXTRACT(snapshot,'$.kind')) IN ('donation_scan','donation_review','donation_paper','signed_dues_scan') LIMIT 1",
+            [$r['club_id'],$r['id'],$r['club_id'],$r['id']])->fetchColumn())throw new DomainException('Ausgestellte Bescheinigungen bleiben unverändert. Korrekturen erfolgen durch Storno am Spendenbeleg.');
     }
 
     /** For controls only. Mutations always load the current original with its write lock. */

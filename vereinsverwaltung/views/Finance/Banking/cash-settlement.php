@@ -37,20 +37,22 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
  <p>Die Abhebung geht einmal in die Kasse. Erfasse für jede Barzahlung den passenden Beleg. Der Manager zeigt dir, wie viel Geld übrig sein muss.</p>
  <noscript>Zum Aufteilen JavaScript einschalten. Einzelne Zahlungen lassen sich im Kassenbuch erfassen.</noscript>
  <button type="button" class="btn btn-outline theme-secondary" data-blank>Leere Barquittung drucken</button>
- <p>Für schon bezahlte Ausgaben. Wähle eine vorhandene Bankabhebung oder eine bisher nicht gebuchte Übergabe aus der Vereinskasse. Das Restgeld muss schon zurückgegeben sein.</p>
+ <p>Für schon bezahlte Ausgaben. Wähle eine vorhandene Bankabhebung oder eine bisher nicht gebuchte Übergabe aus der Vereinskasse. Für spätere Ausgaben kannst du einen vorhandenen Kassenbestand verwenden.</p>
  <form method="post" autocomplete="off">
   <?= csrf().hidden('request_key',bin2hex(random_bytes(16))) ?>
   <section class="card">
    <h2>1. Woher kam das Bargeld?</h2>
    <label>Geldquelle<select name="withdrawal" class="form-control">
     <option value="">Aus der Vereinskasse</option>
+    <?php if($cashAccounts): ?><option value="balance">Vorhandenes Geld in der Veranstaltungskasse</option><?php endif ?>
     <?php if($cashBank['withdrawal']): ?><optgroup label="Vorhandene Bankabhebungen"><?php $atmOptions($cashBank['withdrawal']); ?></optgroup><?php endif ?>
    </select></label>
+   <p data-balance-help hidden>Wähle die Kasse mit dem vorhandenen Geld. Gib an, wie viel davon du für diese Abrechnung verwendest. Es wird kein neuer Zugang gebucht.</p>
    <p data-atm-help hidden>Die ausgewählte Abhebung wird mit der Veranstaltungskasse verbunden. Den Bankumsatz nur einmal verwenden. Eine Barabhebung allein ist noch keine Ausgabe.</p>
    <div class="cash-fields">
     <label>Wer hat das Geld ausgezahlt?<input class="form-control" name="holder" maxlength="100" required></label>
-    <label>Abgehoben oder übergeben am<input class="form-control" type="date" name="date" value="<?= e($cashDate) ?>" max="<?= e($cashDate) ?>" required></label>
-    <label>Erhaltener Betrag in €<input class="form-control" name="advance" inputmode="decimal" placeholder="z. B. 1500" required></label>
+    <label>Start der Abrechnung<input class="form-control" type="date" name="date" value="<?= e($cashDate) ?>" max="<?= e($cashDate) ?>" required></label>
+    <label>Ausgangsbetrag in €<input class="form-control" name="advance" inputmode="decimal" placeholder="z. B. 1500" required></label>
    </div>
    <?php if(!$cashAccounts||$onlyEvent): ?>
     <p><?= $onlyEvent?'Die Veranstaltungskasse ist bereits angelegt.':'Die Veranstaltungskasse startet bei der ersten Abrechnung mit 0 €.' ?></p>
@@ -80,16 +82,22 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
    <button type="button" class="btn btn-outline theme-secondary" data-add>+ Weitere Ausgabe</button>
   </section>
   <section class="card">
-   <h2>3. Wie viel kam zurück?</h2>
-   <p>Gib das gezählte Rückgeld an. Ist noch Geld unterwegs, schließe die Abrechnung erst nach der Rückgabe ab.</p>
-   <label>Rückgabe<select name="deposit" class="form-control">
-    <option value="">An die Vereinskasse oder kein Restgeld</option>
+   <h2>3. Wo bleibt das Restgeld?</h2>
+   <p>Zähle das übrige Geld. Wähle nur, was tatsächlich passiert ist. Bei 0 € entfällt die Umbuchung.</p>
+   <label>Restgeld<select name="restMode" class="form-control">
+    <option value="club">In der Vereinskasse behalten</option>
+    <option value="bank">Auf das Bankkonto einzahlen</option>
+    <option value="event">In der Veranstaltungskasse belassen</option>
+   </select></label>
+   <p data-retain-help hidden>Das Geld bleibt im Kassenbuch. Wähle beim nächsten Mal als Geldquelle den vorhandenen Bestand.</p>
+   <label data-deposit hidden>Bereits gebuchte Bankeinzahlung<select name="deposit" class="form-control">
+    <option value="">Passende Einzahlung auswählen</option>
     <?php if($cashBank['deposit']): ?><optgroup label="Bereits eingezahlt"><?php $atmOptions($cashBank['deposit']); ?></optgroup><?php endif ?>
    </select></label>
-   <p data-deposit-help hidden>Nur auswählen, wenn die gesamte Einzahlung genau das Restgeld dieser Abrechnung ist. Eintrittsgelder und andere Einnahmen getrennt erfassen.</p>
+   <p data-deposit-help hidden>Hier wird keine Einzahlung ausgelöst. Fehlt der Umsatz, importiere ihn zuerst. Nur auswählen, wenn die gesamte Einzahlung genau das Restgeld dieser Abrechnung ist. Eintrittsgelder und andere Einnahmen getrennt erfassen.</p>
    <div class="cash-fields">
     <label>Abgerechnet am<input class="form-control" name="returnedOn" type="date" value="<?= e($cashDate) ?>" max="<?= e($cashDate) ?>" required></label>
-    <label>Tatsächlich zurückgegeben in €<input class="form-control" inputmode="decimal" name="returned" required></label>
+    <label>Gezähltes Restgeld in €<input class="form-control" inputmode="decimal" name="returned" required></label>
    </div>
    <button type="button" class="btn btn-outline theme-secondary" data-use-rest hidden></button>
    <button type="button" class="btn btn-solid theme-primary" data-review>Abrechnung prüfen</button>
@@ -188,4 +196,4 @@ $cashExpenses=$finance->entriesPage(['kind'=>'expense','status'=>'open'],1,'docu
   </fieldset>
  </template>
 </div>
-<script src="cash-settlement.js?v=5" defer></script>
+<script src="cash-settlement.js?v=6" defer></script>

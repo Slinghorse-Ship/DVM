@@ -109,9 +109,12 @@ def render(data):
     if issued and (not re.fullmatch(r'ZB-\d{4}-[A-F0-9]{12}', number) or data.get('signature_mode') not in ('handwritten', 'board_facsimile')):
         raise ValueError('Invalid certificate metadata')
     p = lambda s, style=STYLE: Paragraph(s, style)
+    purpose = form.get('purpose', '').strip()
+    # Do not repeat the word already present in the official wording.
+    funding = text(purpose if re.match(r'^Förderung\b', purpose) else 'Förderung ' + purpose)
     if digital:
         proof = data.get('procedure', {})
-        if not issued or proof.get('attested') is not True or not proof.get('signer') or any(r['type'] != 'Mitgliedsbeitrag' or r['waiver'] for r in rows):
+        if not issued or proof.get('attested') is not True or not proof.get('signer') or any(r['type'] not in ('Mitgliedsbeitrag', 'Geldzuwendung') or r['waiver'] is not False for r in rows):
             raise ValueError('Missing signing authority')
         raw = base64.b64decode(data['signature_image'], validate=True)
         if len(raw) > 2097152 or hashlib.sha256(raw).hexdigest() != proof.get('sha256'):
@@ -123,10 +126,10 @@ def render(data):
                               image, p(text(form['signature_place_date']) + ' · Vorstand', SMALL)])
     if sum(r['amount_cents'] for r in rows) != collection['amount_cents']:
         raise ValueError('Appendix does not balance')
-    story = [p(text(number) if issued else 'ENTWURF - NICHT ZUR VORLAGE BEIM FINANZAMT', SMALL), p('Aussteller', SMALL), p(text(form['issuer'])), p('Sammelbestätigung über Geldzuwendungen/Mitgliedsbeiträge', TITLE), p('im Sinne des § 10b des Einkommensteuergesetzes an eine der in § 5 Abs. 1 Nr. 9 des Körperschaftsteuergesetzes bezeichneten Körperschaften, Personenvereinigungen oder Vermögensmassen'), p('Name und Anschrift des Zuwendenden:', SMALL), p(text(collection['donor']))]
+    story = [p(text(number) if issued else 'ENTWURF - NICHT ZUR VORLAGE BEIM FINANZAMT', SMALL), p('Aussteller (Bezeichnung und Anschrift der steuerbegünstigten Einrichtung)', SMALL), p(text(form['issuer'])), p('Sammelbestätigung über Geldzuwendungen/Mitgliedsbeiträge', TITLE), p('im Sinne des § 10b des Einkommensteuergesetzes an eine der in § 5 Abs. 1 Nr. 9 des Körperschaftsteuergesetzes bezeichneten Körperschaften, Personenvereinigungen oder Vermögensmassen'), p('Name und Anschrift des Zuwendenden:', SMALL), p(text(collection['donor']))]
     words = ['null','eins','zwei','drei','vier','fünf','sechs','sieben','acht','neun']
     amount = collection['amount_cents']; spelled = ' - '.join(words[int(x)] for x in str(amount // 100)) + ' Euro ' + ' - '.join(words[int(x)] for x in f'{amount % 100:02d}') + ' Cent'
-    story += [p('Gesamtbetrag: ' + money(amount) + ' EUR<br/>In Buchstaben: X ' + spelled + ' X<br/>Zeitraum: ' + date(collection['from']) + ' bis ' + date(collection['to']))]
+    story += [p('Gesamtbetrag der Zuwendung – in Ziffern – ' + money(amount) + ' EUR<br/>– in Buchstaben – X ' + spelled + ' X<br/>Zeitraum der Sammelbestätigung: ' + date(collection['from']) + ' bis ' + date(collection['to']))]
     if not issued and data.get('kind') == 'annual_dues_draft':
         story += [p('Angaben zum maßgeblichen Bescheid und zur Zeichnungsberechtigung werden vor der Ausstellung geprüft.'),
                   p('Für die endgültige Fassung vorgesehen', SMALL),
@@ -136,17 +139,17 @@ def render(data):
                   p('Bitte nicht bei der Steuererklärung einreichen. Nach Freigabe steht die endgültige Fassung im persönlichen Konto bereit.'),
                   PageBreak(), p('Anlage zur Sammelbestätigung', TITLE), p(text(collection['donor']) + '<br/>Zahlungsjahr ' + date(collection['from'])[-4:])]
     elif form['notice_type'] in ('exemption', 'corporate'):
-        story += [p('Wir sind wegen Förderung ' + text(form['purpose']) + ' nach dem Freistellungsbescheid bzw. nach der Anlage zum Körperschaftsteuerbescheid des Finanzamtes ' + text(form['tax_office']) + ', StNr. ' + text(form['tax_number']) + ', vom ' + text(form['notice_date']) + ' für den letzten Veranlagungszeitraum ' + text(form['assessment_period']) + ' nach § 5 Abs. 1 Nr. 9 des Körperschaftsteuergesetzes von der Körperschaftsteuer und nach § 3 Nr. 6 des Gewerbesteuergesetzes von der Gewerbesteuer befreit.')]
+        story += [p('Wir sind wegen ' + funding + ' nach dem Freistellungsbescheid bzw. nach der Anlage zum Körperschaftsteuerbescheid des Finanzamtes ' + text(form['tax_office']) + ', StNr. ' + text(form['tax_number']) + ', vom ' + text(form['notice_date']) + ' für den letzten Veranlagungszeitraum ' + text(form['assessment_period']) + ' nach § 5 Abs. 1 Nr. 9 des Körperschaftsteuergesetzes von der Körperschaftsteuer und nach § 3 Nr. 6 des Gewerbesteuergesetzes von der Gewerbesteuer befreit.')]
     elif form['notice_type'] == 'assessment':
         story += [p('Die Einhaltung der satzungsmäßigen Voraussetzungen nach den §§ 51, 59, 60 und 61 AO wurde vom Finanzamt ' + text(form['tax_office']) + ', StNr. ' + text(form['tax_number']) + ', mit Bescheid vom ' + text(form['notice_date']) + ' nach § 60a AO gesondert festgestellt. Wir fördern nach unserer Satzung ' + text(form['purpose']) + '.')]
     else:
         raise ValueError('Missing tax authority')
     if issued or data.get('kind') != 'annual_dues_draft':
-        story += [p('Es wird bestätigt, dass die Zuwendung nur zur Förderung ' + text(form['purpose']) + ' verwendet wird.')]
+        story += [p('Es wird bestätigt, dass die Zuwendung nur zur ' + funding + ' verwendet wird.')]
         if collection['non_deductible_memberships']:
             story += [p('Es wird bestätigt, dass es sich nicht um einen Mitgliedsbeitrag handelt, dessen Abzug nach § 10b Abs. 1 des Einkommensteuergesetzes ausgeschlossen ist.')]
         story += [p('Es wird bestätigt, dass über die in der Gesamtsumme enthaltenen Zuwendungen keine weiteren Bestätigungen, weder formelle Zuwendungsbestätigungen noch Beitragsquittungen oder Ähnliches ausgestellt wurden und werden.'), p('Ob es sich um den Verzicht auf Erstattung von Aufwendungen handelt, ist der Anlage zur Sammelbestätigung zu entnehmen.'), Spacer(1, 12), block if digital else p(text(form['signature_place_date']) + '  ______________________________', SMALL), p('(Ort, Datum und Unterschrift des Zuwendungsempfängers)', SMALL), p('Hinweis: Wer vorsätzlich oder grob fahrlässig eine unrichtige Zuwendungsbestätigung erstellt oder veranlasst, dass Zuwendungen nicht zu den in der Zuwendungsbestätigung angegebenen steuerbegünstigten Zwecken verwendet werden, haftet für die entgangene Steuer (§ 10b Abs. 4 EStG, § 9 Abs. 3 KStG, § 9 Nr. 5 GewStG).', SMALL), p('Diese Bestätigung wird nicht als Nachweis für die steuerliche Berücksichtigung der Zuwendung anerkannt, wenn das Datum des Freistellungsbescheides länger als 5 Jahre bzw. das Datum der Feststellung der Einhaltung der satzungsmäßigen Voraussetzungen nach § 60a Abs. 1 AO länger als 3 Jahre seit Ausstellung des Bescheides zurückliegt (§ 63 Abs. 5 AO).', SMALL), PageBreak(), p('Anlage zur Sammelbestätigung', TITLE), p(text(number) + '<br/>' + text(collection['donor']) + '<br/>Zeitraum: ' + date(collection['from']) + ' bis ' + date(collection['to']))]
-    grid = [[p('Datum', SMALL), p('Art der Zuwendung', SMALL), p('Verzicht auf Erstattung von Aufwendungen', SMALL), p('Betrag EUR', SMALL)]]
+    grid = [[p('Datum der Zuwendung', SMALL), p('Art der Zuwendung (Geldzuwendung/Mitgliedsbeitrag)', SMALL), p('Verzicht auf die Erstattung von Aufwendungen (ja/nein)', SMALL), p('Betrag EUR', SMALL)]]
     for row in rows:
         if row['type'] not in ('Geldzuwendung', 'Mitgliedsbeitrag') or type(row['waiver']) is not bool:
             raise ValueError('Invalid contribution type')

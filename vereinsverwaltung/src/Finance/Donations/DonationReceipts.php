@@ -3,7 +3,7 @@ namespace Kulturhus\Verein;
 use PDO;
 use DomainException;
 
-/** Official paper certificates: print, sign, retain the signed copy. No signature is inferred. */
+/** Issue only from checked originals. The club controls signing through its dated approval. */
 final class DonationReceipts
 {
     public function __construct(private PDO $db,private string $actorId){}
@@ -18,7 +18,7 @@ final class DonationReceipts
     {
         $a=$this->actor();$multi=Database::tableExists($this->db,'donation_receipt_sources');if($multi&&$kind==='money')return $this->q("SELECT r.* FROM donation_receipts r WHERE r.club_id=? AND r.kind=? AND (r.source_id=? OR EXISTS(SELECT 1 FROM donation_receipt_sources s WHERE s.club_id=r.club_id AND s.receipt_id=r.id AND s.source_type='entry' AND s.source_id=?)) ORDER BY r.issued_at DESC,r.id",[$a['club_id'],$kind,$source,$source])->fetchAll();return $this->q('SELECT * FROM donation_receipts WHERE club_id=? AND kind=? AND source_id=? ORDER BY issued_at DESC,id',[$a['club_id'],$kind,$source])->fetchAll();
     }
-    public function build(array $input):array
+    public function build(array $input,bool $collection=false):array
     {
         $a=$this->actor(true);$forms=new DonationForms($this->db,$this->actorId);$snapshot=$forms->build($input);
         if($snapshot['source_id']==='')throw new DomainException('Bitte zuerst eine tatsächliche Spende erfassen und diesen Beleg öffnen.');
@@ -61,7 +61,10 @@ final class DonationReceipts
         }
         $person=($d['kind']==='money'&&$source['kind']==='contribution')?null:$finance->donationContact($d['kind']==='goods'?'goods':'entry',$snapshot['source_id']);
         if($person&&$d['donor']!==DonationForms::donorAddress($person))throw new DomainException('Zuwenderdaten müssen zum zugeordneten Spender passen. Bitte Kontaktanschrift berichtigen.');
-        $snapshot['kind']='donation_receipt';$snapshot['signature_mode']='handwritten';
+        $snapshot['kind']='donation_receipt';
+        $proof=!$collection&&$d['kind']==='money'?(new DonationSignature($this->db,$this->actorId))->procedure($tax):[];
+        $snapshot['signature_mode']=$proof?'board_facsimile':'handwritten';
+        if($proof)$snapshot['procedure']=$proof;
         $snapshot['donation_form']['signature_place_date']=$club['city'].', '.date('d.m.Y');
         $snapshot['issued_by']=$a['id'];$snapshot['issued_on']=date('Y-m-d');
         return $snapshot;
@@ -78,7 +81,7 @@ final class DonationReceipts
         $snapshot=$this->build($input);$id='ZB-'.date('Y').'-'.strtoupper(bin2hex(random_bytes(6)));$snapshot['receipt_number']=$id;
         $claimType=$snapshot['donation_form']['kind']==='goods'?'goods':'payment';
         $claims=$claimType==='goods'?[$snapshot['source_id']]:$snapshot['payment_ids'];
-        $bytes=DocumentPreview::pdf($snapshot);
+        $bytes=(new DonationSignature($this->db,$this->actorId))->render($snapshot);
         $before=function()use($input,$snapshot,$claims,$claimType,$a){
             $current=$this->build($input);unset($snapshot['receipt_number']);
             if($current!==$snapshot)throw new DomainException('Angaben während der Erstellung geändert. Formular neu öffnen.');
@@ -88,7 +91,7 @@ final class DonationReceipts
             $this->q('INSERT INTO donation_receipts(club_id,id,document_id,request_key,input_hash,kind,source_id,issued_at,issued_by) VALUES(?,?,?,?,?,?,?,?,?)',[$a['club_id'],$id,$document,$key,$hash,$snapshot['donation_form']['kind'],$snapshot['source_id'],gmdate('c'),$a['id']]);
             foreach($claims as $claim)$this->q('INSERT INTO donation_receipt_claims VALUES(?,?,?,?)',[$a['club_id'],$claimType,$claim,$id]);
         };
-        return (new Documents($this->db,$this->actorId))->generated(strtolower($id).'.pdf',$bytes,['title'=>'Zuwendungsbescheinigung '.$id,'kind'=>'certificate','scope'=>'finance','document_date'=>$snapshot['issued_on'],'links'=>[($claimType==='goods'?'goods':'entry').':'.$snapshot['source_id']],'notes'=>'Zur eigenhändigen Unterschrift erstellt. Ausdrucken, durch eine berechtigte Person unterschreiben und unterschriebenes Doppel als separates Dokument beim selben Spendenbeleg aufbewahren.'],$key,$snapshot,$before,$after);
+        return (new Documents($this->db,$this->actorId))->generated(strtolower($id).'.pdf',$bytes,['title'=>'Zuwendungsbescheinigung '.$id,'kind'=>'certificate','scope'=>'finance','document_date'=>$snapshot['issued_on'],'links'=>[($claimType==='goods'?'goods':'entry').':'.$snapshot['source_id']],'notes'=>!empty($snapshot['procedure'])?'Maschinell mit Faksimile des Vorstands erstellt. Kein Versand.':'Zur eigenhändigen Unterschrift erstellt. Das unterschriebene Doppel aufbewahren.'],$key,$snapshot,$before,$after);
     }
     public function cancel(string $id,string $reason):void
     {
@@ -97,12 +100,16 @@ final class DonationReceipts
         try{
             $r=$this->q('SELECT * FROM donation_receipts WHERE club_id=? AND id=?',[$a['club_id'],$id])->fetch();
             if(!$r||$r['cancelled_at'])throw new DomainException('Bescheinigung nicht verfügbar oder bereits storniert.');
+            $signing=(new DonationSigning($this->db,$this->actorId))->state($r['document_id'],true);
+            $archive=array_filter([$r['document_id'],$signing['review']??null,$signing['scan']??null,$signing['paper']??null]);
             $this->q('UPDATE donation_receipts SET cancelled_at=?,cancelled_by=?,cancel_reason=? WHERE club_id=? AND id=?',[gmdate('c'),$a['id'],$reason,$a['club_id'],$id]);
             if(Database::tableExists($this->db,'donation_waiver_receipt_claims'))$this->q('DELETE FROM donation_waiver_receipt_claims WHERE club_id=? AND receipt_id=?',[$a['club_id'],$id]);
             $this->q('DELETE FROM donation_receipt_claims WHERE club_id=? AND receipt_id=?',[$a['club_id'],$id]);
-            $this->q("UPDATE documents SET state='archived',notes=CONCAT(notes,?),version=version+1 WHERE club_id=? AND id=?",["\nSTORNIERT: ".$reason,$a['club_id'],$r['document_id']]);
-            $version=(int)$this->q('SELECT version FROM documents WHERE club_id=? AND id=?',[$a['club_id'],$r['document_id']])->fetchColumn();
-            $this->q('INSERT INTO document_history(club_id,document_id,actor_id,action,version,happened_at,details) VALUES(?,?,?,?,?,?,?)',[$a['club_id'],$r['document_id'],$a['id'],'metadata',$version,gmdate('c'),json_encode(['reason'=>'Zuwendungsbescheinigung storniert: '.$reason],JSON_THROW_ON_ERROR)]);
+            foreach($archive as $documentId){
+                $this->q("UPDATE documents SET state='archived',notes=CONCAT(notes,?),version=version+1 WHERE club_id=? AND id=?",["\nSTORNIERT: ".$reason,$a['club_id'],$documentId]);
+                $version=(int)$this->q('SELECT version FROM documents WHERE club_id=? AND id=?',[$a['club_id'],$documentId])->fetchColumn();
+                $this->q('INSERT INTO document_history(club_id,document_id,actor_id,action,version,happened_at,details) VALUES(?,?,?,?,?,?,?)',[$a['club_id'],$documentId,$a['id'],'metadata',$version,gmdate('c'),json_encode(['reason'=>'Zuwendungsbescheinigung storniert: '.$reason],JSON_THROW_ON_ERROR)]);
+            }
             $this->q('INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,?,?)',[$a['club_id'],$a['id'],'donation.receipt.cancelled',$id,1,gmdate('c')]);
             $this->db->commit();
         }catch(\Throwable $e){$this->db->rollBack();throw $e;}

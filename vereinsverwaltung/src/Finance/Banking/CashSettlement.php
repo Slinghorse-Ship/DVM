@@ -77,7 +77,7 @@ trait CashSettlement
             WHERE t.club_id=? AND a.kind='offline' AND t.reversal_of IS NULL AND t.cents<>0 AND t.booked_on<=?
             AND r.state='imported' AND r.bank_status='BOOK' AND r.currency='EUR' AND r.cents=t.cents AND r.booked_on=t.booked_on
             AND r.description=t.description
-            AND (r.description LIKE '%girocard GA %' OR r.description LIKE '%Geldautomat%'
+            AND ((t.cents>0 AND LOWER(r.description) REGEXP '(^|[^a-z])(bar(geld)?einzahlung|einzahlung am automaten|cash deposit)([^a-z]|$)') OR r.description LIKE '%girocard GA %' OR r.description LIKE '%Geldautomat%'
               OR (t.cents<0 AND LOWER(r.description) REGEXP '(^|[^a-z])(bar(geld)?abhebung|bargeldauszahlung|barauszahlung|ga-auszahlung|atm withdrawal|cash withdrawal|bargeld abgehoben)([^a-z]|$)'))
             AND LOWER(r.description) NOT REGEXP '(entgelt|gebühr|gebuehr|storno|rücklastschrift)'
             AND NOT EXISTS(SELECT 1 FROM finance_transactions x WHERE x.club_id=t.club_id AND x.reversal_of=t.id)
@@ -132,7 +132,7 @@ trait CashSettlement
             if(!is_array($row)||!($value=self::cents(self::field($row,'amount',20))))throw new DomainException('Bitte den Betrag für Ausgabe '.($i+1).' prüfen.');
             $sum+=$value;
         }
-        if($sum+$back!==$amount)throw new DomainException('Die Ausgaben und das tatsächlich zurückgegebene Geld müssen zusammen die Entnahme ergeben.');
+        if($sum+$back!==$amount)throw new DomainException('Ausgaben und Restgeld müssen zusammen den Ausgangsbetrag ergeben.');
         return $this->transaction(function()use($first,$last,$amount,$back,$person,$rows,$key,$input){
             $a=$this->actor(true);
             $lock=$this->db->prepare('SELECT id FROM clubs WHERE id=? FOR UPDATE NOWAIT');
@@ -140,7 +140,11 @@ trait CashSettlement
             if(!$lock->fetchColumn())throw new DomainException('Verein prüfen.');
             $withdrawal=self::field($input,'withdrawal',64);
             $deposit=self::field($input,'deposit',64);
-            $needSource=$withdrawal===''||($back>0&&$deposit==='');
+            $destination=array_key_exists('restMode',$input)?self::field($input,'restMode',8,true):($deposit===''?'club':'bank');
+            if(!in_array($destination,['club','event','bank'],true)||($destination==='bank')!==($deposit!=='')||($deposit!==''&&!$back))
+                throw new DomainException('Bitte den Verbleib des Restgelds und die passende Bankeinzahlung prüfen.');
+            $balance=$withdrawal==='balance';
+            $needSource=$withdrawal===''||($back>0&&$destination==='club');
             $source=$needSource?self::field($input,'source',64,true):'';
             $target=self::field($input,'target',64,true);
             $reference='Bargeld · '.$person;
@@ -154,12 +158,19 @@ trait CashSettlement
                 if($current&&$current!==[$target])throw new DomainException('Bitte die vorhandene Kasse auswählen.');
                 $source=$this->createAccountLocked('Vereinskasse','cash',self::field($input,'opening',20,true),$first);
             }
+            if($balance&&$target==='new')throw new DomainException('Bitte eine bestehende Kasse wählen.');
             if($target==='new')$target=$this->createAccountLocked('Veranstaltungskasse','cash','0',$first);
             foreach($needSource?[$source,$target]:[$target] as $id){
                 $this->lockMovementAccount($id);
                 if($source===$target||$this->requireActiveAccount($id)['kind']!=='cash')throw new DomainException('Zwei unterschiedliche aktive Barkassen wählen.');
             }
-            if($withdrawal!=='')$this->settleAtm($input,'withdrawal',$target,$first,$amount,$reference,$key);
+            if($balance){
+                $account=$this->account($target);
+                $available=$this->db->prepare('SELECT COALESCE(SUM(cents),0) FROM finance_transactions WHERE club_id=? AND account_id=? AND booked_on<=? FOR SHARE NOWAIT');
+                $available->execute([$a['club_id'],$target,$first]);
+                if($first<$account['opened_on']||$amount>(int)$account['opening_cents']+(int)$available->fetchColumn())
+                    throw new DomainException('Der gewählte Betrag übersteigt den verfügbaren Kassenbestand am Starttag.');
+            }elseif($withdrawal!=='')$this->settleAtm($input,'withdrawal',$target,$first,$amount,$reference,$key);
             else $this->cashPair($source,$target,$first,$amount,$reference,$key);
             $total=0;$created=[];$receipts=[];$details=[];$seen=[];
             foreach($rows as $row){
@@ -239,7 +250,7 @@ trait CashSettlement
                     throw new DomainException('Offener Beleg oder Restbetrag hat sich geändert. Bitte nochmals prüfen.');
                 $seen[$id]=true;
                 $tx=$this->insertTransaction(['account'=>$target,'booked_on'=>$date,'direction'=>'expense','amount'=>self::decimal($cents),
-                    'counterparty'=>$e['counterparty'],'description'=>$reference.' · '.$event.' · '.$e['display_number']],bin2hex(random_bytes(16)),null,false);
+                    'counterparty'=>$e['counterparty'],'description'=>$reference.' · '.$event.' · '.$e['display_number']],$balance&&!$details?$key:bin2hex(random_bytes(16)),null,false);
                 $this->insertAllocation($tx,1,$id,(int)$e['version'],self::decimal($cents),bin2hex(random_bytes(16)));
                 $document=null;
                 if($paper==='own'){
@@ -253,10 +264,11 @@ trait CashSettlement
                 $receipts[]=$e['display_number'];
                 $details[]=['entry'=>$id,'number'=>$e['display_number'],'amount'=>$cents,'document'=>$document];
             }
-            if($amount!==$total+$back)throw new DomainException('Ausgaben und tatsächlich zurückgegebenes Geld stimmen nicht mit der Entnahme überein.');
+            if($amount!==$total+$back)throw new DomainException('Ausgaben und Restgeld stimmen nicht mit dem Ausgangsbetrag überein.');
             if($deposit!=='')$this->settleAtm($input,'deposit',$target,$last,$back,'Rückgabe · '.$person,bin2hex(random_bytes(16)));
-            elseif($back)$this->cashPair($target,$source,$last,$back,'Rückgabe · '.$person,bin2hex(random_bytes(16)));
-            return ['account'=>$withdrawal!==''?$target:$source,'paid'=>$total,'receipts'=>$receipts,'details'=>$details,'returned'=>$back];
+            elseif($back&&$destination==='club')$this->cashPair($target,$source,$last,$back,'Rückgabe · '.$person,bin2hex(random_bytes(16)));
+            return ['account'=>$back&&$destination==='club'?$source:$target,'paid'=>$total,'receipts'=>$receipts,'details'=>$details,'restMode'=>$destination,
+                'retained'=>$destination==='event'?$back:0,'returned'=>$destination==='event'?0:$back];
         });
     }
 }

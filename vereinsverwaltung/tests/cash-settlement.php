@@ -82,3 +82,29 @@ $r=$f->settleCash($mix,$key());
 $check($r['details'][0]['entry']===$open&&$f->entry($open)['status']==='paid'&&(int)$db->query('SELECT COUNT(*) FROM finance_entries')->fetchColumn()===$count+1,'existing receipt and one new receipt');
 $check(!$db->query("SELECT COUNT(*) FROM contacts WHERE name='Kiosk'")->fetchColumn(),'one-off recipient stays off the contact list');
 $check($f->entry($r['details'][1]['entry'])['counterparty']==='Kiosk','one-off name on receipt');
+$import->fetch($map,'PRODUCTION',$remote,$day,$day,$key(),static fn()=>['transactions'=>[
+ $bankRow('w2','Bargeldabhebung Teststadt','1000.00'),
+ ['credit_debit_indicator'=>'CRDT']+$bankRow('d','Bareinzahlung Teststadt','25.00')
+]]);
+$choices=$f->cashBankChoices();
+$w=reset($choices['withdrawal']);$dep=reset($choices['deposit']);
+$check($w&&$dep,'imported cash deposit and withdrawal available');
+$summer=['withdrawal'=>$w['id'],'withdrawalVersion'=>$w['version'],'advance'=>'1000','returned'=>'100','restMode'=>'event',
+ 'rows'=>[['amount'=>'900','name'=>'Kiosk B','receipt'=>'S-5']+$single]]+$other;
+foreach([['restMode'=>'unknown'],['restMode'=>'bank'],['deposit'=>$dep['id']]] as $invalid)
+ $deny(fn()=>$f->settleCash($invalid+$summer,$key()),'inconsistent destination rejected');
+$r=$f->settleCash($summer,$key());
+$check($r['retained']===10000&&$r['returned']===0&&$f->cashbookPage($r['account'],$day,$day)['closing']===10000,'100 retained in event till');
+$next='2025-08-04';
+$later=['withdrawal'=>'balance','advance'=>'100','returned'=>'25','date'=>$next,'returnedOn'=>$next,
+ 'rows'=>[['date'=>$next,'event'=>'Markt','amount'=>'75','receipt'=>'M-6']+$single]]+$summer;
+$deny(fn()=>$f->settleCash(['advance'=>'101','returned'=>'26']+$later,$key()),'cannot spend more than available');
+$again=$key();$f->settleCash($later,$again);
+$book=$f->cashbookPage($r['account'],$next,$next);
+$check($book['opening']===10000&&$book['income']===0&&$book['expense']===7500&&$book['closing']===2500,'carry forward without second income');
+$deny(fn()=>$f->settleCash($later,$again),'no duplicate spending');
+$toBank=['deposit'=>$dep['id'],'depositVersion'=>$dep['version'],'restMode'=>'bank','returned'=>'25','advance'=>'35',
+ 'rows'=>[['receipt'=>'B-7','amount'=>'10']+$single]]+$other;
+$deny(fn()=>$f->settleCash(['advance'=>'34','returned'=>'24']+$toBank,$key()),'deposit must match');
+$r=$f->settleCash($toBank,$key());
+$check($r['returned']===2500&&!$r['retained']&&!$f->cashBankChoices()['deposit'],'deposit linked exactly once');

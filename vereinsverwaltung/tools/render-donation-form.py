@@ -1,9 +1,12 @@
-"""Fill preserved official donation forms as unsigned drafts; JSON in, PDF out.
+"""Fill preserved official donation forms as drafts or final receipts; JSON in, PDF out.
 
 The source PDFs have no AcroForm fields. Values are added as a separate page
 content stream; the official wording, boxes and footer remain intact.
 """
 
+import base64
+import hashlib
+import datetime
 import io
 import json
 import sys
@@ -14,6 +17,7 @@ from pypdf import PdfReader, PdfWriter
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+from reportlab.lib.utils import ImageReader
 
 
 SOURCE_DIR = Path(__file__).resolve().parents[1] / "resources" / "donation-forms"
@@ -139,7 +143,39 @@ class Overlay:
         return PdfReader(self.buffer).pages[0]
 
 
+def internal_review(data):
+    """Filing evidence only. No drawing or signature image."""
+    import textwrap
+    out = io.BytesIO()
+    page = canvas.Canvas(out, pagesize=(595, 842))
+    paper = data["kind"] == "donation_paper"
+    title = "Papierablage" if paper else "Interne Prüfung"
+    page.setTitle(title + " " + data["receipt"])
+    page.setFont(BOLD, 16)
+    page.drawString(40, 780, title + " · kein Spendennachweis")
+    lines = ["Bescheinigung " + data["receipt"], "Bestätigt im Konto " + data["checked_by"],
+             "Zeitpunkt (UTC) " + data["reviewed_at"], "SHA-256 des zugehörigen Originals",
+             data["original_hash"]]
+    if paper:
+        lines += ["Die Unterschrift von Hand wurde geprüft und das Doppel auf Papier abgelegt.",
+                  "Ablageort im Verein", data["location"]]
+    else:
+        lines += ["Geprüft durch " + data["signer"]["name"],
+                  "Ich habe die Angaben und die zugehörigen Nachweise geprüft.",
+                  "Die Bestätigung muss zusätzlich von Hand unterschrieben werden."]
+    page.setFont(FONT, 10)
+    y = 735
+    for line in lines:
+        for part in textwrap.wrap(line, width=48) if pdfmetrics.stringWidth(line, FONT, 10) > 510 else [line]:
+            page.drawString(40, y, part)
+            y -= 18
+    page.save()
+    return out.getvalue()
+
+
 def render(data):
+    if isinstance(data, dict) and data.get("kind") in ("donation_review", "donation_paper"):
+        return internal_review(data)
     values = validated_values(data)
     kind = values["kind"]
     source = SOURCE_DIR / f"{kind}-original.pdf"
@@ -155,7 +191,7 @@ def render(data):
     if issued:
         number = data.get("receipt_number", "")
         import re
-        if not re.fullmatch(r"ZB-[0-9]{4}-[A-F0-9]{12}", number) or data.get("signature_mode") != "handwritten":
+        if not re.fullmatch(r"ZB-[0-9]{4}-[A-F0-9]{12}", number) or data.get("signature_mode") not in ("handwritten", "board_facsimile"):
             raise ValueError("Invalid issued certificate metadata")
         overlay.text("receipt_number", number, 46, 18, 502, 12, single_line=True)
     else:
@@ -202,16 +238,27 @@ def render(data):
         overlay.mark(45.66, 621.79)
 
     field("purpose", 46, 549 if kind == "money" else 621, 502, 35)
-    # Only the supplied place/date is rendered. No signature or legal
-    # certification checkbox is inferred from a financial booking.
-    field("signature_place_date", 46, 679 if kind == "money" else 686, 502, 10, size=8, single=True)
+    digital = data.get("signature_mode") == "board_facsimile"
+    if digital:
+        proof = data.get("procedure", {})
+        if not issued or kind != "money" or values["waiver"] != "no" or proof.get("attested") is not True or not proof.get("signer"):
+            raise ValueError("Missing signing authority")
+        raw = base64.b64decode(data["signature_image"], validate=True)
+        if len(raw) > 2097152 or hashlib.sha256(raw).hexdigest() != proof["sha256"]:
+            raise ValueError("Signature changed")
+        notified = datetime.date.fromisoformat(proof["notified_on"]).strftime("%d.%m.%Y")
+        overlay.text("notification", f"Die maschinelle Erstellung wurde dem Finanzamt am {notified} angezeigt.",
+                     190, 18, 355, 12, 8, True)
+        overlay.page.drawImage(ImageReader(io.BytesIO(raw)), 315, height - 688, 160, 32,
+                               preserveAspectRatio=True, anchor="sw", mask="auto")
+    field("signature_place_date", 46, 679 if kind == "money" else 686, 263 if digital else 502, 10, size=8, single=True)
 
     page.merge_page(overlay.finish())
     writer = PdfWriter()
     writer.add_page(page)
     writer.add_metadata({
-        "/Title": "Entwurf - Zuwendungsbestätigung" if kind == "money" else "Entwurf - Sachzuwendungsbestätigung",
-        "/Subject": "Zur eigenhändigen Unterschrift" if issued else DRAFT_NOTICE,
+        "/Title": ("" if issued else "Entwurf - ") + ("Zuwendungsbestätigung" if kind == "money" else "Sachzuwendungsbestätigung"),
+        "/Subject": "Maschinell erstellt mit Faksimile" if digital else ("Zur eigenhändigen Unterschrift" if issued else DRAFT_NOTICE),
         "/Creator": "DeinVereinsManager",
     })
     output = io.BytesIO()
@@ -221,9 +268,9 @@ def render(data):
 
 def main():
     try:
-        raw = sys.stdin.buffer.read(65537)
-        if len(raw) > 65536:
-            raise ValueError("Donation form input exceeds 64 KiB")
+        raw = sys.stdin.buffer.read(3200001)
+        if len(raw) > 3200000:
+            raise ValueError("Donation form input too large")
         data = json.loads(raw.decode("utf-8"))
         result = render(data)
     except (ValueError, TypeError, KeyError, OSError) as error:

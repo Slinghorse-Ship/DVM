@@ -23,7 +23,7 @@ ein privates Dateisystem mit passenden Lese- und Ausführungsrechten.
 
 ## Gemeinsame Vorbereitung
 
-**Mit ELSTER** das vollständige [DVM-2026.12.23.zip](https://github.com/Slinghorse-Ship/DVM/releases/download/v2026.12.23/DVM-2026.12.23.zip) und `SHA256SUMS`
+**Mit ELSTER** das vollständige [DVM-2026.12.23.1.zip](https://github.com/Slinghorse-Ship/DVM/releases/download/v2026.12.23.1/DVM-2026.12.23.1.zip) und `SHA256SUMS`
 herunterladen. Die Prüfsumme des ZIP vergleichen und das Paket in einen neuen
 privaten Ordner entpacken. Den Befehl für `--components=eric` aus diesem
 entpackten DVM-Paket ausführen. Für eine vorhandene Installation anschließend

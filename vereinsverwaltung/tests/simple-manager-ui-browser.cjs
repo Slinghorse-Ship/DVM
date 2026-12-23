@@ -28,8 +28,8 @@ const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:
   ck(state().channels.data.routes.invitations==='newsletter'&&state().channels.data.routes.contributions==='board','explicit route changes saved; other mail purposes preserved');
   await go('?view=settings&section=mail#rechnungsfach');ck(await page.locator('#rechnungsfach').getAttribute('open')!==null,'invoice-mailbox anchor opens correct panel');
   ck(await page.locator('#rechnungsfach input[type=password]').evaluateAll(ns=>ns.every(n=>n.value==='')),'saved credentials never rendered into forms');
-  await go('?view=settings&section=tax');ck(await page.locator('details.settings-panel').count()===4,'tax settings grouped by purpose');
-  ck(await page.locator('form[data-settings-form] [name^="data["]').count()===20,'all original tax fields retained once');
+  await go('?view=settings&section=tax');ck(await page.locator('details.settings-panel').count()===6,'tax settings grouped by purpose');
+  ck(await page.locator('form[data-settings-form] [name^="data["]').count()===24,'all original tax fields retained once');
   for(const query of ['?view=settings','?view=settings&section=mail','?view=settings&section=tax','?view=settings&section=bank','?view=settings&section=fields','?view=portal&tab=documents','?view=portal&tab=safety','?view=messages','?view=inventory&tab=locations','?view=free','?view=portal&tab=application']){
    await page.setViewportSize({width:390,height:844});await go(query);ck(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile has no document overflow '+query);
   }

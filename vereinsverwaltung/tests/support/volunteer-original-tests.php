@@ -66,7 +66,8 @@ $voImage=imagecreatetruecolor(200,60);imagefill($voImage,0,0,imagecolorallocate(
 $voSigned=$vfAdmin->build($vfOwnPerson,$vfInput,true);$voSignedPdf=DocumentPreview::pdf($voSigned);usleep(1100000);
 $voSignedKey=bin2hex(random_bytes(16));$voSignedDocument=$vfAdmin->save($vfOwnPerson,$vfInput,true,$voSignedKey,VolunteerForm::digest($voSigned));
 $check($vfAdmin->file($voSignedDocument)['bytes']===$voSignedPdf&&$vfAdmin->confirmation($voSignedKey)['snapshot']['signature_sha256']===$voSigned['signature_sha256'],'actual signed general certificate preserves the exact reviewed PDF and the original current first-chair image fingerprint');
-$voSignedHygiene=(new VolunteerForm($db,'own-list-admin'))->build($vfOwnPerson,$vfHygieneInput,true);$voSignedHygienePdf=DocumentPreview::pdf($voSignedHygiene);usleep(1100000);
+$voSignedHygiene=(new VolunteerForm($db,'own-list-admin'))->build($vfOwnPerson,$vfHygieneInput);$voSignedHygienePdf=DocumentPreview::pdf($voSignedHygiene);usleep(1100000);
+$check($voSignedHygiene['signature_owner_proof']===$voSigned['signature_owner_proof']&&str_contains($voSignedHygienePdf,'/Image'),'hygiene PDF automatically uses the same board signature as the volunteer confirmation');
 $check(DocumentPreview::pdf($voSignedHygiene)===$voSignedHygienePdf,'actual original official hygiene overlay preserves byte-identical reviewed signature output across timestamps');
 
 // Busy current profiles fail promptly and leave the caller usable.

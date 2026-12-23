@@ -30,7 +30,7 @@ if($receiptBrowser||$cashBrowser){
   $remote=['uid'=>'synthetic','name'=>'Fixture','account_id'=>['iban'=>'DE89370400440532013000']];
   $atmBank=$f->createAccount('ATM fixture','offline','2000','2025-01-01');
   $map=$import->map('enable','PRODUCTION',$remote,$atmBank);
-  $row=['entry_reference'=>'synthetic-atm','transaction_amount'=>['currency'=>'EUR','amount'=>'900.00'],'credit_debit_indicator'=>'DBIT',
+  $row=['entry_reference'=>'synthetic-atm','transaction_amount'=>['currency'=>'EUR','amount'=>'1000.00'],'credit_debit_indicator'=>'DBIT',
    'status'=>'BOOK','booking_date'=>'2025-08-03','creditor'=>['name'=>'Testbank'],'remittance_information'=>['Bargeldabhebung Teststadt']];
   $import->fetch($map,'PRODUCTION',$remote,'2025-08-03','2025-08-03',$key(),static fn()=>['transactions'=>[$row]]);
   $withdrawal=array_key_first($f->cashBankChoices()['withdrawal']);

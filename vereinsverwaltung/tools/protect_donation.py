@@ -29,4 +29,19 @@ def protect(data):
 
 
 if __name__ == "__main__":
-    sys.stdout.buffer.write(protect(sys.stdin.buffer.read(15_000_001)))
+    payload = sys.stdin.buffer.read(15_000_001)
+    if sys.argv[1:] == ["--check-scan"]:
+        end = 4 + int.from_bytes(payload[:4], "big")
+        original = PdfReader(BytesIO(payload[4:end]))
+        payload = payload[end:]
+        scan = PdfReader(BytesIO(payload))
+        if not len(scan.pages) or len(original.pages) != len(scan.pages):
+            raise ValueError("Check page count")
+        # A write-protected download of the blank original has different bytes
+        # but the same page content. Visual verification is still required.
+        def content(page):
+            stream = page.get_contents()
+            return stream.get_data() if stream is not None else b""
+        if content(original.pages[0]) == content(scan.pages[0]):
+            raise ValueError("Unchanged signature page")
+    sys.stdout.buffer.write(protect(payload))

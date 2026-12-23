@@ -47,7 +47,11 @@ final class GeneralRequests
             if($section===\Kulturhus\Verein\FinancePreferences::SECTION&&!array_key_exists('invoice_rules',$input['data'])&&isset($current['data']['invoice_rules']))$normalized['invoice_rules']=$current['data']['invoice_rules'];
             $review=['section'=>$section,'input'=>$input,'normalized'=>$normalized,'current'=>$current];
             if($section==='bank')$review['bank_context']=FinanceBankContext::read($this->db,$actor['id'],$normalized);
-            if($section==='tax')$review['tax_context']=FinanceTaxContext::read($this->db,$actor['id'],$normalized);
+            if($section==='tax'){
+                $review['tax_context']=FinanceTaxContext::read($this->db,$actor['id'],$normalized);
+                $proof=(new \Kulturhus\Verein\DonationSignature($this->db,$this->actorId))->approval($current['data'],$normalized);
+                if($proof!==null)$review['receipt_signature']=$proof;
+            }
             if($section==='numbers')$review['numbering_context']=NumberingContext::read($this->db,$actor['club_id'],$normalized,$input['date']);
             if($section===\Kulturhus\Verein\FinancePreferences::SECTION)$review['preference_context']=FinancePreferenceContext::read($this->db,$actor['id'],$normalized);
             return$review+['hash'=>hash('sha256',self::json($review))];

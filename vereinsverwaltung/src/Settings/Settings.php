@@ -113,12 +113,19 @@ final class Settings
             if($section===FinancePreferences::SECTION&&!array_key_exists('invoice_rules',$data)&&isset($old['data']['invoice_rules']))$data['invoice_rules']=$old['data']['invoice_rules'];
             $data=SettingsSchema::normalize($section,$data);
             if($section===FinancePreferences::SECTION)(new FinancePreferences($this->db,$this->actorId))->validateAccounts($data);
-            if($section==='tax')\Kulturhus\Verein\Settings\FinanceTaxContext::read($this->db,$this->actorId,$data);
+            if($section==='tax'){
+                \Kulturhus\Verein\Settings\FinanceTaxContext::read($this->db,$this->actorId,$data);
+                $proof=(new DonationSignature($this->db,$this->actorId))->approval($old['data'],$data);
+                if($proof!==null)$this->revision($a,'receipt_signature',$version+1,$proof);
+            }
             if($section==='bank')\Kulturhus\Verein\Settings\FinanceBankContext::read($this->db,$this->actorId,$data);
             if($section==='account'&&!isset($this->startViews()[$data['start_view']]))throw new DomainException('Diese Startansicht ist für deinen Zugang nicht freigegeben. Bitte eine verfügbare Ansicht wählen.');
             if($section==='paper'){
-                if((isset($uploads['signature'])||$data['signature']!==($old['data']['signature']??''))&&!(new BoardSignature($this->db,$this->actorId))->canUse())throw new DomainException('Die Unterschrift darf nur der erste Vorstand oder ein Superuser ändern.');
-                foreach(['logo','signature'] as $kind){if(isset($uploads[$kind]))$data[$kind]=$this->storeAsset($a,$uploads[$kind]);if($data[$kind]!=='')\Kulturhus\Verein\Settings\PaperAssets::load($this->db,$a['club_id'],$data[$kind],$kind==='signature');}
+                if(isset($uploads['signature'])||$data['signature']!==($old['data']['signature']??''))
+                    throw new DomainException('Die Vorstandsunterschrift wird ausschließlich unter Mein Account verwaltet.',403);
+                if(isset($uploads['logo']))$data['logo']=$this->storeAsset($a,$uploads['logo']);
+                if($data['logo']!=='')\Kulturhus\Verein\Settings\PaperAssets::load($this->db,$a['club_id'],$data['logo']);
+                if($data['signature']!=='')\Kulturhus\Verein\Settings\PaperAssets::load($this->db,$a['club_id'],$data['signature'],true);
             }elseif($uploads)throw new DomainException('Hier sind keine Bilder vorgesehen.');
             if($section==='numbers')foreach($data as $kind=>$rule){if($rule['next']<$old['data'][$kind]['next'])throw new DomainException('Der nächste Nummernwert darf nicht zurückgesetzt werden.');}
             $key=$this->key($section);$json=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);

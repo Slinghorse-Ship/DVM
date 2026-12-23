@@ -33,39 +33,9 @@ final class VolunteerForm {
   if(!$this->canUse())throw new DomainException('Ehrenamtsbestätigung nicht verfügbar.');$a=Permissions::actor($this->db,$this->actor);$raw=$this->query("SELECT payload FROM club_settings WHERE club_id=? AND section='club'".$this->currentLock(),[$a['club_id']])->fetchColumn();$settings=$raw?json_decode($raw,true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults('club');
   return array_intersect_key(array_replace(['name'=>'','street'=>'','postcode'=>'','city'=>''],$settings),array_flip(['name','street','postcode','city']));
  }
- public function canSign():bool{return $this->read(function():bool{try{$actor=Permissions::actor($this->db,$this->actor);if($actor['role']==='editor')return false;return (bool)$actor['is_superuser']||(bool)$this->query("SELECT 1 FROM admission_board WHERE club_id=? AND actor_id=? AND enabled=1 AND office='1. Vorstand'".$this->currentLock(),[$actor['club_id'],$actor['id']])->fetchColumn();}catch(DomainException){return false;}});}
+ public function canSign():bool{return (new BoardSignature($this->db,$this->actor))->canUse();}
  public function hasSignature():bool{return $this->read(fn():bool=>$this->canSign()&&$this->currentSignature()!==null);}
- /** Bind new certificates to the current office holder, never the generating account. */
- private function firstBoard():array{
-  $club=Permissions::actor($this->db,$this->actor)['club_id'];$holders=[];
-  foreach($this->query("SELECT actor_id,office,version FROM admission_board WHERE club_id=? AND enabled=1 AND office='1. Vorstand'".$this->currentLock(),[$club])->fetchAll() as $office){
-   try{$actor=Permissions::actor($this->db,$office['actor_id']);}catch(DomainException){continue;}
-   if($actor['club_id']===$club&&$actor['role']!=='editor')$holders[]=[$office,$actor];
-  }
-  if(count($holders)!==1)throw new DomainException('Bitte unter Rollen zuweisen genau einen aktuellen ersten Vorstand hinterlegen.');
-  [$office,$actor]=$holders[0];$name='';$version=0;
-  if($actor['contact_id']){
-   $contact=$this->query("SELECT name,version FROM contacts WHERE club_id=? AND id=? AND kind='person' AND archived_at IS NULL".$this->currentLock(),[$club,$actor['contact_id']])->fetch();
-   if($contact){$name=trim($contact['name']);$version=(int)$contact['version'];}
-  }else{
-   $account=$this->query('SELECT payload,version FROM club_settings WHERE club_id=? AND section=?'.$this->currentLock(),[$club,'account:'.$actor['id']])->fetch();
-   if($account){$settings=json_decode($account['payload'],true);if(is_string($settings['display_name']??null))$name=trim($settings['display_name']);$version=(int)$account['version'];}
-  }
-  if($name===''||mb_strlen($name)>180||preg_match('/[\x00-\x1f]/',$name))throw new DomainException('Bitte den vollständigen Namen des ersten Vorstands im zugeordneten Personenprofil hinterlegen.');
-  return ['actor_id'=>$actor['id'],'office'=>$office['office'],'board_version'=>(int)$office['version'],'contact_id'=>$actor['contact_id'],'profile_version'=>$version,'name'=>$name];
- }
- /** An existing image must have been introduced after the current office assignment. */
- private function signatureProof(array $asset,array $signer):array{
-  $club=Permissions::actor($this->db,$this->actor)['club_id'];$origin=null;
-  foreach($this->query("SELECT version,payload,actor_id FROM settings_revisions WHERE club_id=? AND section='paper' ORDER BY version".$this->currentLock(),[$club])->fetchAll() as $revision){
-   if((json_decode($revision['payload'],true)['signature']??'')===$asset['id']){$origin=$revision;break;}
-  }
-  $uploads=$origin?$this->query("SELECT sequence FROM audit_events WHERE club_id=? AND actor_id=? AND object_id='paper' AND object_version=? AND action IN('settings.signature.updated','settings.updated')".$this->currentLock(),[$club,$origin['actor_id'],$origin['version']])->fetchAll():[];
-  $assigned=(int)$this->query("SELECT sequence FROM audit_events WHERE club_id=? AND object_id=? AND object_version=? AND action IN('admission.board.permission','admission.board.office-confirmed') ORDER BY sequence DESC LIMIT 1".$this->currentLock(),[$club,$signer['actor_id'],$signer['board_version']])->fetchColumn();
-  $identity=(int)$this->query("SELECT sequence FROM audit_events WHERE club_id=? AND object_id=? AND action='identity.assigned' ORDER BY sequence DESC LIMIT 1".$this->currentLock(),[$club,$signer['actor_id']])->fetchColumn();
-  if(count($uploads)!==1||!$assigned||(int)$uploads[0]['sequence']<=max($assigned,$identity))throw new DomainException('Die Unterschrift ist dem aktuellen ersten Vorstand noch nicht sicher zugeordnet. Bitte das aktuelle Vorstandsamt unter Rollen zuweisen prüfen und dessen Unterschrift unter Mein Account erneut hinterlegen.');
-  return ['asset_id'=>$asset['id'],'upload_sequence'=>(int)$uploads[0]['sequence'],'office_sequence'=>$assigned,'identity_sequence'=>$identity];
- }
+ use BoardSignatureBinding;
  /** Split a German postal address without guessing a missing street or locality. */
  public static function postalAddress(string $raw):array{
   $lines=preg_split('/\R/u',trim($raw))?:[];$lines=array_values(array_filter(array_map(static fn($line)=>trim(preg_replace('/\h+/u',' ',$line)??$line),$lines),static fn($line)=>$line!==''));$address=implode("\n",$lines);
@@ -92,7 +62,9 @@ final class VolunteerForm {
  }
  public function build(string $contact,array $input,?bool $signed=null):array{return $this->read(fn():array=>$this->readBuild($contact,$input,$signed));}
  private function readBuild(string $contact,array $input,?bool $signed=null):array{
-  $signed??=$this->hasSignature();
+  $asset=null;
+  if($signed===true||($signed===null&&$this->canSign()))$asset=$this->currentSignature();
+  if($signed===true&&!$asset)throw new DomainException('Unterschrift zuerst unter Mein Account hinterlegen.');
   $person=$this->person($contact);$values=[];foreach(self::FIELDS as $key){$v=$input[$key]??'';$optional=$this->kind==='general'&&in_array($key,['birthday','street','city'],true);if(!is_string($v)||(!$optional&&trim($v)==='')||preg_match('//u',$v)!==1||mb_strlen(trim($v))>180||preg_match('/[\x00-\x1f]/',$v))throw new DomainException('Bitte persönliche Angaben und vollständige Anschrift prüfen.');$values[]=trim($v);}
   if($values[2]!==''){$date=\DateTimeImmutable::createFromFormat('!Y-m-d',$values[2]);if(!$date||$date->format('Y-m-d')!==$values[2]||$values[2]>date('Y-m-d'))throw new DomainException('Geburtsdatum prüfen.');$values[2]=$date->format('d.m.Y');}
   $club=$this->club();foreach([$club['name'],$club['street'],trim($club['postcode'].' '.$club['city'])] as $v){if(!is_string($v)||trim($v)===''||preg_match('//u',$v)!==1||mb_strlen($v)>180)throw new DomainException('Vereinsname und Anschrift in Einstellungen vervollständigen lassen.');$values[]=$v;}$values[]=date('d.m.Y');$data=['volunteer_form'=>['values'=>$values],'contact_id'=>$person['id'],'profile_version'=>(int)$person['version'],'signature_used'=>false];
@@ -104,7 +76,14 @@ final class VolunteerForm {
    if(!is_string($effort)||preg_match('//u',$effort)!==1||mb_strlen($effort)>180||preg_match('/[\x00-\x1f]/',$effort))throw new DomainException('Zeitlichen Umfang prüfen (höchstens 180 Zeichen).');
    unset($data['volunteer_form']);$data['volunteer_general']=['values'=>$values,'activity'=>trim($activity),'effort'=>trim($effort),'year'=>(int)date('Y'),'place'=>$club['city'],'signer'=>$this->firstBoard(),'membership'=>array_intersect_key($membership,array_flip(['id','version','member_number','status','starts_on','starts_precision']))];
   }
-  if($signed){if(!$this->canSign())throw new DomainException('Die hinterlegte Unterschrift darf hier nur der erste Vorstand oder Superuser verwenden.');$asset=$this->currentSignature();if(!$asset)throw new DomainException('Unterschrift zuerst unter Mein Konto hinterlegen.');if($this->kind==='general')$data['signature_owner_proof']=$this->signatureProof($asset,$data['volunteer_general']['signer']);$data['signature']=base64_encode($asset['bytes']);$data['signature_used']=true;$data['signature_sha256']=hash('sha256',$asset['bytes']);}return $data;
+  if($asset){
+   $signer=$data['volunteer_general']['signer']??$this->firstBoard();
+   $data['signature_owner_proof']=$this->signatureProof($asset,$signer);
+   $data['signature']=base64_encode($asset['bytes']);
+   $data['signature_used']=true;
+   $data['signature_sha256']=$asset['sha256'];
+  }
+  return $data;
  }
  public function save(string $contact,array $input,bool $signed,string $key,string $previewHash=''):string{
   if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Formular neu öffnen.');

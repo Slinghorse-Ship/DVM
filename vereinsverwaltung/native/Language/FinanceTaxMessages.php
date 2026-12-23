@@ -5,6 +5,12 @@ namespace Kulturhus\Native\Language;
 final class FinanceTaxMessages
 {
     public const ENGLISH=[
+        'Spendenbescheinigungen automatisch unterschreiben'=>'Automatically sign donation receipts',
+        'Anzeige beim Finanzamt erfolgt'=>'The tax office has been notified',
+        'Warum ist die Anzeige nötig?'=>'Why is notification required?',
+        'Erst nach der Anzeige darf der Verein das Faksimile für Geldspenden und abziehbare Beiträge nutzen. Mit dem Haken bestätigst du, dass die Voraussetzungen nach R 10b.1 Abs. 4 EStR erfüllt sind. Der Manager sendet nichts ans Finanzamt.'=>'The club may use the signature image for monetary donations and deductible contributions after notifying the tax office. Tick to confirm compliance with R 10b.1 (4) EStR. Nothing is sent to the tax office.',
+        'Datum der Anzeige'=>'Date of notification to the tax office',
+        'Interne Notiz zur Anzeige (optional)'=>'Internal note about the notification (optional)',
         'Steuereinstellungen & DATEV'=>'Tax settings & DATEV',
         'Zuständiges Finanzamt'=>'Responsible tax office','Steuernummer'=>'Tax number',
         'Umsatzsteuer-ID'=>'VAT identifier','Veranlagungszeitraum'=>'Assessment period','Förderungszweck'=>'Charitable purpose',

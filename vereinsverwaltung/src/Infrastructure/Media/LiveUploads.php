@@ -10,7 +10,7 @@ final class LiveUploads
  private static array $preparedSources=[];
  private static array $owned=[];
  private static bool $cleanupRegistered=false;
- public const FIELDS=['create-entry'=>['receipt_file'],'document-upload-many'=>['document_files'],'document-upload'=>['document_file'],'document-version'=>['document_file'],'gema-upload-invoice'=>['gema_file'],'inventory-file'=>['inventory_file'],'member-import-upload'=>['member_file'],'free-import-preview'=>['csv_file'],'document-check-save'=>['check_file'],'minutes-save'=>['minute_pdf'],'paper-settings-native'=>['logo'],'settings-save'=>['logo','signature'],'settings-signature'=>['signature'],'chat-send'=>['chat_file']];
+ public const FIELDS=['create-entry'=>['receipt_file'],'document-upload-many'=>['document_files'],'document-upload'=>['document_file'],'document-version'=>['document_file'],'gema-upload-invoice'=>['gema_file'],'inventory-file'=>['inventory_file'],'member-import-upload'=>['member_file'],'free-import-preview'=>['csv_file'],'document-check-save'=>['check_file'],'minutes-save'=>['minute_pdf'],'paper-settings-native'=>['logo'],'settings-save'=>['logo'],'settings-signature'=>['signature'],'chat-send'=>['chat_file']];
  private static function root():string{$root=session_save_path().'/live-uploads';if(!is_dir($root)&&!mkdir($root,0700,true)&&!is_dir($root))throw new DomainException('Uploadspeicher nicht verfügbar.');return $root;}
  public static function file(string $path):bool{return is_uploaded_file($path)||isset(self::$accepted[$path]);}
  /** Bound allocation before reading a trusted multipart/staging path. Callers still authorize its upload. */

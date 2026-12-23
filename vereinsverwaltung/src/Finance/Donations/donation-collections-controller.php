@@ -26,10 +26,6 @@ try{
   if(!$collectionCanWrite){http_response_code(403);throw new DomainException('Finanz-Schreibrecht erforderlich.');}
   $data=$_POST['data']??[];if(!is_array($data))throw new DomainException('Formularangaben prüfen.');
   switch(input($_POST,'action')){
-   case 'signed-dues-upload':
-    (new \Kulturhus\Verein\AnnualDuesRelease($db,(string)$_SESSION['actor']))->upload(input($_POST,'receipt_id'),$_FILES['signed_dues']??[],input($_POST,'checked'));
-    $_SESSION['notice']='Unterschriebene Fassung im persönlichen Beitragszahlerkonto hinterlegt.';
-    redirectTo(['view'=>'finance','tab'=>'donation-collections']);
    case 'donation-collection-preview':$collectionPreview=$collectionService->build($data);break;
    case 'donation-collection-cancel':$collectionService->cancel(input($_POST,'receipt_id'),input($_POST,'reason'));$_SESSION['notice']='Sammelbestätigung begründet storniert. Bereits ausgegebene Exemplare gesondert zurückrufen.';redirectTo(['view'=>'finance','tab'=>'donation-collections']);break;
    case 'donation-collection-issue':$doc=$collectionService->issue($data,input($_POST,'request_key'),input($_POST,'preview_hash'));redirectTo(['view'=>'documents','doc'=>$doc]);break;
