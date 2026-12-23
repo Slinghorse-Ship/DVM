@@ -248,8 +248,8 @@
     },
     {
       "path": "docs/ZUSATZLAUFZEITEN.md",
-      "bytes": 13676,
-      "sha256": "24e3c04531ad9755a9a79c2e9dacab75db70d6faf64a5ef63bb778e38e9e9836",
+      "bytes": 13696,
+      "sha256": "80671a9db7eb948de2ebeb82ead3b038ede12eea0f82bb3e6b6c36da3615d1e7",
       "normalized_lf": true,
       "executable": false
     },
@@ -41954,8 +41954,8 @@
     },
     {
       "path": "vereinsverwaltung/tools/materialize-eric-sdk.py",
-      "bytes": 5274,
-      "sha256": "89bb3a2a2b545785786ff0a15e3405d4f81ad922374f073f2fc94645e7efd4ba",
+      "bytes": 5272,
+      "sha256": "de0ee8a63be69dc655521fe06a2894ba5362df4022572bc6bc43e3f84a2d5821",
       "normalized_lf": true,
       "executable": false
     },
@@ -47920,8 +47920,8 @@
     },
     {
       "path": "distribution/prepare-runtimes.php",
-      "bytes": 7653,
-      "sha256": "37a9b00cec8e7b3ba3519c072bee6212f1e2cf481b6245005aa3d7a7a993add5",
+      "bytes": 7651,
+      "sha256": "9ce93c3645b5a490a77878fe802a7e58e4d8cdd658be1ca87c107ee4d5ac6cd6",
       "normalized_lf": true,
       "executable": false
     },
