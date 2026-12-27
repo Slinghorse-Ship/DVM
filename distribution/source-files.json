@@ -29774,8 +29774,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/native-bank-ledger-interface.php",
-      "bytes": 12739,
-      "sha256": "1be294bf1253a669c45cfa43ac8b90c811b401d4db1cb5668c644e29004cde6a",
+      "bytes": 13076,
+      "sha256": "7f484b178d086c528786bf546ee171355629b5a435296a873691b42fb544acf3",
       "normalized_lf": true,
       "executable": false
     },
