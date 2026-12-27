@@ -41,7 +41,11 @@ $approve=static function()use($db){
 };
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-01-01')===0&&$calls===[],'pending rows alone cannot send');
 $approve();
+$counter=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$beforeDispatch=$counter();
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-01-01')===2,'fake transport receives two individually addressed annual invoices');
+$reads=$counter()-$beforeDispatch;
+ok($reads>0&&$reads<=80,"two manual invoices use at most 80 reads including original and permission checks ($reads)");
 ok(count(array_unique(array_column($calls,'to')))===2&&!in_array('child@example.invalid',array_column($calls,'to'),true),'family children never receive separate contribution mail');
 ok(str_starts_with($calls[0]['attachments'][0]['bytes'],'%PDF-')&&str_contains($calls[0]['html'],'Eure Beitragsrechnung'),'actual issued PDF and shared mail design supplied to fake transport');
 ok($worker->dispatch('https://verein.example.invalid',$fake,'2026-01-02')===0,'sent invoice never retries automatically');
@@ -85,5 +89,52 @@ ok($worker->preview('2026-03-20')['reminders']===[],'actual welcome-invoice send
 ok(count($worker->preview('2026-04-03')['reminders'])===1,'welcome invoice becomes reminder eligible after full interval');
 ok($worker->preview('2027-02-02')['reminders']===[],'reminders never carry old-year debt into the new current-year run');
 denied(fn()=>$worker->preview('2026-02-30'),'invalid scheduler day rejected');
+
+// All bank reads below are local fixture rows. No bank or SMTP connection.
+$bank=$settings->section('bank')['data'];$origin='https://verein.example.invalid';
+$hash=hash('sha256','iban:'.\Kulturhus\Verein\Iban::normalize($bank['iban']));
+$db->prepare("INSERT INTO bank_account_mappings VALUES('a','mock-sync','fints','PRODUCTION',?,?,'Fixture','manager',?)")
+    ->execute([$hash,$bank['account_id'],gmdate('c')]);
+$db->prepare("INSERT INTO fints_sync_runs(club_id,id,mapping_id,window_key,state,started_at,finished_at)
+    VALUES('a','mock-read','mock-sync','fixture','complete',?,?)")->execute([gmdate('c',time()-60),gmdate('c')]);
+$policy=new \Kulturhus\Verein\Finance\Contributions\ContributionMailPolicy($db,'manager');
+$policy->save(true,0);
+ok($worker->run('2026-04-03',true,1)['queued']===1,'current FinTS grant covers the issued welcome invoice account');
+$before=count($calls);
+$refresh=$db->prepare("UPDATE fints_sync_runs SET finished_at=? WHERE club_id='a' AND id='mock-read'");
+$refresh->execute([gmdate('c',time()-1800)]);
+ok(ContributionReminders::dispatchApproved($db,'a',$origin,$fake,'2026-04-03')===0&&count($calls)===$before,
+    'an expired read holds automatic mail without touching transport');
+$refresh->execute([gmdate('c')]);
+ok(ContributionReminders::dispatchApproved($db,'a',$origin,$fake,'2026-04-03')===1&&count($calls)===$before+1
+    &&$calls[$before]['to']==='welcome@example.invalid','a fresh read resumes only the approved recipient');
+ok($worker->run('2026-05-06',true,1)['queued']===1,'next reminder carries the original grant version');
+$policy->save(false,1);
+ok(ContributionReminders::dispatchApproved($db,'a',$origin,$fake,'2026-05-06')===0&&count($calls)===$before+1
+    &&(int)$db->query("SELECT COUNT(*) FROM contribution_deliveries WHERE club_id='a' AND scheduled_for='2026-05-06'
+        AND status='skipped' AND attempted_at IS NULL")->fetchColumn()===1,'revocation stops pending automatic mail before any attempt');
+
+// A malformed stored invoice cannot hold up an unrelated approved reminder.
+$db->exec("INSERT INTO contacts(id,club_id,kind,name,email,address)
+    VALUES('extra-payer','a','person','Extra Test','extra@example.invalid','Testweg 4, 00000 Musterort');
+    INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)
+    VALUES('m-extra','a','extra-payer','T100','aktiv','2025-01-01')");
+$extra=$finance->createAnnualContribution('extra-payer',2026,'','2026-03-01');
+(new ContributionInvoices($db,'manager'))->issue($extra);
+$day='2026-06-07';
+ok($worker->run($day,true)['queued']===2,'two independent reminders share the worker');
+$approve();
+$jobs=$db->query("SELECT * FROM contribution_deliveries WHERE club_id='a' AND actor_id='manager' AND status='pending'
+    ORDER BY scheduled_for,created_at,id")->fetchAll();
+$db->prepare("INSERT INTO document_files(club_id,document_id,revision,name,mime,bytes,sha256,created_at,created_by,snapshot)
+    SELECT club_id,document_id,revision+1,name,mime,bytes,sha256,created_at,created_by,'{'
+    FROM document_files WHERE club_id='a' AND document_id=? ORDER BY revision DESC LIMIT 1")->execute([$jobs[0]['document_id']]);
+$before=count($calls);
+ok(ContributionReminders::dispatchApproved($db,'a',$origin,$fake,$day)===1&&count($calls)===$before+1
+    &&$calls[$before]['to']===$jobs[1]['recipient_email'],'the intact recipient still receives exactly one message');
+$bad=$db->prepare("SELECT * FROM contribution_deliveries WHERE club_id='a' AND id=?");$bad->execute([$jobs[0]['id']]);
+$held=$bad->fetch();
+ok($held['status']==='skipped'&&$held['attempted_at']===null&&$held['reason']!=='','malformed invoice requires manual review without a delivery attempt');
+
 ok(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db)===[],'billing and outbox foreign keys remain intact');
 echo "$n contribution reminder checks passed; fake transport only\n";

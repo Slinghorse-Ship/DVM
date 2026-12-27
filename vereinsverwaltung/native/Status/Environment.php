@@ -2,7 +2,7 @@
 namespace Kulturhus\Native\Status;
 use Kulturhus\Native\Shared\{Db,SecretBox};
 use Kulturhus\Native\Integration\{ManagerBridge,ManagerAccess};
-use Kulturhus\Verein\{ContactArchive,EnableBanking,TaxEricAdapter};
+use Kulturhus\Verein\{ContactArchive,EnableBanking,FintsScheduledSync,TaxEricAdapter};
 /** Private descriptors never escape into page data. All remote probes use Http's closed surface. */
 final class Environment
 {
@@ -144,7 +144,21 @@ final class Environment
     }
     private function fintsProbe(array $actor):array {
         $c=$this->fints($actor);if(!$c['configured'])return self::outcome('not_checked','bank_not_observed');$latest=PHP_INT_MAX;
-        foreach($c['data']['maps']as$map){$r=Db::run($this->db,'SELECT state,started_at FROM fints_sync_runs WHERE club_id=? AND mapping_id=? ORDER BY started_at DESC,id DESC LIMIT 1',[$actor['club_id'],$map['id']])->fetch();if(!$r)return self::outcome('not_checked','bank_not_observed');$at=(new \DateTimeImmutable($r['started_at'],new \DateTimeZone('UTC')))->getTimestamp();if($at<=$c['data']['changed_at'])return self::outcome('not_checked','bank_configuration_changed');if($r['state']!=='complete')return self::outcome('restricted',$r['state']==='needs_auth'?'bank_authentication_required':'bank_needs_review',$at);$latest=min($latest,$at);}
+        // Keep the configuration fingerprint independent of run history. The
+        // probe needs a single consistent observation for all configured banks.
+        $rows=Db::run($this->db,"SELECT m.id,r.state,r.started_at
+            FROM bank_account_mappings m JOIN fints_sync_runs r
+              ON r.club_id=m.club_id AND r.mapping_id=m.id AND r.id=(".FintsScheduledSync::LATEST_RUN_ID_SQL.")
+            WHERE m.club_id=? AND m.provider='fints' AND m.environment='PRODUCTION'",[$actor['club_id']])->fetchAll();
+        $runs=array_column($rows,null,'id');
+        foreach($c['data']['maps'] as $map){
+            $r=$runs[$map['id']]??null;
+            if(!$r)return self::outcome('not_checked','bank_not_observed');
+            $at=(new \DateTimeImmutable($r['started_at'],new \DateTimeZone('UTC')))->getTimestamp();
+            if($at<=$c['data']['changed_at'])return self::outcome('not_checked','bank_configuration_changed');
+            if($r['state']!=='complete')return self::outcome('restricted',$r['state']==='needs_auth'?'bank_authentication_required':'bank_needs_review',$at);
+            $latest=min($latest,$at);
+        }
         return self::outcome(time()-$latest>Monitor::FRESH_SECONDS?'not_checked':'ok',time()-$latest>Monitor::FRESH_SECONDS?'bank_proof_old':'bank_read_confirmed',$latest);
     }
     private function pushProbe():array {

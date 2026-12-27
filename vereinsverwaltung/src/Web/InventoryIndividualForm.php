@@ -1,5 +1,6 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein\Web;
+use Kulturhus\Verein\Inventory\IndividualIssue;
 use DomainException;use PDO;use Kulturhus\Verein\{Inventory,Finance,InventoryFinancialSources,Permissions};
 /** Whole source-bound preparation, review and creation of separate physical items. */
 final class InventoryIndividualForm
@@ -61,11 +62,12 @@ final class InventoryIndividualForm
   if(isset($query['source_move'])&&(!is_string($query['source_move'])||!in_array($query['source_move'],['','search','previous','next'],true)))throw new DomainException('Ursprüngliche Belegauswahl vollständig prüfen.',422);
   $step=$body['individual_step']??(($body['action']??null)==='inventory-individual-draft'?'prepare':'');if(!in_array($step,['','prepare','add','prices','review','edit'],true)&&!preg_match('/\Aremove:(?:0|[1-9][0-9]?)\z/D',$step))throw new DomainException('Ursprünglichen Einzelstückschritt vollständig prüfen.',422);
   $common=$body['common']??null;if(!is_array($common)||array_diff(array_keys($common),array_keys(self::COMMON)))throw new DomainException('Ursprüngliche gemeinsame Einzelstückangaben vollständig prüfen.',422);
-  $required=array_diff(array_keys(self::COMMON),['source','value_note']);if($finance->canRead())$required=array_keys(self::COMMON);foreach($required as$field)if(!array_key_exists($field,$common))throw new DomainException('Ursprüngliche gemeinsame Einzelstückangaben vollständig prüfen.',422);foreach($common as$field=>$value)self::text($value,self::COMMON[$field]);self::date($common['acquired_on']);if(!in_array($common['ownership'],['club','third_party'],true))throw new DomainException('Ursprüngliches Eigentum vollständig prüfen.',422);
-  if(!$finance->canRead()&&(array_intersect(array_keys($common),['source','value_note'])||isset($body['price_suggestion'])))throw new DomainException('Werte und Belegverknüpfungen benötigen Finanzberechtigung.',403);
+  $canFinance=$finance->canRead();
+  $required=array_diff(array_keys(self::COMMON),['source','value_note']);if($canFinance)$required=array_keys(self::COMMON);foreach($required as$field)if(!array_key_exists($field,$common))throw new DomainException('Ursprüngliche gemeinsame Einzelstückangaben vollständig prüfen.',422);foreach($common as$field=>$value)self::text($value,self::COMMON[$field]);self::date($common['acquired_on']);if(!in_array($common['ownership'],['club','third_party'],true))throw new DomainException('Ursprüngliches Eigentum vollständig prüfen.',422);
+  if(!$canFinance&&(array_intersect(array_keys($common),['source','value_note'])||isset($body['price_suggestion'])))throw new DomainException('Werte und Belegverknüpfungen benötigen Finanzberechtigung.',403);
   if(isset($common['source']))self::source($common['source']);if($context['source']!==''&&($common['source']??null)!==$context['source'])throw new DomainException('Einzelstückanlage an der ursprünglich geöffneten Belegquelle erneut prüfen.',409);
   $rows=$body['units']??[];if(!is_array($rows)||!array_is_list($rows)||count($rows)>50)throw new DomainException('Ursprüngliche Einzelstückzeilen vollständig prüfen. Keine Zeile wird still entfernt.',422);
-  foreach($rows as$row){if(!is_array($row)||array_diff(array_keys($row),array_keys(self::UNIT)))throw new DomainException('Ursprüngliche Einzelstückzeilen vollständig prüfen. Keine Zeile wird still entfernt.',422);$required=$finance->canRead()?array_keys(self::UNIT):array_diff(array_keys(self::UNIT),['unit_value','source']);foreach($required as$field)if(!array_key_exists($field,$row))throw new DomainException('Ursprüngliche Einzelstückzeilen vollständig prüfen. Keine Zeile wird still entfernt.',422);foreach($row as$field=>$value)self::text($value,self::UNIT[$field]);self::date($row['acquired_on']);if(!$finance->canRead()&&array_intersect(array_keys($row),['unit_value','source']))throw new DomainException('Werte und Belegverknüpfungen benötigen Finanzberechtigung.',403);if(isset($row['source']))self::source($row['source'],true);}
+  foreach($rows as$row){if(!is_array($row)||array_diff(array_keys($row),array_keys(self::UNIT)))throw new DomainException('Ursprüngliche Einzelstückzeilen vollständig prüfen. Keine Zeile wird still entfernt.',422);$required=$canFinance?array_keys(self::UNIT):array_diff(array_keys(self::UNIT),['unit_value','source']);foreach($required as$field)if(!array_key_exists($field,$row))throw new DomainException('Ursprüngliche Einzelstückzeilen vollständig prüfen. Keine Zeile wird still entfernt.',422);foreach($row as$field=>$value)self::text($value,self::UNIT[$field]);self::date($row['acquired_on']);if(!$canFinance&&array_intersect(array_keys($row),['unit_value','source']))throw new DomainException('Werte und Belegverknüpfungen benötigen Finanzberechtigung.',403);if(isset($row['source']))self::source($row['source'],true);}
  }
  public static function draft(array $body,bool $finance):array
  {
@@ -91,8 +93,47 @@ final class InventoryIndividualForm
  }
  public static function review(PDO $db,Inventory $inventory,Finance $finance,InventoryFinancialSources $sources,array $body,string $actor,string $csrf):array
  {
-  [$common,$rows]=self::normalise($body);$preview=[];$serials=[];$codes=[];$who=Permissions::actor($db,$actor);foreach(['owner_id','responsible_id']as$field)if($common[$field]!==''){$q=$db->prepare('SELECT 1 FROM contacts WHERE club_id=? AND id=?');$q->execute([$who['club_id'],$common[$field]]);if(!$q->fetchColumn())throw new DomainException('Ausgewählte Person nicht mehr verfügbar – bitte neu auswählen',404);}if($common['ownership']==='third_party'&&$common['owner_id']==='')throw new DomainException('Bitte den Eigentümer der fremden Leihgabe zuordnen.',422);
-  foreach($rows as$index=>$row){$data=array_replace($common,$row);if(trim($data['name'])==='')throw new DomainException('Bezeichnung jedes Einzelstücks vollständig prüfen.',422);if($data['location']==='')throw new DomainException('Bitte den tatsächlichen Lagerort auswählen.',422);$place=$inventory->location($data['location']);if(!$place['active'])throw new DomainException('Archivierte Einträge können nicht verwendet werden.',422);$ref=isset($data['source_kind'])&&$data['source_kind']!=='none'?$data['source_kind'].':'.$data['source_id']:'';$source=$ref!==''?$sources->original($ref):null;$price=isset($data['unit_value'])?self::price($data['unit_value']):null;if($price!==null&&trim($data['value_note']??'')==='')throw new DomainException('Bitte die Herkunft des dokumentierten Stückwerts angeben.',422);foreach(['code','serial_number']as$unique){$value=$data[$unique];if($value==='')continue;$sql=$unique==='code'?'SELECT 1 FROM inventory_items WHERE club_id=? AND code=?':"SELECT 1 FROM inventory_items WHERE club_id=? AND tracking_mode='individual' AND serial_number=?";$q=$db->prepare($sql);$q->execute([$who['club_id'],$value]);if($q->fetchColumn())throw new DomainException($unique==='code'?'Diese Inventarnummer ist bereits vergeben.':'Diese Seriennummer ist bereits einem anderen Einzelstück zugeordnet.',422);}$serial=$data['serial_number'];if($serial!==''&&isset($serials[$serial]))throw new DomainException('Dieselbe Seriennummer steht bei mehreren vorbereiteten Einzelstücken.',422);if($serial!=='')$serials[$serial]=true;$code=$data['code'];if($code!==''&&isset($codes[$code]))throw new DomainException('Dieselbe Inventarnummer steht bei mehreren vorbereiteten Einzelstücken.',422);if($code!=='')$codes[$code]=true;$preview[]=['data'=>$data,'location'=>$place,'source'=>$source,'unit_value_cents'=>$price];}
+  [$common,$rows]=self::normalise($body);
+  $who=Permissions::actor($db,$actor);
+  foreach (['owner_id','responsible_id'] as $field) {
+      if ($common[$field]==='') continue;
+      $q=$db->prepare('SELECT 1 FROM contacts WHERE club_id=? AND id=?');
+      $q->execute([$who['club_id'],$common[$field]]);
+      if (!$q->fetchColumn()) throw new DomainException('Ausgewählte Person nicht mehr verfügbar – bitte neu auswählen',404);
+  }
+  if ($common['ownership']==='third_party' && $common['owner_id']==='') {
+      throw new DomainException('Bitte den Eigentümer der fremden Leihgabe zuordnen.',422);
+  }
+  $pieces=[]; $references=[];
+  foreach ($rows as $index=>$row) {
+      $data=array_replace($common,$row);
+      $number=$index+1;
+      if (trim($data['name'])==='') throw new IndividualIssue('Einzelstück {number} – bitte eine Bezeichnung eintragen.', $number, 422);
+      if ($data['location']==='') throw new IndividualIssue('Einzelstück {number} – bitte den tatsächlichen Lagerort auswählen.', $number, 422);
+      if (isset($data['source_kind']) && $data['source_kind']!=='none') {
+          $references[$index]=$data['source_kind'].':'.$data['source_id'];
+      }
+      $pieces[]=$data;
+  }
+  $places=$inventory->reviewIndividualLocations($pieces);
+  $labels=$sources->reviewLabels($references);
+  $preview=[];
+  foreach ($pieces as $index=>$data) {
+      $number=$index+1;
+      $ref=$references[$index]??null;
+      if ($ref!==null && !isset($labels[$ref])) {
+          throw new IndividualIssue('Einzelstück {number} – der Beleg ist nicht verfügbar. Bitte die Zuordnung prüfen.', $number, 404);
+      }
+      try {
+          $price=isset($data['unit_value'])?self::price($data['unit_value']):null;
+      } catch (DomainException) {
+          throw new IndividualIssue('Einzelstück {number} – bitte den Preis prüfen. Beispiel 12,50 €.', $number);
+      }
+      if ($price!==null && trim($data['value_note']??'')==='') {
+          throw new IndividualIssue('Einzelstück {number} – bitte die Herkunft des Stückwerts angeben.', $number, 422);
+      }
+      $preview[]=['data'=>$data,'location'=>$places[$index],'source'=>$labels[$ref]??null,'unit_value_cents'=>$price];
+  }
   return ['common'=>$body['common'],'units'=>$body['units'],'unit_count'=>$body['unit_count'],'price_suggestion'=>$body['price_suggestion']??'','review'=>true,'preview'=>$preview,'review_token'=>self::token($body,$actor,$csrf)];
  }
  public static function token(array $body,string $actor,string $csrf):string

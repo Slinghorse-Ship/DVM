@@ -20,17 +20,22 @@ final class DonationReceipts
     }
     public function build(array $input,bool $collection=false):array
     {
+        return $this->buildSnapshot($input,$collection,new DonationSignature($this->db,$this->actorId));
+    }
+    private function buildSnapshot(array $input,bool $collection,DonationSignature $signature):array
+    {
         $a=$this->actor(true);$forms=new DonationForms($this->db,$this->actorId);$snapshot=$forms->build($input);
         if($snapshot['source_id']==='')throw new DomainException('Bitte zuerst eine tatsächliche Spende erfassen und diesen Beleg öffnen.');
         if(($input['receipt_reviewed']??'')!=='1')throw new DomainException('Zuwendung, Anschriften und Ausstellungsberechtigung bitte ausdrücklich prüfen.');
         $d=$snapshot['donation_form'];$defaults=$forms->defaults($d['kind'],$snapshot['source_id'],(string)($input['payment_id']??''));
         $stored=$this->q("SELECT payload FROM club_settings WHERE club_id=? AND section='club'",[$a['club_id']])->fetchColumn();$club=$stored?json_decode($stored,true,32,JSON_THROW_ON_ERROR):SettingsSchema::defaults('club');
-        $tax=(new Settings($this->db,$this->actorId))->section('tax')['data'];
+        $taxSection=(new Settings($this->db,$this->actorId))->section('tax');
+        $tax=$taxSection['data'];
         if(empty($tax['receipt_authority_reviewed'])||trim((string)($tax['receipt_signatory']??''))===''||empty($tax['notice_document_id']))throw new DomainException('Steuerbescheid als Finanzdokument hinterlegen und Zeichnungsberechtigung in den Steuereinstellungen prüfen.');
         $currentNotice=(new Documents($this->db,$this->actorId))->taxNotice($tax['notice_document_id']);
         $noticeDoc=$currentNotice['document']+['mime'=>$currentNotice['file']['mime'],'revision'=>$currentNotice['file']['revision'],'sha256'=>$currentNotice['file']['sha256']];
         if($noticeDoc['origin']!=='upload'||$noticeDoc['mime']!=='application/pdf'||$noticeDoc['state']!=='active'||!in_array('finance',$noticeDoc['scopes'],true))throw new DomainException('Hinterlegter Steuerbescheid muss ein aktives PDF-Finanzdokument sein.');
-        $snapshot['authority']=['document_id'=>$noticeDoc['id'],'revision'=>$noticeDoc['revision'],'sha256'=>$noticeDoc['sha256'],'signatory'=>$tax['receipt_signatory'],'tax_settings_version'=>(new Settings($this->db,$this->actorId))->section('tax')['version']];
+        $snapshot['authority']=['document_id'=>$noticeDoc['id'],'revision'=>$noticeDoc['revision'],'sha256'=>$noticeDoc['sha256'],'signatory'=>$tax['receipt_signatory'],'tax_settings_version'=>$taxSection['version']];
         foreach(['name','street','postcode','city'] as $field)if(trim((string)($club[$field]??''))==='')throw new DomainException('Vollständige Vereinsanschrift zuerst in den Vereinsdaten speichern.');
         foreach(['issuer','purpose','tax_office','tax_number','notice_type','assessment_period'] as $field)if($d[$field]!==$defaults[$field])throw new DomainException('Aussteller- und Steuerangaben müssen mit den gespeicherten Vereinseinstellungen übereinstimmen.');
         if(($input['notice_date']??'')!==$defaults['notice_date'])throw new DomainException('Bescheiddatum zuerst in den Steuereinstellungen speichern.');
@@ -62,7 +67,7 @@ final class DonationReceipts
         $person=($d['kind']==='money'&&$source['kind']==='contribution')?null:$finance->donationContact($d['kind']==='goods'?'goods':'entry',$snapshot['source_id']);
         if($person&&$d['donor']!==DonationForms::donorAddress($person))throw new DomainException('Zuwenderdaten müssen zum zugeordneten Spender passen. Bitte Kontaktanschrift berichtigen.');
         $snapshot['kind']='donation_receipt';
-        $proof=!$collection&&$d['kind']==='money'?(new DonationSignature($this->db,$this->actorId))->procedure($tax):[];
+        $proof=!$collection&&$d['kind']==='money'?$signature->procedure($tax):[];
         $snapshot['signature_mode']=$proof?'board_facsimile':'handwritten';
         if($proof)$snapshot['procedure']=$proof;
         $snapshot['donation_form']['signature_place_date']=$club['city'].', '.date('d.m.Y');
@@ -78,10 +83,12 @@ final class DonationReceipts
         $hash=hash('sha256',json_encode($canonical,JSON_THROW_ON_ERROR));
         $old=$this->q('SELECT * FROM donation_receipts WHERE club_id=? AND request_key=?',[$a['club_id'],$key])->fetch();
         if($old){if($old['input_hash']!==$hash||$old['issued_by']!==$a['id'])throw new DomainException('Vorgangskennung wurde mit anderen Eingaben verwendet.');return $old['document_id'];}
-        $snapshot=$this->build($input);$id='ZB-'.date('Y').'-'.strtoupper(bin2hex(random_bytes(6)));$snapshot['receipt_number']=$id;
+        $signature=new DonationSignature($this->db,$this->actorId);
+        $snapshot=$this->buildSnapshot($input,false,$signature);
+        $id='ZB-'.date('Y').'-'.strtoupper(bin2hex(random_bytes(6)));$snapshot['receipt_number']=$id;
         $claimType=$snapshot['donation_form']['kind']==='goods'?'goods':'payment';
         $claims=$claimType==='goods'?[$snapshot['source_id']]:$snapshot['payment_ids'];
-        $bytes=(new DonationSignature($this->db,$this->actorId))->render($snapshot);
+        $bytes=$signature->renderPrepared($snapshot);
         $before=function()use($input,$snapshot,$claims,$claimType,$a){
             $current=$this->build($input);unset($snapshot['receipt_number']);
             if($current!==$snapshot)throw new DomainException('Angaben während der Erstellung geändert. Formular neu öffnen.');

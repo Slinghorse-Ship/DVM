@@ -2,6 +2,9 @@
 $invoiceInboxSourceState=null;
 if($error!==''&&\Kulturhus\Verein\Web\InvoiceInboxSource::commandRequested($_POST)&&isset($nativeAccess)){
     $invoiceEntryErrorMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();
+    if(in_array($_POST['action']??null,['invoice-inbox-assign','invoice-inbox-archive'],true)){
+        $error=\Kulturhus\Native\Language\DocumentMessages::text($error,$invoiceEntryErrorMessages);
+    }
     $error=\Kulturhus\Native\Language\InvoiceEntryMessages::error(\Kulturhus\Native\Language\InvoiceInboxSourceMessages::text($error,$invoiceEntryErrorMessages),$invoiceEntryErrorMessages);
 }
 // A rejected save must retain its complete original input before permission/source views return.

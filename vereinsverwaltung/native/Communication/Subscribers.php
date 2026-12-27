@@ -204,16 +204,79 @@ final class Subscribers
     /** Only identifiers are exposed to the editorial publication queue. */
     public function eligible(string $audience = 'all'): array
     {
-        $this->access->require('newsletter','publish');
-        if (!in_array($audience,['all','events','news'],true)) throw new DomainException('Unbekannte Zielgruppe.');
-        $rows = Db::run($this->db,"SELECT id,purposes FROM khn_newsletter_subscribers WHERE club_id=? AND status='confirmed' AND confirmed_at IS NOT NULL AND unsubscribed_at IS NULL ORDER BY id",[$this->access->club()])->fetchAll(PDO::FETCH_ASSOC);
-        $eligible = [];
-        foreach ($rows as $row) {
-            $purposes = json_decode($row['purposes'],true,16,JSON_THROW_ON_ERROR);
-            // A combined edition needs both purposes, not merely any consent.
-            if (($audience === 'all' && !array_diff(['events','news'],$purposes)) || in_array($audience,$purposes,true)) $eligible[] = ['id'=>$row['id']];
+        $eligible=[];
+        foreach ($this->eligiblePages($audience) as $ids) {
+            foreach ($ids as $id) $eligible[]=['id'=>$id];
         }
         return $eligible;
+    }
+
+    /** Seek by the club/status/id index. Only hold one page of consent data at a time. */
+    private function eligiblePages(string $audience):\Generator
+    {
+        $club=$this->access->require('newsletter','publish')['club_id'];
+        if (!in_array($audience,['all','events','news'],true)) throw new DomainException('Unbekannte Zielgruppe.');
+        $cursor='';
+        do {
+            $rows=Db::run($this->db,"SELECT id,purposes FROM khn_newsletter_subscribers
+                WHERE club_id=? AND status='confirmed' AND confirmed_at IS NOT NULL AND unsubscribed_at IS NULL
+                AND id>? ORDER BY id LIMIT 100",[$club,$cursor])->fetchAll(PDO::FETCH_ASSOC);
+            $ids=[];
+            foreach ($rows as $row) {
+                $cursor=$row['id'];
+                if (self::consents($row,$audience)) $ids[]=$cursor;
+            }
+            if ($ids) yield $ids;
+        } while (count($rows)===100);
+    }
+
+    private static function consents(array $row,string $audience):bool
+    {
+        $purposes=json_decode($row['purposes'],true,16,JSON_THROW_ON_ERROR);
+        return $audience==='all'
+            ? in_array('events',$purposes,true) && in_array('news',$purposes,true)
+            : in_array($audience,$purposes,true);
+    }
+
+    /** Count confirmed addresses without exposing contact data to the form. */
+    public function eligibleCount(string $audience):int
+    {
+        $club=$this->access->require('newsletter','publish')['club_id'];
+        if (!in_array($audience,['all','news','events'],true)) throw new DomainException('Unbekannte Zielgruppe.');
+        $required=$audience==='all'?['events','news']:[$audience];
+        return (int)Db::run($this->db,"SELECT COUNT(*) FROM khn_newsletter_subscribers
+            WHERE club_id=? AND status='confirmed' AND confirmed_at IS NOT NULL AND unsubscribed_at IS NULL
+            AND JSON_CONTAINS(purposes,?)",[$club,json_encode($required,JSON_THROW_ON_ERROR)])->fetchColumn();
+    }
+
+    /** The caller owns the locked edition. Only its original selection can shrink. */
+    public function campaignPages(string $club,string $audience,?array $selection=null):\Generator
+    {
+        if (!$this->db->inTransaction() || !in_array($audience,['all','news','events'],true))
+            throw new DomainException('Versandauswahl erneut prüfen.');
+        $pages=$selection===null?$this->eligiblePages($audience):array_chunk($selection,100);
+        $authorized=false;
+        foreach ($pages as $ids) {
+            if (!$authorized) {
+                // Both grants are current locking reads for this transaction only.
+                foreach (['publish','manage'] as $right) {
+                    if ($this->access->require('newsletter',$right)['club_id']!==$club) throw new DomainException('Falscher Verein.');
+                }
+                $authorized=true;
+            }
+            $contacts=$this->campaignContacts($club,$audience,$ids);
+            if ($contacts) yield $contacts;
+        }
+    }
+
+    /** Recheck selected consent under lock before making an address available for scheduling. */
+    private function campaignContacts(string $club,string $audience,array $ids):array
+    {
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $rows=Db::run($this->db,"SELECT id,email,purposes FROM khn_newsletter_subscribers FORCE INDEX (PRIMARY)
+            WHERE club_id=? AND id IN ($marks) AND status='confirmed' AND confirmed_at IS NOT NULL AND unsubscribed_at IS NULL
+            ORDER BY id FOR SHARE",[$club,...$ids])->fetchAll(PDO::FETCH_ASSOC);
+        return array_filter($rows,static fn($row)=>self::consents($row,$audience));
     }
 
     public function history(string $id): array

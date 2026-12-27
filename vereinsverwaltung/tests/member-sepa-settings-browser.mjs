@@ -13,7 +13,14 @@ async function fit(page,selector,label){const root=page.locator(selector),nodes=
 // Wait for the actual target and completed mount, not that earlier history event.
 const canonicalRead=value=>{const url=new URL(value);return url.origin+url.pathname+'?'+new URLSearchParams([...url.searchParams].filter(([key,value])=>value!==''&&!(key==='page'&&value==='1')).sort(([a],[b])=>a.localeCompare(b))).toString();};
 async function readReady(page){await page.waitForFunction(()=>document.readyState==='complete'&&!document.getElementById('main')?.hasAttribute('aria-busy'));}
-async function readLink(page,selector){const link=page.locator(selector).first(),target=new URL(await link.getAttribute('href'),page.url()).href;await Promise.all([page.waitForURL(url=>canonicalRead(url.href)===canonicalRead(target)),link.tap()]);await readReady(page);}
+async function readLink(page,selector){const link=page.locator(selector).first(),target=new URL(await link.getAttribute('href'),page.url()).href;
+ // A rejected POST and the new GET have the same address. Wait for the
+ // draft-only link to disappear before inspecting the new settings.
+ await link.tap();
+ await link.waitFor({state:'detached'});
+ await page.waitForURL(url=>canonicalRead(url.href)===canonicalRead(target));
+ await readReady(page);
+}
 
 const route=origin=>origin+'/vereinsverwaltung/?view=settings&tab=sepa';
 async function get(page,url,status=200){const response=await page.goto(url);check(response.status()===status,'actual mandate setup HTTP '+status);if(status!==403)await page.locator('[data-member-bank-settings]').waitFor();return response;}

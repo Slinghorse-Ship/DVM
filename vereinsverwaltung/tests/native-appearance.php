@@ -287,6 +287,7 @@ try {
     appearanceCheck(!$taxAccess->depreciationEnabled(),'closing the page drops the depreciation hint');
     Db::run($manager,'INSERT INTO finance_accounts VALUES(?,?,?,?,?,?)',['budget-bank',$club,'Synthetic notice','offline',0,'2026-01-01']);
     $filters=new \Kulturhus\Verein\Finance($manager,$owner['actor']);
+    $bankOriginal=$filters->account('budget-bank');
     [,,,,$endOptions]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
     try{
         $before=$selects();
@@ -297,6 +298,13 @@ try {
         $accounts=array_column($filters->paymentAccounts(),null,'id');
         appearanceCheck($accounts['budget-bank']['balance_cents']===0 && $filters->paymentAccountOptions()===$options,
             'the bank overview still receives the full ledger balance');
+        $before=$selects();
+        appearanceCheck($filters->account('budget-bank')===$bankOriginal
+            && $filters->account('budget-bank')===$bankOriginal && $selects()===$before,
+            'journal and page filters reuse the exact original account without exposing settings or repeating queries');
+        $schedule=new \Kulturhus\Verein\FintsScheduledSync($manager,$owner['actor'],dirname(getenv('KH_NATIVE_TEST_CONFIG')));
+        appearanceCheck($schedule->overview('budget-bank')===[] && $selects()===$before+1,
+            'verified bank schedule needs one read, including the empty result');
         $before=$selects();
         appearanceCheck($filters->accountSettings('budget-bank')===['fints_read'=>1,'fints_write'=>0,'active'=>1,'tax_account'=>'','version'=>0]
             && $selects()-$before===1,'the payment page reads default switches without taking a write lock');
@@ -865,6 +873,51 @@ try {
     $expectedLinks=$finance->allocations($partial);
     $movement=$expectedLinks[0]['transaction_id'];
     $expectedMovement=$finance->transactionDetail($movement);
+    [,,,,$releaseMovement]=ManagerBridge::bindPage($manager,$guarded,$owner['token'],lockedMovement:true);
+    try{
+        $proof=$finance->originalMovement($movement);
+        $before=$selects();
+        appearanceCheck($another->transactionDetail($movement)===$expectedMovement && $selects()===$before,
+            'the locked bank original supplies the exact ordinary display row without fetching bank evidence twice');
+        appearanceCheck($another->transactionDetail($movement,true)===$proof && $selects()>$before,
+            'a physical current read is required even if the original was loaded first');
+    }finally{$releaseMovement();}
+    [,,,,$releaseMovement]=ManagerBridge::bindPage($manager,$guarded,$owner['token'],lockedMovement:true);
+    try{
+        $links=$finance->allocations($movement,true);
+        $periods=$finance->duesPeriods();
+        $before=$selects();
+        appearanceCheck($links===$expectedLinks && $another->allocations($movement,true)===$links
+            && $another->transactionDetail($movement)===$expectedMovement && $finance->duesPeriods()===$periods
+            && $selects()===$before,'bank panels reuse only the verified page movement, links and membership periods');
+        $proof=$finance->originalMovement($movement);
+        appearanceCheck($proof['id']===$movement && (int)$proof['allocated_cents']===300 && $selects()>$before,
+            'the bank original always acquires locks after a display read');
+        $before=$selects();
+        appearanceCheck($another->allocations($movement,true,true)===$links && $selects()===$before+1,
+            'the locked original still requires a current locking read of the links');
+        $before=$selects();
+        appearanceCheck($another->transactionDetail($movement,true)===$proof && $selects()>$before,
+            'explicit current detail checks always read through to the database');
+        $reopen=$finance->paymentReturnSource($movement);
+        $before=$selects();
+        appearanceCheck(!$reopen['eligible'] && $another->paymentReturnSource($movement)===$reopen && $selects()===$before,
+            'the search for a returned payment shares the locked display evidence');
+        $correction=$finance->groupReversalSource($movement);
+        appearanceCheck(!$correction['eligible'] && $selects()>$before,
+            'a document correction never inherits the decision to reopen a demand');
+    }finally{$releaseMovement();}
+    $blocker->exec('START TRANSACTION');
+    try{
+        Db::run($blocker,'SELECT id FROM finance_transactions WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$club,$movement]);
+        [,,,,$releaseMovement]=ManagerBridge::bindPage($manager,$guarded,$owner['token'],lockedMovement:true);
+        try{
+            $finance->originalMovement($movement);
+            throw new RuntimeException('An expired original was reused');
+        }catch(PDOException $busy){
+            appearanceCheck(($busy->errorInfo[1]??0)===3572,'a fresh request must respect another session editing this movement');
+        }finally{$releaseMovement();}
+    }finally{$blocker->rollBack();}
     [,,,,$releaseReceipt]=ManagerBridge::bindPage($manager,$guarded,$owner['token']);
     try{
         appearanceCheck($finance->incomingPreview($partial)['remaining_cents']===700 && $finance->allocations($partial)===$expectedLinks

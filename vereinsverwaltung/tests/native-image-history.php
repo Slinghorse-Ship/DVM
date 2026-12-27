@@ -28,7 +28,26 @@ $reader=new ImageHistory($db,new Access($db,'reader'));check($reader->page($item
 $ids=[];for($page=1;$page<=$firstPage['pages'];++$page){$part=$history->page($item['id'],$page,$firstPage['anchor'],$firstPage['total']);check(!$part['reset']&&$part['page']===$page,'unchanged original history retains requested page '.$page);$ids=[...$ids,...array_column($part['rows'],'id')];}
 check(count($ids)===131&&count(array_unique($ids))===131,'all original frames remain reachable once across page boundaries');check(!in_array($latest,array_column($firstPage['rows'],'id'),true),'approved exact original is deliberately beyond first history page');
 $publication=PublicationSnapshot::social($db,$a,$item['id'],$directory.'/media');check(array_column($publication['images'],'id')===[$latest],'publication resolves exact approved original without scanning or replacing historical frames');
-$originalRows=Db::run($db,"SELECT id,sha256,SHA2(CAST(metadata_json AS CHAR),256) AS metadata_hash FROM native_social_images WHERE club_id=? AND item_id=? ORDER BY id",[$club,$item['id']])->fetchAll();$originalHashes=[];foreach($ids as$id)$originalHashes[$id]=[hash_file('sha256',$store->file($id)['path']),hash_file('sha256',$store->jpeg($id)['path'])];
+// Sort only compact proof rows in PHP. MySQL may otherwise carry the entire JSON
+// document through a filesort when comparing a later history to the originals.
+$proof=static function()use($db,$club,$item):array {
+    $rows=Db::run($db,"SELECT id,sha256,SHA2(CAST(metadata_json AS CHAR),256) AS metadata_hash
+        FROM native_social_images WHERE club_id=? AND item_id=?",[$club,$item['id']])->fetchAll();
+    $byId=array_column($rows,null,'id');
+    ksort($byId,SORT_STRING);
+    return $byId;
+};
+$reads=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+foreach ([1,10] as $slides) {
+    $start=$reads();
+    $winners=$history->newest($item['id'],1,$original['content_hash'],'post',$slides);
+    $queries=$reads()-$start;
+    if ($slides===1) $single=$queries;
+    check($queries===$single && array_column($winners,'id')===[$latest],
+        "newest original remains exact with $slides requested frames and $queries reads");
+}
+$originalRows=$proof();
+$originalHashes=[];foreach($ids as$id)$originalHashes[$id]=[hash_file('sha256',$store->file($id)['path']),hash_file('sha256',$store->jpeg($id)['path'])];
 $control=['item'=>$item['id']];file_put_contents($directory.'/control.json',json_encode($control,JSON_THROW_ON_ERROR));chmod($directory.'/control.json',0600);$process=proc_open([...TestSupport::phpCommand(),'-d','memory_limit=16M',__FILE__,'--small-memory'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);fclose($pipes[0]);$output=stream_get_contents($pipes[1]);$errors=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$exit=proc_close($process);$bounded=json_decode($output,true);
 check($exit===0&&$errors===''&&$bounded['total']===131&&$bounded['rows']===6&&!$bounded['large_payload'],'actual 16 MiB process lists more than 38 MiB of original metadata');check($bounded['documents']===1&&$bounded['recent']===6&&$bounded['approved']===[$latest]&&$bounded['peak']<16*1048576,'actual low-memory editor and publication load bounded exact originals');
 foreach([0,[],false,'01',1000001,'1e2']as$page)denied(fn()=>$history->page($item['id'],$page),'invalid image page is rejected');foreach([[],true,'01','-1',4294967296]as$total)denied(fn()=>$history->page($item['id'],1,$firstPage['anchor'],$total),'invalid original history generation is rejected');
@@ -37,5 +56,8 @@ $last=$history->page($item['id'],999999);check($last['page']===22&&count($last['
 $older=$meta;$older['generated_at']='2019-01-01 00:00:00.000000';$copy(sprintf('%032x',8000),$older,1,'2019-01-01 00:00:00');$changed=$history->page($item['id'],2,$firstPage['anchor'],$firstPage['total']);check($changed['reset']&&$changed['page']===1&&$changed['total']===132,'added older or same-second frame resets stale page generation without losing originals');
 $thumbnail=$store->thumbnail($latest);$info=getimagesizefromstring($thumbnail);check($info[0]===320&&$info[1]===400&&$info['mime']==='image/png','private image preview contains real bounded PNG pixels');denied(fn()=>(new Images($db,new Access($db,'outsider'),$directory.'/media'))->thumbnail($latest),'foreign club cannot obtain original preview');
 $race=$workspace->save(['title'=>'Current snapshot','body'=>'Human original']);$db->beginTransaction();$db->query('SELECT COUNT(*) FROM native_social_images')->fetchColumn();$other=TestSupport::db();$otherStore=new Images($other,new Access($other,'admin'),$directory.'/media');$new=$otherStore->saveCanvas($race['id'],$race['version'],$identity['version'],0,$doc,$directory.'/canvas.png');$approved=$workspace->approve($race['id'],$race['version']);check($approved['approved_image_ids']===[$new],'approval current reads see real separately committed image after older RR snapshot');$db->rollBack();
-check(Db::run($db,'SELECT * FROM native_social_images WHERE id=?',[$first])->fetch()===$original,'earlier original row and metadata stay byte-exact');$afterRows=Db::run($db,"SELECT id,sha256,SHA2(CAST(metadata_json AS CHAR),256) AS metadata_hash FROM native_social_images WHERE club_id=? AND item_id=? AND id<>? ORDER BY id",[$club,$item['id'],sprintf('%032x',8000)])->fetchAll();check($afterRows===$originalRows,'all large historical metadata remains unchanged');foreach($originalHashes as$id=>$hashes)if(hash_file('sha256',$store->file($id)['path'])!==$hashes[0]||hash_file('sha256',$store->jpeg($id)['path'])!==$hashes[1])throw new RuntimeException('Original pixels changed.');check(true,'all 131 earlier PNG and JPEG originals remain byte-exact');
+check(Db::run($db,'SELECT * FROM native_social_images WHERE id=?',[$first])->fetch()===$original,'earlier original row and metadata stay byte-exact');$afterRows=$proof();
+check(isset($afterRows[sprintf('%032x',8000)]),'the one added history row remains present');
+unset($afterRows[sprintf('%032x',8000)]);
+check($afterRows===$originalRows,'all large historical metadata remains unchanged');foreach($originalHashes as$id=>$hashes)if(hash_file('sha256',$store->file($id)['path'])!==$hashes[0]||hash_file('sha256',$store->jpeg($id)['path'])!==$hashes[1])throw new RuntimeException('Original pixels changed.');check(true,'all 131 earlier PNG and JPEG originals remain byte-exact');
 echo "$count native image history checks passed; exact originals and actual 16 MiB process, no external services.\n";

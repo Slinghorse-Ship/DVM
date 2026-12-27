@@ -38,7 +38,7 @@ final class Settings
     public function save(Access $access,array $input,int $version):void
     {
         $access->require('website','manage');$access->require('social','manage');$club=$access->club();$lock=self::lock($club);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new DomainException('Postfach wird gerade abgerufen. Erneut versuchen.');
+        if(!Db::acquireLock($this->db, $lock))throw new DomainException('Postfach wird gerade abgerufen. Erneut versuchen.');
         try{Db::atomic($this->db,function()use($access,$input,$version,$club):void{
             $actor=$access->require('website','manage');$access->require('social','manage');
             $row=Db::run($this->db,"SELECT * FROM native_private_settings WHERE club_id=? AND purpose='social-mail' FOR UPDATE",[$club])->fetch();
@@ -62,6 +62,6 @@ final class Settings
             foreach(['target','reply_to','imap_host','imap_user','folder','since']as$key)$same=$same&&$old[$key]===$data[$key];
             $data['binding']=$same?$old['binding']:bin2hex(random_bytes(16));$data['actor']=$actor['id'];$data['authority']=$access instanceof ManagerAccess?'manager':'native';
             Db::run($this->db,"INSERT INTO native_private_settings(club_id,purpose,version,ciphertext,updated_by) VALUES(?,'social-mail',?,?,?) ON DUPLICATE KEY UPDATE version=VALUES(version),ciphertext=VALUES(ciphertext),updated_by=VALUES(updated_by)",[$club,$version+1,$this->box->seal('social-mail:'.$club,$data),$actor['id']]);
-        });}finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        });}finally{Db::releaseLock($this->db, $lock);}
     }
 }

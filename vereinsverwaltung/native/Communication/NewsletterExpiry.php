@@ -2,6 +2,7 @@
 namespace Kulturhus\Native\Communication;
 
 use Kulturhus\Native\Shared\{Db, SecretBox};
+use Kulturhus\Native\Delivery\NewsletterRecipients;
 use PDO;
 
 /** Only confirmation links determine the deadline. Profile edits cannot extend it. */
@@ -53,30 +54,10 @@ final class NewsletterExpiry
         $ids=$only??self::candidates($db,$club);
         if (!$ids) return 0;
         sort($ids,SORT_STRING);
-        return Db::atomic($db,static function()use($db,$box,$club,$ids,&$issues):int{
-            $targets=[];
-            foreach ($ids as $id) {
-                // Subscriber first, then tokens, as in redemption and renewal. Recheck after locking.
-                $s=Db::run($db,"SELECT id,email,status,confirmed_at,updated_at,updated_at<=UTC_TIMESTAMP()-INTERVAL 48 HOUR AS old_request
-                    FROM khn_newsletter_subscribers WHERE club_id=? AND id=? FOR UPDATE",[$club,$id])->fetch(PDO::FETCH_ASSOC);
-                if (!$s || !in_array($s['status'],['pending','unsubscribed'],true)) continue;
-                if ($s['status']==='pending') {
-                    if ($s['confirmed_at']!==null) continue;
-                    $tokens=Db::run($db,"SELECT expires_at<=UTC_TIMESTAMP() expired,consumed_at FROM khn_newsletter_tokens
-                        WHERE club_id=? AND subscriber_id=? AND kind='confirm' FOR UPDATE",[$club,$id])->fetchAll(PDO::FETCH_ASSOC);
-                    $expired=(bool)$s['old_request'];
-                    foreach ($tokens as $token) {
-                        if ($token['consumed_at']===null && $token['expired']!==null && !$token['expired']) continue 2;
-                        if ($token['expired']) $expired=true;
-                    }
-                    if (!$expired) continue;
-                }
-                if ($s['status']==='unsubscribed' && !str_ends_with($s['email'],'@removed.invalid')) {
-                    Db::run($db,"INSERT IGNORE INTO native_newsletter_blocks(club_id,email_hash,created_at)
-                        VALUES(?,?,UTC_TIMESTAMP())",[$club,$box->fingerprint('email:'.strtolower($s['email']))]);
-                }
-                $targets[$id]=$s;
-            }
+        // Lock existing subscriber rows before any dependent writes. A nested withdrawal
+        // keeps its caller's transaction, a standalone worker needs no manager-wide lock.
+        return Db::rowLocked($db,static function()use($db,$box,$club,$ids,&$issues):int{
+            $targets=self::lockTargets($db,$box,$club,$ids);
             if (!$targets) return 0;
 
             // Old requests can have several replaced links. Match the encrypted subscriber ID,
@@ -85,67 +66,94 @@ final class NewsletterExpiry
             $empty=[];
             $hasWithdrawal=in_array('unsubscribed',array_column($targets,'status'),true);
             $kinds=$hasWithdrawal ? "'confirm','renewal','reminder','campaign'" : "'confirm','renewal','reminder'";
-            $cursor='';
-            do {
-                $page=Db::run($db,"SELECT id,ciphertext FROM native_delivery_jobs WHERE club_id=? AND id>?
-                    AND kind IN ($kinds) ORDER BY id LIMIT 25",[$club,$cursor])->fetchAll(PDO::FETCH_ASSOC);
-                foreach ($page as $job) {
-                    $cursor=$job['id'];
-                    $payload=self::payload($box,$club,$cursor,$job['ciphertext'],$issues);
-                    if($payload===null)continue;
-                    if ($hasWithdrawal && $payload===[]) $empty[]=$cursor;
-                    $id=$payload['subscriber']??'';
-                    if (isset($targets[$id])) $jobs[$cursor]=$id;
+            // The index narrows candidates only. Stream legacy rows until the worker has
+            // indexed them and always authenticate the sealed binding again under lock.
+            $keys=[];
+            foreach ($targets as $target) $keys[]=NewsletterRecipients::key($box,$club,$target['id']);
+            if ($hasWithdrawal) $keys[]=NewsletterRecipients::EMPTY_CONFIRMATION;
+            $marks=self::marks($keys);
+            $rows=Db::stream($db,"SELECT id,kind,ciphertext FROM native_delivery_jobs FORCE INDEX (delivery_recipient)
+                WHERE club_id=? AND (recipient_key IS NULL OR recipient_key IN ($marks)) AND kind IN ($kinds)",
+                [$club,...$keys]);
+            foreach ($rows as $job) {
+                $jobId=$job['id'];
+                $payload=self::payload($box,$club,$jobId,$job['ciphertext'],$issues);
+                if ($payload===null) continue;
+                if ($hasWithdrawal && $payload===[] && in_array($job['kind'],['confirm','reminder'],true)) {
+                    $empty[]=$jobId;
                 }
-            } while (count($page)===25);
-            foreach ($jobs as $job=>$id) {
-                $j=Db::run($db,"SELECT kind,status,ciphertext FROM native_delivery_jobs WHERE club_id=? AND id=? FOR UPDATE",[$club,$job])->fetch();
-                if (!$j) continue;
-                $locked=self::payload($box,$club,$job,$j['ciphertext'],$issues);
-                if (($locked['subscriber']??null)!==$id) {
-                    unset($targets[$id]);
-                    if($locked!==null)++$issues;
-                    continue;
+                $id=$payload['subscriber']??'';
+                if (isset($targets[$id])) $jobs[$jobId]=$id;
+            }
+            unset($job,$payload);
+            ksort($jobs,SORT_STRING);
+            sort($empty,SORT_STRING);
+            $campaigns=[];
+            // A processing job protects the entire recipient, including earlier matched jobs.
+            // Recheck the encrypted binding after locking, in primary key order across all pages.
+            foreach (array_chunk($jobs,100,true) as $group) {
+                $marks=self::marks($group);
+                $rows=Db::stream($db,"SELECT id,kind,status,ciphertext FROM native_delivery_jobs FORCE INDEX (PRIMARY)
+                    WHERE club_id=? AND id IN ($marks) ORDER BY id FOR UPDATE",[$club,...array_keys($group)]);
+                foreach ($rows as $j) {
+                    $job=$j['id'];
+                    $id=$group[$job];
+                    unset($group[$job]);
+                    $locked=self::payload($box,$club,$job,$j['ciphertext'],$issues);
+                    if (($locked['subscriber']??null)!==$id) {
+                        unset($targets[$id]);
+                        if($locked!==null)++$issues;
+                    } elseif ($j['status']==='processing') {
+                        unset($targets[$id]);
+                    } elseif ($j['kind']==='campaign') {
+                        $campaigns[$job]=$id;
+                        unset($jobs[$job]);
+                    } elseif (!in_array($j['kind'],['confirm','reminder','renewal'],true)) {
+                        unset($jobs[$job]);
+                    }
                 }
-                if ($j['status']==='processing') unset($targets[$id]);
+                unset($j,$locked);
+                // A concurrent cleanup may have removed jobs between the scan and the lock.
+                foreach ($group as $missing=>$id) unset($jobs[$missing]);
             }
             if (!$targets) return 0;
             $removed=[];
             // Legacy withdrawals wiped the body but left an empty confirmation in the manager.
-            foreach ($empty as $job) {
-                $j=Db::run($db,"SELECT ciphertext FROM native_delivery_jobs WHERE club_id=? AND id=? AND kind IN ('confirm','reminder')
-                    AND status<>'processing' FOR UPDATE",[$club,$job])->fetchColumn();
-                if (is_string($j) && self::payload($box,$club,$job,$j,$issues)===[]) {
-                    Db::run($db,"DELETE FROM native_delivery_jobs WHERE club_id=? AND id=?",[$club,$job]);
+            foreach (array_chunk($empty,100) as $group) {
+                $marks=self::marks($group);
+                $rows=Db::stream($db,"SELECT id,ciphertext FROM native_delivery_jobs FORCE INDEX (PRIMARY)
+                    WHERE club_id=? AND id IN ($marks) AND kind IN ('confirm','reminder')
+                    AND status<>'processing' ORDER BY id FOR UPDATE",[$club,...$group]);
+                $erase=[];
+                foreach ($rows as $j) {
+                    if (self::payload($box,$club,$j['id'],$j['ciphertext'],$issues)===[]) $erase[]=$j['id'];
                 }
+                if (!$erase) continue;
+                $marks=self::marks($erase);
+                Db::run($db,"DELETE FROM native_delivery_jobs WHERE club_id=? AND id IN ($marks)
+                    AND kind IN ('confirm','reminder') AND status<>'processing'",[$club,...$erase]);
+                $removed+=array_fill_keys($erase,true);
             }
-            foreach ($targets as $id=>$row) {
-                $args=[$club,$id];
-                $prior=Db::run($db,"SELECT 1 FROM khn_newsletter_consent_events WHERE club_id=? AND subscriber_id=?
-                    AND action IN ('admin_unsubscribed','unsubscribed') LIMIT 1",$args)->fetchColumn();
-                if (($row['status']==='pending' && $prior) && !str_ends_with($row['email'],'@removed.invalid')) {
-                    Db::run($db,"INSERT IGNORE INTO native_newsletter_blocks(club_id,email_hash,created_at)
-                        VALUES(?,?,UTC_TIMESTAMP())",[$club,$box->fingerprint('email:'.strtolower($row['email']))]);
-                }
-                // Keep the membership application's completion marker so it cannot enqueue again.
-                Db::run($db,"UPDATE native_application_newsletters SET subscriber_id=NULL,job_id=NULL,status='blocked'
-                    WHERE club_id=? AND subscriber_id=?",$args);
-                foreach (['native_newsletter_renewals','native_newsletter_renewal_events','native_newsletter_confirmation_batches',
-                          'khn_newsletter_tokens','khn_newsletter_consent_events'] as $table) {
-                    Db::run($db,"DELETE FROM $table WHERE club_id=? AND subscriber_id=?",$args);
-                }
-                Db::run($db,"DELETE FROM khn_newsletter_subscribers WHERE club_id=? AND id=? AND status IN ('pending','unsubscribed')",$args);
+            self::eraseTargets($db,$box,$club,$targets);
+            foreach (array_chunk($jobs,100,true) as $group) {
+                $erase=array_filter($group,static fn($id)=>isset($targets[$id]));
+                if (!$erase) continue;
+                $marks=self::marks($erase);
+                $deleted=Db::run($db,"DELETE FROM native_delivery_jobs WHERE club_id=? AND id IN ($marks)
+                    AND kind IN ('confirm','reminder','renewal')",[$club,...array_keys($erase)]);
+                if ($deleted->rowCount()!==count($erase)) throw new \RuntimeException('Newsletter-Aufträge erneut prüfen.');
+                $removed+=$erase;
             }
-            foreach ($jobs as $job=>$id) {
-                if (!isset($targets[$id])) continue;
-                $deleted=Db::run($db,"DELETE FROM native_delivery_jobs WHERE club_id=? AND id=? AND kind IN ('confirm','reminder','renewal')",[$club,$job]);
-                if ($deleted->rowCount()) {
-                    $removed[$job]=true;
-                } else {
-                    Db::run($db,"UPDATE native_delivery_jobs SET reason='consent_withdrawn',external_id=NULL,
-                        status=IF(status='pending','cancelled',status),ciphertext=? WHERE club_id=? AND id=? AND kind='campaign'",
-                        [$box->seal('job:'.$club.':'.$job,[]),$club,$job]);
-                }
+            foreach (array_chunk($campaigns,100,true) as $group) {
+                $redact=array_filter($group,static fn($id)=>isset($targets[$id]));
+                if (!$redact) continue;
+                $values=[];
+                foreach ($redact as $job=>$id) array_push($values,$job,$box->seal('job:'.$club.':'.$job,[]));
+                $cases=str_repeat(' WHEN ? THEN ?',count($redact));
+                $marks=self::marks($redact);
+                Db::run($db,"UPDATE native_delivery_jobs SET reason='consent_withdrawn',external_id=NULL,recipient_key='',
+                    status=IF(status='pending','cancelled',status),ciphertext=CASE id $cases END
+                    WHERE club_id=? AND id IN ($marks) AND kind='campaign'",[...$values,$club,...array_keys($redact)]);
             }
             if ($removed) {
                 $batches=Db::run($db,"SELECT id,job_ids FROM native_newsletter_confirmation_batches WHERE club_id=? AND subscriber_id='' FOR UPDATE",[$club]);
@@ -165,5 +173,84 @@ final class NewsletterExpiry
             }
             return count($targets);
         });
+    }
+
+    private static function marks(array $rows):string
+    {
+        return implode(',',array_fill(0,count($rows),'?'));
+    }
+
+    /** Subscriber before links, as in redemption. Never act on the earlier candidate snapshot alone. */
+    private static function lockTargets(PDO $db,SecretBox $box,string $club,array $ids):array
+    {
+        $targets=[];
+        foreach (array_chunk($ids,100) as $group) {
+            $marks=self::marks($group);
+            $rows=Db::run($db,"SELECT id,email,status,confirmed_at,updated_at<=UTC_TIMESTAMP()-INTERVAL 48 HOUR AS old_request
+                FROM khn_newsletter_subscribers FORCE INDEX (PRIMARY)
+                WHERE club_id=? AND id IN ($marks) ORDER BY id FOR UPDATE",[$club,...$group])->fetchAll(PDO::FETCH_ASSOC);
+            $pending=$withdrawn=[];
+            foreach ($rows as $s) {
+                if ($s['status']==='unsubscribed') {
+                    $withdrawn[]=$s['email'];
+                    $targets[$s['id']]=$s;
+                } elseif ($s['status']==='pending' && $s['confirmed_at']===null) {
+                    $pending[$s['id']]=$s;
+                }
+            }
+            self::suppress($db,$box,$club,$withdrawn);
+            if (!$pending) continue;
+            $marks=self::marks($pending);
+            $links=Db::run($db,"SELECT subscriber_id,expires_at<=UTC_TIMESTAMP() expired,consumed_at FROM khn_newsletter_tokens
+                WHERE club_id=? AND subscriber_id IN ($marks) AND kind='confirm'
+                ORDER BY subscriber_id,token_hash FOR UPDATE",[$club,...array_keys($pending)]);
+            while ($link=$links->fetch(PDO::FETCH_ASSOC)) {
+                $id=$link['subscriber_id'];
+                if (!isset($pending[$id])) continue;
+                if ($link['consumed_at']===null && $link['expired']!==null && !$link['expired']) unset($pending[$id]);
+                elseif ($link['expired']) $pending[$id]['old_request']=true;
+            }
+            foreach ($pending as $id=>$row) if ($row['old_request']) $targets[$id]=$row;
+        }
+        return $targets;
+    }
+
+    /** At most one locked group. Keep existing suppression dates when a worker retries. */
+    private static function suppress(PDO $db,SecretBox $box,string $club,array $emails):void
+    {
+        $hashes=[];
+        foreach ($emails as $email) {
+            if (!str_ends_with($email,'@removed.invalid')) $hashes[]=$box->fingerprint('email:'.strtolower($email));
+        }
+        if (!$hashes) return;
+        sort($hashes,SORT_STRING);
+        $args=[];
+        foreach ($hashes as $hash) array_push($args,$club,$hash);
+        $values=implode(',',array_fill(0,count($hashes),'(?,?,UTC_TIMESTAMP())'));
+        Db::run($db,"INSERT IGNORE INTO native_newsletter_blocks(club_id,email_hash,created_at) VALUES $values",$args);
+    }
+
+    private static function eraseTargets(PDO $db,SecretBox $box,string $club,array $targets):void
+    {
+        foreach (array_chunk($targets,100,true) as $group) {
+            $marks=self::marks($group);
+            $args=[$club,...array_keys($group)];
+            $prior=Db::run($db,"SELECT DISTINCT subscriber_id FROM khn_newsletter_consent_events
+                WHERE club_id=? AND subscriber_id IN ($marks) AND action IN ('admin_unsubscribed','unsubscribed')",$args);
+            $withdrawn=[];
+            foreach ($prior->fetchAll(PDO::FETCH_COLUMN) as $id) {
+                if ($group[$id]['status']==='pending') $withdrawn[]=$group[$id]['email'];
+            }
+            self::suppress($db,$box,$club,$withdrawn);
+            // Keep the membership application's completion marker so it cannot enqueue again.
+            Db::run($db,"UPDATE native_application_newsletters SET subscriber_id=NULL,job_id=NULL,status='blocked'
+                WHERE club_id=? AND subscriber_id IN ($marks)",$args);
+            foreach (['native_newsletter_renewals','native_newsletter_renewal_events','native_newsletter_confirmation_batches',
+                      'khn_newsletter_tokens','khn_newsletter_consent_events'] as $table) {
+                Db::run($db,"DELETE FROM $table WHERE club_id=? AND subscriber_id IN ($marks)",$args);
+            }
+            Db::run($db,"DELETE s FROM khn_newsletter_subscribers s FORCE INDEX (PRIMARY) WHERE club_id=? AND id IN ($marks)
+                AND status IN ('pending','unsubscribed')",$args);
+        }
     }
 }

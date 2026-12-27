@@ -24,7 +24,7 @@ final class CatalogBillingAutomation
     public static function today():string{return(new DateTimeImmutable('now',new DateTimeZone('Europe/Berlin')))->format('Y-m-d');}
     private function read(callable $operation):mixed
     {
-        try{return Transactions::run($this->db,$operation);}catch(\PDOException $failure){if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Tarifautomatik wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw$failure;}
+        try{return Transactions::read($this->db,$operation);}catch(\PDOException $failure){if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Tarifautomatik wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw$failure;}
     }
     public function get(string $id):?array
     {
@@ -77,15 +77,44 @@ final class CatalogBillingAutomation
         });
     }
     private function lockClub(string $club):void{$q=$this->db->prepare('SELECT id FROM clubs WHERE id=? FOR UPDATE');$q->execute([$club]);if(!$q->fetchColumn())throw new DomainException('Eigenen Verein auswählen.');}
-    private function advance(string $club,array $plan):void
-    {
-        $next=self::nextDate($plan['next_on'],(int)$plan['interval_months'],(int)$plan['schedule_day']);$q=$this->db->prepare('UPDATE native_catalog_automation SET next_on=?,changed_at=UTC_TIMESTAMP(6) WHERE club_id=? AND assignment_id=?');$q->execute([$next,$club,$plan['assignment_id']]);
-    }
     public static function nextDate(string $day,int $months,int $scheduleDay):string
     {
         if(!in_array($months,[1,3,6,12],true)||$scheduleDay<1||$scheduleDay>31)throw new DomainException('Abrechnungsrhythmus prüfen.');
         $start=self::date($day)->modify('first day of this month')->modify('+'.$months.' months');return$start->setDate((int)$start->format('Y'),(int)$start->format('n'),min($scheduleDay,(int)$start->format('t')))->format('Y-m-d');
     }
+    /** Classify only failures from the work itself, after the outer transaction ended. */
+    private function attempt(string $club,callable $work,bool $allowReview=false):string
+    {
+        $workFailure=null;
+        try{
+            return Transactions::run($this->db,function()use($club,$work,&$workFailure):string{
+                try{
+                    // Serialize the shared receipt counter. NOWAIT here would skip unrelated plans
+                    // just because another worker is finishing a different period in the same club.
+                    $this->lockClub($club);
+                    $actor=$this->actor();
+                    if($actor['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+                    return Database::withTableCache($this->db,fn()=>$work($actor));
+                }catch(DomainException|\PDOException $failure){
+                    $workFailure=$failure;
+                    throw $failure;
+                }
+            });
+        }catch(DomainException|\PDOException $failure){
+            // Never interpret BEGIN, COMMIT or rollback failures as a safe retry or a review.
+            if($failure!==$workFailure||$this->db->inTransaction())throw $failure;
+            // AssignmentPrices and CatalogBilling wrap NOWAIT/timeout errors for the UI.
+            for($cause=$failure;$cause!==null;$cause=$cause->getPrevious()){
+                if($cause instanceof \PDOException){
+                    if(in_array((int)($cause->errorInfo[1]??0),[1205,1213,3572],true))return 'skipped';
+                    throw $failure;
+                }
+            }
+            if(!$allowReview)throw $failure;
+            return 'review';
+        }
+    }
+
     /** One due period per plan per bounded invocation; missed periods remain explicit. */
     public function run(?string $today=null,int $limit=20):array
     {
@@ -93,24 +122,19 @@ final class CatalogBillingAutomation
         $a=$this->actor();$today??=self::today();self::date($today);if($today>self::today()||$limit<1||$limit>20)throw new DomainException('Lokales Laufdatum und Limit prüfen.');
         $q=$this->db->prepare("SELECT assignment_id,version,next_on FROM native_catalog_automation WHERE club_id=? AND status='active' AND next_on<=? ORDER BY next_on,assignment_id LIMIT ".$limit);$q->execute([$a['club_id'],$today]);$candidates=$q->fetchAll(PDO::FETCH_ASSOC);$out=['billed'=>0,'existing'=>0,'paused'=>0,'skipped'=>0];
         foreach($candidates as$candidate){
-            try{$status=Transactions::run($this->db,function()use($a,$today,$candidate){
-                $this->lockClub($a['club_id']);$fresh=$this->actor();if($fresh['club_id']!==$a['club_id'])throw new DomainException('Vereinszuordnung inzwischen geändert.');$a=$fresh;
-                $q=$this->db->prepare('SELECT * FROM native_catalog_automation WHERE club_id=? AND assignment_id=? FOR UPDATE');$q->execute([$a['club_id'],$candidate['assignment_id']]);$plan=$q->fetch(PDO::FETCH_ASSOC);
-                if(!$plan||$plan['status']!=='active'||$plan['next_on']!==$candidate['next_on']||(int)$plan['version']!==(int)$candidate['version'])return 'skipped';
-                $author=Permissions::actor($this->db,$plan['approved_by']);if($author['club_id']!==$a['club_id']||$author['finance_access']!=='write'||$author['members_access']==='none')throw new DomainException('Freigabeberechtigung geändert.');
-                $quote=(new CatalogBilling($this->db,$this->actorId))->review([$plan['assignment_id']],$plan['next_on'],$plan['mode'],null,true)[0];
-                if(!hash_equals($plan['source_hash'],$quote['source_fingerprint']))throw new DomainException('Preisgrundlage geändert.');
-                $q=$this->db->prepare('SELECT id FROM native_catalog_automation_runs WHERE club_id=? AND assignment_id=? AND scheduled_on=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$plan['assignment_id'],$plan['next_on']]);
-                if($q->fetchColumn()){$this->advance($a['club_id'],$plan);return 'existing';}
-                $due=self::date($plan['next_on'])->modify('+'.$plan['due_days'].' days')->format('Y-m-d');$key=bin2hex(random_bytes(16));
-                if($quote['charge']){$entry=$quote['charge']['entry_id'];$status='existing';}
-                else{$entry=(new Finance($this->db,$this->actorId))->createCatalogCharges([['assignment_id'=>$quote['assignment_id'],'fingerprint'=>$quote['fingerprint']]],$plan['next_on'],$due,$plan['mode'],null,$key)[0];$status='billed';}
-                unset($quote['charge']);$q=$this->db->prepare('INSERT INTO native_catalog_automation_runs VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))');$q->execute([$a['club_id'],$key,$plan['assignment_id'],$plan['next_on'],$plan['version'],$status,$entry,json_encode($quote,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$a['id']]);
-                $this->advance($a['club_id'],$plan);return$status;
-            });++$out[$status];}
-            catch(DomainException){
-                Transactions::run($this->db,function()use($a,$candidate,&$out){$this->lockClub($a['club_id']);if($this->actor()['club_id']!==$a['club_id'])throw new DomainException('Vereinszuordnung inzwischen geändert.');$q=$this->db->prepare("UPDATE native_catalog_automation SET status='paused',reason='review',version=version+1,changed_at=UTC_TIMESTAMP(6) WHERE club_id=? AND assignment_id=? AND version=? AND next_on=? AND status='active'");$q->execute([$a['club_id'],$candidate['assignment_id'],$candidate['version'],$candidate['next_on']]);if($q->rowCount())++$out['paused'];else++$out['skipped'];});
+            $status=$this->attempt($a['club_id'],function(array $a)use($candidate):string{
+                return (new Finance($this->db,$this->actorId))->billScheduledPeriod(
+                    $a['club_id'],$candidate['assignment_id'],(int)$candidate['version'],$candidate['next_on']
+                );
+            },allowReview:true);
+            if($status==='review'){
+                $status=$this->attempt($a['club_id'],function(array $a)use($candidate):string{
+                    $q=$this->db->prepare("UPDATE native_catalog_automation SET status='paused',reason='review',version=version+1,changed_at=UTC_TIMESTAMP(6) WHERE club_id=? AND assignment_id=? AND version=? AND next_on=? AND status='active'");
+                    $q->execute([$a['club_id'],$candidate['assignment_id'],$candidate['version'],$candidate['next_on']]);
+                    return $q->rowCount()?'paused':'skipped';
+                });
             }
+            ++$out[$status];
         }
         return$out;
     }

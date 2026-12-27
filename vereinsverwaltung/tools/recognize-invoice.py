@@ -769,6 +769,21 @@ def main():
         import resource
         resource.setrlimit(resource.RLIMIT_CPU,(70,75));resource.setrlimit(resource.RLIMIT_FSIZE,(64*1024*1024,64*1024*1024));resource.setrlimit(resource.RLIMIT_AS,(1024*1024*1024,1024*1024*1024))
     except ImportError: pass
+    if request.get('mode')=='report_text':
+        if mime!='application/pdf': raise RecognitionError('PDF erforderlich.')
+        import pypdfium2 as pdfium
+        texts=[]
+        with pdfium.PdfDocument(source.read_bytes()) as pdf:
+            if not 1<=len(pdf)<=12: raise RecognitionError('Bericht zu umfangreich.')
+            for page in pdf:
+                try:
+                    textpage=page.get_textpage()
+                    try:
+                        if textpage.count_chars()>50000: raise RecognitionError('Berichtsseite zu umfangreich.')
+                        texts.append(textpage.get_text_range())
+                    finally: textpage.close()
+                finally: page.close()
+        return {'state':'ready','text':'\n'.join(texts)}
     if mime=='application/pdf':
         from invoice_embedded_xml import extract
         try: embedded=extract(source.read_bytes())

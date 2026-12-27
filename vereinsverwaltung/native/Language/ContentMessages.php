@@ -5,6 +5,18 @@ namespace Kulturhus\Native\Language;
 final class ContentMessages
 {
  public const ENGLISH=[
+        'Veranstaltungen & Tickets'=>'Events and tickets',
+        'Ticketverkauf'=>'Ticket sales',
+        'Zahlung für eigene Tickets'=>'Payment for in-house tickets',
+        'Übernommene Termine automatisch auf der Website veröffentlichen'=>'Automatically publish imported events on the website',
+        'Veranstaltungsablauf speichern'=>'Save event workflow',
+        'Eigene Website-Termine'=>'Own website events',
+        'Eventbrite und Facebook · automatischer Abgleich'=>'Eventbrite and Facebook · automatic sync',
+        'Facebook · Meta-Abgleich'=>'Facebook · Meta sync',
+        'Eventbrite · direkter Abgleich'=>'Eventbrite · direct sync',
+        'Eigenes Ticketsystem'=>'In-house ticket system',
+        'Kein Ticketverkauf'=>'No ticket sales',
+        'Nur kostenlose Tickets'=>'Free tickets only',
   'Finanzeinstellungen'=>'Finance settings',
   'Alle Story-Bilder dieser Fassung zuerst speichern und prüfen.'=>'Save and review all story images for this version first.',
   'Story anlegen'=>'Create story','Angaben zur Story'=>'Story details','Weitere Story-Angaben'=>'More story details','Zusätzliche Angaben (optional)'=>'Additional details (optional)',
@@ -20,6 +32,7 @@ final class ContentMessages
   'Die Bildvorschau benötigt ein passendes Foto und ausreichend kurzen Text.'=>'The image preview requires a suitable photo and text that fits.',
         'Die Testmail geht nur an die hier eingegebene Adresse.'=>'The test email is sent only to the address entered here.',
         'Testmail senden'=>'Send test email','Zielgruppe'=>'Audience','{count} bestätigte Empfänger'=>'{count} confirmed recipients','Für diese Zielgruppe sind noch keine bestätigten Empfänger vorhanden.'=>'There are no confirmed recipients for this audience yet.',
+        'Versand für {count} Empfänger eingeplant. Den Stand siehst du im Zustellverlauf.'=>'Delivery scheduled for {count} recipients. Check delivery history for progress.',
         'Versand planen'=>'Schedule delivery','Veröffentlichung planen'=>'Schedule publication',
         'Bearbeitungsschritte'=>'Editing steps','1. Text & Angaben'=>'1. Text and details','2. Gestaltung'=>'2. Design','3. Veröffentlichung'=>'3. Publication',
         'Bild oder Video auswählen und die Gestaltung hier speichern.'=>'Choose an image or video and save its design here.',

@@ -10,6 +10,7 @@ use Kulturhus\Verein\{Database,Registry,WebsiteContactStatus};
 
 $db=\Kulturhus\Native\TestSupport::db();Database::migrate($db);
 \Kulturhus\Native\Integration\Schema::install($db);
+\Kulturhus\Native\Auth\Schema::install($db);
 \Kulturhus\Native\Communication\Schema::install($db);
 $db->exec("INSERT INTO clubs VALUES('status-a','Synthetic own club'),('status-b','Synthetic other club');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('status-admin','status-a','members',1),('status-other','status-b','members',1),('status-member','status-a','member',0),('status-editor','status-a','editor',0)");
 $registry=new Registry($db,'status-admin');$otherRegistry=new Registry($db,'status-other');
@@ -46,12 +47,12 @@ Db::run($db,"UPDATE contacts SET archived_at=UTC_TIMESTAMP() WHERE id=?",[$dupli
 $check($read()['state']==='available'&&$read()['shared_address_profiles']===1,'archived duplicate is excluded from the current profile count');
 $press->save(array_replace($pressRow,['active'=>false]),1);$check($read()['press'][0]['active']===0,'press deactivation is reflected on the next read');
 $subscribers->issueUnsubscribe($subscriber['id'],static function(string $t)use(&$token):void{$token=$t;});$check($subscribers->unsubscribe($token),'actual native consent withdrawal succeeds');
-$check($read()['matches'][0]['status']==='unsubscribed','withdrawal is immediately reflected without cache');
+$check($read()['matches']===[],'withdrawal is immediately reflected without cache');
 Db::run($db,'UPDATE actors SET active=0 WHERE id=?',['status-member']);$deny(fn()=>$member->forContact($person),'current account suspension prevents a previously authorized read');Db::run($db,'UPDATE actors SET active=1 WHERE id=?',['status-member']);
 $snapshot=static function()use($db):array{$out=[];foreach(['contacts','actors','khn_newsletter_subscribers','khn_newsletter_tokens','khn_newsletter_consent_events','khn_press_contacts','native_manager_identities','audit_events'] as $table)$out[$table]=hash('sha256',json_encode($db->query('SELECT * FROM '.$table)->fetchAll(),JSON_THROW_ON_ERROR));return $out;};
 $before=$snapshot();$read();$member->forContact($person);$check($before===$snapshot(),'status reads preserve all profile, consent, token, identity and audit originals');
 $profile=$registry->contact($person);$_SESSION=['actor'=>'status-admin'];ob_start();require dirname(__DIR__).'/views/Website/website-contact-status.php';$html=ob_get_clean();
-$check(str_contains($html,'Abgemeldet')&&str_contains($html,'Own &lt;Outlet&gt; (inaktiv)'),'actual member widget renders current consent, inactive press and escaped outlet');
+$check(str_contains($html,'keine Newsletter-Anmeldung')&&str_contains($html,'Own &lt;Outlet&gt; (inaktiv)'),'actual member widget renders current consent, inactive press and escaped outlet');
 $check(!str_contains($html,'nicht erreichbar')&&!str_contains($html,'Bestätigungslink'),'native status never claims an unavailable legacy transport or an unproven consent source');
 Db::run($db,'UPDATE contacts SET email=?,version=version+1 WHERE id=?',['new-address@example.invalid',$person]);$check($read()['matches']===[]&&$read()['press']===[],'changed profile address cannot retain status from an old address');
 putenv('KH_NATIVE_MANAGER=0');$check((new WebsiteContactStatus($db,'status-admin'))->forContact($person)['state']==='unavailable','unconfigured synthetic compatibility view cannot read native recipients');

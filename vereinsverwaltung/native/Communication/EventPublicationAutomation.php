@@ -19,7 +19,7 @@ final class EventPublicationAutomation
             throw new DomainException('Beginn der automatischen Veranstaltungsveröffentlichung prüfen.');
         }
         $lock = 'event-publish:'.substr(hash('sha256', $club), 0, 45);
-        if ((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn() !== 1) return $summary;
+        if (!Db::acquireLock($this->db, $lock)) return $summary;
         try {
             $settings = Db::run($this->db, 'SELECT * FROM native_social_event_preparation_settings
                 WHERE club_id=? AND enabled=1', [$club])->fetch();
@@ -151,7 +151,7 @@ final class EventPublicationAutomation
             }
             return $summary;
         } finally {
-            Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);
+            Db::releaseLock($this->db, $lock);
         }
     }
 }

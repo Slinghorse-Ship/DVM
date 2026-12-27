@@ -12,7 +12,8 @@
  const scripts = new Map(), styles = new Map(), styleLoads = new Map();
  const session = crypto.randomUUID();
  let current = location.href, position = 0, generation = 0, revision = 0;
- let pending, traversal, committing = false, nativeSubmit = false;
+ const discardStyle = new WeakMap();
+ let pending, busyOwner, traversal, committing = false, nativeSubmit = false;
  let baselines = new WeakMap(), editStates = new WeakMap();
  const dirtyForms = new Set();
  const approvedPageSubmits = new WeakSet();
@@ -70,7 +71,19 @@
   }
   return scripts.get(url);
  }
- async function prepareAssets(doc) {
+ // Shared downloads may still be needed by a newer request. Stop waiting for
+ // the old request immediately and let only the current page commit changes.
+ async function prepareAssets(doc, signal) {
+  if (signal.aborted) throw new DOMException('Navigation cancelled','AbortError');
+  let cancel;
+  const aborted = new Promise((_,reject) => {
+   cancel = () => reject(new DOMException('Navigation cancelled','AbortError'));
+   signal.addEventListener('abort',cancel,{once:true});
+  });
+  try {return await Promise.race([stageAssets(doc,signal),aborted]);}
+  finally {signal.removeEventListener('abort',cancel);}
+ }
+ async function stageAssets(doc, signal) {
   const needed = new Map(), readyStyles = [];
   let previous;
   for (const node of doc.querySelectorAll('link[rel="stylesheet"]')) {
@@ -86,10 +99,20 @@
     link.media = 'not all';
     styles.set(url,link);
     const ready = new Promise((resolve,reject) => {
-     const timer = setTimeout(() => {link.remove();reject(new Error('Stylesheet timeout'));},15000);
-     link.onload = () => {clearTimeout(timer);resolve();};
-     link.onerror = () => {clearTimeout(timer);link.remove();reject(new Error('Stylesheet unavailable'));};
-     document.head.append(link);
+     const finish = error => {
+      clearTimeout(timer);
+      discardStyle.delete(link);
+      link.onload = link.onerror = null;
+      if (error) {link.remove();reject(error);} else resolve();
+     };
+     const timer = setTimeout(() => finish(new Error('Stylesheet timeout')),15000);
+     discardStyle.set(link,() => finish(new DOMException('Stylesheet superseded','AbortError')));
+     link.onload = () => finish();
+     link.onerror = () => finish(new Error('Stylesheet unavailable'));
+     // Insert the inactive sheet at its target position. Appending a missing
+     // first sheet would force every common sheet behind it to reload as well.
+     if (previous) previous.after(link);
+     else document.head.insertBefore(link,document.head.querySelector('link[rel="stylesheet"]'));
     });
     styleLoads.set(url,ready);
     ready.catch(() => {if(styles.get(url) === link) {styles.delete(url);styleLoads.delete(url);}});
@@ -100,6 +123,7 @@
   }
   await Promise.all(readyStyles);
   for (const node of doc.querySelectorAll('script')) {
+   if (signal.aborted) return null;
    if (node.closest('noscript')) continue;
    if (!node.src) {if (!node.type || /(?:java|ecma)script|module/.test(node.type)) throw new Error('Inline page script rejected');continue;}
    const {url,asset} = assetFor(node); await loadScript(url,asset);
@@ -173,7 +197,12 @@
   // Activate prepared styles without detaching them, then retire old copies.
   for (const link of needed.values()) link.media = '';
   for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
-   try {const {url} = assetFor(link);if (needed.get(url) !== link) link.remove();} catch { /* Not a manager stylesheet. */ }
+   let url;
+   try {({url} = assetFor(link));} catch {continue;}
+   if (needed.get(url) !== link) {
+    const discard = discardStyle.get(link);
+    if (discard) discard(); else link.remove();
+   }
   }
   for (const [url] of styles) {if (!needed.has(url)) {styles.delete(url);styleLoads.delete(url);}}
   const restoreChrome = refreshChrome(doc);
@@ -216,7 +245,7 @@
   }
   // Standalone pages must remain full documents in browser history.
   if (options.fullPage || !eligible(new URL(current))) return navigateDocument(url, options);
-  const main = document.getElementById('main');main.setAttribute('aria-busy','true');
+  const main = document.getElementById('main');busyOwner = controller;main.setAttribute('aria-busy','true');
   const timer = setTimeout(() => controller.abort(),20000);
   let overloaded = false;
   try {
@@ -237,7 +266,7 @@
    // The dirty-form confirmation above and the final edit checks still apply.
    const reuseAssets = reuse && next.reuseAssets === true && !Object.hasOwn(next,'assets');
    const updated = !reuseAssets && JSON.stringify(next.assets) !== JSON.stringify(config.assets);
-   const needed = updated ? null : await prepareAssets(doc);
+   const needed = updated ? null : await prepareAssets(doc,controller.signal);
    if (request !== generation || before !== revision || controller.signal.aborted || pageSignature() !== beforeSignature) return false;
    const finalUrl = new URL(response.url);if (url.hash) finalUrl.hash = url.hash;
    const destination = finalUrl.href;
@@ -276,7 +305,10 @@
    }
    failure(error.name === 'AbortError' ? uiText('Der Bereich antwortet nicht rechtzeitig. Deine Eingaben bleiben erhalten. Bitte erneut versuchen.') : undefined);
    return false;
-  } finally {clearTimeout(timer);main.removeAttribute('aria-busy');}
+  } finally {
+   clearTimeout(timer);
+   if (busyOwner === controller) {busyOwner = null;main.removeAttribute('aria-busy');}
+  }
  }
  const markClean = form => {if (form instanceof HTMLFormElement) {baselines.set(form,signature(form));editStates.set(form,editingSignature(form));if(form.hasAttribute('data-unsaved-changes'))dirtyForms.add(form);else dirtyForms.delete(form);}};
  const updateUrl = target => {
@@ -368,7 +400,7 @@
   navigate(target.href,{
    // The sidebar and module picker use the same lifecycle as live controls.
    // Linked document details can also reuse the shell and its PDF viewer lifecycle.
-   fullPage:!link.closest('#navigation .subnav, #menu-search-results, .module-navigation nav, .language-tabs, .doc-attached-list a[href*="doc="]'),
+   fullPage:!link.closest('#navigation .subnav, #menu-search-results, .module-navigation nav, .language-tabs, a[data-application-setup-link], [data-account-panel="api"] .account-panel-body a, .doc-attached-list a[href*="doc="]'),
    discardForm:link.hasAttribute('data-appearance-discard')?link.closest('form[data-appearance-form]'):null
   });
  });

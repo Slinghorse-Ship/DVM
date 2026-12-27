@@ -13,11 +13,21 @@ trait DuesReview
             static fn($s)=>mb_strlen($s)>=3&&!in_array($s,['familie','und','beitrag','mitglied','jahresbeitrag','mitgliedsbeitrag'],true))));
     }
 
+    private ?\WeakMap $pageDuesPeriods=null;
+
     public function duesPeriods():array
     {
+        $club=$this->actor(true)['club_id'];
+        // Suggestions and each visible form need the same membership years.
+        $page=Permissions::verifiedPage($this->db,$this->actorId)?$this->db->pageRead():null;
+        if($page && isset($this->pageDuesPeriods[$page][$club]))return $this->pageDuesPeriods[$page][$club];
         $q=$this->db->prepare('SELECT contact_id,LEFT(starts_on,4) first_year,COALESCE(LEFT(ends_on,4),2099) last_year FROM memberships WHERE club_id=?');
-        $q->execute([$this->actor(true)['club_id']]);$periods=[];
+        $q->execute([$club]);$periods=[];
         foreach($q as $r)$periods[$r['contact_id']][]=[(int)$r['first_year'],(int)$r['last_year']];
+        if($page){
+            $this->pageDuesPeriods??=new \WeakMap();
+            $this->pageDuesPeriods[$page]=[$club=>$periods];
+        }
         return $periods;
     }
     private static function inDuesYear(array $ranges,int $year):bool
@@ -45,6 +55,25 @@ trait DuesReview
         return compact('periods','index','rates','names');
     }
 
+    /** Decide which forms to offer without reading the club's membership files. */
+    public static function mentionsDues(array $t):bool
+    {
+        return (bool)preg_match('/beitr[aä]g|mitglied|jahresbeitr|familienbeit/iu',$t['description']);
+    }
+
+    public static function duesYearHint(array $t):array
+    {
+        preg_match_all('/(?<!\d)20\d{2}(?!\d)/u',$t['description'],$m);
+        $years=array_values(array_unique(array_filter($m[0],static fn($y)=>(int)$y>=2020&&(int)$y<=(int)substr(self::today(),0,4)+1)));
+        $year=count($years)===1?$years[0]:substr($t['booked_on'],0,4);
+        return ['year'=>$year,'explicit'=>count($years)===1,'multiple'=>count($years)>1];
+    }
+
+    public static function offersPastDues(array $t,int $year):bool
+    {
+        return $t['account_kind']==='offline'&&!$t['allocated_cents']&&$year>=2020&&$year<(int)substr(self::today(),0,4);
+    }
+
     public function duesHints(array $t,array $choices,?array $lookup=null):array
     {
         return $this->paymentHints($t,$choices,$lookup??$this->duesIndex($choices),false);
@@ -54,18 +83,17 @@ trait DuesReview
      * any full name or relative matches. Visible suggestions use every score. */
     private function paymentHints(array $t,array $choices,array $lookup,bool $classify,bool $all=false):array
     {
-        $text=(bool)preg_match('/beitr[aä]g|mitglied|jahresbeitr|familienbeit/iu',$t['description']);
+        $text=self::mentionsDues($t);
         if($classify&&$text)return ['text'=>true];
-        preg_match_all('/(?<!\d)20\d{2}(?!\d)/u',$t['description'],$m);
-        $years=array_values(array_unique(array_filter($m[0],static fn($y)=>(int)$y>=2020&&(int)$y<=(int)substr(self::today(),0,4)+1)));
-        $year=count($years)===1?$years[0]:substr($t['booked_on'],0,4);
+        $reference=self::duesYearHint($t);
+        $year=$reference['year'];
         $words=self::duesWords($t['counterparty'].' '.$t['description']);
         $rate=isset($lookup['rates'][(int)$t['remaining_cents']]);
         $strongOnly=$classify&&!$all&&!$rate;
         $hints=[];$keys=[];
         // Without a matching amount, only an unallocated payment with a
         // full name (at least two distinct words) can pass the filter.
-        if(count($years)<=1 && (!$strongOnly||(!$t['allocated_cents']&&count($words)>=2))){
+        if(!$reference['multiple'] && (!$strongOnly||(!$t['allocated_cents']&&count($words)>=2))){
             foreach($words as $word)$keys+=$lookup['index'][$word]??[];
         }
         foreach($keys as $key=>$_){
@@ -93,8 +121,7 @@ trait DuesReview
             }
         }
         if(!$classify)uasort($hints,static fn($a,$b)=>$b['score']<=>$a['score']);
-        return ['names'=>$hints,'rate'=>$rate,'text'=>$text,
-            'year'=>$year,'explicit'=>count($years)===1,'multiple'=>count($years)>1];
+        return ['names'=>$hints,'rate'=>$rate,'text'=>$text]+$reference;
     }
 
     public function possibleDues(string $account,string $search,string $year,bool $all,mixed $page=1,bool $overviewOnly=false):array

@@ -1,3 +1,4 @@
+import {waitForManagerPage} from './support/manager-login.mjs';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 const f=JSON.parse(fs.readFileSync(0,'utf8')),{chromium}=await import(process.env.PLAYWRIGHT_MODULE),browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,headless:true});
@@ -9,7 +10,7 @@ const receipt=(origin,entry)=>origin+'/vereinsverwaltung/?'+new URLSearchParams(
 async function login(p,origin,role,locale){
  await go(p,origin+'/login');await p.locator('[name=email]').fill(f.accounts[role].email);await p.locator('[name=password]').fill(f.password);
  await Promise.all([p.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login'),p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
- await p.waitForFunction(()=>document.querySelector('main')&&!document.querySelector('form [name=operation][value=login]')&&!/^\/login\/?$/.test(location.pathname));
+ await waitForManagerPage(p);
  await go(p,origin+'/account?section=language');const form=p.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),form.getByRole('button').click()]);
  await go(p,origin+'/vereinsverwaltung/?view=settings&tab=donation-forms&kind=money');return p.locator('[data-donation-form] [name=csrf]').inputValue();
 }

@@ -31,7 +31,7 @@ final class FinancialOriginalSource
         try{
             if($own)$this->db->beginTransaction();$actor=Permissions::finance($this->db,$this->actor);
             $finance=new Finance($this->db,$this->actor);
-            $row=$request['kind']==='receipt'?$finance->originalEntry($request['raw']):$finance->transactionDetail($request['raw'],true);
+            $row=$request['kind']==='receipt'?$finance->originalEntry($request['raw']):$finance->originalMovement($request['raw']);
             if($row['id']!==$request['raw'])throw new DomainException('Ursprüngliche Quelle nicht verfügbar.',404);
             if($own)$this->db->commit();
             try{$current=Permissions::finance($this->db,$this->actor);}catch(DomainException $failure){throw new DomainException('Vereinszugang oder Finanzberechtigung geändert.',403,$failure);}

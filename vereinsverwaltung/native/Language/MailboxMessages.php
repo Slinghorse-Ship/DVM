@@ -4,6 +4,14 @@ namespace Kulturhus\Native\Language;
 final class MailboxMessages
 {
  public const ENGLISH=[
+  'Zurück zur Liste'=>'Back to list',
+  'Neue E-Mail'=>'New email',
+  'Von'=>'From',
+  'An'=>'To',
+  'Betreff'=>'Subject',
+  'Nachricht'=>'Message',
+  'Empfänger und Nachricht geprüft'=>'I have checked the recipient and the message',
+  'E-Mail senden'=>'Send email',
   'E-Mails durchsuchen'=>'Search emails',
   'Absender, Betreff oder Nachrichtentext'=>'Sender, subject or message text',
   'Suchen'=>'Search',

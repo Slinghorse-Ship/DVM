@@ -22,7 +22,7 @@ $input=$render('manual-finance',$f,['account'=>'','bank_page'=>'2','bank_q'=>'Ow
 $check(str_contains($input,'name="target_account" value="'.$bank.'"')&&str_contains($input,'Beleg zu vorhandenem Kontoumsatz')&&str_contains($input,'bank_page=2'),'manual receipt uses the actual source account while retaining all-account return context');
 $originalHash=static function()use($db):string{$columns=$db->query('SHOW COLUMNS FROM finance_transactions')->fetchAll(PDO::FETCH_COLUMN);$columns=array_values(array_diff($columns,['version']));$sql='SELECT id,SHA2(CAST(JSON_ARRAY('.implode(',',array_map(static fn($c)=>'`'.$c.'`',$columns)).') AS CHAR),256) AS proof FROM finance_transactions ORDER BY club_id,id';$h=hash_init('sha256');foreach($db->query($sql) as $row)hash_update($h,$row['id'].$row['proof']);return hash_final($h);};
 $receiptBrowser=getenv('DVM_BANK_RECEIPT_BROWSER')==='1';
-$cashBrowser=getenv('DVM_CASH_SETTLEMENT_BROWSER')==='1'||($receiptBrowser&&in_array(getenv('DVM_BANK_RECEIPT_CASE'),[false,'','front-js'],true));
+$cashBrowser=getenv('DVM_CASH_SETTLEMENT_BROWSER')==='1'||(getenv('DVM_CASH_SETTLEMENT_BROWSER')!=='0'&&$receiptBrowser&&in_array(getenv('DVM_BANK_RECEIPT_CASE'),[false,'','front-js'],true));
 if($receiptBrowser||$cashBrowser){
  $withdrawal=null;
  if($cashBrowser){

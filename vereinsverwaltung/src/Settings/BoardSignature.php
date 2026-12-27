@@ -29,15 +29,17 @@ final class BoardSignature
     }
     public function state():array
     {
-        return$this->read(function():array{
-            $a=$this->authorize();$r=DocumentCatalog::query($this->db,"SELECT payload,version FROM club_settings WHERE club_id=? AND section='paper' FOR SHARE NOWAIT",[$a['club_id']])->fetch();
-            return ['data'=>$r?json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults('paper'),'version'=>(int)($r['version']??0)];
-        });
+        return $this->read(fn():array=>$this->paperState($this->authorize()['club_id']));
+    }
+    private function paperState(string $club):array
+    {
+        $r=DocumentCatalog::query($this->db,"SELECT payload,version FROM club_settings WHERE club_id=? AND section='paper' FOR SHARE NOWAIT",[$club])->fetch();
+        return ['data'=>$r?json_decode($r['payload'],true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults('paper'),'version'=>(int)($r['version']??0)];
     }
     public function asset():?array
     {
         return$this->read(function():?array{
-            $a=$this->authorize();$id=$this->state()['data']['signature']??'';if($id==='')return null;
+            $a=$this->authorize();$id=$this->paperState($a['club_id'])['data']['signature']??'';if($id==='')return null;
             $r=DocumentCatalog::query($this->db,'SELECT id,mime,bytes,sha256 FROM settings_assets WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$a['club_id'],$id])->fetch();
             if(!$r||!hash_equals($r['sha256'],hash('sha256',$r['bytes'])))throw new DomainException('Die hinterlegte Unterschrift ist nicht verfügbar. Bitte neu hochladen.');
             return$r;

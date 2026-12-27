@@ -3,6 +3,14 @@ namespace Kulturhus\Native\Language;
 final class PaymentTagMessages
 {
  public const ENGLISH=[
+  'Vorher'=>'Before',
+  'Nachher'=>'After',
+  'Noch nicht angelegt'=>'Not created yet',
+  'Ältere Änderungen'=>'Older changes',
+  'Neuere Änderungen'=>'Newer changes',
+  'Keine Änderungen vorhanden.'=>'No changes yet.',
+  'Verlauf schließen'=>'Close history',
+  'Geändert von'=>'Changed by',
   'Vollständige ursprüngliche Angaben'=>'Complete original details',
   'Aktiv'=>'Active',
   'Aktuell gespeicherte Auswahl'=>'Currently saved selection',

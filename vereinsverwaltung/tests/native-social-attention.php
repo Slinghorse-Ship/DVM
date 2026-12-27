@@ -266,7 +266,7 @@ check(
 $due("meta");
 $other = TestSupport::db();
 $lock = "social-check:" . substr(hash("sha256", $club . ":meta"), 0, 48);
-Db::run($other, "SELECT GET_LOCK(?,0)", [$lock]);
+Db::acquireLock($other, $lock);
 $calls = [];
 $plans->run(
     $club,
@@ -275,7 +275,7 @@ $plans->run(
     },
     $now,
 );
-Db::run($other, "SELECT RELEASE_LOCK(?)", [$lock]);
+Db::releaseLock($other, $lock);
 check(
     $calls === [],
     "another worker cannot read a channel while its durable semaphore is held",

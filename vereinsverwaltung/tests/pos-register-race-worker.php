@@ -7,7 +7,7 @@ final class PosRaceStatement extends PDOStatement
     protected function __construct(private string $probe){}
     public function execute(?array $params=null):bool
     {
-        if(str_contains($this->queryString,'FROM pos_shifts')&&str_contains($this->queryString,"state='open'")&&str_contains($this->queryString,'ORDER BY id FOR SHARE'))file_put_contents($this->probe,'before-current-shift-read');
+        if(str_contains($this->queryString,'FROM pos_shifts')&&str_contains($this->queryString,"state='open'")&&str_contains($this->queryString,'ORDER BY s.id FOR SHARE'))file_put_contents($this->probe,'before-current-shift-read');
         return parent::execute($params);
     }
 }

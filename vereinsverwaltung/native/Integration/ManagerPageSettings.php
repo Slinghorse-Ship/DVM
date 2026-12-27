@@ -3,7 +3,7 @@ namespace Kulturhus\Native\Integration;
 
 use Kulturhus\Native\Language\Catalog;
 use Kulturhus\Native\Shared\{Db,Identity};
-use Kulturhus\Verein\{Finance,MySqlDatabaseConnection,Permissions,Registry,SettingsSchema};
+use Kulturhus\Verein\{Finance,FintsScheduledSync,MySqlDatabaseConnection,Permissions,Registry,SettingsSchema};
 
 /** Viewer settings for the current page. Independent collections must not multiply profile rows. */
 final class ManagerPageSettings
@@ -55,7 +55,7 @@ final class ManagerPageSettings
                 EXISTS(SELECT 1 FROM bank_account_mappings m
                     WHERE m.club_id=a.club_id AND m.provider='fints' AND m.environment='PRODUCTION'
                       AND (SELECT l.state FROM fints_sync_runs l WHERE l.club_id=m.club_id AND l.mapping_id=m.id
-                        ORDER BY l.started_at DESC,l.id DESC LIMIT 1)='needs_auth') AS _display_may_have_pending
+                        AND l.id=(".FintsScheduledSync::LATEST_RUN_ID_SQL."))='needs_auth') AS _display_may_have_pending
             FROM (SELECT 1) viewer
             LEFT JOIN club_settings own ON own.club_id=a.club_id AND own.section=CONCAT('account:',a.id)
             LEFT JOIN club_settings c ON c.club_id=a.club_id AND c.section='club'

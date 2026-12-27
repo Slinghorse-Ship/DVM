@@ -58,10 +58,10 @@ window.KulturhusPage.register('invoice-supplier', pageContext => {
   const chooser=box.querySelector('[data-invoice-choice="company"]');
   if(chooser){
    const input=chooser.querySelector('input[type=search]'), submit=chooser.querySelector('[value=choice_company_search]');
-   const summary=chooser.querySelector('[role=status]'), page=chooser.querySelector('input[type=number]');
-   if(input&&submit&&summary&&page){
+   const summary=chooser.querySelector('[role=status]');
+   if(input&&submit&&summary){
     const hits=document.createElement('div');hits.className='invoice-draft-controls';summary.after(hits);
-    const more=page.closest('.invoice-draft-controls'), hint=chooser.querySelector('p:last-child');
+    const more=chooser.querySelector('[data-invoice-choice-pages]'), hint=chooser.querySelector('p:last-child');
     let timer, pending, sequence=0;
     function stop(){clearTimeout(timer);pending?.abort();sequence++;}
     pageContext.cleanup(stop);

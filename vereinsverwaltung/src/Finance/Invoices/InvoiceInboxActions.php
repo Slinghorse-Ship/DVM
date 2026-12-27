@@ -2,7 +2,7 @@
 if($action==='invoice-mail-only-archive'){if(!in_array(input($_POST,'archive'),['0','1'],true))throw new DomainException('Archivaktion prüfen.');(new \Kulturhus\Verein\InvoiceMailOnly($db,(string)$_SESSION['actor']))->archive(input($_POST,'mail_only'),(int)input($_POST,'version'),input($_POST,'archive')==='1',input($_POST,'reason'));$_SESSION['notice']=input($_POST,'archive')==='1'?'E-Mail abgelegt. Das Original bleibt erhalten.':'E-Mail wiederhergestellt.';redirectTo(['view'=>'finance','tab'=>'inbox','mail_state'=>input($_POST,'archive')==='1'?'archived':'active']);}
 if($action==='invoice-inbox-fetch'){
  $fetch=(new \Kulturhus\Verein\InvoiceMailbox($db,(string)$_SESSION['actor'],\Kulturhus\Verein\ContactArchive::serverKey()))->fetch();
- $_SESSION['notice']=$fetch['status']==='ok'?$fetch['new'].' neue Dateien, '.$fetch['existing'].' bereits vorhanden, '.($fetch['mail_only']??0).' E-Mails ohne Beleg, '.$fetch['failed'].' nicht übernommen.':'Kein Abruf: Rechnungsfach oder Netzwerkzugriff ist ausgeschaltet oder derzeit nicht verfügbar.';
+ $_SESSION['notice']=$fetch['status']==='ok'?(!empty($fetch['sumup'])?$fetch['sumup'].' SumUp-Anhänge zur Kassenprüfung, ':'').$fetch['new'].' neue Dateien, '.$fetch['existing'].' bereits vorhanden, '.($fetch['mail_only']??0).' E-Mails ohne Beleg, '.$fetch['failed'].' nicht übernommen.':'Kein Abruf: Rechnungsfach oder Netzwerkzugriff ist ausgeschaltet oder derzeit nicht verfügbar.';
  redirectTo(['view'=>'finance','tab'=>'inbox']);
 }
 if($action==='invoice-inbox-archive'){

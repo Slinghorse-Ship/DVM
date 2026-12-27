@@ -238,3 +238,7 @@
  .dues-review .dues-item{padding:1rem}
  .dues-review .dues-item .form-control{font-size:1rem;max-width:100%}
 }
+.cashbook-workspace li a{display:inline-flex;align-items:center;min-height:44px;max-width:100%;overflow-wrap:anywhere}
+.bank-match-link,.bank-dues-links a{display:flex;align-items:center;justify-content:space-between;gap:.75rem;min-height:44px;overflow-wrap:anywhere;font-weight:600;text-decoration:underline;text-underline-offset:.2em}
+.bank-dues-links a+a{border-top:1px solid currentColor}
+.bank-match-link::after,.bank-dues-links a::after{content:"›";font-size:1.35em}

@@ -21,6 +21,7 @@ final class InvoiceDraftMessages
         'Die Angaben und ihre ursprünglichen Versionen bleiben erhalten. Keine andere Rechnung und kein neuer Vorgang wird zur Bestätigung eingesetzt.'=>'The details and their original versions are retained. No different invoice or new operation is substituted for confirmation.',
         'Dieselbe Originalrechnung in neuem Tab lesen'=>'Read the same original invoice in a new tab',
         'Früher gespeicherten Beleg ansehen'=>'View earlier saved receipt',
+        'Firma auswählen oder Liste aktualisieren'=>'Select a company or refresh the list',
         'Gewählte Firma im aktuellen Stand lesen'=>'Read the selected company in its current state',
         'Firmenliste neu lesen – Entwurf behalten'=>'Read company list again – retain draft',
         'Firma auswählen'=>'Select company',

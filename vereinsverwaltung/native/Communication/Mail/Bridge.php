@@ -133,7 +133,7 @@ final class Bridge
         if($this->db->inTransaction())throw new DomainException('Postfachabruf benötigt eine eigene Transaktion.');
         $config=$this->configured($access);if(!$config['receive_enabled'])return ['status'=>'disabled','new'=>0,'existing'=>0,'ignored'=>0,'failed'=>0];
         $club=$access->club();$lock=Settings::lock($club);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new DomainException('Antwortpostfach wird bereits abgerufen.');
+        if(!Db::acquireLock($this->db, $lock))throw new DomainException('Antwortpostfach wird bereits abgerufen.');
         try{
             $cursor=Db::run($this->db,'SELECT * FROM native_social_mail_cursors WHERE club_id=? AND binding=?',[$club,$config['binding']])->fetch();
             $batch=($this->reader)($config,(int)($cursor['uidvalidity']??0),(int)($cursor['last_uid']??0));
@@ -166,7 +166,7 @@ final class Bridge
                 $this->configured($access,$config['binding']);
                 Db::run($this->db,'INSERT INTO native_social_mail_cursors(club_id,binding,uidvalidity,last_uid,updated_at) VALUES(?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE uidvalidity=VALUES(uidvalidity),last_uid=VALUES(last_uid),updated_at=VALUES(updated_at)',[$club,$config['binding'],$batch['uidvalidity'],$last]);return $result;
             });
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        }finally{Db::releaseLock($this->db, $lock);}
         if($config['auto_send'])$result['delivery']=(new Dispatcher($this->db,$this->box,$this->replies))->run($access);
         return $result;
     }

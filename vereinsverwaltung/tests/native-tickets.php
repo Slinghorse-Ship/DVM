@@ -7,6 +7,9 @@ use Kulturhus\Native\Events\Tickets\{Offers,Orders,Qr};
 use Kulturhus\Native\Cms\Pages;
 use Kulturhus\Native\Integration\Accounts;
 
+$sessionPath=dirname(getenv('KH_NATIVE_TEST_CONFIG')).'/ticket-sessions';
+if(!is_dir($sessionPath))mkdir($sessionPath,0700);
+session_save_path($sessionPath);
 $db=TestSupport::db();TestSupport::seed($db);Kulturhus\Native\Communication\Schema::install($db);Kulturhus\Native\Cms\Schema::install($db);$access=new Access($db,'admin');$club=$access->club();$keyBytes=random_bytes(32);$box=new SecretBox($keyBytes);
 $checks=0;$check=static function(bool $ok,string $label)use(&$checks):void{if(!$ok)throw new RuntimeException($label);$checks++;};
 $deny=static function(callable $action,string $label)use($check):void{try{$action();}catch(DomainException|InvalidArgumentException){$check(true,$label);return;}throw new RuntimeException($label);};
@@ -22,7 +25,7 @@ $deny(fn()=>$orders->book($page['id'],1,2,'Other Guest','guest@example.invalid',
 $deny(fn()=>$orders->book($page['id'],1,2,'Other Guest','other@example.invalid',bin2hex(random_bytes(32))),'capacity cannot oversell');
 $deny(fn()=>$offers->save($page['id'],['capacity'=>1,'price_cents'=>0,'active'=>true],1),'lower capacity cannot discard confirmed admissions');
 $pass=$free['passes'][0];$before=$db->query('SELECT * FROM native_ticket_passes ORDER BY id')->fetchAll();$inspected=$orders->pass($page['id'],$pass['code']);$check($inspected['status']==='valid'&&$db->query('SELECT * FROM native_ticket_passes ORDER BY id')->fetchAll()===$before,'scanning/reading never performs redemption');
-$admitted=$orders->checkIn($page['id'],$pass['code'],1);$check($admitted['status']==='checked_in'&&$admitted['version']===2,'explicit current actor check-in redeems once');$same=$orders->checkIn($page['id'],$pass['code'],1);$check($same===$admitted,'duplicate check-in preserves exact first actor/time/version');
+$admitted=$orders->checkIn($page['id'],$pass['code'],1);$check($admitted['status']==='checked_in'&&$admitted['version']===2,'explicit current actor check-in redeems once');$same=$orders->checkIn($page['id'],$pass['code'],1);$check($admitted['admitted_now']&&!$same['admitted_now']&&$same===array_replace($admitted,['admitted_now'=>false]),'duplicate check-in preserves exact first actor/time/version');
 $deny(fn()=>(new Orders($db,$club,$box,new Access($db,'reader')))->checkIn($page['id'],$free['passes'][1]['code'],1),'reader cannot redeem admission');
 $deny(fn()=>(new Orders($db,'synthetic-b',$box,new Access($db,'outsider')))->pass($page['id'],$pass['code']),'another club cannot scan admission');
 $qr=Qr::payload($page['id'],$pass['code']);$check(Qr::parse($qr)===['page_id'=>$page['id'],'code'=>$pass['code']]&&!str_contains($qr,'Guest')&&!str_contains($qr,'@'),'QR contains only event and opaque code');$png=Qr::png($page['id'],$pass['code']);$check(str_starts_with($png,"\x89PNG\r\n\x1a\n")&&getimagesizefromstring($png)['mime']==='image/png','actual integer-module QR PNG generated with existing pinned encoder');
@@ -72,6 +75,7 @@ $root=dirname(getenv('KH_NATIVE_TEST_CONFIG')).'/ticket-runtime';mkdir($root,070
 // Retain exactly this test's original key for its independently owned processes.
 file_put_contents($root.'/private.key',$keyBytes);chmod($root.'/private.key',0600);
 $makeEvent=static function(string $slug,int $price)use($pages,$offers):array{$event=$pages->save(['title'=>'Own '.$slug,'slug'=>'veranstaltungen/'.$slug,'template'=>'event','event_start'=>'2050-10-25T19:00','event_timezone'=>'Europe/Berlin']);$event=$pages->publish($event['id'],$event['version']);$offers->save($event['id'],['capacity'=>1,'price_cents'=>$price,'active'=>true],0);return $event;};
+require __DIR__.'/support/ticket-recovery.php';
 $race=$makeEvent('race-one-place',0);file_put_contents($root.'/fault.json',json_encode(['page'=>$race['id'],'requests'=>[bin2hex(random_bytes(32)),bin2hex(random_bytes(32))]],JSON_THROW_ON_ERROR));chmod($root.'/fault.json',0600);
 $children=[];
 try{

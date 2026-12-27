@@ -166,7 +166,8 @@
             typeof item[field.key] !== "string"
           )
             throw new Error("Invalid editor field");
-          result[field.key] = item[field.key] || "";
+          // Keep omitted optional fields absent when another block is edited.
+          if (item[field.key] !== undefined) result[field.key] = item[field.key];
         });
         return result;
       });
@@ -404,7 +405,7 @@
       input.dataset.editorField = definition.key;
       if (!definition.multiline) input.type = definition.input || "text";
       else input.rows = story ? 4 : 5;
-      input.value = item[definition.key];
+      input.value = item[definition.key] ?? "";
       input.maxLength = definition.max;
       input.required = Boolean(definition.required);
       input.setCustomValidity(
@@ -441,7 +442,7 @@
             const button = event.target.closest("[data-media-id]");
             if (!button) return;
             input.value = button.dataset.mediaId;
-            if (!story && !item.alt) {
+            if (item.type === "image" && !item.alt) {
               item.alt = button.querySelector("img")?.alt || "";
               const alt = wrapper
                 .closest("[data-editor-index]")

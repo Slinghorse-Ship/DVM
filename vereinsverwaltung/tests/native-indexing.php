@@ -31,6 +31,13 @@ if (PHP_SAPI === "cli-server") {
         JSON_THROW_ON_ERROR,
     );
     $db = TestSupport::db();
+    $counter = static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $before = $counter();
+    register_shutdown_function(static function() use ($before,$counter,$state,$db) {
+        file_put_contents($state["root"]."/sql.jsonl",json_encode([
+            'uri'=>$_SERVER['REQUEST_URI'],'method'=>$_SERVER['REQUEST_METHOD'],'status'=>http_response_code(),'selects'=>$counter()-$before,'open'=>$db->inTransaction()
+        ],JSON_THROW_ON_ERROR).PHP_EOL,FILE_APPEND);
+    });
     if (
         !PublicSite::serve(
             $db,
@@ -71,6 +78,7 @@ $identity = new Identity($db, $admin);
 $settings = new WebsiteSettings($db, $admin);
 $currentIdentity = static fn(): array => array_replace($identity->get(), [
     "website_indexing" => $settings->get()["enabled"],
+    "website_design" => \Kulturhus\Native\Cms\WebsiteDesign::forClub($db,$admin->club())["template"],
 ]);
 $origin = "https://indexing.example.invalid";
 $identity->save(
@@ -439,7 +447,7 @@ try {
     [$status, $headers, $html] = $request("/indexierbar/");
     $check(
         $status === 200 &&
-            ($headers["x-robots-tag"] ?? "") === "index, follow" &&
+            ($headers["x-robots-tag"] ?? "") === "index, follow, max-image-preview:large" &&
             str_contains($html, 'content="index,follow"'),
         "actual HTTP header and HTML metadata agree on published page",
     );
@@ -458,7 +466,7 @@ try {
         $status === 200 &&
             $body === "" &&
             $headers["etag"] === $etag &&
-            ($headers["x-robots-tag"] ?? "") === "index, follow",
+            ($headers["x-robots-tag"] ?? "") === "index, follow, max-image-preview:large",
         "indexed HEAD carries headers without body",
     );
     [$status, $headers, $body] = $request("/indexierbar/", "GET", [
@@ -467,9 +475,18 @@ try {
     $check(
         $status === 304 &&
             $body === "" &&
-            ($headers["x-robots-tag"] ?? "") === "index, follow",
+            ($headers["x-robots-tag"] ?? "") === "index, follow, max-image-preview:large",
         "indexed conditional response preserves robots choice",
     );
+    // A cached public response must still check the actor on the next request.
+    Db::run($db, "DELETE FROM native_grants WHERE actor_id=? AND module='website' AND capability='read'", [$club.'-reader']);
+    try {
+        [$denied, , $deniedBody]=$request("/indexierbar/","GET",["If-None-Match: ".$etag]);
+        $check($denied===403 && !str_contains($deniedBody,'Indexfassung'), "revoked access cannot validate a cached dynamic page");
+    } finally {
+        Db::run($db, "INSERT INTO native_grants(actor_id,module,capability) VALUES(?,'website','read')", [$club.'-reader']);
+    }
+    $check($request("/indexierbar/")[0]===200, "a restored public grant applies to the next page");
     [$status, $headers, $body] = $request("/versteckt/");
     $check(
         $status === 200 &&
@@ -536,6 +553,21 @@ try {
         );
     }
     [$status, , $body] = $request("/sitemap/", "POST");
+    $measured=[];
+    foreach (file($root."/sql.jsonl",FILE_IGNORE_NEW_LINES) as $line) {
+        $meter=json_decode($line,true,16,JSON_THROW_ON_ERROR);
+        if ($meter['method']!=='GET') continue;
+        $check(!$meter['open'],'public response releases its read transaction');
+        $key=$meter['uri'].' '.$meter['status'];
+        $measured[$key]=max($measured[$key]??0,$meter['selects']);
+    }
+    echo json_encode(['selects'=>$measured],JSON_THROW_ON_ERROR).PHP_EOL;
+    $check(($measured['/indexierbar/ 200']??PHP_INT_MAX)<40,'first public render stays bounded for 104 pages');
+    $check(($measured['/indexierbar/ 304']??PHP_INT_MAX)<30,'conditional GET has a separate query budget');
+    $check(($measured['/versteckt/ 200']??PHP_INT_MAX)<40,'noindex pages use the same public read scope');
+    foreach (['/sitemap.xml','/sitemap','/sitemap/'] as $path) {
+        $check(($measured[$path.' 200']??PHP_INT_MAX)<25,'sitemap query budget includes all 104 published URLs: '.$path);
+    }
     $check($status === 405, "sitemap rejects mutations");
     [$status, , $body] = $request("/sitemap/", "HEAD");
     $check(

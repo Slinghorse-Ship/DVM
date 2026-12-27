@@ -21,9 +21,14 @@ final class PressPhotoAttachments
     public static function freeze(PDO $db,Access $access,string $root,array $ids):array
     {
         $ids=self::ids($ids);if(count($ids)>10)throw new DomainException('Bis zu zehn Fotoanlagen pro E-Mail auswählen.');
+        if (!$ids) return [];
+        $club=$access->require('press','publish')['club_id'];
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $hashes=Db::run($db,"SELECT id,sha256 FROM khcms_media WHERE club_id=? AND id IN ($marks) ORDER BY id FOR SHARE",
+            [$club,...$ids])->fetchAll(PDO::FETCH_KEY_PAIR);
         $photos=[];$bytes=0;$store=new Media($db,new PressMediaAccess($db,$access),$root);
         foreach($ids as$id){
-            $expected=Db::run($db,'SELECT sha256 FROM khcms_media WHERE club_id=? AND id=? FOR SHARE',[$access->club(),$id])->fetchColumn();
+            $expected=$hashes[$id]??null;
             $file=$store->variant($id,'original');if(!is_string($expected)||!hash_equals($expected,$file['sha256']))throw new DomainException('Ursprüngliche Fotoanlage verändert.');$bytes+=$file['bytes'];if($bytes>10000000)throw new DomainException('Fotoanlagen zusammen auf 10 MB begrenzen.');
             $raw=file_get_contents($file['path']);if(!is_string($raw)||strlen($raw)!==$file['bytes']||!hash_equals($file['sha256'],hash('sha256',$raw)))throw new DomainException('Ursprüngliche Fotoanlage verändert.');
             $name=self::filename($file);

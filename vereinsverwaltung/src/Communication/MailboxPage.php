@@ -61,9 +61,9 @@ final class MailboxPage
   return$context+['mail'=>$id,'reply'=>$reply['id'],'notice'=>$this->replyState($reply['state'])];
  }
  private static function url(array $query):string{return'?'.http_build_query(['view'=>'messages','tab'=>'inbox']+$query,'','&',PHP_QUERY_RFC3986);}
- private static function settingsUrl(string $account):string
+ private static function settingsUrl(string $account,bool $anchor=true):string
  {
-  return '?'.http_build_query(['view'=>'settings','section'=>'mail','mailbox_account'=>$account],'','&',PHP_QUERY_RFC3986).'#mailbox-settings';
+  return '?'.http_build_query(['view'=>'settings','section'=>'mail','mailbox_account'=>$account],'','&',PHP_QUERY_RFC3986).($anchor?'#mailbox-settings':'');
  }
  public function settingsPanel(#[\SensitiveParameter] array $post=[],bool $open=false):string
  {
@@ -91,7 +91,8 @@ final class MailboxPage
     if($key==='since'&&$post!==[]){$day=\DateTimeImmutable::createFromFormat('!Y-m-d',$data[$key]);if(!$day||$day->format('Y-m-d')!==$data[$key])$type='text';}
     $h.=Html::input('mailbox['.$key.']',$this->t($label),$data[$key],$type,'maxlength="254"');
    }
-   $h.='<label>'.$e($this->t('Postfachpasswort')).'<input class="form-control" name="mailbox[imap_password]" type="password" autocomplete="new-password" maxlength="1000" value=""><small>'.$e($this->t($settings['password_set']?'Gespeichert · leer lassen zum Behalten':'Noch nicht gespeichert')).'</small></label></div><label class="check"><input class="check" type="checkbox" name="mailbox[clear_password]" value="1"'.((($post['mailbox']['clear_password']??null)==='1')?' checked':'').'> '.$e($this->t('Gespeichertes Passwort entfernen')).'</label><p>'.$e($this->t('Antworten verwenden das zugeordnete Versandpostfach. Dessen Absender muss dieser Postfachadresse entsprechen.')).'</p><p>'.$e($this->t($settings['imap_available']?'IMAP-Erweiterung verfügbar.':'Für den Empfang muss die IMAP-Erweiterung auf dem Server eingerichtet sein.')).'</p><p>'.$e($this->t('Bis zu 25 E-Mails und 40 MB je Abruf, höchstens 40 MB je Nachricht.')).'</p><button class="btn btn-solid theme-primary">'.$e($this->t('Postfach speichern')).'</button></form><p><a href="'.$e(self::settingsUrl($account)).'">'.$e($this->t('Gespeicherten Postfachzugang öffnen')).'</a></p></details>';
+   // A same-page fragment only scrolls. Reload the persisted account with a fresh GET.
+   $h.='<label>'.$e($this->t('Postfachpasswort')).'<input class="form-control" name="mailbox[imap_password]" type="password" autocomplete="new-password" maxlength="1000" value=""><small>'.$e($this->t($settings['password_set']?'Gespeichert · leer lassen zum Behalten':'Noch nicht gespeichert')).'</small></label></div><label class="check"><input class="check" type="checkbox" name="mailbox[clear_password]" value="1"'.((($post['mailbox']['clear_password']??null)==='1')?' checked':'').'> '.$e($this->t('Gespeichertes Passwort entfernen')).'</label><p>'.$e($this->t('Antworten verwenden das zugeordnete Versandpostfach. Dessen Absender muss dieser Postfachadresse entsprechen.')).'</p><p>'.$e($this->t($settings['imap_available']?'IMAP-Erweiterung verfügbar.':'Für den Empfang muss die IMAP-Erweiterung auf dem Server eingerichtet sein.')).'</p><p>'.$e($this->t('Bis zu 25 E-Mails und 40 MB je Abruf, höchstens 40 MB je Nachricht.')).'</p><button class="btn btn-solid theme-primary">'.$e($this->t('Postfach speichern')).'</button></form><p><a href="'.$e(self::settingsUrl($account,false)).'">'.$e($this->t('Gespeicherten Postfachzugang öffnen')).'</a></p></details>';
   return $h;
  }
  private function form(string $action,array $values,array $context):string
@@ -142,7 +143,7 @@ final class MailboxPage
  }
  public function render(array $query,#[\SensitiveParameter] array $post=[]):string
  {
-  BoardAccess::require($this->db,$this->actor);$e=Html::e(...);$start='<link rel="stylesheet" href="mailbox-workflows.css?v=20261221-5"><script src="mailbox-client.js?v=20261220-4" defer></script><section data-mailbox-workspace>';
+  BoardAccess::require($this->db,$this->actor);$e=Html::e(...);$start='<link rel="stylesheet" href="mailbox-workflows.css?v=20261226-1"><script src="mailbox-client.js?v=20261220-4" defer></script><section data-mailbox-workspace>';
   try{
    $this->sourceQuery=MailboxForm::query($query,!array_key_exists('view',$query)&&!array_key_exists('tab',$query));
    if($post!==[])MailboxForm::command($this->sourceQuery,$post);
@@ -205,13 +206,13 @@ final class MailboxPage
   $h.='</nav><div class="mx-tools">';
   if($data['enabled']){
    $editing=($post['action']??'')==='mailbox-compose';
-   $h.='<details class="mailbox-tools"'.($editing?' open':'').'><summary><strong>Neue E-Mail</strong></summary><section class="card">'
+   $h.='<details class="mailbox-tools"'.($editing?' open':'').'><summary><strong>'.$e($this->t('Neue E-Mail')).'</strong></summary><section class="card">'
      .$this->form('mailbox-compose',['compose_id'=>$editing?$post['compose_id']:bin2hex(random_bytes(16)),'compose_version'=>$editing?$post['compose_version']:$settings['version']],$context)
-     .'<p>Von <strong>'.$e($data['email']).'</strong></p>'
-     .Html::input('compose_to','An',$editing?$post['compose_to']:'','email','required maxlength="320"')
-     .Html::input('compose_subject','Betreff',$editing?$post['compose_subject']:'','text','required maxlength="320"')
-     .'<label>Nachricht<textarea class="form-control" rows="9" name="compose_text" maxlength="20000" required>'.$e($editing?$post['compose_text']:'').'</textarea></label>'
-     .'<label><input type="checkbox" required name="confirm_send" value="1"> Empfänger und Nachricht geprüft</label> <button class="btn btn-solid theme-primary">E-Mail senden</button></form></section></details>';
+     .'<p>'.$e($this->t('Von')).' <strong>'.$e($data['email']).'</strong></p>'
+     .Html::input('compose_to',$this->t('An'),$editing?$post['compose_to']:'','email','required maxlength="320"')
+     .Html::input('compose_subject',$this->t('Betreff'),$editing?$post['compose_subject']:'','text','required maxlength="320"')
+     .'<label>'.$e($this->t('Nachricht')).'<textarea class="form-control" rows="9" name="compose_text" maxlength="20000" required>'.$e($editing?$post['compose_text']:'').'</textarea></label>'
+     .'<label class="check mx-confirm-send"><input class="check" type="checkbox" required name="confirm_send" value="1"> '.$e($this->t('Empfänger und Nachricht geprüft')).'</label> <button class="btn btn-solid theme-primary">'.$e($this->t('E-Mail senden')).'</button></form></section></details>';
   }
   if($outgoing)return $h.'</div>'.$this->outgoing($context).'</div>';
   $h.='<details class="mailbox-tools mx-settings"><summary>'.$e($this->t('Filter')).($context['mailbox_assigned']!=='all'?' •':'').'</summary><section class="card"><p>'.$e($this->t('Neue Nachrichten werden beim Abruf automatisch auf Spam und Betrugsverdacht geprüft.')).'</p>';
@@ -266,7 +267,7 @@ final class MailboxPage
   $message=$this->mailbox->get($id);$envelope=$message['envelope'];$selected=['mail'=>$id]+$context;$canReply=(in_array($message['state'],['active','archived'],true)&&$settings['data']['enabled']&&$envelope['reply_to']!=='')||in_array($post['action']??null,['mailbox-reply-save','mailbox-reply-save-send'],true);
   if(in_array($message['state'],['spam','risk'],true)){
 
-   $h.='<section class="mailbox-thread" data-mailbox-conversation><header class="mailbox-thread-heading"><a class="btn btn-outline theme-secondary" href="'.$e(self::url($context)).'">Zurück zur Liste</a><h2>'.$e($states[$message['state']]).'</h2><p role="alert">'.$e($envelope['filter_reason']??'Manuell zurückgehalten.').'</p></header>';
+   $h.='<section class="mailbox-thread" data-mailbox-conversation><header class="mailbox-thread-heading"><a class="btn btn-outline theme-secondary" href="'.$e(self::url($context)).'">'.$e($this->t('Zurück zur Liste')).'</a><h2>'.$e($states[$message['state']]).'</h2><p role="alert">'.$e($envelope['filter_reason']??'Manuell zurückgehalten.').'</p></header>';
    $h.='<div class="card"><h3>'.$e($envelope['subject']).'</h3><p>Absender: '.$e($envelope['from']).'</p>';
    if($envelope['reply_to']!=='')$h.='<p>Antwortadresse: '.$e($envelope['reply_to']).'</p>';
    $h.='<p>Links, Bilder, Anhänge und Antworten sind gesperrt. Prüfe den Absender über einen bekannten Kontakt.</p>';
@@ -280,7 +281,7 @@ final class MailboxPage
   $history=$this->mailbox->history($id,Mailbox::page($query['history_page']??'1'));if(isset($query['history_page'])&&$history['page']!==(int)$query['history_page'])throw new DomainException('Die ursprüngliche Ergebnisseite ist nicht mehr verfügbar. Eine neue Seite bewusst wählen.',422);
   $threadActions='<div class="mailbox-message-actions">'.($canReply?'<a class="btn btn-solid theme-primary" data-mailbox-reply-jump href="#mailbox-reply">'.$e($this->t('Antworten')).'</a>':'');$trash=$message['state']==='trashed';$threadActions.=$this->form($trash?'mailbox-restore':'mailbox-trash',['mail'=>$id,'mail_version'=>$message['version']],$context).'<button class="btn btn-outline theme-secondary">'.$e($this->t($trash?'Wiederherstellen':'Mail löschen')).'</button></form></div>';
   if(!$trash)$threadActions.='<details><summary>Als Spam melden</summary><p>Diese Nachricht kommt in „Spam“. Für das aktuelle Postfach merkt sich der Filter die Absenderadresse bis zu 90 Tage. Die Meldung gilt nur für dieses Postfach und lässt sich im Spam-Ordner aufheben.</p>'.$this->form('mailbox-spam',['mail'=>$id,'mail_version'=>$message['version']],$context).'<button class="btn btn-outline theme-secondary">In Spam verschieben</button></form></details>';
-  $h.='<section class="mailbox-thread" data-mailbox-conversation><header class="mailbox-thread-heading"><a class="mx-back" href="'.$e(self::url($context)).'">'.$e($this->t('Zurück zur Liste')).'</a><h2>'.$e($envelope['subject']).'</h2><p class="mx-address">'.$e($envelope['from']).'</p>'.$threadActions.'</header><div class="mailbox-conversation-log" aria-label="'.$e($this->t('Gesprächsverlauf')).'">';
+  $h.='<section class="mailbox-thread" data-mailbox-conversation><header class="mailbox-thread-heading"><a class="mx-back" aria-label="'.$e($this->t('Zurück zur Liste')).'" href="'.$e(self::url($context)).'">'.$e($this->t('Zurück zur Liste')).'</a><h2>'.$e($envelope['subject']).'</h2><p class="mx-address">'.$e($envelope['from']).'</p>'.$threadActions.'</header><div class="mailbox-conversation-log" aria-label="'.$e($this->t('Gesprächsverlauf')).'">';
   $shown=$replies['rows'];if($reply&&!in_array($reply['id'],array_column($shown,'id'),true))$shown[]=$reply;usort($shown,static fn($a,$b)=>[$b['updated_at'],$b['id']]<=>[$a['updated_at'],$a['id']]);
   foreach($shown as$row){if(($row['direction']??'outgoing')==='incoming'){$h.=$this->incoming($row,$context,(bool)$settings['data']['enabled']);continue;}$h.='<article class="mailbox-bubble mailbox-outgoing" data-mailbox-reply data-mailbox-reply-id="'.$e($row['id']).'" data-mailbox-reply-state="'.$e($row['state']).'"><p class="mailbox-meta"><strong>'.$e($people[$row['sent_by']??$row['created_by']]??$this->t('Frühere Verwaltungsperson')).'</strong> · '.$e($this->stamp($row['updated_at'])).'</p><div class="mailbox-reply-html kh-richtext'.(str_contains($row['payload']['html']??'','white-space:pre-wrap')?' mailbox-original-text':'').'">'.\Kulturhus\Native\Shared\RichText::sanitize($row['payload']['html']??'<p>'.$e($row['payload']['text']).'</p>').'</div>'.(($label=$this->replyState($row['state']))!==''?'<p class="mailbox-reply-status">'.$e($label).'</p>':'');
    if($canReply&&in_array($row['state'],['draft','blocked'],true))$h.='<a class="btn btn-outline theme-secondary" href="'.$e(self::url(['mail'=>$row['message_id'],'reply'=>$row['id'],'edit_reply'=>'1']+$context)).'">'.$e($this->t('Entwurf bearbeiten')).'</a>';

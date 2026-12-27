@@ -98,7 +98,9 @@ try{
             $nativeAuth=\Kulturhus\Native\Auth\Runtime::service($db);
             $pageBinding=\Kulturhus\Native\Integration\ManagerBridge::bindPage(
                 $db,$nativeAuth,is_string($_SESSION['auth_token']??null)?$_SESSION['auth_token']:'',$directoryPage,$personalCommand || $personalBadge || $personalSupplierOptions,
-                dashboard:$supportedRead && ($_GET['view']??null)==='dashboard'
+                dashboard:$supportedRead && ($_GET['view']??null)==='dashboard',
+                lockedMovement:$supportedRead && ($_GET['view']??null)==='finance' && ($_GET['tab']??null)==='bank'
+                    && isset($_GET['transaction']) && in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true)
             );
         } catch (PDOException $failure) {
             if (!$memberCardBoundedRead || !in_array((int)($failure->errorInfo[1]??0),[1205,1213,3572],true)) throw $failure;
@@ -143,13 +145,36 @@ if(input($_GET,'view')==='pos'){
     if(!$posRegister->canAccess()){http_response_code(403);exit('Keine Kassenberechtigung.');}
     $posWeb=new \Kulturhus\Native\Pos\Web($db,$posRegister,(string)$_SESSION['actor'],$_SESSION['csrf'],$websiteCalendar);$posError='';
     try {
+        // Only scanning and cart actions update the session. Do not block another tab on provider I/O.
+        if(session_status()===PHP_SESSION_ACTIVE&&(
+            ($_SERVER['REQUEST_METHOD']==='GET'&&!isset($_GET['scan_ref']))||
+            ($_SERVER['REQUEST_METHOD']==='POST'&&in_array($_POST['operation']??null,['start','verify','capture','refund','refund-verify','native-start','native-info','desk-sync','desk-report'],true))
+        ))session_write_close();
         if($_SERVER['REQUEST_METHOD']==='POST'){
-            $posResult=$posWeb->action($_POST);
+            $posResult=$posWeb->action($_POST,$_FILES);
             if(isset($posResult['native'])){header('Content-Type: application/json');echo json_encode($posResult,JSON_THROW_ON_ERROR);exit;}
             header('Location: /vereinsverwaltung/?'.http_build_query(['view'=>'pos']+$posResult),true,303);exit;
         }
+        if(isset($_GET['original'])){
+            $document=(new \Kulturhus\Native\Pos\Reports(new \Kulturhus\Native\Pos\Desk($db,$posRegister)))->download(input($_GET,'original'));
+            header('Cache-Control: private, no-store');
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Type: application/octet-stream');
+            header('Content-Disposition: attachment; filename="'.$document['name'].'"');
+            echo $document['bytes'];exit;
+        }
+        if(($_GET['report']??null)==='1'){
+            $rows=$posRegister->export(input($_GET,'shift'));
+            $stream=fopen('php://temp/maxmemory:1048576','w+b');
+            foreach($rows as$row)if(fputcsv($stream,$row,';','"','')===false)throw new RuntimeException('Kassenexport fehlgeschlagen.');
+            rewind($stream);
+            header('Cache-Control: private, no-store');
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="Kassenpruefung.csv"');
+            fpassthru($stream);fclose($stream);exit;
+        }
         echo $posWeb->render($_GET,$posError);
-    }catch(DomainException|InvalidArgumentException $error){http_response_code(422);if(in_array($_POST['operation']??'',['native-info','native-start'],true)){header('Content-Type: application/json');echo '{"error":"Zahlungsversuch nicht startbar."}';}else echo $posWeb->render($_GET,$error->getMessage());}
+    }catch(DomainException|InvalidArgumentException $error){http_response_code(422);if(in_array($_POST['operation']??'',['native-info','native-start'],true)){header('Content-Type: application/json');echo '{"error":"Zahlungsversuch nicht startbar."}';}else echo $posWeb->render($_SERVER['REQUEST_METHOD']==='POST'?$_GET:[],$error->getMessage());}
     catch(Throwable){http_response_code(503);echo 'Kasse nicht verfügbar. Gespeicherten Zahlungsversuch prüfen; keine weitere Zahlung starten.';}
     exit;
 }
@@ -163,7 +188,7 @@ $summaryRead=$pageBinding!==null && \Kulturhus\Native\Integration\ManagerPage::s
 // Without write access the dues URL falls back to the ordinary bank
 // page, which still needs the bank controllers and provider settings.
 if($summaryRead && ($_GET['view']??'')==='finance'){
-    $summaryRead=$canFinance && ($_GET['tab']!=='bank' || $finance->canWrite());
+    $summaryRead=$canFinance && (!isset($_GET['dues_review']) || $finance->canWrite());
 }
 $documents=new \Kulturhus\Verein\Documents($db,(string)$_SESSION['actor']);
 $receiptRead=$pageBinding!==null && $canFinance && \Kulturhus\Native\Integration\ManagerPage::receiptRead(
@@ -274,6 +299,11 @@ if($personalCommand&&$view==='calendar'&&$finishPageRead!==null){
 if ($personalCommand && $finishPageRead!==null) {
     $finishPageRead();
     $finishPageRead=$pageBinding=null;
+}
+$treasuryRoute=isset($_GET['treasury'])&&$workspaceAllowed
+ &&(($view==='finance'&&input($_GET,'tab')==='reports')||($view==='portal'&&input($_GET,'tab')==='documents'));
+if($treasuryRoute&&isset($_GET['treasury_file'])&&$_SERVER['REQUEST_METHOD']==='GET'){
+    \Kulturhus\Native\Treasury\Page::download($db,$view,$_GET);
 }
 if(isset($_GET['account_list'])&&$view==='settings'){
  header('Content-Type: application/json; charset=utf-8');header('Cache-Control: private, no-store');
@@ -434,6 +464,13 @@ try{
   if(!is_string($_POST['csrf']??null)||!hash_equals($_SESSION['csrf'],$_POST['csrf'])){http_response_code(403);throw new DomainException('Formular abgelaufen. Bitte neu laden.');}
   if(!isset($_POST['action'])&&is_string($_POST['operation']??null)&&$view==='settings'&&input($_GET,'tab')==='account'&&input($_GET,'account_native')==='1')$_POST['action']='account-native';
   $action=input($_POST,'action');$id=input($_POST,'id');
+  if($action==='treasury-change'){
+   if(!$treasuryRoute)throw new DomainException('Bitte den Kassenbericht neu öffnen.',403);
+   $treasuryYear=\Kulturhus\Native\Treasury\Page::year($_GET);
+   (new \Kulturhus\Native\Treasury\Books($db,(string)$_SESSION['actor'],$view==='portal'))->change($treasuryYear,$_POST);
+   $_SESSION['notice']=\Kulturhus\Native\Treasury\Page::notice(input($_POST,'decision'));
+   redirectTo(['view'=>$view,'tab'=>input($_GET,'tab'),'treasury'=>'1','year'=>$treasuryYear]);
+  }
   if($action==='appearance-save'){
    if(!$workspaceAllowed||$view!=='appearance'||!($nativeManagerEnabled??false)||!isset($nativeAccess)||array_diff(array_keys($_POST),['action','csrf','appearance_version','appearance_scope','admin_view','admin_color','admin_density']))throw new DomainException('Ansicht im Vereinsmanager öffnen.',422);
    $appearanceVersion=input($_POST,'appearance_version');if(!preg_match('/\A(?:0|[1-9][0-9]{0,9})\z/D',$appearanceVersion))throw new DomainException('Gespeicherte Anzeigeversion prüfen.',422);
@@ -452,6 +489,8 @@ try{
   if($action==='mailbox-settings'){
    if(!$workspaceAllowed||!$mailsettingsNativeRoute||!isset($mailsettingsActor)||array_diff(array_keys($_GET),['view','section','mailbox_account']))throw new DomainException('Postfach unter Einstellungen öffnen.',403);
    $account=\Kulturhus\Verein\Communication\Mailbox::selection($_GET);
+   // Validation errors belong to the authorized settings form, not the inbox recovery view.
+   $mailboxSettingsContext=true;
    $mailboxRoute=(new \Kulturhus\Verein\Communication\MailboxPage($db,(string)$_SESSION['actor'],(string)$_SESSION['csrf']))->action($_POST,['view'=>'messages','tab'=>'inbox','mailbox_account'=>$account]);
    $_SESSION['notice']=$mailboxRoute['notice'];redirectTo(['view'=>'settings','section'=>'mail','mailbox_account'=>$account]);
   }
@@ -1205,6 +1244,7 @@ try{
  if(input($_POST,'action')==='contribution-invoice'&&http_response_code()<400)http_response_code(in_array($ex->getCode(),[403,404,409,422,503],true)?$ex->getCode():422);
  if(input($_POST,'action')==='create-account'&&http_response_code()<400)http_response_code(in_array($ex->getCode(),[403,404,409,503],true)?$ex->getCode():422);
  if(in_array($_POST['action']??null,\Kulturhus\Verein\Web\AccountSettingsForm::ACTIONS,true)&&http_response_code()<400)http_response_code(in_array($ex->getCode(),[403,404,409,503],true)?$ex->getCode():($ex->getMessage()==='Kontoeinstellungen wurden inzwischen geändert. Bitte neu laden.'?409:422));
+ if(input($_POST,'action')==='allocate'&&$ex->getCode()===409&&http_response_code()<400)http_response_code(409);
  if(input($_POST,'action')==='reverse-payment'&&http_response_code()<400)http_response_code(in_array($ex->getCode(),[403,404,409,503],true)?$ex->getCode():422);
  if(in_array($_POST['action']??null,['payment-tags-assign','payment-tags-save'],true)&&http_response_code()<400)http_response_code(in_array($ex->getCode(),[403,404,409,503],true)?$ex->getCode():422);
  if((in_array($_POST['action']??null,['donation-contact','donation-contact-review','donation-contact-adopt','donation-prepare'],true)||(($contactChoiceState['action']??null)==='donation-contact'&&($_POST['action']??null)==='contact-choice-browse'))&&http_response_code()<400)http_response_code(in_array($ex->getCode(),[403,404,409,503],true)?$ex->getCode():($ex->getMessage()==='Spende inzwischen geändert. Bitte neu laden.'?409:422));
@@ -1486,7 +1526,7 @@ if($workspaceAllowed&&\Kulturhus\Verein\Web\MemberArchivePage::applies(array_rep
 if($workspaceAllowed&&\Kulturhus\Verein\Web\DocumentSourcePage::applies(array_replace($_GET,['view'=>$view]),$_POST)){
  $documentSourceState=\Kulturhus\Verein\Web\DocumentSourcePage::prepare($documents,$_GET);if($documentSourceState['status']>=400&&http_response_code()<400)http_response_code($documentSourceState['status']);
 }
-if($view==='portal'&&input($_GET,'tab')==='documents'&&$workspaceAllowed){
+if(!$treasuryRoute&&$view==='portal'&&input($_GET,'tab')==='documents'&&$workspaceAllowed){
  require_once __DIR__.'/../src/Documents/PersonalDocumentState.php';
  $personalDocumentState=\Kulturhus\Verein\Documents\PersonalDocumentState::prepare(new \Kulturhus\Verein\PortalDocuments($db,(string)$_SESSION['actor']),$_GET,$websiteCalendar??null);
  if($personalDocumentState['http_status']>0&&http_response_code()<400)http_response_code($personalDocumentState['http_status']);
@@ -1520,7 +1560,9 @@ $reportEnd=\Kulturhus\Verein\Finance::today();$reportStart=(new DateTimeImmutabl
 $overview=['months'=>[],'income'=>0,'expense'=>0,'donations'=>0,'receivables'=>0,'payables'=>0];
 if($canFinance&&$view!=='dashboard'&&!$taxLocalRead){try{
  if(in_array($view,['finance','donations'],true)&&!($view==='finance'&&$tab==='inbox')){
-  $preloadedFinanceAccounts=$accountRows=($summaryRead||$receiptRead) ? $finance->paymentAccountOptions() : $finance->paymentAccounts();
+  // The bank sidebar displays balances, including on filtered journal pages.
+  $journalBalances=$view==='finance' && $tab==='bank' && !isset($_GET['dues_review']) && !isset($_GET['transaction']);
+  $preloadedFinanceAccounts=$accountRows=(($summaryRead && !$journalBalances)||$receiptRead) ? $finance->paymentAccountOptions() : $finance->paymentAccounts();
   $ff=scalarFields($_GET,['kind','status','from','to','q','account','direction']);
   if($view==='donations')$ff['kind']='donation';if($tab==='contributions')$ff['kind']='contribution';
   if($financialOriginalSource['state']!=='none'){
@@ -1632,7 +1674,9 @@ if($view==='inventory'&&$tab==='items'&&$workspaceAllowed&&\Kulturhus\Verein\Web
  $inventoryIndividualState=\Kulturhus\Verein\Web\InventoryIndividualForm::state($db,(string)$_SESSION['actor'],$_POST,$_GET);
  if($inventoryIndividualState['redirect']!==null&&($_SERVER['REQUEST_METHOD']??'GET')==='GET'&&$error===''){if($inventoryIndividualState['saved']!==null)$_SESSION['notice']='Vorhandene Einzelstückgruppe dieses Vorgangs geöffnet. Es wurde nichts erneut angelegt.';redirectTo($inventoryIndividualState['redirect']);}
  if($inventoryIndividualState['status']>=400){if(http_response_code()<400)http_response_code($inventoryIndividualState['status']);$error=$error?:$inventoryIndividualState['error'];}
- if(isset($nativeAccess)){$inventoryItemFieldError=\Kulturhus\Verein\FormValidation::fieldError($error);$inventoryIndividualMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=\Kulturhus\Native\Language\InventoryIndividualMessages::text($error,$inventoryIndividualMessages);$notice=\Kulturhus\Native\Language\InventoryIndividualMessages::text($notice,$inventoryIndividualMessages);}
+ if(isset($nativeAccess)){$inventoryItemFieldError=\Kulturhus\Verein\FormValidation::fieldError($error);$inventoryIndividualMessages=(new \Kulturhus\Native\Language\Catalog($db,$nativeAccess))->messages();$error=isset($inventoryReviewIssue) && !$inventoryIndividualState['blocked']
+     ? \Kulturhus\Native\Language\InventoryIndividualMessages::text($inventoryReviewIssue->template,$inventoryIndividualMessages,$inventoryReviewIssue->values)
+     : \Kulturhus\Native\Language\InventoryIndividualMessages::text($error,$inventoryIndividualMessages);$notice=\Kulturhus\Native\Language\InventoryIndividualMessages::text($notice,$inventoryIndividualMessages);}
 }
 if($view==='inventory'&&$tab==='items'&&$workspaceAllowed&&\Kulturhus\Verein\Web\InventoryItemForm::applies($_POST,$_GET)){
  $inventoryItemState=\Kulturhus\Verein\Web\InventoryItemForm::state($db,(string)$_SESSION['actor'],$_POST,$_GET);

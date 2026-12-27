@@ -35,6 +35,8 @@ async function nativePostPage(p,url,rows,csrf,patch={}){
 async function searchCompany(p,name,js=false){
  const form=p.locator('[data-invoice-review-form]'),chooser=form.locator('[data-invoice-choice=company]');
  const input=chooser.locator('input[type=search]');
+ const pager=chooser.locator('[data-invoice-choice-pages]');
+ check(await pager.locator('select[name="invoice_choices[company][page]"]').count()===1&&await pager.isVisible()===!js,'server company pager remains available without script and yields to live search with script');
  await input.fill(name);
  if(!js)await submit(p,form,'choice_company_search');
  else{

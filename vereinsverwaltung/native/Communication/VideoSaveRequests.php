@@ -30,7 +30,7 @@ final class VideoSaveRequests
     private function lock(array $actor,string $key):string
     {
         $lock='social-video:'.substr(hash('sha256',json_encode([$this->db->query('SELECT DATABASE()')->fetchColumn(),$actor['club_id'],$actor['id'],$key],JSON_THROW_ON_ERROR)),0,48);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,2)',[$lock])->fetchColumn()!==1)throw new DomainException('Video wird noch gespeichert. Gespeichertes Video prüfen.');return$lock;
+        if(!Db::acquireLock($this->db, $lock, 2))throw new DomainException('Video wird noch gespeichert. Gespeichertes Video prüfen.');return$lock;
     }
     private function original(array $row,string $item):array
     {
@@ -49,7 +49,7 @@ final class VideoSaveRequests
     public function review(string $item,string $key):?array
     {
         $actor=$this->actor();$this->key($key);(new Workspace($this->db,$this->access,'social',$this->mediaRoot))->get($item);$lock=$this->lock($actor,$key);
-        try{$row=$this->row($actor,$key);$result=$row?$this->original($row,$item):null;$this->sameActor($actor,false);return$result;}finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock])->fetchColumn();}
+        try{$row=$this->row($actor,$key);$result=$row?$this->original($row,$item):null;$this->sameActor($actor,false);return$result;}finally{Db::releaseLock($this->db, $lock);}
     }
     public function save(string $item,int $version,int $identity,string $source,string $name,string $key):array
     {
@@ -71,6 +71,6 @@ final class VideoSaveRequests
                 });
                 $row=$this->row($actor,$key);if(!$row)throw new DomainException('Gespeicherten Videonachweis prüfen.');$result=$this->original($row,$item);$this->sameActor($actor,true);return$result;
             }catch(Throwable $error){if(!$this->db->inTransaction()){$this->sameActor($actor,true);$row=$this->row($actor,$key);if($row&&hash_equals($row['input_sha256'],$hash)){$result=$this->original($row,$item);$this->sameActor($actor,true);return$result;}}throw$error;}
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock])->fetchColumn();}
+        }finally{Db::releaseLock($this->db, $lock);}
     }
 }

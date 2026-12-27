@@ -42,6 +42,17 @@ $state=$service->save($a,['media'=>'image'],true,0);
 $r=$service->run($club,20,$now);
 $check($r===['created'=>6,'ready'=>6,'review'=>0,'failed'=>0,'updated'=>0],'image default prepares the actual post and all five future reminder story drafts without updating earlier sources');
 $check($count('khn_social_items')===6&&$count('native_social_images')===6,'both image drafts have actual immutable rendered image records');
+$slots=new ReflectionMethod(EventPreparations::class,'missingSlots');
+$scan=static function(array $ids)use($slots,$service,$a,$club,$state,$now,$db,$check):int{
+    $queries=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $before=$queries();
+    $missing=iterator_to_array($slots->invoke($service,$a,$club,$ids,$state['config'],$now));
+    $check($missing===[],'complete and missing public sources create no duplicate proposals');
+    return $queries()-$before;
+};
+$single=$scan([$p['id']]);
+$group=$scan([$p['id'],...array_map(static fn()=>bin2hex(random_bytes(16)),range(1,24))]);
+$check($single===$group,'one bounded group lookup covers 25 scheduled sources including missing pages');
 $calendarHash=ownOriginalDatabaseHash($db,['native_social_event_preparations','native_delivery_jobs','khn_social_items']);
 $calendar=\Kulturhus\Native\Communication\EventPreparationMonth::rows($db,$a,\Kulturhus\Native\Communication\EditorialMonth::query(['plan_month'=>'2030-03'],$now),$now);
 $check(count(array_filter($calendar,static fn($r)=>$r['forecast']&&$r['kind']==='story'))===0,'calendar has actual editable reminder drafts instead of future placeholders');

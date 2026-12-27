@@ -12,7 +12,12 @@ try{
  foreach(['income','expense','contribution','donation'] as $i=>$kind){$states=$kind==='expense'?['open','approved','partial','paid','reversed','cancelled']:['open','partial','paid','reversed','cancelled'];foreach($states as $j=>$state){
   $amount=(string)(101+100*$i+$j);$title='Own '.$kind.' '.$state.' original <em>Quelle 0</em> ä🙂';$id=$f->createEntry(['kind'=>$kind,'category'=>'general','description'=>$title,'amount'=>$amount,'counterparty'=>'Own exact process party <&>','document_date'=>'2020-06-01','due_date'=>'2020-06-01'],$key());
   if($kind==='expense'){$docs->upload('own-process-original.png',$png,['title'=>'Own exact invoice original '.$state,'kind'=>'invoice','scope'=>'finance','links'=>['entry:'.$id]],$key());if(in_array($state,['approved','partial','paid','reversed'],true)){$a=$approval->state($id);$approval->approve($id,$a['hash'],$a['decision_id'],$key(),true);}}
-  if(in_array($state,['partial','paid','reversed'],true))$f->recordPayment($id,(int)$f->entry($id)['version'],$bank,'2020-06-01',$state==='partial'?'1.25':$amount);
+  if(in_array($state,['partial','paid','reversed'],true)){
+   // Distinct receipts for the same payer on the same day must not look like manual copies.
+   $paid=$state==='partial'?sprintf('1.%02d',25+$i):$amount;
+   $f->recordPayment($id,(int)$f->entry($id)['version'],$bank,'2020-06-01',$paid);
+   if($state==='partial')$check($f->entry($id)['allocated_cents']===125+$i,'one distinct partial payment for '.$kind);
+  }
   if($state==='reversed'){$review=$f->reversalSource($id);$f->reverse($id,(int)$review['entry']['version'],'2020-06-03','Own actual original returned payment <&> ä🙂','',0,$review['counter_review']);}
   if($state==='cancelled')$f->cancel($id,(int)$f->entry($id)['version']);
   $cases[]=['id'=>$id,'kind'=>$kind,'state'=>$state,'title'=>$title];

@@ -21,8 +21,9 @@ try {
     mkdir($root . '/private', 0700); mkdir($root . '/private/banking', 0700);
     mkdir($root . '/app/vereinsverwaltung/bin', 0700, true);
     $plan = ScheduledJobs::plan($root, PHP_BINARY);
-    $check(count($plan['jobs']) === 16 && count(array_unique(array_column($plan['jobs'], 'id'))) === 16 && $plan['status'] === 'not-verified', 'hosting plan lists all distinct fixed tasks without claiming registration or a successful run');
+    $check(count($plan['jobs']) === 17 && count(array_unique(array_column($plan['jobs'], 'id'))) === 17 && $plan['status'] === 'not-verified', 'hosting plan lists all distinct fixed tasks without claiming registration or a successful run');
     $byId = array_column($plan['jobs'], null, 'id');
+    $check($byId['sumup']['schedule']==='* * * * *' && str_contains($byId['sumup']['command'],'native-sumup-worker.php'), 'dedicated read-only SumUp job');
     $check($byId['bank']['schedule'] === '*/5 * * * *' && str_contains($byId['bank']['command'], "'--fints'") && !str_contains($byId['bank']['command'], "'--send'"), 'bank plan selects only the read-only five-minute mode');
     $check(str_contains($byId['meta']['command'], "'--meta' '--send'") && !str_contains($byId['meta']['command'], "'--receive'") && str_contains($byId['system']['command'], "'--config' "), 'Meta and dedicated system workers retain their actual independent CLI contracts');
     $check(str_contains($byId['mail']['cron_command'], '\\%') && str_contains($byId['mail']['crontab'], '* * * * * '), 'cron percent handling is explicit even within quoted original paths');
@@ -57,9 +58,9 @@ try {
     $emptyBank = FinTs::run($db, 'own-hosting', 'own-hosting-admin', $root . '/private');
     $check($emptyBank['transport'] === 'read-only' && $emptyBank['bank_sync'] === ['status' => 'checked', 'rows' => 0, 'counts' => []], 'actual production-mode bank schedule with no mappings completes without loading credentials or an engine');
     $other = TestSupport::db(); $lock = 'dvm-fints-job-' . substr(hash('sha256', 'own-hosting'), 0, 40);
-    Db::run($other, 'SELECT GET_LOCK(?,0)', [$lock]);
+    Db::acquireLock($other, $lock);
     try { $check(FinTs::run($db, 'own-hosting', 'own-hosting-admin', $root . '/private')['bank_sync']['status'] === 'busy', 'independent real MySQL lease excludes an overlapping bank cron run'); }
-    finally { Db::run($other, 'SELECT RELEASE_LOCK(?)', [$lock]); }
+    finally { Db::releaseLock($other, $lock); }
     rename($root . '/private/banking/fints.json', $root . '/private/banking/own-original.json'); symlink($root . '/private/banking/own-original.json', $root . '/private/banking/fints.json');
     try { $deny(fn() => FinTs::run($db, 'own-hosting', 'own-hosting-admin', $root . '/private'), 'bank configuration symlink is refused before the actual scheduled service'); }
     finally { unlink($root . '/private/banking/fints.json'); rename($root . '/private/banking/own-original.json', $root . '/private/banking/fints.json'); }

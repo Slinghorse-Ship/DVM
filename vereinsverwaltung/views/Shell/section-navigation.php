@@ -6,7 +6,7 @@ $sectionNavTab=in_array($sectionNavPrefix,['website','social','newsletter'],true
 $sectionNavCurrent=\Kulturhus\Verein\ManagerNavigation::key(array_replace($_GET,['view'=>$sectionNavPrefix,'tab'=>$sectionNavTab]));
 $sectionNavChildren=[];
 $managerSectionNavigationRendered=true;
-$sectionNavText=static fn(string $source):string=>\Kulturhus\Native\Language\ContentMessages::text($source,$managerLanguageMessages??[]);
+$sectionNavText=$sectionNavPrefix==='settings'?$settingsText:static fn(string $source):string=>\Kulturhus\Native\Language\ContentMessages::text($source,$managerLanguageMessages??[]);
 ?>
 <nav class="module-tabs section-main-nav" aria-label="<?= e($sectionNavLabel) ?>">
 <?php foreach($sectionNavGroups as $g):$selected=$sectionNavCurrent===$sectionNavPrefix.':'.$g['id'];if($selected)$sectionNavChildren=$g['routes']; ?><a href="<?= e(url($g['routes'][0][1])) ?>" <?= $selected?'aria-current="true"':'' ?>><?= e($sectionNavText($g['label'])) ?></a><?php endforeach ?></nav>

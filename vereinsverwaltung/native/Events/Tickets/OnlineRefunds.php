@@ -13,7 +13,7 @@ trait OnlineRefunds
         if($offset<0||$offset>1000000||$offset%10!==0)throw new \DomainException('Bestellseite prüfen.');
         $total=(int)Db::run($this->db,"SELECT COUNT(*) FROM native_ticket_orders WHERE club_id=? AND page_id=? AND payment_provider<>'pos'",[$this->club,$page])->fetchColumn();
         $rows=Db::run($this->db,"SELECT * FROM native_ticket_orders WHERE club_id=? AND page_id=? AND payment_provider<>'pos' ORDER BY created_at DESC,id DESC LIMIT 10 OFFSET ".$offset,[$this->club,$page])->fetchAll();
-        $items=[];foreach($rows as$row){$p=$this->payload($row);$items[]=['id'=>$row['id'],'version'=>(int)$row['version'],'status'=>$row['status'],'quantity'=>(int)$row['quantity'],'amount_cents'=>(int)$row['amount_cents'],'buyer_name'=>$p['buyer_name'],'buyer_email'=>$p['buyer_email'],'payment_provider'=>$row['payment_provider'],'created_at'=>$row['created_at']];}
+        $items=[];foreach($rows as$row){$p=$this->payload($row);$items[]=['id'=>$row['id'],'version'=>(int)$row['version'],'status'=>$row['status'],'quantity'=>(int)$row['quantity'],'amount_cents'=>(int)$row['amount_cents'],'buyer_name'=>$p['buyer_name'],'buyer_email'=>$p['buyer_email'],'payment_provider'=>$row['payment_provider'],'created_at'=>$row['created_at'],'missing_checkout'=>$row['checkout_id']===null,'release_after'=>(int)$row['expires_at']+86400];}
         return ['total'=>$total,'offset'=>$offset,'items'=>$items];
     }
     private function refundRow(string $page,string $id,bool $lock=false):array
@@ -22,6 +22,43 @@ trait OnlineRefunds
         if($row['page_id']!==$page||$row['payment_provider']==='pos')throw new \DomainException('Onlinebestellung dieser Veranstaltung auswählen; Kassenverkäufe an der Kasse stornieren.');
         return $row;
     }
+    /** Never re-submit a checkout. An empty lookup alone cannot prove non-payment. */
+    public function reviewPayment(string $page,string $id,int $version,?string $evidence=null):string
+    {
+        $row=$this->refundRow($page,$id);
+        $pending=['creating_checkout','payment_uncertain','awaiting_payment','payment_review'];
+        if($version!==(int)$row['version']||!in_array($row['status'],$pending,true))throw new \DomainException('Zahlungsstand geändert. Bitte neu öffnen.');
+        if($evidence===null){
+            $view=$this->reconcile($this->payload($row)['access_token']);
+            return $view['status'];
+        }
+        $evidence=Content::text($evidence,500,true);
+        return $this->gate($row,function()use($page,$id,$version,$evidence){
+            $current=$this->refundRow($page,$id);
+            if((int)$current['version']!==$version||!in_array($current['status'],['creating_checkout','payment_uncertain'],true)
+                ||$current['checkout_id']!==null||$current['transaction_id']!==null||$current['proof_json']!==null
+                ||(int)$current['expires_at']+86400>time())throw new \DomainException('Nur einen ungeklärten Start ohne Zahlungsnachweis frühestens 24 Stunden nach Ablauf freigeben.');
+            $original=$this->payload($current);
+            if($current['payment_provider']==='sumup'){
+                if($this->gateway($current,$original)->find(self::paymentOrder($current)))throw new \DomainException('Zahlungsvorgang gefunden. Erst Zahlungsstand abgleichen.');
+            }elseif($current['payment_provider']!=='stripe')throw new \DomainException('Onlineanbieter prüfen.');
+            return Db::atomic($this->db,function()use($page,$id,$version,$evidence){
+                Db::run($this->db,'SELECT page_id FROM native_ticket_offers WHERE club_id=? AND page_id=? FOR UPDATE',[$this->club,$page])->fetchColumn();
+                $current=$this->refundRow($page,$id,true);
+                $actor=$this->actor('manage');
+                $original=$this->payload($current);
+                if((int)$current['version']!==$version||$current['checkout_id']!==null||$current['proof_json']!==null
+                    ||$current['transaction_id']!==null||!empty($original['issued']))throw new \DomainException('Zahlungsstand geändert.');
+                $this->unusedOrder($current);
+                $original['release_review']=['evidence'=>$evidence,'actor'=>$actor['id'],'at'=>gmdate(DATE_ATOM)];
+                Db::run($this->db,'UPDATE native_ticket_orders SET ciphertext=? WHERE club_id=? AND id=?',
+                    [$this->box->seal('ticket-order:'.$this->club.':'.$id,$original),$this->club,$id]);
+                $this->change($current,'expired','unpaid_checked_by_manager',$actor['id']);
+                return 'expired';
+            });
+        });
+    }
+
     private function unusedOrder(array $row):void
     {
         $passes=Db::run($this->db,'SELECT status,checked_in_at FROM native_ticket_passes WHERE club_id=? AND order_id=? FOR UPDATE',[$this->club,$row['id']])->fetchAll();

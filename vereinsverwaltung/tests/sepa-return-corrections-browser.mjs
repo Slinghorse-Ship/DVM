@@ -1,3 +1,4 @@
+import {waitForManagerPage} from './support/manager-login.mjs';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 const fixture=JSON.parse(fs.readFileSync(0,'utf8'));
@@ -19,7 +20,7 @@ async function login(page,origin,role,locale){
   await Promise.all([response,page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
   // A signed-in member portal may update its account-result fragment without
   // another DOMContentLoaded. Wait for the actual authenticated page instead.
-  await page.waitForFunction(()=>!document.querySelector('form [name=operation][value=login]')&&document.querySelector('main')&&!/^\/login\/?$/.test(location.pathname));
+  await waitForManagerPage(page);
   await language(page,origin,locale);
 }
 async function post(page,kind,intent){
@@ -33,9 +34,16 @@ async function post(page,kind,intent){
   console.log(stage+' '+kind+' '+intent+' applied');return request;
 }
 async function fit(page,label,controls){
+  // The new form can already be in the DOM while the document is loading.
+  await page.waitForLoadState('load');
   for(const width of[320,390,820])for(const size of[16,32]){
     await page.setViewportSize({width,height:1000});await page.evaluate(value=>document.documentElement.style.fontSize=value+'px',size);
-    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label+' fits '+width+'/'+size);
+    const fits=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);
+    if(!fits)console.log('SEPA layout '+JSON.stringify(await page.evaluate(()=>({
+      wide:[...document.querySelectorAll('body *')].filter(n=>n.getBoundingClientRect().right>innerWidth+1).slice(-12).map(n=>[n.tagName,n.className?.baseVal??n.className,Math.round(n.getBoundingClientRect().right)]),
+      width:innerWidth,scroll:document.documentElement.scrollWidth
+    }))));
+    check(fits,label+' fits '+width+'/'+size);
     check(await page.locator(controls).evaluateAll(elements=>elements.filter(element=>element.getClientRects().length).every(element=>element.getBoundingClientRect().height>=43.5)),label+' retains44px targets');views++;
   }
   await page.evaluate(()=>document.documentElement.style.fontSize='16px');await page.setViewportSize({width:390,height:1000});

@@ -17,6 +17,15 @@ $accountUnknownOption=static function(string$value,array$allowed)use($bankLedger
 <link rel="stylesheet" href="finance-account-settings.css?v=1"><script defer src="bank-opening.js?v=1"></script><section class="card account-settings-workspace" id="account-settings">
 <h2><?= e($bankLedgerText($isBank?'Bankkonto bearbeiten':'Handkasse bearbeiten')) ?></h2>
 
+<?php if($accountPosting):
+ $originalFields=array_intersect_key($accountSubmittedOriginal??$_POST,array_flip(\Kulturhus\Verein\Web\AccountSettingsForm::FIELDS));
+?>
+<details data-account-original>
+ <summary><?= e($bankLedgerText('Ursprüngliche Eingaben anzeigen')) ?></summary>
+ <p><?= e($bankLedgerText('Hier kannst du deine Eingaben zum Vergleichen kopieren. Änderungen trägst du im Formular ein.')) ?></p>
+ <textarea class="form-control" rows="6" readonly data-account-original-values aria-label="<?= e($bankLedgerText('Ursprüngliche Eingaben anzeigen')) ?>"><?= e(\Kulturhus\Verein\Web\AccountSettingsForm::original($originalFields)) ?></textarea>
+</details>
+<?php endif ?>
 <?php if($accountUnsupported): ?><p class="error" role="alert" data-account-unsupported><?= e($bankLedgerText('Die Kontoeinstellungen konnten nicht übernommen werden. Öffne das Konto erneut und prüfe die Eingaben.')) ?></p><a class="btn btn-outline theme-secondary" href="<?= e(url(['view'=>'finance','tab'=>'bank','account'=>$selectedAccount['id'],'edit_account'=>1])) ?>"><?= e($bankLedgerText('Kontoeinstellungen neu öffnen')) ?></a><?php endif ?>
 <?php if($accountSettingsRefreshed??false): ?><p class="notice" role="status"><?= e($bankLedgerText('Die aktuellen Kontoeinstellungen sind geladen. Prüfe deine Änderungen und speichere sie.')) ?></p><?php endif ?>
 <form method="post" data-account-settings data-opening-kind="<?= e($selectedAccount['kind']) ?>"><fieldset class="account-mutation-controls" <?= $accountUnsupported?'disabled':'' ?>><legend class="sr-only"><?= e($bankLedgerText('Kontoeinstellungen bearbeiten')) ?></legend>
@@ -53,5 +62,5 @@ $accountUnknownOption=static function(string$value,array$allowed)use($bankLedger
  <button class="btn btn-outline theme-danger danger"><?= e($bankLedgerText('Konto endgültig löschen')) ?></button>
 </fieldset></form><?php else: ?><p><?= e($bankLedgerText('Dieses Konto wurde bereits verwendet. Statt Löschen oben „Deaktiviert“ wählen.')) ?></p><?php endif ?>
 </details>
-<details data-account-current><summary><?= e($bankLedgerText('Aktuell gespeicherte Kontoeinstellungen')) ?></summary><dl><dt><?= e($bankLedgerText('Fassung')) ?></dt><dd><?= (int)$accountSetting['version'] ?></dd><dt><?= e($bankLedgerText('Bezeichnung')) ?></dt><dd><?= e($selectedAccount['name']) ?></dd><dt><?= e($bankLedgerText('Buchhaltungskonto (SKR42)')) ?></dt><dd><?= e($accountSetting['tax_account']!==''?$accountSetting['tax_account']:$bankLedgerText('Noch nicht zugeordnet')) ?></dd><dt><?= e($bankLedgerText('Konto verwenden')) ?></dt><dd><?= e($bankLedgerText($accountSetting['active']?'Aktiv':'Deaktiviert – bisherige Umsätze bleiben erhalten')) ?></dd><dt><?= e($bankLedgerText('Kontoumsätze abrufen')) ?></dt><dd><?= e($bankLedgerText($accountSetting['fints_read']?'Erlaubt':'Gesperrt')) ?></dd><dt><?= e($bankLedgerText('Überweisungen und Lastschriften senden')) ?></dt><dd><?= e($bankLedgerText($accountSetting['fints_write']?'Erlaubt – nur freigegebene Aufträge':'Gesperrt')) ?></dd></dl></details>
+<details data-account-current <?= $accountPosting?'open':'' ?>><summary><?= e($bankLedgerText('Aktuell gespeicherte Kontoeinstellungen')) ?></summary><dl><dt><?= e($bankLedgerText('Fassung')) ?></dt><dd><?= (int)$accountSetting['version'] ?></dd><dt><?= e($bankLedgerText('Bezeichnung')) ?></dt><dd><?= e($selectedAccount['name']) ?></dd><dt><?= e($bankLedgerText('Buchhaltungskonto (SKR42)')) ?></dt><dd><?= e($accountSetting['tax_account']!==''?$accountSetting['tax_account']:$bankLedgerText('Noch nicht zugeordnet')) ?></dd><dt><?= e($bankLedgerText('Konto verwenden')) ?></dt><dd><?= e($bankLedgerText($accountSetting['active']?'Aktiv':'Deaktiviert – bisherige Umsätze bleiben erhalten')) ?></dd><dt><?= e($bankLedgerText('Kontoumsätze abrufen')) ?></dt><dd><?= e($bankLedgerText($accountSetting['fints_read']?'Erlaubt':'Gesperrt')) ?></dd><dt><?= e($bankLedgerText('Überweisungen und Lastschriften senden')) ?></dt><dd><?= e($bankLedgerText($accountSetting['fints_write']?'Erlaubt – nur freigegebene Aufträge':'Gesperrt')) ?></dd></dl></details>
 </section>

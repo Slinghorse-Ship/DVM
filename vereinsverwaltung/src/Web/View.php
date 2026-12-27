@@ -10,6 +10,27 @@ function url(array $params=[]):string{$params=\Kulturhus\Verein\EditorialModules
 function redirectTo(array $params):never{if(class_exists(\Kulturhus\Verein\LiveUploads::class,false))\Kulturhus\Verein\LiveUploads::finish();header('Location: '.url($params),true,303);exit;}
 function bankListContext(array $source):array{return ['view'=>'finance','tab'=>'bank']+scalarFields($source,['account','cash_page','bank_page','bank_q','assignment','bank_from','bank_to','bank_direction','bank_amount','from','to','import_record','import_page','import_q','import_state','import_from','import_to','import_mapping','import_transaction']);}
 function bankTransactionContext(string $id,array $source):array{$context=bankListContext($source)+['transaction'=>$id]+scalarFields($source,['match_page','match_q','own_page','own_q','own_account','excess_page','excess_q','excess_history_page'])+\Kulturhus\Verein\Web\InvoiceReceiptReturn::fields($source);if(($source['transaction']??null)===$id)$context+=scalarFields($source,['match_draft']);return $context;}
+/** Only plain bank journal and allocation reads need no editing or upload tools.
+ * Unknown parameters, special forms and submitted drafts keep the full set.
+ */
+function bankReadWithoutEditors(string $view,string $tab,string $method,array $source):bool
+{
+    if($method!=='GET'||$view!=='finance'||!in_array($tab,['','bank'],true))return false;
+    $fields=bankListContext($source);
+    if(($id=input($source,'transaction'))!==''){
+        $fields=bankTransactionContext($id,$source);
+        foreach(['payment_tag','tag_receipt'] as $name){
+            if(is_string($source[$name]??null) && preg_match('/\A[a-f0-9]{32}\z/D',$source[$name]))$fields[$name]=$source[$name];
+        }
+        if(($source['tag_history']??null)==='transaction' || (($source['tag_history']??null)==='catalogue' && isset($fields['payment_tag']))){
+            $fields['tag_history']=$source['tag_history'];
+            if(is_string($source['tag_until']??null) && preg_match('/\A[1-9][0-9]{0,9}\z/D',$source['tag_until']))$fields['tag_until']=$source['tag_until'];
+        }
+        if(($source['partial_panel']??null)==='1')$fields['partial_panel']='1';
+        if(in_array($source['dues_panel']??null,['current','former'],true))$fields['dues_panel']=$source['dues_panel'];
+    }
+    return !array_diff_key($source,$fields);
+}
 function bankImportContext(array $source):array{return bankListContext($source)+['bank_import'=>'1'];}
 function receiptPaymentContext(string $id,array $source,bool $open=true):array{$context=['view'=>'finance','tab'=>'receipts','entry'=>$id]+($open?['payment_match'=>'1']:[])+scalarFields($source,['kind','status','from','to','q','account','direction','sort','order','per_page','page','bank_page','bank_q','assignment','bank_from','bank_to','bank_direction','bank_amount','payment_match','cash_page','match_q','match_page','match_account','candidate','import_record','import_page','import_q','import_state','import_from','import_to','import_mapping','import_transaction'])+\Kulturhus\Verein\Web\InvoiceReceiptReturn::fields($source);if(($source['entry']??null)===$id)$context+=scalarFields($source,['match_draft']);return $context;}
 function csrf():string{return '<input type="hidden" name="csrf" value="'.e($_SESSION['csrf']).'">';}
@@ -62,7 +83,8 @@ function managerPageSelect(string $name,string $raw,int $pages,string $form='',b
     sort($numbers,SORT_NUMERIC);
     $attrs=' name="'.e($name).'"'.($form!==''?' form="'.e($form).'"':'');
     if($readonly)return '<input type="hidden"'.$attrs.' value="'.e($raw).'"><span>'.e($raw).'</span>';
-    $html='<select class="form-control"'.$attrs.'>';
+    // Page numbers must not turn into a record search when the label contains "Rechnung".
+    $html='<select class="form-control" data-select-native'.$attrs.'>';
     if((string)$current!==$raw)$html.='<option selected value="'.e($raw).'">'.e($raw).'</option>';
     foreach(array_unique($numbers) as $n)$html.='<option value="'.$n.'"'.((string)$n===$raw?' selected':'').'>'.$n.'</option>';
     return $html.'</select>';

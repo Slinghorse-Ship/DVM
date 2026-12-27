@@ -9,7 +9,16 @@ const url=(mode,id='')=>f.origin+(mode==='integrated'?'/vereinsverwaltung/':'/')
 const download=(mode,item,revision,document)=>f.origin+(mode==='integrated'?'/vereinsverwaltung/?native_endpoint=edition-document&':'/edition-document?')+new URLSearchParams({item,revision,document});
 async function loaded(p){await form(p).waitFor();await p.waitForLoadState('load');}
 async function body(p,text,js){if(js)await form(p).locator('[data-richtext-surface]').fill(text);else await form(p).locator('textarea[name=body_html]').fill('<p>'+text+'</p>');}
-async function save(p){const response=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).origin===f.origin);await form(p).getByRole('button',{name:'Entwurf speichern',exact:true}).click();await response;await loaded(p);}
+async function save(p){
+  const next=Number(await form(p).locator('[name=version]').inputValue())+1;
+  const response=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).origin===f.origin);
+  await form(p).getByRole('button',{name:'Entwurf speichern',exact:true}).click();
+  const saved=await response;
+  if(saved.status()>=400)throw new Error('Save failed with HTTP '+saved.status());
+  // The integrated editor can replace the existing form after POST has returned.
+  await form(p).locator('[name=version][value="'+next+'"]').waitFor({state:'attached'});
+  await loaded(p);
+}
 async function enter(c,p,mode,role='admin'){await p.goto(f.origin+'/own-test-enter?mode='+mode+'&module=newsletter&role='+role);await p.locator('.edition-library').waitFor();}
 async function fit(p,label){let good=false;for(let i=0;i<20;i++){good=await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);if(good)break;await p.waitForTimeout(50);}check(good,'actual PDF editor fits '+label);const bad=await form(p).evaluate(el=>[...el.querySelectorAll('button,input:not([type=hidden]):not([type=checkbox]),textarea,select,label.check,.newsletter-pdf-attachments summary,.newsletter-pdf-attachments a')].filter(x=>x.getClientRects().length&&getComputedStyle(x).display!=='none'&&x.getBoundingClientRect().height<43).map(x=>x.name));check(bad.length===0,'visible PDF and newsletter controls meet touch height '+label);}
 try{

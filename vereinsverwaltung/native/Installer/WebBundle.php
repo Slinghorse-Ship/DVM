@@ -108,6 +108,7 @@ final class WebBundle
                             "render-event-vouchers.py",
                             "render-invitations.py",
                             "render-record.py",
+                            "render-treasury.py",
                             "render-volunteer-form.py",
                             "render-volunteer-general.py",
                             "datev_bank_corrections.py",
@@ -140,6 +141,7 @@ final class WebBundle
                         "vereinsverwaltung/bin/native-delivery-worker.php",
                         "vereinsverwaltung/bin/service-status-worker.php",
                         "vereinsverwaltung/bin/native-system-worker.php",
+                        "vereinsverwaltung/bin/native-sumup-worker.php",
                     ], true))
             ) {
                 continue;

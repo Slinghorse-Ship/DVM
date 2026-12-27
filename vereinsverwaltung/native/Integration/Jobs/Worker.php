@@ -353,6 +353,7 @@ final class Worker
                 try {
                     $issues=0;
                     $removed=\Kulturhus\Native\Communication\NewsletterExpiry::run($db,$box,$nativeClub,null,$issues);
+                    \Kulturhus\Native\Delivery\NewsletterRecipients::indexLegacy($db,$box,$nativeClub);
                     $expiry=['status'=>$issues?'review':'ok','removed'=>$removed,'issues'=>$issues];
                 } catch (\Throwable $error) {
                     $expiry['status']='failed';
@@ -375,43 +376,12 @@ final class Worker
                 } catch (DomainException) { ++$eventDrafts['review']; }
             }
             $deliveries = [];
-            $suggestions = 0;
             $members = null;
             $accountMails = null;
             $ticketMails = null;
             $factorMails = null;
             $originals = null;
-            foreach (["newsletter", "social", "press"] as $module) {
-                $table = \Kulturhus\Native\Communication\Schema::table(
-                    $module,
-                    "automations",
-                );
-                $plans = Db::run(
-                    $db,
-                    "SELECT DISTINCT club_id,actor_id,authority FROM $table WHERE status='enabled' AND due_at<=UTC_TIMESTAMP()" .
-                        ($nativeClub !== null ? " AND club_id=?" : ""),
-                    $nativeClub !== null ? [$nativeClub] : [],
-                )->fetchAll();
-                foreach ($plans as $plan) {
-                    try {
-                        $access = \Kulturhus\Native\Shared\Authority::resolve(
-                            $db,
-                            [
-                                "created_by" => $plan["actor_id"],
-                                "authority" => $plan["authority"],
-                                "club_id" => $plan["club_id"],
-                            ],
-                        );
-                        $access->require($module, "manage");
-                        $suggestions += (new \Kulturhus\Native\Communication\Workspace(
-                            $db,
-                            $access,
-                            $module,
-                        ))->runAutomations(gmdate("Y-m-d H:i:s"));
-                    } catch (DomainException) {
-                    }
-                }
-            }
+            $suggestions = ScheduledSuggestions::run($db, $nativeClub);
             $mail = new MailAccount(
                 $db,
                 $box,
@@ -511,7 +481,8 @@ final class Worker
                 "newsletter_expiry" => $expiry,
                 "drafts" => count($drafts),
                 "reminders" => count($reminders),
-                "suggestions" => $suggestions,
+                "suggestions" => $suggestions['prepared'],
+                "suggestions_review" => $suggestions['review'],
                 "event_drafts" => $eventDrafts,
                 "deliveries" => $deliveries,
                 "members" => $members,

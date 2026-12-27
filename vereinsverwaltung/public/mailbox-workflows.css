@@ -84,6 +84,7 @@
 [data-mailbox] .mx-tools{gap:0 1.25rem}
 [data-mailbox] .mx-tools details.mailbox-tools{margin:0;font-size:.93rem}
 [data-mailbox] .mx-tools details[open]{flex:1 0 100%;width:100%;margin-bottom:.65rem}
+[data-mailbox] .mx-tools label.mx-confirm-send{min-width:44px;width:100%;box-sizing:border-box;cursor:pointer}
 [data-mailbox] .mx-tools summary{padding:.6rem 0;color:var(--mx-sub);font-weight:550}
 [data-mailbox] .mx-tools .mx-settings{margin-inline-start:auto}
 [data-mailbox] .mailbox-layout{display:block;min-width:0}

@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 require dirname(__DIR__).'/native/bootstrap.php';
 require_once dirname(__DIR__).'/src/Infrastructure/Runtime/ProductionRuntime.php';
-require __DIR__.'/support/original-database-hash.php';
+require __DIR__.'/support/original-database-hash.php';require __DIR__.'/support/cache-forms.php';
 use Kulturhus\Native\Cache\{Store,Administration,Controller,View};
 use Kulturhus\Native\Shared\{Access,Db};
 use Kulturhus\Native\TestSupport;
@@ -62,7 +62,7 @@ try{
     $list=Controller::request($admin,'GET',[],[],'expected');cacheCheck(count($list['rows'])===10&&$list['pages']===5&&!str_contains(json_encode($list),'PRIVATE-VALUE'),'authenticated listing is bounded and exposes metadata without cached values');
     cacheCheck(count(Controller::request($admin,'GET',['cache_page'=>'5'],[],'expected')['rows'])===5,'last cache page reaches every remaining original metadata row');
     $view=View::render($admin,'expected',[]);$doc=new DOMDocument();@$doc->loadHTML('<?xml encoding="UTF-8">'.$view);$xpath=new DOMXPath($doc);
-    cacheCheck($xpath->query('//article')->length===10&&$xpath->query('//form[@method="post"]//input[@name="csrf"]')->length===13&&!str_contains($view,'PRIVATE-VALUE'),'actual management view contains bounded cards and complete protected forms');
+    cacheCheck($xpath->query('//article')->length===10&&cacheFormsProtected($xpath,'expected')&&!str_contains($view,'PRIVATE-VALUE'),'actual management view contains bounded cards and complete protected forms');
     $entry=$list['rows'][0]['id'];cacheCheck(Controller::request($admin,'POST',[],['action'=>'cache-delete','csrf'=>'expected','entry'=>$entry],'expected')['removed']===1,'protected individual removal uses its current tenant-bound identifier');
     $bOriginal=$b->listing();cacheCheck($outsider->action('cache-clear',[])===$bOriginal['entries']&&$a->listing()['entries']===44,'another administrator can only clear their own tenant');
     Db::run($db,"DELETE FROM native_grants WHERE actor_id='admin' AND module='website' AND capability='manage'");cacheReject(fn()=>$admin->action('cache-clear',[]),'cached administrative service honors immediate permission revocation');Db::run($db,"INSERT INTO native_grants VALUES('admin','website','manage')");

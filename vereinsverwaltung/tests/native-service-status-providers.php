@@ -54,6 +54,22 @@ try{
  $observed=time()-60;
  Db::run($db,'INSERT INTO fints_sync_runs(club_id,id,mapping_id,window_key,state,started_at) VALUES(?,?,?,?,?,?)',['provider-a','own-status-bank-run','own-status-bank-map','own-window','complete',gmdate('c',$observed)]);
  $proof=$env->probe('fints',$actor);providerCheck($proof['state']==='ok'&&$proof['observed_at']===$observed,'FinTS current completed read retains its actual original UTC observation');
+ $selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+ $initial=$selects();$env->probe('fints',$actor);$single=$selects()-$initial;
+ $db->exec('SAVEPOINT additional_bank');
+ try{
+  Db::run($db,'INSERT INTO finance_accounts VALUES(?,?,?,?,?,?)',['second-bank','provider-a','Second status bank','offline',0,'2026-01-01']);
+  Db::run($db,'INSERT INTO bank_account_mappings VALUES(?,?,?,?,?,?,?,?,?)',['provider-a','second-map','fints','PRODUCTION',hash('sha256','second-bank'),'second-bank','Second status bank','provider-admin',gmdate('c',time()-3600)]);
+  providerCheck($env->probe('fints',$actor)['reason']==='bank_not_observed','an unobserved second bank cannot inherit the first approval');
+  foreach(['a'=>'needs_auth','z'=>'complete'] as $id=>$state){
+   Db::run($db,'INSERT INTO fints_sync_runs(club_id,id,mapping_id,window_key,state,started_at) VALUES(?,?,?,?,?,?)',
+       ['provider-a','second-run-'.$id,'second-map','second-window-'.$id,$state,gmdate('c',$observed-10)]);
+   if($id==='a')providerCheck($env->probe('fints',$actor)['reason']==='bank_authentication_required','another bank requiring authentication stays visible');
+  }
+  $initial=$selects();$all=$env->probe('fints',$actor);
+  providerCheck($selects()-$initial===$single && $all['state']==='ok' && $all['observed_at']===$observed-10,
+      'checking two banks uses the same query count and keeps the oldest valid proof across the latest runs');
+ }finally{$db->exec('ROLLBACK TO SAVEPOINT additional_bank');}
  touch($bankRoot.'/fints-credentials.enc',time());clearstatcache();providerCheck($env->probe('fints',$actor)['reason']==='bank_configuration_changed','changed credentials invalidate a prior completed bank read');touch($bankRoot.'/fints-credentials.enc',time()-120);clearstatcache();
  Db::run($db,'UPDATE fints_sync_runs SET state=? WHERE club_id=? AND id=?',['needs_auth','provider-a','own-status-bank-run']);providerCheck($env->probe('fints',$actor)['reason']==='bank_authentication_required','latest TAN/authentication requirement cannot reuse an older bank success');
  Db::run($db,'UPDATE fints_sync_runs SET state=?,started_at=? WHERE club_id=? AND id=?',['complete',gmdate('c',time()-1800),'provider-a','own-status-bank-run']);foreach(glob($bankRoot.'/*')as$file)touch($file,time()-3600);clearstatcache();providerCheck($env->probe('fints',$actor)['reason']==='bank_proof_old','old actual bank read is explicitly unconfirmed');

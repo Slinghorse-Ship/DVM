@@ -75,7 +75,7 @@ final class Outbox
             }
             $insert = Db::run(
                 $this->db,
-                "INSERT IGNORE INTO native_delivery_jobs(id,club_id,dedupe,kind,actor_id,authority,capability,due_at,status,ciphertext) VALUES(?,?,?,?,?,?,?,?,'pending',?)",
+                "INSERT IGNORE INTO native_delivery_jobs(id,club_id,dedupe,kind,actor_id,authority,capability,due_at,status,ciphertext,recipient_key) VALUES(?,?,?,?,?,?,?,?,'pending',?,?)",
                 [
                     $id,
                     $club,
@@ -86,6 +86,7 @@ final class Outbox
                     $capability,
                     $due,
                     $this->box->seal("job:" . $club . ":" . $id, $message),
+                    NewsletterRecipients::forMessage($this->box,$club,$kind,$message),
                 ],
             );
             if ($insert->rowCount() === 1) {
@@ -126,7 +127,7 @@ final class Outbox
             if (!$values) return;
             $rows = implode(",", $slots);
             Db::run($this->db, "INSERT INTO native_delivery_jobs
-                (id,club_id,dedupe,kind,actor_id,authority,capability,due_at,status,ciphertext)
+                (id,club_id,dedupe,kind,actor_id,authority,capability,due_at,status,ciphertext,recipient_key)
                 VALUES $rows", $values);
             $slots = $values = [];
             $bytes = 0;
@@ -142,9 +143,10 @@ final class Outbox
             ]);
             // An embedded logo can be much larger than the recipient data.
             if ($bytes + strlen($cipher) > 512 * 1024 || count($slots) >= 100) $flush();
-            $slots[] = "(?,?,?,'renewal',?,?,'manage',?,'pending',?)";
+            $slots[] = "(?,?,?,'renewal',?,?,'manage',?,'pending',?,?)";
             $hash = hash("sha256", "renewal:" . $request . ":" . $row["id"]);
-            array_push($values, $id, $club, $hash, $user["id"], $authority, $due, $cipher);
+            array_push($values, $id, $club, $hash, $user["id"], $authority, $due, $cipher,
+                NewsletterRecipients::key($this->box,$club,$row["id"]));
             $bytes += strlen($cipher);
             $ids[] = $id;
         }
@@ -214,6 +216,7 @@ final class Outbox
                 );
             });
         }
+        $editionPdfs = null;
         $renewals = 0;
         for ($i = 0; $i < $limit; $i++) {
             $activeKinds = $renewals < 20 ? $kinds : array_values(array_diff($kinds, ['renewal']));
@@ -250,6 +253,10 @@ final class Outbox
             }
             if ($job['kind'] === 'renewal') ++$renewals;
             $started = false;
+            $authorizing = false;
+            // Each campaign attempt owns its delivery row. Its publisher and subscriber
+            // are read under shared locks, without a manager-wide writer during SMTP.
+            $transaction = $job['kind']==='campaign' ? Db::rowLocked(...) : Db::atomic(...);
             $state = "cancelled";
             $reason = "authority_or_consent_changed";
             $external = null;
@@ -268,14 +275,32 @@ final class Outbox
                     });
                 }
                 // Keep live authority and consent locks until the bounded transport returns.
-                Db::atomic($this->db, function () use (
+                $superseded = $transaction($this->db, function () use (
                     $job,
                     $payload,
                     $transport,
                     &$started,
                     &$external,
-                ) {
+                    &$authorizing,
+                    &$editionPdfs,
+                ): ?array {
+                    if ($job['kind']==='campaign') {
+                        // Recovery can quarantine a stalled claim before authorization. Never
+                        // hand it to the transport unless this exact attempt still owns it.
+                        $claim=Db::run($this->db,"SELECT status,reason FROM native_delivery_jobs
+                            WHERE club_id=? AND id=? AND kind='campaign' AND dedupe=? AND attempts=? FOR UPDATE",
+                            [$job['club_id'],$job['id'],$job['dedupe'],(int)$job['attempts']+1])->fetch(PDO::FETCH_ASSOC);
+                        if (!$claim) return ['status'=>'uncertain','reason'=>'newsletter_interrupted_review'];
+                        if ($claim['status']!=='processing') return $claim;
+                    }
+                    $authorizing = true;
                     $this->authorize($job, $payload);
+                    $authorizing = false;
+                    if (is_array($payload['document_attachments']??null) && !array_is_list($payload['document_attachments'])) {
+                        if (!in_array($job['kind'],['campaign','test'],true)) throw new DeliveryNotStarted('newsletter_pdf_invalid');
+                        $editionPdfs??=new \Kulturhus\Native\Communication\EditionPdfs($this->db,$this->box);
+                        $payload['document_attachments']=$editionPdfs->files($job['club_id'],$payload);
+                    }
                     $started = true;
                     $external = $transport(
                         $job["club_id"],
@@ -308,7 +333,12 @@ final class Outbox
                         "UPDATE native_delivery_jobs SET status='sent',reason=NULL,external_id=?,completed_at=UTC_TIMESTAMP() WHERE id=? AND status='processing'",
                         [$external, $job["id"]],
                     );
+                    return null;
                 });
+                if ($superseded!==null) {
+                    $results[]=['id'=>$job['id']]+$superseded;
+                    continue;
+                }
                 $state = "sent";
                 $reason = null;
             } catch (\Throwable $e) {
@@ -354,12 +384,25 @@ final class Outbox
                 } elseif (!$started && $e instanceof Expired) {
                     $reason = "digest_send_window_expired";
                 }
-                Db::atomic($this->db,function()use($e,$job,$payload,$state,$reason,$external,$delay):void{
+                // Only a positively ended transaction *before* transport is safe to retry.
+                // Count consecutive lock conflicts separately from deliberate digest pauses.
+                if ($authorizing && !$started && $job['kind']==='campaign' && $e instanceof \PDOException
+                    && !$this->db->inTransaction() && in_array((int)($e->errorInfo[1]??0),[1205,1213,3572],true)) {
+                    [$state,$reason,$delay]=match($job['reason']){
+                        'newsletter_lock_retry'=>['pending','newsletter_lock_final',300],
+                        'newsletter_lock_final'=>['cancelled','newsletter_lock_stopped',0],
+                        default=>['pending','newsletter_lock_retry',60],
+                    };
+                }
+                $transaction($this->db,function()use($e,$job,$payload,$state,$reason,$external,$delay):void{
                 if($e instanceof \Kulturhus\Native\Communication\CarouselProgress)$e->persist($this->db,$job,$payload);
                 Db::run(
                     $this->db,
-                    'UPDATE native_delivery_jobs SET status=?,reason=?,external_id=COALESCE(?,external_id),due_at=IF(?=\'pending\',DATE_ADD(UTC_TIMESTAMP(),INTERVAL ? SECOND),due_at),completed_at=IF(?=\'pending\',NULL,UTC_TIMESTAMP()) WHERE id=? AND status=\'processing\'',
-                    [$state, $reason, $external, $state, $delay, $state, $job["id"]],
+                    "UPDATE native_delivery_jobs SET status=?,reason=?,external_id=COALESCE(?,external_id),
+                     due_at=IF(?='pending',DATE_ADD(UTC_TIMESTAMP(),INTERVAL ? SECOND),due_at),
+                     completed_at=IF(?='pending',NULL,UTC_TIMESTAMP())
+                     WHERE id=? AND club_id=? AND attempts=? AND status='processing'",
+                    [$state, $reason, $external, $state, $delay, $state, $job["id"],$job['club_id'],(int)$job['attempts']+1],
                 );
                 });
             }
@@ -429,15 +472,19 @@ final class Outbox
         }
         if (isset($payload["approval"])) {
             $a = $payload["approval"];
-            $actor = Authority::resolve($this->db, [
-                "created_by" => $a["actor"],
-                "authority" => $a["authority"],
-                "club_id" => $job["club_id"],
-            ]);
-            $actor->require(
-                JobPurpose::module($job['kind']),
-                "publish",
-            );
+            // The very same publisher was already checked under live account and role
+            // locks in this transaction. A different approver always needs its own check.
+            $samePublisher=$job['kind']==='campaign' && $job['capability']==='publish'
+                && $job['actor_id']!=='' && $job['actor_id']===($a['actor']??null)
+                && $job['authority']===($a['authority']??null);
+            if (!$samePublisher) {
+                $actor = Authority::resolve($this->db, [
+                    "created_by" => $a["actor"],
+                    "authority" => $a["authority"],
+                    "club_id" => $job["club_id"],
+                ]);
+                $actor->require(JobPurpose::module($job['kind']), "publish");
+            }
             $table =
                 in_array($job["kind"],["meta","stadtlandfunk"],true)
                     ? "khn_social_items"
@@ -471,7 +518,8 @@ final class Outbox
         if (isset($payload["subscriber"])) {
             $r = Db::run(
                 $this->db,
-                "SELECT email,status,purposes FROM khn_newsletter_subscribers WHERE club_id=? AND id=? FOR SHARE",
+                "SELECT email,status,purposes,confirmed_at,unsubscribed_at FROM khn_newsletter_subscribers WHERE club_id=? AND id=? FOR SHARE"
+                    .($job['kind']==='campaign'?' NOWAIT':''),
                 [$job["club_id"], $payload["subscriber"]],
             )->fetch();
             if (!$r || !hash_equals($r["email"], $payload["to"])) {
@@ -499,7 +547,8 @@ final class Outbox
                     );
                 }
             } else {
-                if ($r["status"] !== "confirmed") {
+                if ($r["status"] !== "confirmed" || ($job['kind']==='campaign'
+                    && ($r['confirmed_at']===null || $r['unsubscribed_at']!==null))) {
                     throw new \DomainException("Einwilligung widerrufen.");
                 }
                 $purposes = json_decode(

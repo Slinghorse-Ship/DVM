@@ -18,7 +18,12 @@ try{
   const page=await c.newPage();let response=await page.goto(url,{waitUntil:'networkidle'});check(response.status()===200,'complete mailing list opens');
   check(await page.locator('main h1').innerText()===(locale==='en'?'Group emails & letters':'Rundmails & Briefe'),'fixed heading follows operator language');
   check(await page.locator('[data-mailing-page] tbody tr').count()===6,'first actual catalogue is bounded to six rows');
-  await page.goto(url+'&mailing_page=5',{waitUntil:'networkidle'});check(await page.locator('a[href*="mailing='+f.oldest+'"]').count()===1,'fifth actual page reaches earliest original beyond twenty-five');
+  await page.goto(url+'&mailing_page=5',{waitUntil:'networkidle'});
+  const oldest=page.locator('[data-mailing-page] tbody tr').filter({has:page.locator('a[href*="mailing='+f.oldest+'"]')});
+  check(await oldest.count()===1,'fifth actual page reaches earliest original beyond twenty-five');
+  check(await oldest.locator('a[href*="mailing='+f.oldest+'"]:not([href*="edit_mailing="])').count()===1&&
+        await oldest.locator('a[href*="mailing='+f.oldest+'"][href*="edit_mailing=1"]').count()===1,
+        'the oldest draft has separate read and edit links');
   await page.goto(url+'&mailing_q='+encodeURIComponent('%_! ä🙂'),{waitUntil:'networkidle'});check(await page.locator('[name="mailing_q"]').inputValue()==='%_! ä🙂','literal catalogue search retains all original special characters');
   for(const bad of ['mailing_page=0','mailing_page=01','mailing_page%5B%5D=1','mailing_state%5B%5D=draft','mailing=','new_mailing=0']){
    response=await page.goto(url+'&'+bad,{waitUntil:'networkidle'});check(response.status()===422&&await page.locator('[data-mailing-edit]').count()===0,'invalid actual query never opens a substitute editable draft '+bad);

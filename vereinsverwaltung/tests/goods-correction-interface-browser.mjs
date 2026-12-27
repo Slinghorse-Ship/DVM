@@ -1,3 +1,4 @@
+import {waitForManagerPage} from './support/manager-login.mjs';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -11,7 +12,7 @@ const panel=p=>p.locator('[data-goods-correction-workspace]');const form=p=>p.lo
 async function login(p,origin,role,locale){
  await go(p,origin+'/login');await p.locator('[name=email]').fill(fixture.accounts[role].email);await p.locator('[name=password]').fill(fixture.password);
  const response=p.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login');await p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click();const loginResponse=await response;
- try{await p.waitForFunction(()=>!document.querySelector('form [name=operation][value=login]')&&document.querySelector('main')&&!/^\/login\/?$/.test(location.pathname));}
+ try{await waitForManagerPage(p);}
  catch(error){const details=await p.evaluate(()=>({path:location.pathname,main:!!document.querySelector('main'),login:!!document.querySelector('form [name=operation][value=login]'),alerts:[...document.querySelectorAll('[role=alert],.error,.alert')].map(n=>n.innerText.slice(0,250))}));console.error(JSON.stringify({event:'actual-login-failed',stage,role,status:loginResponse.status(),details}));fs.writeFileSync('/workspace/kulturhus-gen62-login-failure.html',await p.content());await p.screenshot({path:'/workspace/kulturhus-gen62-login-failure.png',fullPage:true});for(const app of['front','direct'])fs.copyFileSync(fixture.root+'/'+app+'.log','/workspace/kulturhus-gen62-login-'+app+'.log');throw error;}
  await go(p,origin+'/account?section=language');const language=p.locator('form:has([name=operation][value=select-language])');await language.locator('[name=interface_locale]').selectOption(locale);await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),language.getByRole('button').click()]);
 }

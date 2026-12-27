@@ -50,7 +50,7 @@ final class CanvasSaveRequests
     private function lock(array $actor,string $key):string
     {
         $lock='canvas-save:'.substr(hash('sha256',json_encode([$this->db->query('SELECT DATABASE()')->fetchColumn(),$actor['club_id'],$actor['id'],$key],JSON_THROW_ON_ERROR)),0,48);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,2)',[$lock])->fetchColumn()!==1)throw new DomainException('Bildspeicherung läuft. Gespeicherte Bildfassung prüfen.');
+        if(!Db::acquireLock($this->db, $lock, 2))throw new DomainException('Bildspeicherung läuft. Gespeicherte Bildfassung prüfen.');
         return$lock;
     }
     /** The same lock prevents a false negative while the original writer is committing. */
@@ -61,7 +61,7 @@ final class CanvasSaveRequests
         (new Workspace($this->db,$this->access,'social',$this->mediaRoot))->get($itemId);
         $lock=$this->lock($actor,$key);
         try{$row=$this->row($actor,$key);$result=$row?$this->original($row,$itemId):null;$this->sameActor($actor,'read');return$result;}
-        finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock])->fetchColumn();}
+        finally{Db::releaseLock($this->db, $lock);}
     }
     /** The callback writes its receipt inside Images' existing owned file/SQL transaction. */
     public function save(string $itemId,int $version,int $identityVersion,int $slide,array $document,string $source,string $key,callable $save,array $seriesHashes=[]):string
@@ -92,6 +92,6 @@ final class CanvasSaveRequests
                 if(!$this->db->inTransaction()){$this->sameActor($actor,'edit');$row=$this->row($actor,$key);if($row&&hash_equals($row['input_sha256'],$hash))return$this->original($row,$itemId)['id'];}
                 throw$error;
             }
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock])->fetchColumn();}
+        }finally{Db::releaseLock($this->db, $lock);}
     }
 }

@@ -135,9 +135,7 @@ final class CheckPlans
                 "social-check:" .
                 substr(hash("sha256", $club . ":" . $channel), 0, 48);
             if (
-                (int) Db::run($this->db, "SELECT GET_LOCK(?,0)", [
-                    $lock,
-                ])->fetchColumn() !== 1
+                !Db::acquireLock($this->db, $lock)
             ) {
                 continue;
             }
@@ -268,7 +266,7 @@ final class CheckPlans
                 );
                 $result[$channel] = "needs_review";
             } finally {
-                Db::run($this->db, "SELECT RELEASE_LOCK(?)", [$lock]);
+                Db::releaseLock($this->db, $lock);
             }
         }
         return $result;

@@ -170,6 +170,15 @@ final class FinanceReports
         });
     }
 
+    /** Two calendar years, one aggregate query and no journal detail limit. */
+    public function treasuryTotals(int $year):array
+    {
+        if($year<2001||$year>(int)Finance::today())throw new DomainException('Berichtsjahr prüfen.');
+        $from=($year-1).'-01-01';
+        $daily=$this->daily($this->actor(),$this->filters(['from'=>$from,'to'=>$year.'-12-31','resolution'=>'year']));
+        return [self::sum($daily,$year.'-01-01'),self::sum($daily,$from,($year-1).'-12-31')];
+    }
+
     /** One independently summed daily series supplies both the monthly
      * totals and the reconciliation against the detailed journal. */
     public function annualStatements(int $year):array

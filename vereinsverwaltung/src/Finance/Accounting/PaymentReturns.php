@@ -36,13 +36,13 @@ trait PaymentReturns
 
     public function paymentReturnSource(string $source):array
     {
-        return $this->bankCatalogueRead(fn():array=>$this->paymentReturnSourceFacts($source,true));
+        return $this->bankCatalogueRead(fn():array=>$this->returnDisplayFacts($source,'reopen-demands'));
     }
 
     public function paymentReturnCandidatesPage(string $source,mixed $page=1,mixed $search=''):array
     {
         return $this->bankCatalogueRead(function()use($source,$page,$search):array{
-            $s=$this->paymentReturnSourceFacts($source,true);if(!$s['eligible'])throw new DomainException('Zuerst alle durch diese Zahlung vollständig bezahlten Originalbelege prüfen.',409);
+            $s=$this->returnDisplayFacts($source,'reopen-demands');if(!$s['eligible'])throw new DomainException('Zuerst alle durch diese Zahlung vollständig bezahlten Originalbelege prüfen.',409);
             $t=$s['transaction'];return $this->transactionsPage(['account'=>$t['account_id'],'direction'=>$t['cents']>0?'expense':'income','amount'=>self::decimal(abs((int)$t['cents'])),'from'=>$t['booked_on'],'to'=>$this->businessDay(),'assignment'=>'open','available'=>true,'q'=>$search],$page,20);
         });
     }

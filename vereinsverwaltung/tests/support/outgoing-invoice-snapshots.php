@@ -16,3 +16,27 @@ function ownOutgoingInvoiceEarlierRows(PDO $db,array $tables):callable
         return [' WHERE ('.implode(',',$columns).') IN ('.implode(',',array_fill(0,count($keys[$table]),'('.implode(',',array_fill(0,count($columns),'?')).')')).')',$args];
     };
 }
+
+/** Check the one mutable internal receipt counter separately from all immutable earlier rows. */
+function ownOutgoingRowsWithNewEntries(PDO $db,array $tables,string $club='own-list-club'):array
+{
+    $oldRows=ownOutgoingInvoiceEarlierRows($db,$tables);
+    $read=static fn()=>\Kulturhus\Native\Shared\Db::run($db,"SELECT * FROM number_counters
+        WHERE club_id=? AND kind='entry'",[$club])->fetch(PDO::FETCH_ASSOC);
+    $counter=$read();
+    if (!$counter) throw new RuntimeException('An earlier internal receipt counter is required.');
+    $filter=static function(string $table)use($oldRows,$club):array{
+        [$where,$args]=$oldRows($table);
+        if ($table==='number_counters') {
+            $where.=" AND NOT (club_id=? AND kind='entry')";
+            $args[]=$club;
+        }
+        return [$where,$args];
+    };
+    $matches=static function(int $entries)use($counter,$read):bool{
+        $expected=$counter;
+        $expected['next_number']+=$entries;
+        return $read()===$expected;
+    };
+    return [$filter,$matches];
+}

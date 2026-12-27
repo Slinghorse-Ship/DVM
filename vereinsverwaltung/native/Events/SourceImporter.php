@@ -58,9 +58,7 @@ final class SourceImporter
         $club = $this->access->club();
         $lock = "event-source:" . substr(hash("sha256", $club), 0, 50);
         if (
-            (int) Db::run($this->db, "SELECT GET_LOCK(?,0)", [
-                $lock,
-            ])->fetchColumn() !== 1
+            !Db::acquireLock($this->db, $lock)
         ) {
             throw new \DomainException("Synchronisierung läuft bereits.");
         }
@@ -279,7 +277,7 @@ final class SourceImporter
                 return $workflowVersion===null?$result:(new Workflow($this->db,$this->access))->finishImport($result,$this->provider,$workflowVersion,$club);
             });
         } finally {
-            Db::run($this->db, "SELECT RELEASE_LOCK(?)", [$lock]);
+            Db::releaseLock($this->db, $lock);
         }
     }
 

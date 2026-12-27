@@ -21,7 +21,10 @@ function ownContributionDeliveryInterruptions(PDO $db,callable $check,array $f,a
         $code= <<<'PHP'
 <?php declare(strict_types=1);
 ini_set('zend.exception_ignore_args','1');$f=json_decode(stream_get_contents(STDIN),true,32,JSON_THROW_ON_ERROR);
-if(!preg_match('/\Amysql:host=127\.0\.0\.1;port=1337[12];dbname=kh_(?:test|native)_[a-f0-9]{24};charset=utf8mb4\z/D',$f['dsn'])||!str_starts_with($f['marker'],'/tmp/dvm-owned-delivery-interruption-'))throw new RuntimeException('Owned interrupted delivery required.');
+if(!preg_match('/\Amysql:host=127\.0\.0\.1;port=1337[12];dbname=kh_(?:test|native)_[a-f0-9]{24};charset=utf8mb4\z/D',$f['dsn'])
+    || realpath(sys_get_temp_dir())!==dirname(__DIR__)
+    || !preg_match('/\Advm-owned-delivery-interruption-[a-f0-9]{24}\z/D',basename(__DIR__))
+    || $f['marker']!==__DIR__.'/claim-observed.json' || file_exists($f['marker']) || is_link($f['marker']))throw new RuntimeException('Owned interrupted delivery required.');
 require $f['source'].'/vendor/autoload.php';require $f['source'].'/vereinsverwaltung/native/bootstrap.php';require $f['source'].'/vereinsverwaltung/src/bootstrap.php';$db=new PDO($f['dsn'],$f['username'],$f['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
 foreach(['APP_URL','APP_ENV','VEREIN_MODE','KULTURHUS_DISABLE_MAIL','KULTURHUS_LOCAL_DEMO']as$v)putenv($v);
 (new \Kulturhus\Verein\ContributionReminders($db,$f['actor']))->dispatch('https://own-contribution.example.invalid',static function()use($f,$db):never{$q=$db->prepare('SELECT * FROM contribution_deliveries WHERE id=?');$q->execute([$f['id']]);$row=$q->fetch();file_put_contents($f['marker'],json_encode(['id'=>$row['id'],'status'=>$row['status'],'attempted_at'=>$row['attempted_at'],'smtp_connections'=>0],JSON_THROW_ON_ERROR));chmod($f['marker'],0600);exit(0);},\Kulturhus\Verein\Finance\Contributions\ContributionRunInput::today());

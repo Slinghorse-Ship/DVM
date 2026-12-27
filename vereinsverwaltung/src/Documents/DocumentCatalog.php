@@ -72,6 +72,34 @@ final class DocumentCatalog
         $table=match($type){'entry'=>'finance_entries','goods'=>'goods_donations','contact'=>'contacts','item'=>'inventory_items','loan'=>'inventory_loans','account'=>'finance_accounts','appointment'=>'appointments','application'=>'membership_applications',default=>throw new DomainException('Unbekannte Dokumentzuordnung.')};
         $row=self::query($db,"SELECT * FROM $table WHERE club_id=? AND id=?",[$club,$id])->fetch()?:null;return $type==='item'&&!empty($row['deleted_at'])?null:$row;
     }
+    /** Only for new profiles created and enrolled together in this transaction.
+     * Never merge with or reparent an existing personal folder on a collision. */
+    public static function registerNewMembers(PDO $db,string $club,array $namesById):void
+    {
+        if(!$db->inTransaction())throw new \LogicException('A member import needs a transaction.');
+        if(!$namesById)return;
+        $parent=self::folder($db,$club,['Mitglieder'],'members');
+        // In the single-row flow a new profile starts under Kontakte before
+        // moving to Mitglieder. Preserve any stricter inherited protection.
+        $contacts=self::folder($db,$club,['Kontakte'],'members');
+        $restricted=(int)(DocumentProtection::folderRestricted($db,$club,$parent,true)
+            ||DocumentProtection::folderRestricted($db,$club,$contacts,true));
+        $today=date('Y-m-d');$folders=[];$sources=[];
+        foreach($namesById as$id=>$name){
+            $folder=bin2hex(random_bytes(16));
+            $leaf=mb_substr(self::segment($name),0,79).' · '.substr($id,0,8);
+            $folders[]=[$club,$folder,$parent,$leaf,'members','auto:'.hash('sha256','members/Mitglieder/'.$leaf),$restricted];
+            $sources[]=[$club,'contact',$id,$name,$today,'members',$folder,1];
+        }
+        try{
+            PreparedQueries::insertRows($db,'INSERT INTO document_folders(club_id,id,parent_id,name,scope,system_key,admission_only)',$folders);
+            PreparedQueries::insertRows($db,'INSERT INTO document_sources(club_id,source_type,source_id,label,document_date,scope,folder_id,available)',$sources);
+        }catch(\PDOException $e){
+            if((int)($e->errorInfo[1]??0)!==1062)throw $e;
+            throw new DomainException('Ein persönlicher Dokumentenordner ist bereits vorhanden. Bitte die Zuordnung prüfen.',409,$e);
+        }
+    }
+
     public static function register(PDO $db,string $club,string $type,string $id): ?array
     {
         if($type==='entry'){

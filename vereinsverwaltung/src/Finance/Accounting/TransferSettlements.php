@@ -24,7 +24,7 @@ trait TransferSettlements
 
     private function transferSettlementEntries(string $transaction):array
     {
-        $a=$this->actor();$money=$this->transactionDetail($transaction,true);if($money['id']!==$transaction)throw new DomainException('Eigene tatsächliche Geldbewegung auswählen.',404);if($money['reversal_of']!==null||$money['reversed_on']!==null)return [];
+        $a=$this->actor();$money=$this->reviewedMovement($transaction);if($money['id']!==$transaction)throw new DomainException('Eigene tatsächliche Geldbewegung auswählen.',404);if($money['reversal_of']!==null||$money['reversed_on']!==null)return [];
         $q=$this->db->prepare('SELECT entry_id FROM finance_allocations WHERE club_id=? AND transaction_id=? AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$transaction]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
         if(PaymentFunding::available($this->db)){$q=$this->db->prepare('SELECT part.entry_id FROM finance_partial_return_items part JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id WHERE part.club_id=? AND refund.counter_id=? AND refund.voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$transaction]);$ids=[...$ids,...$q->fetchAll(PDO::FETCH_COLUMN)];}$ids=array_values(array_unique($ids));if(!$ids)return [];
         $q=$this->db->prepare("SELECT e.id FROM finance_entries e LEFT JOIN finance_reversals reversed ON reversed.club_id=e.club_id AND reversed.entry_id=e.id WHERE e.club_id=? AND e.id IN(".implode(',',array_fill(0,count($ids),'?')).") AND e.kind='expense' AND e.status<>'cancelled' AND reversed.entry_id IS NULL ORDER BY e.id FOR SHARE NOWAIT");$q->execute([$a['club_id'],...$ids]);return $q->fetchAll(PDO::FETCH_COLUMN);
@@ -132,7 +132,7 @@ trait TransferSettlements
     public function transferSettlementHistory(string $transaction):array
     {
         return $this->returnOrderRead(function()use($transaction):array{
-            $a=$this->actor();$money=$this->transactionDetail($transaction,true);if($money['id']!==$transaction)throw new DomainException('Eigene tatsächliche Geldbewegung auswählen.',404);if(!TransferSettlementOriginals::available($this->db))return [];
+            $a=$this->actor();$money=$this->reviewedMovement($transaction);if($money['id']!==$transaction)throw new DomainException('Eigene tatsächliche Geldbewegung auswählen.',404);if(!TransferSettlementOriginals::available($this->db))return [];
             $q=$this->db->prepare('SELECT DISTINCT proof.id,proof.created_at FROM finance_transfer_settlements proof JOIN finance_transfer_settlement_items item ON item.club_id=proof.club_id AND item.settlement_id=proof.id LEFT JOIN finance_partial_return_items part ON part.club_id=item.club_id AND part.allocation_id=item.allocation_id LEFT JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id WHERE proof.club_id=? AND (item.source_id=? OR refund.counter_id=?) ORDER BY proof.created_at,proof.id FOR SHARE NOWAIT');$q->execute([$a['club_id'],$transaction,$transaction]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
             return array_map(fn(string$id):array=>TransferSettlementOriginals::read($this->db,$a['club_id'],$id,true),$ids);
         });

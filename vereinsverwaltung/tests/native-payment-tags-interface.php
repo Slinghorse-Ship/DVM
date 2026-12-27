@@ -12,6 +12,19 @@ $db=TestSupport::db();SchemaRegistry::install($db);$ownPaymentTagProofDb=TestSup
  $check($added===$expected&&!array_diff($oldTables,$newTables),'one additive migration adds exactly four tag tables');$check(ownOriginalDatabaseHash($db,$oldBusiness,null,true)===$beforeMigration&&array_slice($db->query('SELECT * FROM schema_migrations ORDER BY version')->fetchAll(),0,count($oldVersions))===$oldVersions,'filled old schema definitions whole rows and migration prefix remain exact');
  $allTables=$newTables;$oldAudit=(int)$db->query('SELECT COALESCE(MAX(sequence),0) FROM audit_events')->fetchColumn();$protected=static fn(string$table):array=>$table==='audit_events'?[' WHERE sequence<=?',[$oldAudit]]:['',[]];$beforeTags=ownOriginalDatabaseHash($db,$oldBusiness,$protected,true);$createKey=$key();$created=$tags->saveTag(null,0,'0',true,$createKey);$tag=$created['first'];$check($tag['name']==='0'&&(int)$tag['version']===1,'literal zero label is genuinely stored');$check($tags->saveTag(null,0,'0',true,$createKey)['event']===$created['event'],'accepted catalogue replay retains exact first and actor');
  $assignKey=$key();$first=$tags->assign($source,0,[$tag['id']=>1],$assignKey);$state=$tags->state($source);$check($state['version']===1&&array_column($state['tags'],'id')===[$tag['id']],'explicit metadata assignment records actual selected tag');$check($db->query('SELECT * FROM finance_transactions ORDER BY club_id,id')->fetchAll()===$originalMoney,'tag save changes no original payment cell or financial version');
+ // A read of the payment tags must coexist with an unrelated writer of the same club.
+ $cfg=TestSupport::config();
+ $connect=static fn()=>\Kulturhus\Verein\Database::connect(
+     'mysql:host=127.0.0.1;port=13371;dbname='.$cfg['database'].';charset=utf8mb4',$cfg['username'],$cfg['password']);
+ $writer=$connect();$viewer=$connect();
+ $writer->bindManagerClub('own-list-club');$viewer->bindManagerClub('own-list-club');
+ $expectedHistory=$tags->history('transaction',$source);
+ $writer->beginTransaction();
+ try{
+  $readPanel=(new PaymentTags($viewer,'own-list-admin'))->panel($source);
+  $check($readPanel===$state+['history'=>$expectedHistory] && !$viewer->inTransaction() && $writer->inTransaction(),
+      'one original tag panel retains exact history while the same club writer is occupied');
+ }finally{$writer->rollBack();}
  $cleared=$tags->assign($source,1,[],$key());$replay=$tags->assign($source,0,[$tag['id']=>1],$assignKey);$check($tags->state($source)['version']===2&&$tags->state($source)['tags']===[]&&$replay['event']===$first['event']&&$replay['first']['tags'][0]['name']==='0','old accepted first stays separate from later consciously cleared current selection');
  $renamed=$tags->saveTag($tag['id'],1,'Own changed current tag',false,$key());$check($tags->saveTag(null,0,'0',true,$createKey)['first']['name']==='0'&&$tags->tag($tag['id'])['name']==='Own changed current tag','renamed current label never replaces accepted catalogue first');
  $failed=false;try{$tags->assign($source,2,[$tag['id']=>2],$key());}catch(DomainException$failure){$failed=$failure->getCode()===422;}$check($failed&&$tags->state($source)['version']===2,'inactive labels cannot be newly assigned and refusal preserves metadata');$tags->saveTag($tag['id'],2,'Own changed current tag',true,$key());$tags->assign($source,2,[$tag['id']=>3],$key());
@@ -58,4 +71,73 @@ $originalTagged=$reports->income($base+['tags'=>[$tagC['id']]]);$returnTagged=$r
 $returnJournal=$reports->interfaceRead('journal',$base+['tags'=>[$tagD['id']]]);$check(count($returnJournal['rows'])===1&&$returnJournal['signed_total_cents']===-1200&&$returnJournal['rows'][0]['tags']===[$tagD['name']],'journal labels the already recorded linked return from its own actual metadata');
 $returnFinancialBefore=$db->query('SELECT * FROM finance_transactions ORDER BY club_id,id')->fetchAll();$tags->assign($actualReturn,1,[$tagC['id']=>1,$tagD['id']=>1],$key());$check($db->query('SELECT * FROM finance_transactions ORDER BY club_id,id')->fetchAll()===$returnFinancialBefore&&count($tags->state($actualReturn)['tags'])===2,'already recorded linked return remains independently tag-editable without any financial version amount source or allocation change');
 if(getenv('DVM_PAYMENT_TAG_BROWSER')==='1')require __DIR__.'/support/payment-tags-interface-browser-fixture.php';
+// Verify the bound manager path independently of the unscoped migration fixture.
+(static function()use($connect,$key,$check,$denied,$bank,$foreignTag,$source,$counter):void{
+ $editor=$connect();$other=$connect();
+ foreach([$editor,$other] as $db)$db->bindManagerClub('own-list-club');
+ $f=new Finance($editor,'own-list-admin');
+ $tags=new PaymentTags($editor,'own-list-admin');
+ $foreign=new PaymentTags($connect(),'own-list-foreign');
+ $id=$f->createTransaction(['account'=>$bank,'direction'=>'income','amount'=>'17.41',
+    'description'=>'Synthetic tag batches','booked_on'=>'2026-09-10'],$key());
+ $choices=[];
+ for($i=0;$i<21;$i++){
+  $label=$tags->saveTag(null,0,'Batch label '.$i,true,$key())['first'];
+  $choices[$label['id']]=1;
+ }
+ $first=array_slice($choices,0,20,true);
+ $second=array_slice($choices,1,20,true);
+ $stats=static fn()=>$editor->query("SHOW SESSION STATUS WHERE Variable_name IN
+   ('Com_select','Com_insert','Handler_delete')")->fetchAll(PDO::FETCH_KEY_PAIR);
+ $other->beginTransaction();
+ try{
+  $held=$other->prepare('SELECT id FROM finance_payment_tags WHERE club_id=? AND id=? FOR UPDATE NOWAIT');
+  $held->execute(['own-list-club',array_key_last($choices)]);
+  $start=$stats();
+  $accepted=$tags->assign($id,0,$first,$key());
+  $after=$stats();
+  $check($other->inTransaction()&&!$editor->inTransaction()&&count($accepted['first']['tags'])===20,
+   'twenty tags save while a club writer and an unrelated tag are occupied');
+  $check($after['Com_select']-$start['Com_select']<=18 && $after['Com_insert']-$start['Com_insert']===4,
+   'twenty labels need one catalogue read and one batch insert');
+  $denied(fn()=>$tags->assign($id,1,$second,$key()),503,'a blocked choice stops the whole batch');
+  $check(!$editor->inTransaction() && $tags->state($id)['version']===1,'blocked choice releases the source with no partial changes');
+ }finally{$other->rollBack();}
+ $other->beginTransaction();
+ try{
+  $held=$other->prepare('SELECT version FROM finance_payment_tag_states WHERE club_id=? AND transaction_id=? FOR UPDATE NOWAIT');
+  $held->execute(['own-list-club',$id]);
+  $at=microtime(true);
+  $denied(fn()=>$tags->assign($id,1,$second,$key()),503,'a locked selection does not wait for a redundant state insert');
+  $check(microtime(true)-$at<3 && !$editor->inTransaction(),'the selection conflict promptly releases all row locks');
+ }finally{$other->rollBack();}
+ $denied(fn()=>$tags->assign($id,1,[$foreignTag['id']=>1],$key()),404,'another club cannot supply even one selected label');
+ $denied(fn()=>$tags->assign($id,1,$choices,$key()),422,'twenty-one choices cannot enter a single assignment');
+ $stale=$second;$stale[array_key_last($stale)]=2;
+ $denied(fn()=>$tags->assign($id,1,$stale,$key()),409,'one stale label prevents all changes');
+ $retry=$key();
+ $start=$stats();
+ $saved=$tags->assign($id,1,$second,$retry);
+ $after=$stats();
+ $check($after['Handler_delete']-$start['Handler_delete']===1 && count($saved['first']['tags'])===20,
+  'one changed tag leaves the nineteen retained links intact');
+ for($i=2;$i<22;$i++)$tags->assign($id,$i,$i%2?$second:$first,$key());
+ $page=$tags->historyPage('transaction',$id);
+ $check(count($page['rows'])===10 && $page['newer']===0 && $page['older']===12,'tag history loads only ten recent versions');
+ $tags->assign($id,22,[],$key());
+ $older=$tags->historyPage('transaction',$id,(string)$page['older']);
+ $last=$tags->historyPage('transaction',$id,(string)$older['older']);
+ $check($last['older']===0 && $last['newer']===12 && $older['newer']===22
+   && array_map('intval',array_column([...$page['rows'],...$older['rows'],...$last['rows']],'result_version'))===range(22,1),
+   'a newer saved selection does not shift older pages or hide a prior version');
+ $check($tags->assign($id,1,$second,$retry)['event']===$saved['event'] && $tags->state($id)['version']===23
+   && count($tags->history('transaction',$id))===23,'an exact old submission never reactivates cleared labels or creates another event');
+ $check($tags->historyPage('transaction',$counter)===$tags->historyPage('transaction',$source),
+   'a reversal uses only the history of the original selection');
+ $denied(fn()=>$foreign->historyPage('transaction',$id),404,'another club cannot read a known tag history page');
+ $denied(fn()=>$tags->historyPage('transaction',$id,'-1'),422,'invalid history cursor is rejected');
+ $denied(fn()=>$tags->historyPage('transaction',$id,'24'),422,'a future revision cannot become a history page');
+})();
+require __DIR__.'/support/payment-tag-catalogue-concurrency.php';
+checkPaymentTagCatalogue($db,$connect,$check,$denied,$key);
 echo json_encode(['suite'=>'native-payment-tags-interface','checks'=>$checks,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

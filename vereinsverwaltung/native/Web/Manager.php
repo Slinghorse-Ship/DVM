@@ -244,9 +244,18 @@ final class Manager extends Workspace
         }
         if (in_array($view, ["website", "events"], true)) {
             $pages = new Pages($this->db, $this->access);
-            if($view==='events'&&in_array($op,['ticket-refund','ticket-refund-check'],true)){
+            if($view==='events'&&in_array($op,['ticket-refund','ticket-refund-check','ticket-payment-check','ticket-release'],true)){
                 if(!is_string($post['ticket_order']??null))throw new \DomainException('Bestellung auswählen.');
                 $orders=new \Kulturhus\Native\Events\Tickets\Orders($this->db,$this->access->club(),$this->box(),$this->access,$this->ticketRequest);
+                if(in_array($op,['ticket-payment-check','ticket-release'],true)){
+                    $release=$op==='ticket-release';
+                    if($release&&(($post['release_confirm']??null)!=='1'||!is_string($post['evidence']??null)))throw new \DomainException('Prüfung beim Zahlungsanbieter bestätigen und dokumentieren.');
+                    $status=$orders->reviewPayment($id,$post['ticket_order'],Settings\IndexingPanel::version($post),$release?$post['evidence']:null);
+                    return ['tickets'=>'1','view'=>'events','item'=>$id,'notice'=>match($status){
+                        'expired'=>'Reservierung abgelaufen. Plätze wieder verfügbar.',
+                        'paid'=>'Zahlung bestätigt. Bestellung freigegeben.',
+                        default=>'Zahlung noch unklar. Plätze bleiben reserviert. Keine zweite Zahlung anfordern.'}];
+                }
                 if($op==='ticket-refund'){
                     if(($post['refund_confirm']??null)!=='1'||!is_string($post['refund_reason']??null))throw new \DomainException('Vollständiges Storno ausdrücklich bestätigen und begründen.');
                     $result=$orders->refundOnline($id,$post['ticket_order'],Settings\IndexingPanel::version($post),$post['refund_reason']);
@@ -257,14 +266,14 @@ final class Manager extends Workspace
                 if($op==='ticket-offer-save'){
                     if(!is_string($post['ticket_capacity']??null)||!preg_match('/^[1-9][0-9]{0,5}$/D',$post['ticket_capacity'])||!is_string($post['ticket_price']??null)||(array_key_exists('ticket_active',$post)&&$post['ticket_active']!=='1'))throw new \DomainException('Ticketangebot prüfen.');
                     $price=\Kulturhus\Native\Payments\Money::cents(str_replace(',','.',trim($post['ticket_price'])));
-                    (new \Kulturhus\Native\Events\Tickets\Offers($this->db,$this->access))->save($id,['capacity'=>(int)$post['ticket_capacity'],'price_cents'=>$price,'accounting_sphere'=>$post['ticket_sphere']??'zweck','active'=>isset($post['ticket_active'])],Settings\IndexingPanel::version($post));
+                    (new \Kulturhus\Native\Events\Tickets\Offers($this->db,$this->access))->save($id,['door_capacity'=>isset($post['ticket_door'])?(is_string($post['ticket_door'])&&preg_match('/^(0|[1-9][0-9]{0,5})$/D',$post['ticket_door'])?(int)$post['ticket_door']:-1):null,'capacity'=>(int)$post['ticket_capacity'],'price_cents'=>$price,'tax_mode'=>$post['ticket_tax']??null,'accounting_sphere'=>$post['ticket_sphere']??'zweck','active'=>isset($post['ticket_active'])],Settings\IndexingPanel::version($post));
                     return (($post['ticket_workspace']??null)==='1'?['tickets'=>'1']:[])+['view'=>'events','item'=>$id,'notice'=>'Ticketangebot gespeichert.'];
                 }
                 if(!is_string($post['ticket_code']??null))throw new \DomainException('Ticketcode prüfen.');
                 $qr=\Kulturhus\Native\Events\Tickets\Qr::parse($post['ticket_code'],$id);if($qr['page_id']!==$id)throw new \DomainException('Ticket gehört zu einer anderen Veranstaltung.');
                 $orders=new \Kulturhus\Native\Events\Tickets\Orders($this->db,$this->access->club(),$this->box(),$this->access);
                 $pass=$op==='ticket-inspect'?$orders->pass($id,$qr['code']):$orders->checkIn($id,$qr['code'],Settings\IndexingPanel::version($post));
-                return (($post['ticket_workspace']??null)==='1'?['tickets'=>'1']:[])+['view'=>'events','item'=>$id,'notice'=>$pass['status']==='checked_in'?'Bereits eingelassen.':'Ticket geprüft.'];
+                return (($post['ticket_workspace']??null)==='1'?['tickets'=>'1']:[])+['view'=>'events','item'=>$id,'notice'=>$pass['status']==='checked_in'?(!empty($pass['admitted_now'])?'Einlass jetzt bestätigt.':'Bereits eingelassen. Keinen zweiten Einlass gewähren.'):'Ticket geprüft.'];
             }
             if($view==='events'&&$op==='event-providers-sync'){
                 $workflow=(new \Kulturhus\Native\Events\Workflow($this->db,$this->access))->get();

@@ -4,7 +4,7 @@ use Kulturhus\Verein\{Finance,BankImport};
 function ownBankGroupDatabase(PDO $db):void
 {
     $cfg=\Kulturhus\Native\TestSupport::config();$name=(string)$db->query('SELECT DATABASE()')->fetchColumn();
-    if(($cfg['owner']??'')!=='isolated-native-ci'||!in_array($cfg['label']??'',['native-bank-payment-groups','native-bank-payment-shares','native-bank-fee-evidence','native-payment-group-reversals','native-payment-returns','native-return-order-links','native-transfer-settlements','native-recovery'],true)||$name!==($cfg['database']??null)||!preg_match('/\Akh_native_[a-f0-9]{24}\z/D',$name))throw new RuntimeException('Exact owned bank-group fixture required.');
+    if(($cfg['owner']??'')!=='isolated-native-ci'||!in_array($cfg['label']??'',['native-bank-payment-groups','native-bank-proof-batch','native-bank-payment-shares','native-bank-fee-evidence','native-payment-group-reversals','native-payment-returns','native-return-order-links','native-transfer-settlements','native-recovery'],true)||$name!==($cfg['database']??null)||!preg_match('/\Akh_native_[a-f0-9]{24}\z/D',$name))throw new RuntimeException('Exact owned bank-group fixture required.');
 }
 function ownBankGroupCase(PDO $db,string $actor,string $tag,string $kind):array
 {

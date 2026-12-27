@@ -81,7 +81,7 @@ final class EventDraftRequests
     {
         $this->ready($key);$input=self::capture($input);$actor=$this->actor(true);$this->pin($input,$actor);$known=$this->review($key);if($known['found'])return$this->bound($known,$input);
         $lock='event-draft-'.substr(hash('sha256',self::json([$this->db->query('SELECT DATABASE()')->fetchColumn(),$this->purpose(),$actor['club_id'],$actor['id'],$key])),0,48);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new DomainException('Veranstaltungsübernahme läuft möglicherweise noch. Ursprünglichen Vorgang prüfen.');
+        if(!Db::acquireLock($this->db, $lock))throw new DomainException('Veranstaltungsübernahme läuft möglicherweise noch. Ursprünglichen Vorgang prüfen.');
         try{
             try{
                 Db::atomic($this->db,function()use($key,$input,$actor):void{
@@ -94,6 +94,6 @@ final class EventDraftRequests
                 if($this->db->inTransaction()){$this->db->rollBack();throw new DomainException('Veranstaltungsübernahme nicht bestätigt. Ursprünglichen Vorgang prüfen.');}
                 $known=$this->review($key);if(!$known['found'])throw new DomainException('Veranstaltungsübernahme nicht bestätigt. Ursprünglichen Vorgang prüfen.');return$this->bound($known,$input);
             }catch(Throwable $error){if(!$this->db->inTransaction()){$this->same($actor,true);$known=$this->review($key);if($known['found'])return$this->bound($known,$input);}throw$error;}
-        }finally{try{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}catch(Throwable){}}
+        }finally{try{Db::releaseLock($this->db, $lock);}catch(Throwable){}}
     }
 }

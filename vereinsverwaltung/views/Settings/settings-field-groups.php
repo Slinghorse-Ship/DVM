@@ -25,7 +25,7 @@ $settingGroups=match($section){
 $settingsFailed=input($_POST,'action')==='settings-save'&&input($_POST,'section')===$section;
 foreach($settingGroups as $index=>[$groupId,$groupTitle,$groupHelp,$groupKeys]): ?>
 <details class="settings-panel" id="settings-<?= e($section.'-'.$groupId) ?>" <?= $index===0||$settingsFailed||($section==='tax'&&$groupId==='receipts')?'open':'' ?>>
- <summary><span><strong><?= e($groupTitle) ?></strong><small><?= e($groupHelp) ?></small></span></summary>
+ <summary><span><strong><?= e($settingsText($groupTitle)) ?></strong><small><?= e($settingsText($groupHelp)) ?></small></span></summary>
  <div class="settings-panel-body">
  <?php if($section==='tax'&&$groupId==='receipts'){
     $signatureTax=$saved['data'];
@@ -35,9 +35,9 @@ foreach($settingGroups as $index=>[$groupId,$groupTitle,$groupHelp,$groupKeys]):
     echo '</div>';
     if(!$settingsFailed&&!\Kulturhus\Verein\DonationSignature::enabled($signatureTax))$sd['electronic_receipts']=false;
  } ?>
- <?php if($section==='tax'&&$groupId==='vat'): ?><p>Diese Vereinsangabe steuert die Vorauswahl neuer Ausgaben. Bei „Nein“ bleibt die Umsatzsteuer aus dem Original sichtbar, wird aber vollständig als Bruttokosten gebucht und ein BU-Schlüssel wird nicht zugelassen. Gemeinnützigkeit allein entscheidet nicht über den Vorsteuerabzug.</p><?php endif ?>
- <?php if($section==='tax'&&$groupId==='closing'): ?><p>Abschlussart aus dem bisherigen Jahresabschluss übernehmen. Unklar? Vor einer Änderung mit der Buchhaltung oder Steuerberatung klären.</p><details><summary>EÜR oder Bilanz – was ist der Unterschied?</summary><p>EÜR stellt Einnahmen und Ausgaben gegenüber. Eine Bilanz erfasst zusätzlich Vermögen und Schulden; dazu gehört eine Gewinn- und Verlustrechnung. Die erforderliche Abschlussart lässt sich nicht allein aus der Gemeinnützigkeit ableiten.</p></details><p>Bereits gespeicherte Jahresangaben werden hierdurch nicht geändert.</p><?php endif ?>
- <?php if($section==='tax'&&$groupId==='depreciation'): ?><p>Bei Bilanzierung erscheint „Anschaffungen &amp; Abschreibungen (AfA)“ automatisch im Finanzmenü. Bei EÜR kann die Funktion ebenfalls benötigt werden. Die Auswahl betrifft die Anzeige im Manager, nicht die steuerliche Pflicht.</p><?php endif ?>
+ <?php if($section==='tax'&&$groupId==='vat'): ?><p><?= e($settingsText('Diese Vereinsangabe steuert die Vorauswahl neuer Ausgaben. Bei „Nein“ bleibt die Umsatzsteuer aus dem Original sichtbar, wird aber vollständig als Bruttokosten gebucht und ein BU-Schlüssel wird nicht zugelassen. Gemeinnützigkeit allein entscheidet nicht über den Vorsteuerabzug.')) ?></p><?php endif ?>
+ <?php if($section==='tax'&&$groupId==='closing'): ?><p><?= e($settingsText('Abschlussart aus dem bisherigen Jahresabschluss übernehmen. Unklar? Vor einer Änderung mit der Buchhaltung oder Steuerberatung klären.')) ?></p><details><summary><?= e($settingsText('EÜR oder Bilanz – was ist der Unterschied?')) ?></summary><p><?= e($settingsText('EÜR stellt Einnahmen und Ausgaben gegenüber. Eine Bilanz erfasst zusätzlich Vermögen und Schulden; dazu gehört eine Gewinn- und Verlustrechnung. Die erforderliche Abschlussart lässt sich nicht allein aus der Gemeinnützigkeit ableiten.')) ?></p></details><p><?= e($settingsText('Bereits gespeicherte Jahresangaben werden hierdurch nicht geändert.')) ?></p><?php endif ?>
+ <?php if($section==='tax'&&$groupId==='depreciation'): ?><p><?= e($settingsText('Bei Bilanzierung erscheint „Anschaffungen & Abschreibungen (AfA)“ automatisch im Finanzmenü. Bei EÜR kann die Funktion ebenfalls benötigt werden. Die Auswahl betrifft die Anzeige im Manager, nicht die steuerliche Pflicht.')) ?></p><?php endif ?>
  <div class="form-grid"><?php foreach($groupKeys as $key){
   $field=$settingFields[$key];
   if($section==='bank'&&$key==='account_id'){$field[1]='select';$field[2]=[''=>'Noch nicht zugeordnet'];foreach($finance->paymentAccounts() as $bankAccount)if($bankAccount['kind']==='offline')$field[2][$bankAccount['id']]=$bankAccount['name'];}
@@ -56,7 +56,7 @@ foreach($settingGroups as $index=>[$groupId,$groupTitle,$groupHelp,$groupKeys]):
    continue;
   }
   if($section==='tax'&&$key==='electronic_receipts')echo '<div class="receipt-notification form-grid">';
-  settingsField($key,$field,$sd);
+  $settingsField($key,$field,$sd);
   if($section==='tax'&&$key==='receipt_notified_on'){
     $notificationText=static fn(string $text):string=>$text;
     require __DIR__.'/receipt-notification-help.php';

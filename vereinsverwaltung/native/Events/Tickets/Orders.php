@@ -47,7 +47,7 @@ final class Orders
         if($quantity<0||$quantity>10||($quantity===0&&!$vouchers)||!preg_match('/^[a-f0-9]{64}$/D',$request))throw new \DomainException('Ticketanzahl und Buchungskennung prüfen.');
         return Db::atomic($this->db,function()use($page,$offerVersion,$quantity,$name,$email,$request,$vouchers):array{
             // This current lock must precede the first consistent read in the transaction.
-            Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR UPDATE',[$this->club])->fetchColumn();
+            Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR SHARE',[$this->club])->fetchColumn();
             $locked=Db::run($this->db,'SELECT * FROM native_ticket_offers WHERE club_id=? AND page_id=? FOR UPDATE',[$this->club,$page])->fetch();
             if(!$locked)throw new \DomainException('Ticketverkauf nicht verfügbar.');
             foreach(Db::run($this->db,"SELECT * FROM native_ticket_orders WHERE club_id=? AND page_id=? AND status='reserved' AND checkout_id IS NULL AND operation_token IS NULL AND expires_at<? FOR UPDATE",[$this->club,$page,time()])->fetchAll()as$expired)$this->change($expired,'expired','reservation_expired');
@@ -60,7 +60,7 @@ final class Orders
             $amount=$offer['price_cents']*$quantity+$selected['amount_cents'];if($amount>100000000)throw new \DomainException('Bestellbetrag prüfen.');$provider=$amount>0?\Kulturhus\Native\Events\Workflow::forClub($this->db,$this->club)['payment']:'free';$account=null;
             if($amount>0){if(!in_array($provider,['sumup','stripe'],true))throw new \DomainException('Onlinezahlung nicht eingerichtet.');$account=(new Accounts($this->db,$this->box))->get($this->club,$provider);}
             $id=bin2hex(random_bytes(16));$access=bin2hex(random_bytes(32));$expires=time()+3600;
-            $original=['buyer_name'=>$name,'buyer_email'=>$email,'access_token'=>$access,'hook_token'=>bin2hex(random_bytes(32)),'account'=>$account,'title'=>$offer['event']['title'],'starts_at'=>$offer['event']['event_start_utc'],'slug'=>$offer['event']['slug'],'origin'=>Identity::forClub($this->db,$this->club)['origin'],'checkout_url'=>null,'manager_club'=>$selected['manager_club'],'items'=>array_merge($quantity?[['kind'=>'admission','label'=>$offer['event']['title'],'quantity'=>$quantity,'price_cents'=>$offer['price_cents']]]:[],$selected['items']),'vouchers'=>[]];
+            $original=['buyer_name'=>$name,'buyer_email'=>$email,'access_token'=>$access,'hook_token'=>bin2hex(random_bytes(32)),'account'=>$account,'title'=>$offer['event']['title'],'starts_at'=>$offer['event']['event_start_utc'],'slug'=>$offer['event']['slug'],'origin'=>Identity::forClub($this->db,$this->club)['origin'],'checkout_url'=>null,'manager_club'=>$selected['manager_club'],'items'=>array_merge($quantity?[['kind'=>'admission','tax_mode'=>$offer['tax_mode'],'sphere'=>$offer['accounting_sphere'],'label'=>$offer['event']['title'],'quantity'=>$quantity,'price_cents'=>$offer['price_cents']]]:[],$selected['items']),'vouchers'=>[]];
             Db::run($this->db,"INSERT INTO native_ticket_orders(club_id,id,page_id,version,status,quantity,unit_price_cents,amount_cents,payment_provider,access_hash,request_hash,buyer_hash,ciphertext,expires_at,created_at,updated_at) VALUES(?,?,?,1,'reserved',?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))",[$this->club,$id,$page,$quantity,$offer['price_cents'],$amount,$provider,hash('sha256',$access),hash('sha256',$request),$this->box->fingerprint('ticket-buyer:'.strtolower($email)),$this->box->seal('ticket-order:'.$this->club.':'.$id,$original),$expires]);
             $row=$this->row($id,true);Db::run($this->db,"INSERT INTO native_ticket_history VALUES(?,?,1,'reserved','booked',NULL,UTC_TIMESTAMP(6))",[$this->club,$id]);
             if($amount===0){$row=$this->change($row,'paid','free');$this->issue($row);}
@@ -96,8 +96,8 @@ final class Orders
     {
         if($this->db->inTransaction())throw new \DomainException('Zahlungsabgleich benötigt einen eigenen Vorgang.');
         $lock='ticket:'.substr(hash('sha256',$this->club.':'.$row['id']),0,56);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new \DomainException('Diese Ticketbestellung wird gerade geprüft.');
-        try{return $operation();}finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        if(!Db::acquireLock($this->db, $lock))throw new \DomainException('Diese Ticketbestellung wird gerade geprüft.');
+        try{return $operation();}finally{Db::releaseLock($this->db, $lock);}
     }
     private function gateway(array $row,array $payload):TicketCheckout{return new TicketCheckout($row['payment_provider'],$payload['account'],$this->request);}
     private static function paymentOrder(array $row):array{return ['id'=>$row['id'],'amount_cents'=>(int)$row['amount_cents'],'expires_at'=>(int)$row['expires_at']];}
@@ -109,7 +109,7 @@ final class Orders
             if((int)$row['expires_at']<=time()){Db::atomic($this->db,fn()=>$this->change($this->row($row['id'],true),'expired','reservation_expired'));return $this->view($access);}
             $payload=$this->payload($row);$operation=bin2hex(random_bytes(16));
             Db::atomic($this->db,function()use($row,$operation):void{
-                Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR UPDATE',[$this->club])->fetchColumn();
+                Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR SHARE',[$this->club])->fetchColumn();
                 Db::run($this->db,'SELECT page_id FROM native_ticket_offers WHERE club_id=? AND page_id=? FOR UPDATE',[$this->club,$row['page_id']])->fetchColumn();
                 if(!Offers::publicOffer($this->db,$this->club,$row['page_id']))throw new \DomainException('Ticketverkauf nicht mehr aktiv.');
                 $current=$this->row($row['id'],true);if($current['status']!=='reserved')throw new \DomainException('Ticketbestellung inzwischen geändert.');Db::run($this->db,'UPDATE native_ticket_orders SET operation_token=? WHERE club_id=? AND id=?',[$operation,$this->club,$row['id']]);$this->change($current,'creating_checkout','checkout_started');
@@ -132,9 +132,9 @@ final class Orders
         return $this->gate($initial,function()use($initial,$access):array{
             $row=$this->row($initial['id']);if(in_array($row['status'],['refund_pending','refunded','cancelled'],true))return $this->view($access);$payload=$this->payload($row);$gateway=$this->gateway($row,$payload);
             if($row['checkout_id']===null){
-                if(!in_array($row['status'],['creating_checkout','payment_uncertain'],true)||$row['payment_provider']!=='sumup')return $this->view($access);
+                if(!in_array($row['status'],['creating_checkout','payment_uncertain','expired'],true)||$row['operation_token']===null||$row['payment_provider']!=='sumup')return $this->view($access);
                 $found=$gateway->find(self::paymentOrder($row));if(!$found)return $this->view($access);
-                Db::atomic($this->db,function()use($row,$payload,$found):void{$current=$this->row($row['id'],true);$payload['checkout_url']=$found['checkout_url'];Db::run($this->db,'UPDATE native_ticket_orders SET checkout_id=?,ciphertext=? WHERE club_id=? AND id=?',[$found['checkout_id'],$this->box->seal('ticket-order:'.$this->club.':'.$row['id'],$payload),$this->club,$row['id']]);$this->change($current,'awaiting_payment','checkout_reconciled');});$row=$this->row($row['id']);
+                Db::atomic($this->db,function()use($row,$payload,$found):void{$current=$this->row($row['id'],true);$payload['checkout_url']=$found['checkout_url'];Db::run($this->db,'UPDATE native_ticket_orders SET checkout_id=?,ciphertext=? WHERE club_id=? AND id=?',[$found['checkout_id'],$this->box->seal('ticket-order:'.$this->club.':'.$row['id'],$payload),$this->club,$row['id']]);if($current['status']!=='expired')$this->change($current,'awaiting_payment','checkout_reconciled');});$row=$this->row($row['id']);
             }
             $proof=$gateway->status(self::paymentOrder($row),$row['checkout_id']);
             Db::atomic($this->db,function()use($row,$proof):void{
@@ -190,7 +190,7 @@ final class Orders
             if(!is_array($proof)||$charge===null||($proof['charge_id']??null)!==$charge||($intent!==null&&$row['transaction_id']!==$intent)||(!in_array($row['status'],['refund_pending','refunded'],true)&&empty($payload['issued']))||!in_array($row['status'],['paid','payment_review','refund_pending','refunded'],true))throw new \DomainException('Stripe-Korrektur passt nicht zur ursprünglich bestätigten Belastung.');
         }
         $eventLock='ticket-event:'.substr(hash('sha256',$this->club.':'.$event['id']),0,50);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$eventLock])->fetchColumn()!==1)throw new \DomainException('Stripe-Rückmeldung wird bereits geprüft.');
+        if(!Db::acquireLock($this->db, $eventLock))throw new \DomainException('Stripe-Rückmeldung wird bereits geprüft.');
         try{
             $previous=Db::run($this->db,"SELECT body_hash FROM native_ticket_webhook_events WHERE club_id=? AND provider='stripe' AND event_id=?",[$this->club,$event['id']])->fetchColumn();
             if(is_string($previous)){if(!hash_equals($previous,hash('sha256',$body)))throw new \DomainException('Stripe-Rückmeldung verändert denselben ursprünglichen Vorgang.');$view=$this->view($payload['access_token']);return ['id'=>$id,'status'=>$view['status'],'repeated'=>true];}
@@ -213,7 +213,7 @@ final class Orders
             $view=$this->reconcile($payload['access_token']);
             Db::atomic($this->db,fn()=>Db::run($this->db,"INSERT INTO native_ticket_webhook_events(club_id,provider,event_id,body_hash,order_id,created_at) VALUES(?,'stripe',?,?,?,UTC_TIMESTAMP(6))",[$this->club,$event['id'],hash('sha256',$body),$id]));
             return ['id'=>$id,'status'=>$view['status'],'repeated'=>false];
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$eventLock]);}
+        }finally{Db::releaseLock($this->db, $eventLock);}
     }
     /** The authenticated register remains the authority; callers cannot supply a role. */
     private function registerSale(\Kulturhus\Native\Pos\Register $register,string $sale):array
@@ -229,7 +229,7 @@ final class Orders
         if(count($lines)!==1||$s['state']!=='cart')throw new \DomainException('Ticket-Warenkorb prüfen.');$line=$lines[0];$page=$line['id'];
         $shift=$register->shift($s['shift_id'],true);$source=Db::run($this->db,'SELECT source_id FROM event_voucher_events WHERE club_id=? AND id=?',[$s['club_id'],$shift['event_id']])->fetchColumn();
         if($source!=='website:'.$page)throw new \DomainException('Eintritt gehört zu einer anderen Veranstaltungskasse.');
-        Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR UPDATE',[$this->club])->fetchColumn();
+        Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR SHARE',[$this->club])->fetchColumn();
         Db::run($this->db,'SELECT page_id FROM native_ticket_offers WHERE club_id=? AND page_id=? FOR UPDATE',[$this->club,$page])->fetchColumn();
         $offer=Offers::publicOffer($this->db,$this->club,$page);
         if(!$offer||$line['version']!==$offer['version']||$line['price_cents']!==$offer['price_cents']||$line['quantity']>$offer['remaining'])throw new \DomainException('Ticketangebot oder freie Plätze geändert.');
@@ -243,7 +243,7 @@ final class Orders
         if(!$this->db->inTransaction())throw new \LogicException('Ticket und Kassenoriginal gemeinsam bearbeiten.');
         $s=$this->registerSale($register,$sale);
         if(!array_filter($s['payload']['lines'],static fn($l)=>$l['kind']==='admission'))return null;
-        Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR UPDATE',[$this->club])->fetchColumn();
+        Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR SHARE',[$this->club])->fetchColumn();
         $row=$this->row($sale,true);$original=$this->payload($row);
         if($row['payment_provider']!=='pos'||($original['manager_club']??null)!==$s['club_id'])throw new \DomainException('Ursprüngliche Ticket-Kassenzuordnung prüfen.');return $row;
     }
@@ -314,20 +314,24 @@ final class Orders
     private function applyCheckIn(string $page,string $code,int $version,\Closure $authorize):array
     {
         $authorize();Content::id($page);if(!preg_match('/^[a-f0-9]{32}$/D',$code))throw new \DomainException('Ticket-QR-Code prüfen.');
-        return Db::atomic($this->db,function()use($page,$code,$version,$authorize):array{
+        return Db::rowLocked($this->db,function()use($page,$code,$version,$authorize):array{
             $actor=$authorize();
-            Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR UPDATE',[$this->club])->fetchColumn();
+            Db::run($this->db,'SELECT generation FROM khcms_state WHERE club_id=? FOR SHARE',[$this->club])->fetchColumn();
             $original=Db::run($this->db,'SELECT p.draft_json FROM khcms_pages p LEFT JOIN khcms_archives a ON a.page_id=p.id AND a.club_id=p.club_id WHERE p.club_id=? AND p.id=? AND a.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM khcms_trash t WHERE t.page_id=p.id AND t.club_id=p.club_id) FOR SHARE',[$this->club,$page])->fetchColumn();if(!is_string($original))throw new \DomainException('Veranstaltung nicht verfügbar.');$event=json_decode($original,true,512,JSON_THROW_ON_ERROR);
             $published=(new \Kulturhus\Native\Cms\Events($this->db,$this->club))->publicId($page,true);
             $source=Db::run($this->db,'SELECT state FROM native_event_sources WHERE club_id=? AND page_id=? FOR SHARE',[$this->club,$page])->fetchColumn();
             if(($published['event_status']??$event['event_status']??'')==='cancelled'||$source==='cancelled')throw new \DomainException('Diese Veranstaltung wurde abgesagt. Kein Einlass.');
-            $pass=Db::run($this->db,'SELECT * FROM native_ticket_passes WHERE club_id=? AND page_id=? AND token_hash=? FOR UPDATE',[$this->club,$page,hash('sha256',$page.':'.$code)])->fetch();
-            if(!$pass)throw new \DomainException('Ticket gehört nicht zu dieser Veranstaltung.');$order=$this->row($pass['order_id'],true);
+            $key=[$this->club,$page,hash('sha256',$page.':'.$code)];
+            $id=Db::run($this->db,'SELECT order_id FROM native_ticket_passes WHERE club_id=? AND page_id=? AND token_hash=?',$key)->fetchColumn();
+            if(!$id)throw new \DomainException('Ticket gehört nicht zu dieser Veranstaltung.');
+            $order=$this->row($id,true);
+            $pass=Db::run($this->db,'SELECT id,status,version FROM native_ticket_passes WHERE club_id=? AND page_id=? AND token_hash=? AND order_id=? FOR UPDATE',[...$key,$id])->fetch();
+            if(!$pass)throw new \DomainException('Ticket inzwischen geändert.');
             if($order['status']!=='paid'||!in_array($pass['status'],['valid','checked_in'],true))throw new \DomainException('Dieses Ticket ist nicht für den Einlass freigegeben.');
-            if($pass['status']==='checked_in')return $this->readPass($page,$code);
+            if($pass['status']==='checked_in')return $this->readPass($page,$code)+['admitted_now'=>false];
             if((int)$pass['version']!==$version)throw new \DomainException('Ticketfassung geändert. Bitte neu prüfen.');
             Db::run($this->db,"UPDATE native_ticket_passes SET status='checked_in',version=version+1,checked_in_by=?,checked_in_at=UTC_TIMESTAMP(6) WHERE club_id=? AND id=?",[$actor['id'],$this->club,$pass['id']]);
-            return $this->readPass($page,$code);
+            return $this->readPass($page,$code)+['admitted_now'=>true];
         });
     }
 }

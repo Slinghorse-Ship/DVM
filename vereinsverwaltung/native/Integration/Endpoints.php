@@ -97,7 +97,7 @@ final class Endpoints
                 FileRoutes::respond($file,$_SERVER['REQUEST_METHOD']??'GET');return;
             }
             if($endpoint==='social-video'){
-                $file=(new \Kulturhus\Native\Communication\Videos($db,$access,$mediaRoot))->file($text('video'));
+                $file=(new \Kulturhus\Native\Communication\Videos($db,$access,$mediaRoot))->preview($text('video'));
                 \Kulturhus\Native\Web\VideoResponse::serve($file,$_SERVER['REQUEST_METHOD']??'GET',$_SERVER['HTTP_RANGE']??null);return;
             }
             if($endpoint==='social-image'&&str_starts_with($text('variant'),'news-')){

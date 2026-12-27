@@ -76,11 +76,12 @@ final class Assets
         $sources["native-video-studio.js"] = $web . "video-studio.js";
         return $sources;
     }
-    public static function tags(string $view = '', array $managerAssets = []): string
+    public static function tags(string $view = '', array $managerAssets = [], bool $tariffWorkspace = false, bool $bankRead = false): string
     {
         $html = "";
         // Keep unknown and editorial routes fully equipped, including all editor dependencies.
-        $office=in_array($view,['dashboard','members','members-extra','contacts-extra','finance','donations',
+        $tariffs=$view==='settings'&&$tariffWorkspace;
+        $office=$tariffs||in_array($view,['dashboard','members','members-extra','contacts-extra','finance','donations',
             'documents','inventory','material','chat','help','free','audit','gema','portal','minutes'],true);
         $core=\Kulturhus\Native\Web\BootstrapAssets::sources()+\Kulturhus\Native\Web\PhotoImportAssets::scripts();
         foreach (self::sources() as $name => $path) {
@@ -90,7 +91,7 @@ final class Assets
             ) {
                 continue;
             }
-            if ($view==='dashboard' && in_array($name,[
+            if (($view==='dashboard'||$tariffs||$bankRead) && in_array($name,[
                 'native-richtext.js','native-richtext.css','native-reference-picker.js',
                 'native-file-library.css','native-extensions.css','native-communication-contacts.css'
             ],true)) {

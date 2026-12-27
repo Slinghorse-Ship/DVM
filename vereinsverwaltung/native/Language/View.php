@@ -38,7 +38,7 @@ final class View
         $form=static fn(array $values=[]):string=>'<form method="post" action="'.$e($endpoint).'">'.$hidden(['csrf'=>$csrf,'locale'=>$locale,'mode'=>$state['mode']]+$values);
         $button=static fn(string $label,string $action):string=>'<button class="btn btn-solid theme-primary" name="action" value="'.$e($action).'" type="submit">'.$e($label).'</button>';
         $personal=$state['admin_locale'];
-        foreach($state['admin_languages'] as $language)if($language['code']===$personal){$personal=$language['label'];break;}
+        foreach($state['admin_languages'] as $language)if($language['code']===$personal){$personal=Catalog::choiceLabel($language,$state['admin_locale']);break;}
         $tabs=['pages'=>'Seiten übersetzen'];
         if($state['can_manage'])$tabs+=['settings'=>'Website-Sprachen','rights'=>'Übersetzungsrechte','pack'=>'Oberflächentexte'];
         $active=in_array($state['mode'],['edit','history'],true)?'pages':$state['mode'];
@@ -46,7 +46,7 @@ final class View
         $h.='<details class="language-preference"><summary>'.$e($fixed('Meine Sprache')).' · '.$e($personal).'</summary>'
             .'<p>'.$e($fixed('Diese Einstellung gilt nur für dein Konto. Die Website bleibt unverändert.')).'</p>'
             .$form().'<label>'.$e($m['language']).'<select class="form-control" name="admin_locale">';
-        foreach($state['admin_languages'] as $language)$h.='<option value="'.$e($language['code']).'"'.($state['admin_locale']===$language['code']?' selected':'').'>'.$e($language['label']).'</option>';
+        foreach($state['admin_languages'] as $language)$h.='<option value="'.$e($language['code']).'"'.($state['admin_locale']===$language['code']?' selected':'').'>'.$e(Catalog::choiceLabel($language,$state['admin_locale'])).'</option>';
         $h.='</select></label>'.$button($m['save'],'language-preference').'</form></details>';
         $h.='<nav class="language-tabs" aria-label="'.$e($m['languages']).'">';
         foreach($tabs as $mode=>$label){
@@ -63,7 +63,7 @@ final class View
         $h.='</nav><p class="language-hint">'.$e($fixed($hint)).'</p>';
         if(in_array($state['mode'],['pages','rights','pack'],true)&&$state['languages']){
             $h.='<form method="get" action="'.$e(strtok($endpoint,'?')).'">';parse_str(parse_url($endpoint,PHP_URL_QUERY)??'',$baseQuery);$h.=$hidden($baseQuery+['mode'=>$state['mode']]).'<label>'.$e($fixed('Zielsprache')).'<select name="locale">';
-            foreach($state['languages'] as $language)$h.='<option value="'.$e($language['code']).'"'.($locale===$language['code']?' selected':'').'>'.$e($language['label']).'</option>';
+            foreach($state['languages'] as $language)$h.='<option value="'.$e($language['code']).'"'.($locale===$language['code']?' selected':'').'>'.$e(Catalog::choiceLabel($language,$state['admin_locale'])).'</option>';
             $h.='</select></label>';if($state['mode']==='pages')$h.='<label>'.$e($fixed('Seitentitel suchen')).'<input type="search" name="q" value="'.$e($state['query']??'').'" maxlength="120"></label>';
             $h.='<button class="btn btn-outline theme-secondary" type="submit">'.$e($fixed('Anzeigen')).'</button></form>';
         }

@@ -9,8 +9,13 @@ catch(DomainException $failure){if($grPosted):?><p class="error" role="alert"><?
 if(!$grHistory&&!$grPosted&&count($grEntryIds)<2)return;
 if(!$grPosted&&!$grHistory&&($t['reversal_of']||$t['reversed_on']))return;
 $grSourceError='';$grSource=['entries'=>[],'originals'=>[],'eligible'=>false,'available'=>false];
-if(!$grHistory||$grPosted)try{$grSource=$finance->groupReversalSource($t['id']);}catch(DomainException $failure){$grSourceError=$failure->getMessage();if(!$grPosted&&!$grHistory)return;}
-if(!$grHistory&&!$grPosted&&(!$finance->canWrite()||count($grSource['entries'])<2))return;
+// A whole return always requires a fully allocated movement. Keep its
+// history and explanation, but do not load unrelated receipt documents
+// just to reject an incomplete payment. Posted reviews always revalidate.
+if(!$grHistory&&!$grPosted&&!$finance->canWrite())return;
+$grIncomplete=!$grHistory&&!$grPosted&&(int)$t['remaining_cents']!==0;
+if(!$grIncomplete&&(!$grHistory||$grPosted))try{$grSource=$finance->groupReversalSource($t['id']);}catch(DomainException $failure){$grSourceError=$failure->getMessage();if(!$grPosted&&!$grHistory)return;}
+if(!$grIncomplete&&!$grHistory&&!$grPosted&&count($grSource['entries'])<2)return;
 ?><link rel="stylesheet" href="payment-reversals.css?v=1">
 <?php foreach($grHistory as$grOriginal):?>
 <section class="card payment-reversal-workspace" data-group-reversal-accepted="<?=e($grOriginal['id'])?>">

@@ -1,5 +1,7 @@
 <?php declare(strict_types=1);
-$ct=$ivCatalogueText;
+$ct=static fn(string $source,array $values=[]):string=>isset(\Kulturhus\Native\Language\InventoryLoanMessages::ENGLISH[$source])
+    ? \Kulturhus\Native\Language\InventoryLoanMessages::text($source,$managerLanguageMessages??[],$values)
+    : $ivCatalogueText($source,$values);
 $state=input($_GET,'state');$borrower=input($_GET,'borrower');$search=input($_GET,'q');$catalogue=$inventory->loansPage($state,$borrower,$search,$_GET['loan_page']??1);$loanListBase=['view'=>'inventory','tab'=>'loans','state'=>$state,'borrower'=>$borrower,'q'=>$search];
 ?>
 <link rel="stylesheet" href="inventory-catalogue.css?v=2">

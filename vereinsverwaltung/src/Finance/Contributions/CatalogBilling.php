@@ -2,6 +2,7 @@
 namespace Kulturhus\Verein;
 use DomainException;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\Transactions;
 
 /** Local, consciously reviewed tariff billing. Never sends mail or submits a payment. */
 final class CatalogBilling
@@ -26,7 +27,8 @@ final class CatalogBilling
     }
     public function review(array $assignments,string $day,string $mode='full',?string $priceDay=null,bool $lock=false):array
     {
-        try{return Infrastructure\Database\Transactions::run($this->db,function()use($assignments,$day,$mode,$priceDay,$lock){
+        $transaction=$lock?Transactions::run(...):Transactions::read(...);
+        try{return $transaction($this->db,function()use($assignments,$day,$mode,$priceDay,$lock){
             $a=$this->actor();$ids=self::items($assignments);$out=[];
             $linkedIds=null;if($lock){$q=$this->db->prepare('SELECT catalog_id FROM membership_contribution_rates WHERE club_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id']]);$linkedIds=$q->fetchAll(PDO::FETCH_COLUMN);}
             foreach($ids as$id){$quote=(new CatalogPricing($this->db,$this->actorId))->quote($id,$day,$mode,$priceDay,$lock);

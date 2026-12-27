@@ -1,0 +1,47 @@
+.treasury{--tr-ink:#15394a;--tr-accent:#08645b;--tr-rule:#cededa;--tr-soft:#eff7f5;min-width:0;max-width:72rem;margin-inline:auto;overflow-wrap:anywhere;line-height:1.55}
+.treasury *{box-sizing:border-box;min-width:0}
+.treasury .tr-panel,.treasury .tr-top{display:block;background:white;color:var(--tr-ink);padding:clamp(.85rem,2.4vw,1.6rem);margin-block:1rem;border-radius:1rem;border:1px solid var(--tr-rule)}
+.treasury .tr-top,.treasury .tr-lead,.treasury .tr-actions,.treasury .tr-top form,.treasury .tr-account{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between}
+.treasury .tr-top form{align-items:flex-end}
+.treasury .tr-top small,.treasury .tr-lead small{font-weight:700;color:var(--tr-accent)}
+.treasury h1,.treasury h2{color:inherit;line-height:1.25;margin:.45em 0}
+.treasury h1{font-size:clamp(1.6rem,3vw,2.1rem)}
+.treasury h2{font-size:1.3rem}
+.treasury p{margin-block:.65em}
+.treasury .tr-panel a{color:var(--tr-accent);text-decoration:underline}
+.treasury .tr-lead strong{display:block;font-size:clamp(1.6rem,4vw,2.25rem);line-height:1.15;font-variant-numeric:tabular-nums}
+.treasury .tr-grid,.treasury .tr-chart,.treasury .tr-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1.1rem;margin-block:1rem}
+.treasury .tr-steps{padding:0;list-style-position:inside;gap:.45rem}
+.treasury .tr-steps li{background:var(--tr-soft);color:var(--tr-ink);padding:.8rem;border-radius:.6rem}
+.treasury .tr-steps li[aria-current]{background:var(--tr-ink);color:white;font-weight:700}
+.treasury .tr-chart>div{background:var(--tr-soft);padding:1rem;border-radius:.7rem}
+.treasury .tr-chart>div>div{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-top:.4rem;font-variant-numeric:tabular-nums}
+.treasury .tr-track{height:.65rem;overflow:hidden;border-radius:.6rem;background:#d8e6e3}
+.treasury .tr-track i{height:100%;background:#13796c}
+.treasury .tr-chart>div+div i{background:#a35021}
+.treasury .tr-track:last-child i{opacity:.55}
+.treasury .tr-warn{background:#fff3dd;color:#6b3910;border-left:.3rem solid #b46518;padding:1rem}
+.treasury .tr-account,.treasury details{padding-block:.8rem;border-top:1px solid var(--tr-rule)}
+.treasury details:first-child{border-top:0}
+.treasury summary{cursor:pointer;font-weight:700;font-size:1.08rem;padding:.4rem 0}
+.treasury details>h2{display:none}
+.treasury .tr-scroll{max-width:100%;overflow-x:auto}
+.treasury table{border-collapse:collapse;min-width:100%;font-size:inherit;color:inherit;font-variant-numeric:tabular-nums}
+.treasury td,.treasury th{text-align:right;border-bottom:1px solid var(--tr-rule);padding:.55em;white-space:nowrap}
+.treasury th:first-child{text-align:left;white-space:normal;min-width:8rem}
+.treasury thead,.treasury tbody tr:last-child{background:var(--tr-soft)}
+.treasury .tr-note{font-size:.94em}
+.treasury label{display:grid;gap:.35rem;font-weight:600;max-width:100%}
+.treasury input:not([type=checkbox]),.treasury select,.treasury textarea{font:inherit;font-weight:400;background:#fff;color:var(--tr-ink);padding:.65rem;border:1px solid #819995;border-radius:.45rem;min-height:44px;width:100%;max-width:100%}
+.treasury label.tr-check{display:flex;gap:.7rem;align-items:flex-start;padding:1rem 0;font-weight:400}
+.treasury .tr-check input{flex:0 0 1.2rem;width:1.2rem;height:1.2rem;margin-top:.18rem}
+.treasury button,.treasury .tr-panel a.tr-btn{display:inline-block;border:1px solid var(--tr-accent);background:var(--tr-accent);color:white;font:inherit;font-weight:700;padding:.68em 1em;text-align:center;border-radius:.5rem;cursor:pointer;min-height:44px;white-space:normal;text-decoration:none}
+.treasury button.tr-alt{color:var(--tr-accent);background:white}
+.treasury :focus-visible{outline:3px solid #2279ba;outline-offset:3px}
+.treasury button:disabled{opacity:.5;cursor:default}
+.treasury output[data-error]{color:#a0390f}
+body.tr-screen{margin:auto;padding:3vw;background:white;color:#16384a;font:clamp(1rem,2.1vw,2.2rem)/1.4 system-ui;max-width:64em}
+.tr-screen h2{font-size:1.45em}
+.tr-screen nav:not([hidden]){position:sticky;bottom:0;display:flex;background:white;justify-content:center;align-items:center;flex-wrap:wrap;gap:.8em;padding:.6em 0;font-size:1rem}
+@media(max-width:620px){.treasury .tr-account label,.treasury .tr-actions button,.treasury .tr-top form{width:100%}.treasury td,.treasury th{padding:.32em;font-size:.92em}.treasury th:first-child{min-width:6rem}}
+@media print{.tr-screen nav{display:none!important}.tr-screen [data-slide]{display:block!important;break-inside:avoid}}

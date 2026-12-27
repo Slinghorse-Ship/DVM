@@ -3,7 +3,7 @@ require __DIR__.'/../src/bootstrap.php';
 use Kulturhus\Verein\{Database,Settings,SettingsSchema,MembershipApplications,AdmissionVotes,Finance,MembershipWelcome,ContributionInvoices,DocumentCatalog,Permissions};
 $n=0;function ok(bool $value,string $label):void{global $n;if(!$value)throw new RuntimeException($label);$n++;echo "PASS $label\n";}
 function denied(callable $fn,string $label):void{try{$fn();}catch(DomainException){ok(true,$label);return;}throw new RuntimeException($label);}
-$db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');Database::migrate($db);
+$db=\Kulturhus\Verein\Tests\MySqlFixture::connect('welcome-lock');Database::migrate($db);
 $db->exec("INSERT INTO clubs VALUES('a','Synthetic Club'); INSERT INTO actors(id,club_id,role,is_superuser) VALUES('manager','a','members',1),('clerk','a','member',0); INSERT INTO actor_capabilities VALUES('manager','local_finance');");
 (new AdmissionVotes($db,'manager'))->grant('clerk',0,'Schriftführer',true,true);
 $settings=new Settings($db,'manager');$company=SettingsSchema::defaults('club');$company=array_replace($company,['name'=>'Synthetischer Testverein e. V.','street'=>'Testweg 99','postcode'=>'00000','city'=>'Testort']);$settings->save('club',$company,0);
@@ -82,4 +82,52 @@ MembershipWelcome::dispatch($db,'a','https://example.invalid',$welcomeAdapter,$p
 ok(count($welcomeOnly)===$beforeWelcome+1&&$welcome($brokenApp)['welcome_status']==='sent'&&$welcome($brokenApp)['invoice_status']==='uncertain','broken invoice adapter neither blocks welcome nor falls back to ordinary delivery');
 MembershipWelcome::dispatch($db,'a','https://example.invalid',$welcomeAdapter,$provision,$ack,$invoiceAdapter);
 ok(count($invoiceOnly)===1,'uncertain invoice transport is not automatically replayed after repair');
+$busy=$submit(array_replace($base,['last_name'=>'Busy','email'=>'busy@example.invalid']));$accept($busy);
+$damaged=$submit(array_replace($base,['last_name'=>'Damaged','email'=>'damaged@example.invalid']));$accept($damaged);
+$changed=$submit(array_replace($base,['last_name'=>'Changed','email'=>'changed@example.invalid']));$person=$accept($changed);
+$clear=$submit(array_replace($base,['last_name'=>'Clear','email'=>'clear@example.invalid']));$accept($clear);
+$entryId=$welcome($busy)['entry_id'];
+$badId=$welcome($damaged)['entry_id'];
+DocumentCatalog::query($db,"INSERT INTO document_files(club_id,document_id,revision,name,mime,bytes,sha256,created_at,created_by,snapshot)
+    SELECT f.club_id,f.document_id,f.revision+1,f.name,f.mime,CONCAT(f.bytes,'broken'),f.sha256,f.created_at,f.created_by,f.snapshot
+    FROM document_files f JOIN contribution_invoices i ON i.club_id=f.club_id AND i.document_id=f.document_id
+    WHERE i.club_id='a' AND i.entry_id=? ORDER BY f.revision DESC LIMIT 1",[$badId]);
+DocumentCatalog::query($db,"UPDATE contacts SET email='different@example.invalid' WHERE club_id='a' AND id=?",[$person]);
+DocumentCatalog::query($db,"UPDATE membership_welcome SET created_at='2010-01-01' WHERE application_id IN (?,?,?)",[$busy,$damaged,$changed]);
+$other=\Kulturhus\Verein\Tests\MySqlFixture::connect('welcome-lock');
+$received=[];
+$deliver=static function($address)use(&$received,$db,$other,$provision,$ack):void{
+    $received[]=[$address,$db->inTransaction()];
+    // A concurrent dispatcher sees a committed claim and cannot send again.
+    $duplicate=static function()use(&$received):void{$received[]='duplicate';};
+    MembershipWelcome::dispatch($other,'a','https://example.invalid',$duplicate,$provision,$ack,$duplicate);
+};
+$locker=\Kulturhus\Verein\Tests\MySqlFixture::connect('welcome-lock');
+$locker->exec('START TRANSACTION');
+try{
+    DocumentCatalog::query($locker,"SELECT entry_id FROM contribution_invoices WHERE club_id='a' AND entry_id=? FOR UPDATE",[$entryId])->fetch();
+    $count=MembershipWelcome::dispatch($db,'a','https://example.invalid',$welcomeAdapter,$provision,$ack,$deliver);
+    ok($count===5&&$received===[['clear@example.invalid',false]]&&!$db->inTransaction(),
+        'a locked earlier invoice and two invalid proofs do not interrupt another delivery or permit duplicate transport');
+    ok($welcome($busy)['invoice_status']==='waiting'&&$welcome($busy)['invoice_sent_at']===null,'lock rolls back before the invoice claim');
+    ok($welcome($damaged)['invoice_status']==='blocked'&&$welcome($changed)['invoice_status']==='blocked',
+        'corrupted PDF and mismatched payer are held for review');
+}finally{$locker->rollBack();}
+ok(MembershipWelcome::dispatch($db,'a','https://example.invalid',$welcomeAdapter,$provision,$ack,$deliver)===1
+    &&$received===[['clear@example.invalid',false],['busy@example.invalid',false]],'only the busy invoice resumes after release');
+$plan=(new \Kulturhus\Verein\ContributionReminders($db,'manager'))->preview(date('Y').'-12-31');
+$issues=array_column($plan['blocked'],'reason','entry_id');
+ok(($issues[$badId]??'')==='Erste Beitragsrechnung ist noch nicht sicher zugestellt.'
+    &&!in_array($badId,array_column($plan['reminders'],'entry_id'),true),'no reminder for a blocked first invoice');
+$paid=$submit(array_replace($base,['last_name'=>'Paid','email'=>'paid@example.invalid']));$accept($paid);
+$cancelled=$submit(array_replace($base,['last_name'=>'Cancelled','email'=>'cancelled@example.invalid']));$accept($cancelled);
+$finance=new Finance($db,'manager');
+$paidEntry=$welcome($paid)['entry_id'];$cancelledEntry=$welcome($cancelled)['entry_id'];
+$payment=$finance->createTransaction(['account'=>$bank['account_id'],'booked_on'=>date('Y-m-d'),'direction'=>'income',
+    'amount'=>'48','description'=>'Synthetic complete payment','counterparty'=>'Paid'],bin2hex(random_bytes(16)));
+$finance->allocate($payment,1,$paidEntry,(int)$finance->entry($paidEntry)['version'],'48',bin2hex(random_bytes(16)));
+$finance->cancel($cancelledEntry,(int)$finance->entry($cancelledEntry)['version']);
+ok(MembershipWelcome::dispatch($db,'a','https://example.invalid',$welcomeAdapter,$provision,$ack,$deliver)===2
+    &&count($received)===2&&$welcome($paid)['invoice_status']==='skipped'&&$welcome($cancelled)['invoice_status']==='skipped',
+    'no first payment request for a fully settled or cancelled invoice');
 echo "$n membership-welcome checks passed; synthetic data and fake callbacks only\n";

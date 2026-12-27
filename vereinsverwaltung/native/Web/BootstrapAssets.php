@@ -21,10 +21,13 @@ final class BootstrapAssets
                 $vendor . "bootstrap-" . self::VERSION . ".bundle.min.js",
         ];
     }
-    public static function tags(string $prefix = "/assets/", array $managerAssets = []): string
+    public static function tags(string $prefix = "/assets/", array $managerAssets = [], bool $includeTicketAndSocial = true): string
     {
         $html = "";
         foreach (self::sources() as $name => $path) {
+            if (!$includeTicketAndSocial && in_array($name, ['tickets.css','tickets.js','social-chat.css','social-chat.js'], true)) {
+                continue;
+            }
             $url = Html::e(
                 $prefix . ($managerAssets[$name]['url'] ?? $name . "?v=" . substr(hash_file("sha256", $path), 0, 16)),
             );

@@ -22,7 +22,9 @@ $financeNavCurrentLabel='';foreach($financeNavChildren as $item)if($financeNavIs
 <nav class="module-tabs finance-sub-nav nav" aria-label="<?= e($financeNavText('pages')) ?>">
 <?php foreach($financeNavChildren as $item):$r=$item['route'];$current=$financeNavIsCurrent($r); ?>
 <a class="nav-link <?= $current?'active':'' ?>" href="<?= e(url($r)) ?>" <?= $current?'aria-current="page"':'' ?>><?= e($item['label']) ?></a>
-<?php endforeach ?></nav>
+<?php if($r['view']==='finance'&&$r['tab']==='reports'): ?>
+<a class="nav-link" href="<?=e(url($r+['treasury'=>'1']))?>">Kassenbericht &amp; Kassenprüfung</a>
+<?php endif; endforeach ?></nav>
 </details>
 <?php endif ?>
 

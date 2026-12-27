@@ -13,7 +13,11 @@ $excessContext=bankTransactionContext($t['id'],$_GET);
 <section class="card excess-returns" id="excess-return-choice"><h2><?= e($excessText('title')) ?></h2><p><?= e($excessText('intro')) ?></p>
 <p><strong><?= e($excessText('remaining')) ?>: <?= e(euro($t['remaining_cents'])) ?></strong></p>
 <?php foreach($excessSource['receipts'] as $receipt): ?><p><?= e($excessText('paid_document')) ?>: <a href="<?= e(url(receiptPaymentContext($receipt['id'],$_GET,false))) ?>"><?= e($receipt['display_number'].' · '.$receipt['description']) ?></a></p><?php endforeach ?>
-<details <?= $excessPost||isset($_GET['excess_q'])||isset($_GET['excess_page'])?'open':'' ?>><summary><?= e($excessText('choose')) ?></summary>
+<?php $excessOpen=$excessPost||isset($_GET['excess_q'])||isset($_GET['excess_page']);
+if(!empty($deferMatchSearches)&&!$excessOpen): ?>
+<a class="bank-match-link" href="<?=e(url($excessContext+['excess_page'=>1]))?>#excess-return-choice"><?=e($excessText('choose'))?></a>
+<?php else: ?>
+<details <?= $excessOpen?'open':'' ?>><summary><?= e($excessText('choose')) ?></summary>
 <form method="post" data-excess-return><?= csrf().hidden('action','excess-return').hidden('transaction_id',$t['id']).hidden('request_key',input($excessDraft,'request_key',bin2hex(random_bytes(16)))).hidden('returned_id',$excessChosen) ?>
 <?php $excessRefresh=!$excessPost||($excessReviewed??false);$excessHash=$excessRefresh?($excessReview['hash']??''):input($excessDraft,'review_hash');$excessVersion=$excessRefresh?$t['version']:input($excessDraft,'transaction_version');$excessOtherVersion=$excessRefresh?($excessReview['review']['returned']['version']??0):input($excessDraft,'returned_version');echo hidden('review_hash',$excessHash).hidden('transaction_version',$excessVersion).hidden('returned_version',$excessOtherVersion); ?>
 <div class="excess-control-grid"><label><?= e($excessText('search_label')) ?><input class="form-control" name="excess_q" maxlength="300" value="<?= e(input($excessDraft,'excess_q',input($_GET,'excess_q'))) ?>"></label><div class="actions"><button class="btn btn-outline theme-secondary" name="excess_move" value="search" formnovalidate><?= e($excessText('search')) ?></button><button class="btn btn-outline theme-secondary" name="excess_move" value="refresh" formnovalidate><?= e($excessText('refresh')) ?></button></div></div>
@@ -25,7 +29,9 @@ $excessContext=bankTransactionContext($t['id'],$_GET);
 <div class="excess-control-grid"><label><?= e($excessText('amount')) ?><input class="form-control" name="amount" inputmode="decimal" required value="<?= e(input($excessDraft,'amount',Finance::decimal(min($t['remaining_cents'],$counter['remaining_cents'])))) ?>"></label><label><?= e($excessText('reason')) ?><textarea class="form-control" name="reason" required maxlength="1000" aria-describedby="excess-reason-limit"><?= e(input($excessDraft,'reason')) ?></textarea><small id="excess-reason-limit"><?= e($excessText('reason_limit')) ?></small></label></div>
 <label class="excess-check"><input type="checkbox" name="excess_return_confirm" value="1" required <?= !$excessRefresh&&input($excessDraft,'excess_return_confirm')==='1'?'checked':'' ?>><span><?= e($excessText('confirm')) ?></span></label><button class="btn btn-solid theme-primary" name="excess_commit" value="1"><?= e($excessText('commit')) ?></button></fieldset>
 <?php elseif($excessChosen!==''): ?><label><?= e($excessText('amount')) ?><input class="form-control" name="amount" value="<?= e(input($excessDraft,'amount')) ?>"></label><label><?= e($excessText('reason')) ?><textarea class="form-control" name="reason" maxlength="1000"><?= e(input($excessDraft,'reason')) ?></textarea></label><p><?= e($excessText('refresh_hint')) ?></p><?php endif ?>
-</form></details></section>
+</form></details>
+<?php endif ?>
+</section>
 <?php endif ?>
 <?php if($excessHistory['total']): ?>
 <section class="card excess-returns" id="excess-return-history"><h2><?= e($excessText('history')) ?></h2><p><?= e($excessText('history_hint')) ?></p>

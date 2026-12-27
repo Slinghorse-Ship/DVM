@@ -29,9 +29,7 @@ final class Planner
                     48,
                 );
             if (
-                (int) Db::run($db, "SELECT GET_LOCK(?,0)", [
-                    $lock,
-                ])->fetchColumn() !== 1
+                !Db::acquireLock($db, $lock)
             ) {
                 continue;
             }
@@ -187,7 +185,7 @@ final class Planner
             } catch (\DomainException) {
                 /* Live revocation leaves the original plan unexecuted. */
             } finally {
-                Db::run($db, "SELECT RELEASE_LOCK(?)", [$lock]);
+                Db::releaseLock($db, $lock);
             }
         }
         return $result;

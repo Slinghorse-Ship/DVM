@@ -2,6 +2,7 @@
 namespace Kulturhus\Verein;
 
 use DomainException;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use PDO;
 
 /** Explicit spreadsheet details mapped onto the existing family, annual-dues and bank services. */
@@ -28,9 +29,12 @@ final class MemberImportDetails
     }
     public function review(#[\SensitiveParameter] array $rows,bool $lock=false):array
     {
-        $a=Permissions::actor($this->db,$this->actor);$club=$a['club_id'];$families=[];$people=[];$rates=[];$rateFailure='';$groups=[];$bankAvailable=null;
+        $families=[];$people=[];$rates=[];$rateFailure='';$groups=[];$bankAvailable=null;
         $needed=(bool)array_filter($rows,static fn($row)=>($row['record']['family_key']??'')!==''||($row['record']['annual_fee']??'')!=='');
         if($needed){
+            $a=Permissions::actor($this->db,$this->actor);
+            if($a['members_access']!=='write')throw new DomainException('Mitglieder-Schreibrecht erforderlich.');
+            $club=$a['club_id'];
             foreach($this->q('SELECT f.*,c.name payer_name FROM member_families f JOIN contacts c ON c.club_id=f.club_id AND c.id=f.payer_contact_id WHERE f.club_id=? ORDER BY f.id',[$club],$lock)as$family)$families[$family['id']]=$family;
             foreach($this->q('SELECT * FROM member_family_people WHERE club_id=? ORDER BY contact_id',[$club],$lock)as$person)$people[$person['contact_id']]=$person['family_id'];
             try{$rates=ContributionRates::all($this->db,$club,$lock);}catch(DomainException $failure){$rateFailure=$failure->getMessage();}
@@ -94,8 +98,65 @@ final class MemberImportDetails
         }unset($row);
         return['rows'=>$rows,'source'=>['families'=>$families,'people'=>$people,'rates'=>$rates]];
     }
-    public function apply(#[\SensitiveParameter] array $rows,array $ids,?MemberImportBankPermit $permit,string $hash):void
+    /** New groups only. A primary-key conflict must never replace a previous
+     * family link. Preserve the payer-first audit order even for child-first files. */
+    private function insertFamilies(#[\SensitiveParameter] array $rows,array $ids):bool
     {
+        $groups=[];$links=[];$seen=[];
+        foreach($rows as$row){
+            $family=$row['record']['_family']??null;
+            if($family===null||!isset($ids[$row['line']]))continue;
+            if($family['mode']!=='new'||$row['state']!=='new')return false;
+            $key='key:'.$family['key'];
+            $contact=$ids[$row['line']];
+            $payer=$ids[$family['payer_line']]??throw new DomainException('Ursprünglicher Familien-Beitragszahler fehlt.',409);
+            if(!isset($groups[$key])){
+                $name=trim($family['name']);
+                if($name===''||strlen($name)>200)throw new DomainException('Bitte einen Familiennamen angeben.');
+                $groups[$key]=['id'=>bin2hex(random_bytes(16)),'name'=>$name,'payer'=>$payer,'version'=>1];
+                $links[$payer]=$key;
+            }
+            if(isset($seen[$contact])||$groups[$key]['payer']!==$payer)
+                throw new DomainException('Familienzuordnung inzwischen geändert. Bitte neu laden.');
+            $seen[$contact]=$key;
+            $links[$contact]=$key;
+            ++$groups[$key]['version'];
+        }
+        if(!$groups)return true;
+        if(!$this->db->inTransaction())throw new \LogicException('A family import needs a transaction.');
+        $actor=Permissions::actor($this->db,$this->actor);
+        if($actor['members_access']!=='write')throw new DomainException('Mitglieder-Schreibrecht erforderlich.');
+        $club=$actor['club_id'];
+        $marks=implode(',',array_fill(0,count($links),'?'));
+        $current=PreparedQueries::run($this->db,"SELECT id,version FROM contacts FORCE INDEX (PRIMARY)
+            WHERE club_id=? AND kind='person' AND archived_at IS NULL AND id IN ($marks) FOR SHARE NOWAIT",
+            [$club,...array_keys($links)])->fetchAll(PDO::FETCH_KEY_PAIR);
+        $families=[];$people=[];$events=[];
+        foreach($groups as$key=>$g){
+            if(($seen[$g['payer']]??null)!==$key)throw new DomainException('Ursprünglicher Familien-Beitragszahler fehlt.',409);
+            $families[]=[$club,$g['id'],$g['name'],$g['payer'],$g['version']];
+        }
+        foreach($links as$contact=>$key){
+            if(!isset($current[$contact]))throw new DomainException('Profil nicht verfügbar.');
+            $id=$groups[$key]['id'];
+            $people[]=[$club,$contact,$id];
+            $events[]=[$club,$actor['id'],'family.assigned.'.$id,$contact,$current[$contact],gmdate('Y-m-d\TH:i:s\Z')];
+        }
+        PreparedQueries::insertRows($this->db,'INSERT INTO member_families(club_id,id,name,payer_contact_id,version)',$families);
+        try{
+            PreparedQueries::insertRows($this->db,'INSERT INTO member_family_people(club_id,contact_id,family_id)',$people);
+        }catch(\PDOException $e){
+            if((int)($e->errorInfo[1]??0)!==1062)throw $e;
+            throw new DomainException('Familienzuordnung inzwischen geändert. Bitte neu laden.',409,$e);
+        }
+        PreparedQueries::insertRows($this->db,
+            'INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at)',$events);
+        return true;
+    }
+
+    private function assignFamilies(#[\SensitiveParameter] array $rows,array $ids):void
+    {
+        if($this->insertFamilies($rows,$ids))return;
         $registry=new Registry($this->db,$this->actor);$created=[];
         foreach($rows as$row){if(!isset($ids[$row['line']]))continue;$id=$ids[$row['line']];$family=$row['record']['_family']??null;if($family===null)continue;
             if($family['mode']==='new'){
@@ -105,6 +166,11 @@ final class MemberImportDetails
             }else{$target=$family['id'];}
             $current=$registry->family($id);if(($current['id']??'')!==$target)$registry->assignFamily($id,$current['id']??'',$target);
         }
+    }
+
+    public function apply(#[\SensitiveParameter] array $rows,array $ids,?MemberImportBankPermit $permit,string $hash):void
+    {
+        $this->assignFamilies($rows,$ids);
         $vault=null;
         foreach($rows as$row){if(!isset($ids[$row['line']])||($row['record']['_bank']??null)===null)continue;if($permit===null)throw new DomainException('Bankdatenübernahme zuerst mit Passwort und gegebenenfalls Sicherheitscode bestätigen.',403);($vault??=MemberBankVault::fromEnvironment($this->db,$this->actor,ProductionRuntime::enabled()))->importNew($ids[$row['line']],$row['record']['_bank'],$permit,$hash);}
         if($permit!==null)$permit->assert($this->db,$this->actor,$hash);

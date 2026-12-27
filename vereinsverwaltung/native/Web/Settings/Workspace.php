@@ -3,6 +3,8 @@ namespace Kulturhus\Native\Web\Settings;
 use Kulturhus\Native\Web\{Workspace as BaseWorkspace, Html};
 final class Workspace extends BaseWorkspace
 {
+    use \Kulturhus\Native\Web\ContentInterfaceText;
+
     public function action(array $post,array $files=[]): array
     {
         $this->validatePost($post);
@@ -206,7 +208,7 @@ final class Workspace extends BaseWorkspace
             $this->logoPicker($c["logo_id"]) .
             '<button class="btn btn-solid theme-primary">Website-Angaben speichern</button></form>';
         $technicalOpen=$webhookFailure!==[]||(($_SERVER['REQUEST_METHOD']??'')==='POST'&&($_POST['operation']??'')!=='club-settings'&&($_POST['operation']??'')!=='website-design');
-        $h.='<details class="panel website-technical-setup" id="website-technical-setup"'.($technicalOpen?' open':'').'><summary>Technische Einrichtung &amp; Anbieter</summary><p>Für die technische Betreuung: Suchmaschinen, Veranstaltungsquelle, Ticketweg, Mailzugänge und Anbieteranbindungen einrichten.</p>'.IndexingPanel::render($this->db,$this->access,$this->csrf).NewsPolicyPanel::render($this->db,$this->access,$this->csrf).EventWorkflowPanel::render($this->db,$this->access,$this->csrf);
+        $h.='<details class="panel website-technical-setup" id="website-technical-setup"'.($technicalOpen?' open':'').'><summary>'.Html::e($this->contentText('Technische Einrichtung & Anbieter')).'</summary><p>Für die technische Betreuung: Suchmaschinen, Veranstaltungsquelle, Ticketweg, Mailzugänge und Anbieteranbindungen einrichten.</p>'.IndexingPanel::render($this->db,$this->access,$this->csrf).NewsPolicyPanel::render($this->db,$this->access,$this->csrf).EventWorkflowPanel::render($this->db,$this->access,$this->csrf,$this->contentText(...));
         try {
             $status = (new \Kulturhus\Native\Delivery\MailAccount(
                 $this->db,
@@ -308,9 +310,9 @@ final class Workspace extends BaseWorkspace
             $file=$_FILES['logo_photo']??null;
             $pending=http_response_code()>=400&&!$accepted&&((is_array($file)&&isset($file['error'])&&$file['error']!==UPLOAD_ERR_NO_FILE)||($_POST['logo_upload_required']??null)==='1');
         }
-        $h='<fieldset data-logo-picker data-page-media-preview="/media-preview/00000000000000000000000000000000/medium"><legend>Vereinslogo</legend><img data-logo-preview'.($selected===''?' hidden':' src="/media-preview/'.Html::e($selected).'/medium"').' alt="Ausgewähltes Vereinslogo" style="max-width:16rem;max-height:12rem;object-fit:contain"><p data-logo-empty'.($selected!==''?' hidden':'').'>Noch kein Logo ausgewählt.</p><label for="website-logo-choice">Bild auswählen</label>'.(new \Kulturhus\Native\Web\ReferencePicker($this->db,$this->access))->render('media','logo_id','website-logo-choice',$selected,false,'','','Kein Logo');
-        if($this->can('website','edit'))$h.='<label>'.($pending?'Neues Logo erneut auswählen':'Neues Logo hochladen').'<input class="form-control" type="file" name="logo_photo" accept="image/jpeg,image/png,image/webp"'.($pending?' required aria-describedby="logo-upload-reselect"':'').'></label>'.Html::hidden('logo_upload_id',$upload).($pending?Html::hidden('logo_upload_required','1').'<p id="logo-upload-reselect" role="alert">Das neue Logo wurde nicht übernommen. Bitte die Datei erneut auswählen.</p>':'').'<p>JPEG, PNG oder WebP bis 12 MiB. Das neue Logo wird mit „Website-Angaben speichern“ übernommen.</p>';
-        return $h.'<button type="button" class="btn btn-outline theme-secondary" data-logo-clear hidden>Logo entfernen</button></fieldset>';
+        $h='<fieldset data-logo-picker data-page-media-preview="/media-preview/00000000000000000000000000000000/medium"><legend>'.Html::e($this->contentText('Vereinslogo')).'</legend><img data-logo-preview'.($selected===''?' hidden':' src="/media-preview/'.Html::e($selected).'/medium"').' alt="Ausgewähltes Vereinslogo" style="max-width:16rem;max-height:12rem;object-fit:contain"><p data-logo-empty'.($selected!==''?' hidden':'').'>'.Html::e($this->contentText('Noch kein Logo ausgewählt.')).'</p><label for="website-logo-choice">'.Html::e($this->contentText('Bild auswählen')).'</label>'.(new \Kulturhus\Native\Web\ReferencePicker($this->db,$this->access))->render('media','logo_id','website-logo-choice',$selected,false,'','',$this->contentText('Kein Logo'));
+        if($this->can('website','edit'))$h.='<label>'.Html::e($this->contentText($pending?'Neues Logo erneut auswählen':'Neues Logo hochladen')).'<input class="form-control" type="file" name="logo_photo" accept="image/jpeg,image/png,image/webp"'.($pending?' required aria-describedby="logo-upload-reselect"':'').'></label>'.Html::hidden('logo_upload_id',$upload).($pending?Html::hidden('logo_upload_required','1').'<p id="logo-upload-reselect" role="alert">Das neue Logo wurde nicht übernommen. Bitte die Datei erneut auswählen.</p>':'').'<p>JPEG, PNG oder WebP bis 12 MiB. Das neue Logo wird mit „Website-Angaben speichern“ übernommen.</p>';
+        return $h.'<button type="button" class="btn btn-outline theme-secondary" data-logo-clear hidden>'.Html::e($this->contentText('Logo entfernen')).'</button></fieldset>';
     }
 
 }

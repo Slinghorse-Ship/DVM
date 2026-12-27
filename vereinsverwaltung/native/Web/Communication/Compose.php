@@ -403,19 +403,21 @@ final class Compose extends BaseWorkspace
                 ) {
                     $newsletterSendSummary='';$newsletterRecipients=null;
                     if($module==='newsletter'){
-                        $savedEdition=$w->get($id);$audience=$savedEdition['audience']??'all';$newsletterRecipients=count((new Subscribers($this->db,$this->access))->eligible($audience));
+                        $savedEdition=$w->get($id);$audience=$savedEdition['audience']??'all';$newsletterRecipients=(new Subscribers($this->db,$this->access))->eligibleCount($audience);
                         $audienceLabel=['all'=>'Veranstaltungen und Neuigkeiten','events'=>'Veranstaltungen','news'=>'Neuigkeiten'][$audience];
                         $newsletterSendSummary='<div class="newsletter-send-summary" data-newsletter-send-summary><strong>'.Html::e($this->contentText('Zielgruppe')).': '.Html::e($this->contentText($audienceLabel)).'</strong><p>'.Html::e($this->contentFormat('{count} bestätigte Empfänger',['count'=>$newsletterRecipients])).'</p>'.($newsletterRecipients===0?'<p>'.Html::e($this->contentText('Für diese Zielgruppe sind noch keine bestätigten Empfänger vorhanden.')).'</p>':'').'</div>';
                     }
+                    $retrySchedule=in_array($module,['newsletter','press'],true)
+                        &&($_POST['operation']??null)==='communication-schedule'&&($_POST['id']??null)===$id;
                     $h .=
                         "<hr>" .
                         $this->start("communication-schedule") .
                         Html::hidden("id", $id) .
-                        Html::hidden("version", $module==='press'&&($_POST['operation']??null)==='communication-schedule'&&($_POST['id']??null)===$id&&is_scalar($_POST['version']??null)?$_POST['version']:$p['version']) .
+                        Html::hidden("version", $retrySchedule&&is_scalar($_POST['version']??null)?$_POST['version']:$p['version']) .
                         Html::input(
                             "scheduled_at",
                             $this->contentText($module==='social'?'Veröffentlichen am (Europe/Berlin)':'Versenden am (Europe/Berlin)'),
-                            $module==='press'&&($_POST['operation']??null)==='communication-schedule'&&($_POST['id']??null)===$id&&is_string($_POST['scheduled_at']??null)?$_POST['scheduled_at']:"",
+                            $retrySchedule&&is_string($_POST['scheduled_at']??null)?$_POST['scheduled_at']:"",
                             "datetime-local",
                             "required",
                         ) .

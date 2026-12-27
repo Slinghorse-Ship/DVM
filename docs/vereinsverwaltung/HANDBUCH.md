@@ -643,7 +643,7 @@ Die sieben zusätzlichen Spalten sind freiwillig. Leere Bank- und Familienfelder
 **Menüweg:** Dieselbe Datei → **4. Vorschau und Dublettenprüfung**.
 
 1. Vergleiche die Gesamtzahlen neuer, bereits vorhandener und zu klärender Mitgliedschaften.
-2. Lies die Dateizeile, den unveränderten Namen, Mitgliedsnummern und Eintritt/Austritt jeder Karte.
+2. Prüfe auf jeder Karte die Dateizeile, den Namen, die Mitgliedsnummern sowie Eintritt und Austritt. Fehlt bei einem neuen Mitglied die Nummer, zeigt DVM einen Vorschlag mit **(automatisch)**. Erst bei der Übernahme vergibt DVM diese Nummer. Wenn in der Zwischenzeit jemand die Nummer erhalten hat, öffne die Vorschau erneut und prüfe den neuen Vorschlag.
 3. Öffne **Alle Felder prüfen** für die übrigen Angaben.
 4. Prüfe unter **Passende vorhandene Profile prüfen** die ursprünglichen Personen. Bereits vorhandene Mitglieder werden übersprungen; ein vorhandener Kontakt kann ausdrücklich als Mitglied geführt werden.
 5. Gleiche E-Mail-Adressen werden als Hinweis gezeigt und führen keine Familienpersonen zusammen.
@@ -654,7 +654,7 @@ Die sieben zusätzlichen Spalten sind freiwillig. Leere Bank- und Familienfelder
 ### Konflikte korrigieren und erst dann übernehmen
 **Menüweg:** Importvorschau und deine lokale Dateikopie.
 
-1. Kläre doppelte Namen oder Nummern innerhalb der Datei sowie widersprüchliche Zuordnungen zu vorhandenen Profilen.
+1. Wähle unter **Vorschau eingrenzen** die Option **Vor Übernahme klären**. Vergleiche die markierten Zeilen mit deiner Liste. Auch ähnlich geschriebene Nummern wie „März-1“ und „Marz-1“ können als dieselbe Nummer zählen. Wenn ein automatischer Vorschlag schon vergeben ist, prüfe die nächste freie Mitgliedsnummer in den Einstellungen oder trage eine freie Nummer in die Datei ein.
 2. Gehört eine Mitgliedsnummer zu einem anderen Namen, wird keine Nummer ersetzt. Prüfe das verlinkte ursprüngliche Profil und korrigiere die Datei.
 3. Prüfe auch abweichende Geburtsdaten, fehlende Eintritte, falsche Austritte, IBAN-Prüfziffern, Beiträge und Familienzahler. Bei archivierten Profilen zuerst das geschützte Archiv prüfen.
 4. Lade eine korrigierte Datei erneut oder erstelle nach geänderter Zuordnung eine neue Vorschau. Veränderte Bestandsdaten erfordern ebenfalls eine neue Prüfung.

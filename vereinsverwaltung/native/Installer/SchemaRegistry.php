@@ -7,7 +7,7 @@ use Kulturhus\Native\Shared\Db;
 /** Explicit maintenance connection; completed module versions survive interrupted DDL. */
 final class SchemaRegistry
 {
-    public const VERSIONS=['identity'=>10,'cms'=>19,'auth'=>8,'communication'=>19,'delivery'=>16,'chat'=>3,'pos'=>1,'workflows'=>3,'status'=>1,'extensions'=>1,'language'=>1,'api'=>1,'files'=>1,'system'=>1,'cms_transfer'=>1,'comments'=>1,'appearance'=>1];
+    public const VERSIONS=['identity'=>10,'cms'=>21,'auth'=>8,'communication'=>20,'delivery'=>17,'chat'=>3,'treasury'=>1,'pos'=>5,'workflows'=>3,'status'=>1,'extensions'=>1,'language'=>1,'api'=>1,'files'=>1,'system'=>1,'cms_transfer'=>1,'comments'=>1,'appearance'=>1];
 
     public static function assertCurrent(PDO $db): void
     {
@@ -49,6 +49,7 @@ final class SchemaRegistry
                 'communication' => \Kulturhus\Native\Communication\Schema::install(...),
                 'delivery' => \Kulturhus\Native\Shared\RuntimeSchema::install(...),
                 'chat' => \Kulturhus\Native\Chat\Schema::install(...),
+                'treasury' => \Kulturhus\Native\Treasury\Schema::install(...),
                 'pos' => \Kulturhus\Native\Pos\Schema::install(...),
                 'workflows' => \Kulturhus\Verein\DocumentWorkflow\WorkflowSchema::install(...),
                 'status' => \Kulturhus\Native\Status\Schema::install(...),
@@ -65,9 +66,15 @@ final class SchemaRegistry
                     throw new \DomainException('Nicht unterstützte Modulversion: '.$module);
                 }
                 if ($version === false || (int)$version<$target) {
-                    if($module==='cms' && (int)$version===18 && $target===19){
-                        // This upgrade needs no backfill or reprocessing of published originals.
-                        \Kulturhus\Native\Cms\EventIndex::installEndIndex($db);
+                    if ($module==='communication' && (int)$version===19 && $target===20) {
+                        // Only the archive and the optional v19 reminder repair. Existing jobs
+                        // keep their sealed inline PDFs and need no rewrite or worker pause.
+                        \Kulturhus\Native\Communication\EventPreparationSchema::installEventNews($db);
+                        \Kulturhus\Native\Communication\EditionPdfs::install($db);
+                    } elseif($module==='cms' && in_array((int)$version,[18,19,20],true) && $target===21){
+                        // Add only the missing columns and indexes. Never rebuild published originals.
+                        if((int)$version===18)\Kulturhus\Native\Cms\EventIndex::installEndIndex($db);
+                        \Kulturhus\Native\Events\Tickets\Schema::install($db);
                     }else{
                         $install($db);
                     }
@@ -75,7 +82,7 @@ final class SchemaRegistry
                 } elseif ($module==='delivery') {
                     // Older delivery-15 installations logged standalone sends without retaining their contents.
                     \Kulturhus\Native\Communication\Mail\MailboxSchema::installOutbox($db);
-                } elseif ($module==='communication' && $target===19) {
+                } elseif ($module==='communication' && $target===20) {
                     // Version 19 also shipped without the reminder table. Repair only in maintenance.
                     \Kulturhus\Native\Communication\EventPreparationSchema::installEventNews($db);
                 }

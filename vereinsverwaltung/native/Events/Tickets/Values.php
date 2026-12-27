@@ -59,9 +59,16 @@ final class Values
     }
     public static function present(PDO $db,array $original):array
     {
-        $result=[];
-        foreach($original['vouchers']??[]as$v){
-            $row=Db::run($db,'SELECT remaining_cents,state FROM pos_value_vouchers WHERE club_id=? AND id=? AND code_hash=?',[$original['manager_club'],$v['id'],hash('sha256',$v['code'])])->fetch();
+        $vouchers=$original['vouchers']??[];
+        if(!$vouchers)return [];
+        $args=[$original['manager_club']];
+        foreach($vouchers as$v)array_push($args,$v['id'],hash('sha256',$v['code']));
+        $rows=Db::run($db,'SELECT id,remaining_cents,state FROM pos_value_vouchers WHERE club_id=? AND (id,code_hash) IN ('.
+            implode(',',array_fill(0,count($vouchers),'(?,?)')).')',$args)->fetchAll();
+        $indexed=array_column($rows,null,'id');$result=[];
+        foreach($vouchers as$v){
+            $row=$indexed[$v['id']]??null;
+            unset($indexed[$v['id']]);
             if(!$row)throw new \DomainException('Originalgutschein nicht verfügbar.');
             $result[]=array_merge($v,['remaining_cents'=>(int)$row['remaining_cents'],'status'=>$row['state'],'kind'=>'value-voucher']);
         }

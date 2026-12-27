@@ -213,12 +213,14 @@ final class Documents
         $reviewed=$page && !$write && $type==='entry'?$this->reviewedSource($page,$club,$id):null;
         if($reviewed!==null){
             $r=$reviewed;
-        }elseif($page && $type==='entry'){
-            // The join verifies the same receipt as DocumentCatalog::raw. No attachment metadata is exposed.
+        }elseif($page && ($type==='entry'||$type==='account')){
+            // Verify the same club and original as DocumentCatalog::raw in the
+            // page snapshot. Only the existence of links is needed for an empty panel.
+            $table=$type==='entry'?'finance_entries':'finance_accounts';
             $r=$this->q("SELECT s.*,EXISTS(SELECT 1 FROM document_links l
                         WHERE l.club_id=s.club_id AND l.source_type=s.source_type AND l.source_id=s.source_id) AS has_links
-                    FROM document_sources s JOIN finance_entries e ON e.club_id=s.club_id AND e.id=s.source_id
-                    WHERE s.club_id=? AND s.source_type='entry' AND s.source_id=? AND s.available=1",[$club,$id])->fetch();
+                    FROM document_sources s JOIN $table e ON e.club_id=s.club_id AND e.id=s.source_id
+                    WHERE s.club_id=? AND s.source_type=? AND s.source_id=? AND s.available=1",[$club,$type,$id])->fetch();
             if(!$r)throw new DomainException('Zugeordneter Vorgang nicht verfügbar.');
             $unlinked=!(bool)$r['has_links'];
             unset($r['has_links']);

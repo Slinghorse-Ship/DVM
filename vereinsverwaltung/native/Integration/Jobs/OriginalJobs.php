@@ -287,9 +287,7 @@ final class OriginalJobs
             "dvm-daily:" .
             substr(hash("sha256", $club . ":contributions:" . $today), 0, 48);
         if (
-            (int) Db::run($db, "SELECT GET_LOCK(?,0)", [
-                $lock,
-            ])->fetchColumn() !== 1
+            !Db::acquireLock($db, $lock)
         ) {
             return ["status" => "running"];
         }
@@ -307,18 +305,22 @@ final class OriginalJobs
                     "queued" => 0,
                 ];
             }
-            $grant=$policy->state()['version'];
-            if(!$policy->automaticAllowed($grant))return ['status'=>'paused','created'=>0,'queued'=>0];
-            $run = $worker->run($today, true, $grant);
-            $summary = [
-                "status" => count($run["errors"]) ? "failed" : "completed",
-                "created" => $run["created"],
-                "queued" => $run["queued"],
-                "blocked" => count($run["errors"]),
-                "annual_candidates" => count($run["annual_candidates"]),
-                "reminder_candidates" => count($run["reminders"]),
-            ];
-            if ($policy->automaticAllowed($grant)) {
+            $grant=$policy->activeVersion($club);
+            if($grant===null)return ['status'=>'paused','created'=>0,'queued'=>0];
+            if(substr($today,5)!=='01-01'){
+                $summary=$worker->scheduledReminders($club,$today,$grant);
+            }else{
+                $run = $worker->run($today, true, $grant);
+                $summary = [
+                    "status" => count($run["errors"]) ? "failed" : "completed",
+                    "created" => $run["created"],
+                    "queued" => $run["queued"],
+                    "blocked" => count($run["errors"]),
+                    "annual_candidates" => count($run["annual_candidates"]),
+                    "reminder_candidates" => count($run["reminders"]),
+                ];
+            }
+            if ($policy->activeVersion($club)===$grant) {
                 Db::run(
                     $db,
                     "INSERT INTO native_daily_jobs(club_id,job,day,status,completed_at) VALUES(?,'contributions',?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE status=VALUES(status),completed_at=VALUES(completed_at)",
@@ -327,7 +329,7 @@ final class OriginalJobs
             }
             return $summary;
         } finally {
-            Db::run($db, "SELECT RELEASE_LOCK(?)", [$lock]);
+            Db::releaseLock($db, $lock);
         }
     }
 }

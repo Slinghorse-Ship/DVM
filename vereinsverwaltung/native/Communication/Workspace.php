@@ -250,7 +250,13 @@ final class Workspace
                 else $allowed = $this->recipientIds($item);
                 $payload['recipient_ids'] = array_values(array_intersect($payload['recipient_ids'],$allowed));
                 Db::run($this->db, "UPDATE $this->jobs SET status='ready',payload=?,updated_at=? WHERE club_id=? AND id=?", [json_encode($payload,JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),gmdate('Y-m-d H:i:s'),$this->access->club(),$row['id']]);
-                $queuedExternal=in_array($this->module,['social','press'],true)&&Db::run($this->db,"SELECT 1 FROM native_delivery_sources s JOIN native_delivery_jobs j ON j.id=s.job_id AND j.club_id=s.club_id WHERE s.club_id=? AND s.module=? AND s.item_id=? AND s.item_version=? AND j.kind=? AND j.status IN ('pending','processing','uncertain','sent') LIMIT 1 FOR SHARE",[$this->access->club(),$this->module,$item['id'],$item['version'],$this->module==='press'?'press':'meta'])->fetchColumn();
+                // A local preview must never invalidate a still authorized external delivery.
+                $kind=match($this->module){'newsletter'=>'campaign','press'=>'press','social'=>'meta'};
+                $queuedExternal=Db::run($this->db,"SELECT 1 FROM native_delivery_sources s
+                    JOIN native_delivery_jobs j ON j.id=s.job_id AND j.club_id=s.club_id
+                    WHERE s.club_id=? AND s.module=? AND s.item_id=? AND s.item_version=? AND j.kind=?
+                    AND j.status IN ('pending','processing','uncertain','sent') LIMIT 1 FOR SHARE",
+                    [$this->access->club(),$this->module,$item['id'],$item['version'],$kind])->fetchColumn();
                 if(!$queuedExternal)$this->persist($item['id'],$item,'local_ready',$item['version']+1);
                 return 1;
             });
@@ -261,13 +267,14 @@ final class Workspace
     public function queue(): array
     {
         $this->access->require($this->module,'read');
-        $rows = Db::run($this->db, "SELECT id,item_id,item_version,due_at,status,payload,created_at,updated_at FROM $this->jobs WHERE club_id=? ORDER BY due_at DESC,id LIMIT 500", [$this->access->club()])->fetchAll(PDO::FETCH_ASSOC);
+        $rows=Db::run($this->db,"SELECT id,item_id,item_version,due_at,status,created_at,updated_at,
+            JSON_LENGTH(payload,'$.recipient_ids') AS recipient_count
+            FROM $this->jobs WHERE club_id=? ORDER BY due_at DESC,id LIMIT 500",
+            [$this->access->club()])->fetchAll(PDO::FETCH_ASSOC);
         foreach ($rows as &$row) {
-            $payload = json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
-            $row['recipient_count'] = count($payload['recipient_ids']);
-            $row['mode'] = 'local-only';
-            $row['transport'] = 'disabled';
-            unset($row['payload']);
+            $row['recipient_count']=(int)$row['recipient_count'];
+            $row['mode']='local-only';
+            $row['transport']='disabled';
         }
         return $rows;
     }

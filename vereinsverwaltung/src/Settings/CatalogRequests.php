@@ -16,7 +16,7 @@ final class CatalogRequests
     private function busy(\Throwable $failure):void{if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Tarife werden gerade bearbeitet. Bitte erneut prüfen.',503,$failure);}
     private function read(callable $operation):array
     {
-        $own=!$this->db->inTransaction();try{if($own)$this->db->beginTransaction();$result=$operation();if($own)$this->db->commit();return$result;}catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();$this->busy($failure);throw$failure;}
+        $own=!$this->db->inTransaction();try{if($own)$this->db->exec('START TRANSACTION READ ONLY');$result=$operation();if($own)$this->db->commit();return$result;}catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();$this->busy($failure);throw$failure;}
     }
     private function available():void{if(!Db::run($this->db,"SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='native_settings_requests'")->fetchColumn())throw new DomainException('Tarifbestätigungen benötigen das aktuelle installierte Paket.',503);}
     public function prepare(array $input):array

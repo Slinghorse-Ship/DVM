@@ -29,6 +29,12 @@ final class CheckPlanRequests
     {if(!preg_match('/\A[a-f0-9]{32}\z/D',$key))throw new DomainException('Ursprünglichen Abrufplanvorgang auswählen.');}
     private function own():void
     {if($this->db->inTransaction())throw new DomainException('Abrufplanvorgang benötigt eine eigene aktuelle Verbindung.');}
+    /** History and receipt display may use the manager's read-only page snapshot. */
+    private function readable():void
+    {
+        if ($this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection && $this->db->pageRead()!==null) return;
+        $this->own();
+    }
     private function available():void
     {if(!Db::run($this->db,"SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='native_settings_requests'")->fetchColumn())throw new DomainException('Abrufplanbestätigungen benötigen das aktuelle installierte Paket.');}
     private function actor():array
@@ -44,7 +50,7 @@ final class CheckPlanRequests
     {$this->pin(self::capture($input),$this->actor());}
     public function history(string $channel,int $page=1):array
     {
-        $this->own();$actor=$this->actor();$this->available();if($page<1||$page>1000000)throw new DomainException('Abrufplanseite prüfen.');
+        $this->readable();$actor=$this->actor();$this->available();if($page<1||$page>1000000)throw new DomainException('Abrufplanseite prüfen.');
         $where=" WHERE club_id=? AND actor_id=? AND section=? AND JSON_UNQUOTE(JSON_EXTRACT(original_json,'$.authority'))=?";$args=[$actor['club_id'],$actor['id'],self::section($channel),$this->authority()];
         $total=(int)Db::run($this->db,'SELECT COUNT(*) FROM native_settings_requests'.$where,$args)->fetchColumn();$pages=max(1,(int)ceil($total/6));if($page>$pages)throw new DomainException('Abrufplanseite prüfen.');
         $rows=Db::run($this->db,'SELECT request_key,version,created_at FROM native_settings_requests'.$where.' ORDER BY created_at DESC,request_key DESC LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll();$this->same($actor);return compact('rows','total','page','pages');
@@ -68,16 +74,16 @@ final class CheckPlanRequests
     /** Absence is only an observation, never proof that a writer failed. */
     public function review(string $channel,string $key):array
     {
-        $this->own();self::section($channel);self::key($key);$actor=$this->actor();$this->available();$row=$this->row($actor,$channel,$key);$result=$row?$this->decode($row):['found'=>false];if($row&&$result['authority']!==$this->authority())throw new DomainException('Ursprüngliche Abrufplanbestätigung nicht verfügbar.');$this->same($actor);return$result;
+        $this->readable();self::section($channel);self::key($key);$actor=$this->actor();$this->available();$row=$this->row($actor,$channel,$key);$result=$row?$this->decode($row):['found'=>false];if($row&&$result['authority']!==$this->authority())throw new DomainException('Ursprüngliche Abrufplanbestätigung nicht verfügbar.');$this->same($actor);return$result;
     }
     private function bound(array $original,array $input):array
     {if($original['input']!==$input||$original['authority']!==$this->authority())throw new DomainException('Abrufplankennung gehört zu anderen ursprünglichen Angaben.');return$original;}
     public function check(string $key,array $input):array
-    {$input=self::capture($input);$this->pin($input,$this->actor());$result=$this->review($input['channel'],$key);return$result['found']?$this->bound($result,$input):$result;}
+    {$this->own();$input=self::capture($input);$this->pin($input,$this->actor());$result=$this->review($input['channel'],$key);return$result['found']?$this->bound($result,$input):$result;}
     public function save(string $key,array $input):array
     {
         $this->own();self::key($key);$input=self::capture($input);self::normalized($input);$actor=$this->actor();$this->pin($input,$actor);$this->available();$known=$this->review($input['channel'],$key);if($known['found'])return$this->bound($known,$input);
-        $lock='dvm-social-plan-'.substr(hash('sha256',$actor['club_id']."\0".$key),0,40);if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new DomainException('Abrufplanvorgang läuft möglicherweise noch. Ursprünglichen Vorgang prüfen.');
+        $lock='dvm-social-plan-'.substr(hash('sha256',$actor['club_id']."\0".$key),0,40);if(!Db::acquireLock($this->db, $lock))throw new DomainException('Abrufplanvorgang läuft möglicherweise noch. Ursprünglichen Vorgang prüfen.');
         try{
             try{$result=Db::atomic($this->db,function()use($actor,$input,$key):array{
                 $this->same($actor);$row=$this->row($actor,$input['channel'],$key,true);if($row)return$this->bound($this->decode($row),$input);
@@ -87,7 +93,7 @@ final class CheckPlanRequests
                 Db::run($this->db,'INSERT INTO native_settings_requests VALUES(?,?,?,?,?,?,?,?,?,?)',[$actor['club_id'],$key,$actor['id'],$section,$result['version'],hash('sha256',$section."\0".$json),$json,hash('sha256',$original),$original,$now->format('Y-m-d H:i:s.u')]);$this->same($actor);return$this->decode($this->row($actor,$input['channel'],$key,true));
             });if($this->db->inTransaction()){$this->db->rollBack();throw new DomainException('Abrufplan nicht bestätigt. Ursprünglichen Vorgang prüfen.');}$known=$this->review($input['channel'],$key);if(!$known['found'])throw new DomainException('Abrufplan nicht bestätigt. Ursprünglichen Vorgang prüfen.');return$this->bound($known,$input);
             }catch(Throwable $failure){if(!$this->db->inTransaction()){$this->same($actor);$known=$this->review($input['channel'],$key);if($known['found'])return$this->bound($known,$input);}throw$failure;}
-        }finally{try{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}catch(Throwable){/* Connection closure also releases the owned advisory lock. */}}
+        }finally{try{Db::releaseLock($this->db, $lock);}catch(Throwable){/* Connection closure also releases the owned advisory lock. */}}
     }
     /** Explicit current preparation never writes a plan or a receipt. */
     public function prepare(string $key,array $input):array

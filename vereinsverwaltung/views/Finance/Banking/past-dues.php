@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 use Kulturhus\Verein\Finance;
 $pastYear=(int)$hintYear;
-if($t['account_kind']!=='offline'||$t['allocated_cents']||$pastYear<2020||$pastYear>=(int)substr(Finance::today(),0,4))return;
+if(!Finance::offersPastDues($t,$pastYear))return;
 $people=$finance->pastPayers($pastYear);
 $canAdd=isset($registry)&&$registry->canWrite();
 $pastList=static function()use($people){
@@ -10,7 +10,7 @@ $pastList=static function()use($people){
  <?php endforeach;
 };
 ?>
-<details class="card" data-past-dues <?= $reviewList&&!empty($pastSelected)?'open':'' ?>>
+<details class="card" data-past-dues <?=isset($duesPanel)?'id="bank-former"':''?> <?= ($reviewList&&!empty($pastSelected))||($duesPanel??'')==='former'?'open':'' ?>>
 <summary><strong>Früherer Beitrag <?= $pastYear ?> · Ehemaliges Mitglied erfassen</strong></summary>
 <p>Für frühere Tarife oder eine andere Familienzusammensetzung. Prüfe zuerst die vorhandenen Namen und Jahresbelege. Es wird keine Zugangsmail verschickt.</p>
 <a href="<?= e(url(['view'=>'finance','tab'=>'bank','transaction'=>$t['id']])) ?>#open-receipts">Vorhandenen Beleg suchen</a>

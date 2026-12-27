@@ -8,7 +8,21 @@ if(\Kulturhus\Verein\Web\InventoryIndividualForm::applies($_POST,$_GET)){
  \Kulturhus\Verein\Web\InventoryIndividualForm::guard($_POST,$_GET,$inventory,$finance,$db,(string)$_SESSION['actor']);
  if($action!=='inventory-source-browse'){
   $individualStep=$_POST['individual_step']??($action==='inventory-individual-draft'?'prepare':'');
-  if($individualStep!==''){$individualBody=$_POST;$individualBody['individual_step']=$individualStep;$inventoryIndividualDraft=$individualStep==='review'?\Kulturhus\Verein\Web\InventoryIndividualForm::review($db,$inventory,$finance,new \Kulturhus\Verein\InventoryFinancialSources($db,(string)$_SESSION['actor']),$individualBody,(string)$_SESSION['actor'],(string)$_SESSION['csrf']):\Kulturhus\Verein\Web\InventoryIndividualForm::draft($individualBody,$finance->canRead());$notice=$inventoryIndividualDraft['review']?'Einzelstücke zur Prüfung vorbereitet. Erst die ausdrückliche Bestätigung legt sie an.':'Einzelstückentwurf aktualisiert. Es wurde nichts angelegt.';$action='inventory-individual-draft';return;}
+  if ($individualStep!=='') {
+      $individualBody=$_POST;
+      $individualBody['individual_step']=$individualStep;
+      try {
+          $inventoryIndividualDraft=$individualStep==='review'
+              ? \Kulturhus\Verein\Web\InventoryIndividualForm::review($db,$inventory,$finance,new \Kulturhus\Verein\InventoryFinancialSources($db,(string)$_SESSION['actor']),$individualBody,(string)$_SESSION['actor'],(string)$_SESSION['csrf'])
+              : \Kulturhus\Verein\Web\InventoryIndividualForm::draft($individualBody,$finance->canRead());
+      } catch (\Kulturhus\Verein\Inventory\IndividualIssue $issue) {
+          $inventoryReviewIssue=$issue;
+          throw $issue;
+      }
+      $notice=$inventoryIndividualDraft['review']?'Einzelstücke zur Prüfung vorbereitet. Erst die ausdrückliche Bestätigung legt sie an.':'Einzelstückentwurf aktualisiert. Es wurde nichts angelegt.';
+      $action='inventory-individual-draft';
+      return;
+  }
   [$individualCommon,$individualRows]=\Kulturhus\Verein\Web\InventoryIndividualForm::confirm($_POST,(string)$_SESSION['actor'],(string)$_SESSION['csrf']);
  }
 }

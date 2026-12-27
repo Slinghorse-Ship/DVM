@@ -142,7 +142,18 @@ final class Videos
         return ['rows'=>$rows,'page'=>$page,'pages'=>$pages,'total'=>$total,'active_total'=>$activeTotal,'archived_total'=>$archivedTotal,'archived'=>$archived];
     }
 
+    /** Approvals, publication, recovery and reuse always require the full original. */
     public function file(string $id): array
+    {
+        return $this->resolve($id,false);
+    }
+
+    public function preview(string $id): array
+    {
+        return $this->resolve($id,true);
+    }
+
+    private function resolve(string $id,bool $preview): array
     {
         Content::id($id);$club=$this->access->require('social','read')['club_id'];$this->schema();
         $row=Db::run($this->db,'SELECT v.id,v.item_id,v.source_id,s.original_name,s.bytes,s.sha256,s.profile_json FROM native_social_videos v JOIN native_social_video_sources s ON s.club_id=v.club_id AND s.id=v.source_id WHERE v.club_id=? AND v.id=?',[$club,$id])->fetch();
@@ -150,9 +161,16 @@ final class Videos
         if(!VideoRemoval::available($this->db,$club,$row['source_id']))throw new DomainException('Videodatei im Papierkorb oder endgültig gelöscht.');
         Content::id($row['source_id']);(new Workspace($this->db,$this->access,'social'))->get($row['item_id']);
         $path=$this->directory($club,false).'/'.$row['source_id'].'.mp4';
-        if(is_link($path)||!is_file($path)||filesize($path)!==(int)$row['bytes']||hash_file('sha256',$path)!==$row['sha256'])throw new DomainException('Ursprüngliche Videobytes sind nicht verfügbar.');
+        clearstatcache(true,$path);
+        if(is_link($path)||!is_file($path)||filesize($path)!==(int)$row['bytes'])throw new DomainException('Ursprüngliche Videobytes sind nicht verfügbar.');
+        $stream=[];
+        if($preview){
+            $stream['preview']=VideoPreview::open($path,$club,$row['source_id'],(int)$row['bytes'],$row['sha256']);
+        }elseif(hash_file('sha256',$path)!==$row['sha256']){
+            throw new DomainException('Ursprüngliche Videobytes sind nicht verfügbar.');
+        }
         $this->sameClub($club);
-        return ['path'=>$path,'mime'=>'video/mp4','bytes'=>(int)$row['bytes'],'sha256'=>$row['sha256'],'name'=>$row['original_name'],'profile'=>json_decode($row['profile_json'],true,16,JSON_THROW_ON_ERROR)];
+        return $stream+['path'=>$path,'mime'=>'video/mp4','bytes'=>(int)$row['bytes'],'sha256'=>$row['sha256'],'name'=>$row['original_name'],'profile'=>json_decode($row['profile_json'],true,16,JSON_THROW_ON_ERROR)];
     }
 
     private function sameClub(string $club): void

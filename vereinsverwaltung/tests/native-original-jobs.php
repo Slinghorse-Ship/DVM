@@ -591,6 +591,9 @@ $check(
     "configured automation start respected",
 );
 
+require __DIR__.'/support/daily-contribution-reminders.php';
+dailyContributionReminders($db,$finance,$account,$day,$run,$check);
+
 Db::run(
     $db,
     "INSERT INTO actors(id,club_id,role) VALUES('push-one','jobs-a','member'),('push-two','jobs-a','member'),('foreign-one','jobs-b','member'),('foreign-two','jobs-b','member')",

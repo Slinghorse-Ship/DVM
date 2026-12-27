@@ -21,5 +21,9 @@ $http=static function($method,$path,$headers,$body,$encoded)use($db,$box,$club,$
 if(str_starts_with($path,'/tickets/')){Kulturhus\Native\Web\Tickets\PublicRoutes::serve($db,$club,$box,'http://'.$_SERVER['HTTP_HOST'],$access,$http);return;}
 if(session_status()!==PHP_SESSION_ACTIVE)session_start();header('Cache-Control: no-store');header('Referrer-Policy: no-referrer');header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
 $ownedManager=$path==='/owned-registers';$actor=$ownedManager?'ticket-pos-admin':'ticket-pos-helper';$register=new Kulturhus\Native\Pos\Register($db,$actor);$web=new Kulturhus\Native\Pos\Web($db,$register,$actor,$f['csrf']);$error='';
-if($_SERVER['REQUEST_METHOD']==='POST')try{$result=$web->action($_POST);header('Location: '.($ownedManager?'/owned-registers':'/').'?'.http_build_query($result),true,303);return;}catch(DomainException|InvalidArgumentException $e){http_response_code(422);$error=$e->getMessage();}
+if($_SERVER['REQUEST_METHOD']==='POST')try{$result=$web->action($_POST,$_FILES);
+if($ownedManager&&($_POST['operation']??'')==='desk-save'&&($_POST['mode']??'')==='sumup'){
+    foreach(['transactions','sales']as$kind)Db::run($db,"INSERT INTO pos_sync VALUES('ticket-pos-a','MCOWN',?,?,UTC_TIMESTAMP(),'')",[$kind,json_encode(['last'=>time()])]);
+}
+header('Location: '.($ownedManager?'/owned-registers':'/').'?'.http_build_query($result),true,303);return;}catch(DomainException|InvalidArgumentException $e){http_response_code(422);$error=$e->getMessage();}
 echo $web->render($_GET,$error);

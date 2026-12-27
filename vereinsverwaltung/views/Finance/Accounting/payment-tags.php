@@ -41,6 +41,56 @@ $tagCatalogueOriginal=is_string($tagBody['tag_catalogue']??null)?$tagBody['tag_c
 <div class="actions"><button class="btn btn-solid theme-primary"><?= $tagE('Zahlungstag speichern') ?></button><?php if($tagEditing): ?><button class="btn btn-outline theme-secondary" name="tag_move" value="compare" formnovalidate><?= $tagE('Aktuellen Stand übernehmen') ?></button><?php endif ?></div></fieldset></form></details>
 <?php endif ?>
 <?php if($tagBadShape): ?><p class="error" role="alert"><?= $tagE('Diese Eingabeform kann hier nicht bearbeitet werden. Angaben sichern und die Zahlung bewusst neu öffnen.') ?></p><a class="btn btn-outline theme-secondary" href="<?= e(url($tagRoute)) ?>"><?= $tagE('Zahlung neu öffnen') ?></a><?php endif ?>
-<details data-payment-tag-history><summary><?= $tagE('Verlauf der Tag-Zuordnung') ?></summary><?php foreach($paymentTags->history('transaction',$t['id'])as$tagEvent): ?><article><p><?= e($tagEvent['happened_at'].' · '.$tagEvent['actor_id'].' · '.$tagEvent['source_version'].' → '.$tagEvent['result_version']) ?></p><pre><?= e(json_encode(['previous'=>json_decode($tagEvent['previous_snapshot'],true,128,JSON_THROW_ON_ERROR),'saved'=>json_decode($tagEvent['next_snapshot'],true,128,JSON_THROW_ON_ERROR)],JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR)) ?></pre></article><?php endforeach ?></details>
-<?php if($tagEdited): ?><details data-payment-tag-catalogue-history><summary><?= $tagE('Verlauf des Zahlungstags') ?></summary><?php foreach($paymentTags->history('catalogue',$tagEdited['id'])as$tagEvent): ?><article><p><?= e($tagEvent['happened_at'].' · '.$tagEvent['actor_id']) ?></p><pre><?= e($tagEvent['previous_snapshot']."\n".$tagEvent['next_snapshot']) ?></pre></article><?php endforeach ?></details><?php endif ?>
+<?php
+$tagHistoryRoute=bankTransactionContext($t['id'],$_GET);
+$tagHistories=['transaction'=>[$t['id'],'Verlauf der Tag-Zuordnung']];
+if($tagEdited){
+ $tagHistoryRoute['payment_tag']=$tagEdited['id'];
+ $tagHistories['catalogue']=[$tagEdited['id'],'Verlauf des Zahlungstags'];
+}
+$tagHistoryScope=input($_GET,'tag_history');
+$tagHistoryLink=static fn(array $extra):string=>url($tagHistoryRoute+$extra).'#payment-tag-history';
+?>
+<div id="payment-tag-history" class="actions">
+<?php foreach($tagHistories as $tagScope=>[$tagObject,$tagTitle]): ?>
+<a class="btn btn-outline theme-secondary" data-tag-history-link="<?=e($tagScope)?>" href="<?=e($tagHistoryLink($tagHistoryScope===$tagScope?[]:['tag_history'=>$tagScope]))?>"><?= $tagE($tagHistoryScope===$tagScope?'Verlauf schließen':$tagTitle) ?></a>
+<?php endforeach ?>
+</div>
+<?php if(isset($tagHistories[$tagHistoryScope])):
+ [$tagObject,$tagTitle]=$tagHistories[$tagHistoryScope];
+ try{
+  $tagPage=$paymentTags->historyPage($tagHistoryScope,$tagObject,isset($_GET['tag_until'])?input($_GET,'tag_until'):null);
+ }catch(DomainException $failure){$tagPage=null;?><p class="error" role="alert"><?= $tagE($failure->getMessage()) ?></p><?php }
+ if($tagPage): ?>
+<section <?= $tagHistoryScope==='transaction'?'data-payment-tag-history':'data-payment-tag-catalogue-history' ?>>
+<h3><?= $tagE($tagTitle) ?></h3>
+<?php if(!$tagPage['rows']): ?><p><?= $tagE('Keine Änderungen vorhanden.') ?></p><?php endif ?>
+<?php foreach($tagPage['rows'] as $tagEvent): ?>
+<article>
+<p><time datetime="<?= e($tagEvent['happened_at']) ?>"><?= e(str_replace(['T','Z'],[' ',' UTC'],$tagEvent['happened_at'])) ?></time> · <?= $tagE('Geändert von') ?> <?= e($tagEvent['actor_id']) ?> · <?= e($tagEvent['source_version'].' → '.$tagEvent['result_version']) ?></p>
+<dl>
+<?php foreach(['previous_snapshot'=>'Vorher','next_snapshot'=>'Nachher'] as $tagField=>$tagLabel):
+ $tagSnapshot=json_decode($tagEvent[$tagField],true,128,JSON_THROW_ON_ERROR);
+ $tagItems=$tagHistoryScope==='transaction'?($tagSnapshot['tags']??[]):($tagSnapshot?[$tagSnapshot]:[]);
+?>
+<dt><?= $tagE($tagLabel) ?></dt><dd>
+<?php if(!$tagItems): ?><?= $tagE($tagHistoryScope==='transaction'?'Keine Zahlungstags zugeordnet.':'Noch nicht angelegt') ?>
+<?php else: ?><ul><?php foreach($tagItems as $tagItem): ?>
+<li><?= e($tagItem['name']) ?><?= !(int)$tagItem['active']?' · '.$tagE('Inaktiv'):'' ?></li>
+<?php endforeach ?></ul><?php endif ?>
+</dd>
+<?php endforeach ?>
+</dl>
+<details><summary><?= $tagE('Vollständige ursprüngliche Angaben') ?></summary>
+<pre><?= e($tagEvent['previous_snapshot']."\n".$tagEvent['next_snapshot']) ?></pre></details>
+</article>
+<?php endforeach ?>
+<div class="actions">
+<?php foreach(['newer'=>'Neuere Änderungen','older'=>'Ältere Änderungen'] as $tagDirection=>$tagLabel):
+ if(!$tagPage[$tagDirection])continue; ?>
+<a class="btn btn-outline theme-secondary" href="<?=e($tagHistoryLink(['tag_history'=>$tagHistoryScope,'tag_until'=>$tagPage[$tagDirection]]))?>"><?= $tagE($tagLabel) ?></a>
+<?php endforeach ?>
+</div>
+</section>
+<?php endif;endif ?>
 <?php endif ?></section>

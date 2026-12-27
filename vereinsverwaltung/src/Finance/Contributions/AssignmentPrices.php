@@ -14,10 +14,10 @@ final class AssignmentPrices
         if(!in_array($a['finance_access'],$write?['write']:['read','write'],true)||$a['members_access']==='none')throw new DomainException('Finanz- und Mitgliederberechtigung für persönliche Tarifpreise erforderlich.');
         return $a;
     }
-    private function currentRead(callable $operation):mixed
+    private function currentRead(callable $operation,bool $lock=false):mixed
     {
         try {
-            return Transactions::run($this->db, $operation);
+            return $lock ? Transactions::run($this->db, $operation) : Transactions::read($this->db, $operation);
         } catch (\PDOException $failure) {
             if (in_array((int)($failure->errorInfo[1] ?? 0), [1205,3572], true)) {
                 throw new DomainException('Tarifpreis wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);
@@ -35,11 +35,11 @@ final class AssignmentPrices
             $q=$this->db->prepare('SELECT * FROM settings_catalog WHERE club_id=? AND id=?'.$suffix);$q->execute([$a['club_id'],$assignment['catalog_id']]);$catalog=$q->fetch(PDO::FETCH_ASSOC);
             if(!$catalog)throw new DomainException('Eigenen Tarif auswählen.',404);
             $catalog['data']=json_decode($catalog['payload'],true,512,JSON_THROW_ON_ERROR);
-            $q=$this->db->prepare('SELECT * FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL'.$suffix);$q->execute([$a['club_id'],$assignment['contact_id']]);$contact=$q->fetch(PDO::FETCH_ASSOC);
+            $q=$this->db->prepare('SELECT id,kind,name,email,birthday,version FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL'.$suffix);$q->execute([$a['club_id'],$assignment['contact_id']]);$contact=$q->fetch(PDO::FETCH_ASSOC);
             if(!$contact)throw new DomainException('Aktiven eigenen Kontakt auswählen.',404);
             $q=$this->db->prepare('SELECT catalog_id FROM membership_contribution_rates WHERE club_id=? AND catalog_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$catalog['id']]);$linked=$q->fetchColumn()!==false;
             return compact('assignment','catalog','contact','linked');
-        });
+        },$lock);
     }
     /** Current ordinary reads remain compatible with an older installation and never perform DDL. */
     public function get(string $id,bool $lock=false):?array
@@ -54,7 +54,7 @@ final class AssignmentPrices
                 if(!$q->fetchColumn())throw new DomainException('Aktiven eigenen Kontakt auswählen.',404);
             }
             return$row;
-        });
+        },$lock);
     }
     public function history(string $id,int $page=1):array
     {

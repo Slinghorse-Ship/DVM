@@ -36,6 +36,31 @@ $ui=new \Kulturhus\Native\Web\Communication\Workspace($db,$a,$root.'/media','own
 $_GET=['view'=>'newsletter','section'=>'planning','planning_view'=>'automation'];$result=$ui->action('newsletter',$command,[]);$stored=$plans->state('calendar');$check((\Kulturhus\Native\Integration\Routes::result($result)['planning_view']??null)==='automation','integrated success redirect keeps the explicitly selected shared automation view');$check($result['planning_view']==='automation'&&$stored['version']===2&&$stored['paused']&&$stored['prepare_days']===9&&$stored['send_hour']===11,'actual plan save stays in shared automation and applies only the explicitly selected settings');
 $_POST=array_replace($command,['prepare_days'=>'5','send_hour'=>'oops']);$deny(fn()=>$ui->action('newsletter',$_POST,[]),'old or malformed automation draft cannot overwrite the newer saved plan');$html=$ui->manager('newsletter','');$check(str_contains($html,'name="plan_version" value="1"')&&str_contains($html,'value="oops"')&&str_contains($html,'value="5"')&&str_contains($html,' disabled'),'actual refused automation retains original metadata and correctable human input without adopting the fresh version');
 $_POST=[];$db->exec("CREATE TRIGGER own_editorial_plan_failure BEFORE UPDATE ON native_digest_plans FOR EACH ROW BEGIN IF NEW.prepare_days=13 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Own editorial plan failure'; END IF; END");$failureCommand=array_replace($command,['plan_version'=>'2','paused'=>'0','prepare_days'=>'13','send_hour'=>'9']);$failureOriginals=ownOriginalDatabaseHash($db,$tables);try{$ui->action('newsletter',$failureCommand,[]);throw new RuntimeException('Owned automatic SQL failure did not occur');}catch(PDOException){$check(! $db->inTransaction()&&ownOriginalDatabaseHash($db,$tables)===$failureOriginals,'actual automatic-plan SQL failure rolls back every setting and original');}finally{$db->exec('DROP TRIGGER own_editorial_plan_failure');}$_POST=$failureCommand;$html=$ui->manager('newsletter','');$check(str_contains($html,'value="13"')&&str_contains($html,'name="plan_version" value="2"'),'recoverable automatic failure keeps the same human preparation date choice and original version');$_POST=[];$ui->action('newsletter',array_replace($failureCommand,['prepare_days'=>'12']),[]);$check($plans->state('calendar')['version']===3&&$plans->state('calendar')['prepare_days']===12,'explicit corrected automatic retry commits once without new delivery jobs');$_GET=[];
+// No external transport. Roll the additional planning cases back before the browser reads the originals.
+$db->beginTransaction();
+try {
+    $runPlans=static fn()=>\Kulturhus\Native\Integration\Jobs\ScheduledSuggestions::run($db,$club);
+    $selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $before=$selects();
+    $check($runPlans()===['prepared'=>0,'review'=>[]] && $selects()===$before+1,
+        'idle newsletter, social and press schedules share a single lookup');
+    foreach ([[$club,'newsletter','hub-newsletter-only',-1],[$club,'press','hub-no-editorial',60],
+              ['own-foreign-editorial','press','hub-foreign',-1]] as [$owner,$module,$actor,$days]) {
+        $table=\Kulturhus\Native\Communication\Schema::table($module,'automations');
+        Db::run($db,"INSERT INTO $table (id,club_id,item_id,source_version,version,due_at,status,created_at,actor_id,authority)
+            VALUES(?,?,?,1,1,DATE_ADD(UTC_TIMESTAMP(),INTERVAL ? DAY),'enabled',UTC_TIMESTAMP(),?,'native')",
+            [bin2hex(random_bytes(16)),$owner,bin2hex(random_bytes(16)),$days,$actor]);
+    }
+    $approved=$social->approve($post['id'],$post['version']);
+    $social->planAutomation($approved['id'],'2020-01-01T10:00:00Z',$approved['version']);
+    $check($runPlans()===['prepared'=>1,'review'=>['newsletter']],
+        'missing access is flagged without blocking another module or including future and foreign owners');
+    $check($runPlans()===['prepared'=>0,'review'=>['newsletter']]
+        && (int)$db->query('SELECT COUNT(*) FROM native_delivery_jobs')->fetchColumn()===$jobsBefore,
+        'repeat planning creates neither a duplicate suggestion nor a live delivery');
+} finally {
+    $db->rollBack();
+}
 // Actual browser reads share this own native/manager identity and real saved originals.
 if(getenv('DVM_EDITORIAL_HUB_BROWSER')==='1'){
     $story=$social->save(['title'=>'Story vor dem Kulturabend','body'=>'Own original automatic Story','kind'=>'story','channels'=>['instagram'],'story'=>[['title'=>'Story vor dem Kulturabend','text'=>'Termin vormerken']]]);(new Images($db,$a,$root.'/media'))->render($story['id']);$story=$social->approve($story['id'],$story['version']);$social->planAutomation($story['id'],'2026-11-05T07:00:00Z',$story['version']);$check($social->runAutomations('2026-11-05T07:00:00Z')===1,'actual social routine prepares one Story draft alongside the newsletter routine');

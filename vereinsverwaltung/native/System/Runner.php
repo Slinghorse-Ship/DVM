@@ -1,6 +1,5 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Native\System;
-use Kulturhus\Native\Shared\Db;
 
 /** Pure local maintenance. Existing communications, payments and publication jobs are only observed. */
 final class Runner
@@ -28,7 +27,9 @@ final class Runner
         if(!$snapshot['schema_current']){Journal::record($this->db,$this->club,'schema_review',['count'=>count(array_filter($snapshot['schemas'],static fn(array $row):bool=>!$row['current']))],true,hash('sha256',json_encode($snapshot['schemas'],JSON_THROW_ON_ERROR)),$now);$count++;}
         if($snapshot['maintenance']||isset($snapshot['upgrade'])&&!in_array($snapshot['upgrade']['phase'],['done','rolled-back'],true)){Journal::record($this->db,$this->club,'maintenance_review',['phase'=>'incomplete'],true,$snapshot['upgrade']['intent']??'maintenance',$now);$count++;}
         if($snapshot['installation'])Journal::record($this->db,$this->club,'installation_observed',['phase'=>'active'],false,$snapshot['installation']['receipt_sha256'],$now);
-        $manager=$authority->managerClub();if($manager!==null){$rows=Db::run($this->db,"SELECT id FROM native_worker_runs WHERE club_id=? AND (status IN ('failed','needs_review') OR (status='running' AND started_at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE))) ORDER BY started_at DESC,id DESC LIMIT 10",[$this->club])->fetchAll(\PDO::FETCH_COLUMN);foreach($rows as$id){Journal::record($this->db,$this->club,'worker_review',['count'=>1],true,$id,$now);$count++;}}
+        if ($authority->managerClub() !== null) {
+            $count += Journal::recordWorkerReviews($this->db, $this->club, $now);
+        }
         return $count;
     }
 }

@@ -715,6 +715,16 @@ final class Actions extends BaseWorkspace
         } elseif ($op === "communication-approve") {
             if(isset($post['video_id'])&&!is_string($post['video_id']))throw new \DomainException('Videofassung erneut auswählen.');
             $work->approve($id, $version,$post['video_id']??null);
+        } elseif ($op==='communication-schedule' && $view==='newsletter') {
+            $time=$post['scheduled_at']??null;
+            if (!is_string($time)) throw new \DomainException('Versandzeitpunkt prüfen.');
+            $at=$this->localTime($time);
+            $campaigns=new \Kulturhus\Native\Communication\Campaigns($this->db,$this->access,$this->box(),$this->mediaRoot);
+            $notice=(new \Kulturhus\Native\Language\Catalog($this->db,$this->access))->contentNotice('Versand für {count} Empfänger eingeplant. Den Stand siehst du im Zustellverlauf.');
+            $count=$campaigns->schedule($id,$at,$version);
+            return ['view'=>'newsletter','item'=>$id,'section'=>'planning','planning_view'=>'history',
+                'newsletter_item'=>$id,'newsletter_kind'=>'campaign',
+                'notice'=>str_replace('{count}',(string)$count,$notice)];
         } elseif ($op === "communication-schedule") {
             $at = $this->localTime((string) ($post["scheduled_at"] ?? ""));
             \Kulturhus\Native\Shared\Db::atomic($this->db, function () use (
@@ -734,17 +744,6 @@ final class Actions extends BaseWorkspace
                         $id,
                         \Kulturhus\Native\Communication\Content::time($at),
                         $this->mediaRoot,
-                    );
-                }
-                if ($view === "newsletter") {
-                    (new \Kulturhus\Native\Communication\Campaigns(
-                        $this->db,
-                        $this->access,
-                        $this->box(),
-                        $this->mediaRoot,
-                    ))->queue(
-                        $id,
-                        \Kulturhus\Native\Communication\Content::time($at),
                     );
                 }
                 if($view==='press'){

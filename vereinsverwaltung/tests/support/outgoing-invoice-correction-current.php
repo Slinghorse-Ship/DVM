@@ -7,7 +7,7 @@ require_once __DIR__.'/outgoing-invoice-snapshots.php';
 function ownOutgoingInvoiceCurrentCorrections(PDO $db,callable $check,array $fixture,array $config):void
 {
     $name=(string)$db->query('SELECT DATABASE()')->fetchColumn();if(($config['host']??null)!=='127.0.0.1'||($config['port']??null)!==13371||$config['database']!==$name||!preg_match('/\Akh_native_[a-f0-9]{24}\z/D',$name))throw new RuntimeException('Owned current correction contract required.');
-    $oldRows=ownOutgoingInvoiceEarlierRows($db,$fixture['tables']);$oldHash=ownOriginalDatabaseHash($db,$fixture['tables'],$oldRows);$finance=$fixture['finance'];$service=$fixture['service'];$key=$fixture['key'];
+    [$oldRows,$entryCounterMatches]=ownOutgoingRowsWithNewEntries($db,$fixture['tables']);$oldHash=ownOriginalDatabaseHash($db,$fixture['tables'],$oldRows);$finance=$fixture['finance'];$service=$fixture['service'];$key=$fixture['key'];
     // The genuine earlier expense path exists before the older caller snapshot.
     $finance->createEntry(['kind'=>'expense','description'=>'Own earlier correction expense area','amount'=>'1.00','category'=>'rooms','document_date'=>'2025-12-01','due_date'=>'2025-12-01'],$key());
     $make=static function(string$description)use($fixture,$service,$key):array{$id=$service->save('',0,array_replace($fixture['data'],['description'=>$description]),$key());$service->review($id,1);$service->issue($id,2);return $service->get($id);};
@@ -31,5 +31,7 @@ function ownOutgoingInvoiceCurrentCorrections(PDO $db,callable $check,array $fix
     $before=ownOriginalDatabaseHash($db,$fixture['tables']);$caller->beginTransaction();
     try{$cancel=(new OutgoingInvoices($caller,$fixture['actor']))->correct($unpaid['id'],3,'cancellation','0','Own deliberate current caller cancellation','2025-12-04',$key());$check($caller->inTransaction()&&(new OutgoingInvoices($caller,$fixture['actor']))->get($cancel)['kind']==='cancellation','genuine current unpaid cancellation still allocates its original within the caller transaction');}
     finally{$caller->rollBack();}
-    $check(ownOriginalDatabaseHash($db,$fixture['tables'])===$before&&ownOriginalDatabaseHash($db,$fixture['tables'],$oldRows)===$oldHash,'current correction caller rollback retains all whole earlier numbers original PDFs financial positions and personal originals');
+    $check(ownOriginalDatabaseHash($db,$fixture['tables'])===$before,'rollback restores the exact state immediately before cancellation, including all counters');
+    $check($entryCounterMatches(4),'only the committed expense, two invoices and one credit advance the internal receipt counter');
+    $check(ownOriginalDatabaseHash($db,$fixture['tables'],$oldRows)===$oldHash,'current correction caller rollback retains all whole earlier numbers original PDFs financial positions and personal originals');
 }

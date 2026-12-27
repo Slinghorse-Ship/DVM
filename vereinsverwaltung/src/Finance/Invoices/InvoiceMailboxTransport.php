@@ -30,7 +30,7 @@ final class InvoiceMailboxTransport
     public static function parts(object $node,string $part='',int $depth=0):array{
         if($depth>8)throw new DomainException('Nachricht zu verschachtelt.');$out=[];
         if(isset($node->parts)){if(count($node->parts)>40)throw new DomainException('Zu viele Nachrichtenteile.');foreach($node->parts as $i=>$child)$out=array_merge($out,self::parts($child,$part===''?(string)($i+1):$part.'.'.($i+1),$depth+1));}
-        else{$name=self::filename(array_merge($node->dparameters??[],$node->parameters??[]));if($name===''&&strtolower((string)($node->disposition??''))==='attachment')$name='anhang-'.($part?:'1').'.'.match(strtolower((string)($node->subtype??''))){'pdf'=>'pdf','xml'=>'xml','png'=>'png','jpeg'=>'jpg','heic'=>'heic','heif'=>'heif',default=>'bin'};if($name!=='')$out[]=['part'=>$part?:'1','name'=>$name,'encoding'=>(int)($node->encoding??0),'size'=>(int)($node->bytes??0)];}
+        else{$name=self::filename(array_merge($node->dparameters??[],$node->parameters??[]));if($name===''&&strtolower((string)($node->disposition??''))==='attachment')$name='anhang-'.($part?:'1').'.'.match(strtolower((string)($node->subtype??''))){'pdf'=>'pdf','zip'=>'zip','csv'=>'csv','xml'=>'xml','png'=>'png','jpeg'=>'jpg','heic'=>'heic','heif'=>'heif',default=>'bin'};if($name!=='')$out[]=['part'=>$part?:'1','name'=>$name,'encoding'=>(int)($node->encoding??0),'size'=>(int)($node->bytes??0)];}
         if(count($out)>10)throw new DomainException('Mehr als zehn Anhänge.');return $out;
     }
     public static function read(array $c,int $validity,int $last):array{

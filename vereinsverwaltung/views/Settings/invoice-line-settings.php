@@ -11,7 +11,7 @@ $lineAccounts=TaxCatalog::selectedAccounts(TaxCatalog::YEAR,InvoiceLineRules::co
 <p><?=e($lineText('Die eigene Regel hat Vorrang vor den Standardbegriffen. Sie gilt nur für diesen Verein und beeinflusst keine früheren Buchungen. Der Steuersatz bleibt unabhängig davon.'))?></p>
 <p><?=e($lineText('Eine Zeile pro Begriff. Zum Löschen alle drei Felder der Zeile leeren. Nach dem Prüfen oder Speichern steht eine neue leere Zeile bereit.'))?></p>
 <datalist id="invoice-line-accounts"><?php foreach($lineAccounts as$option):if(empty($option['active']))continue;?>
-<option value="<?=e($option['code'])?>"><?=e($option['name'])?></option>
+<option data-original-content value="<?=e($option['code'])?>"><?=e($option['name'])?></option>
 <?php endforeach?></datalist>
 <?php foreach($lineRows as$i=>$rule):
     $lineInput='data[invoice_rules]['.$i.']';

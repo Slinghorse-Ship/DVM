@@ -39,7 +39,7 @@ final class Dispatcher
         $caller->require('social','manage');$club=$caller->club();$lock=Settings::lock($club);
         $counts=['sent'=>0,'queued'=>0,'blocked'=>0,'uncertain'=>0,'rejected'=>0];
         if($this->realTransport&&(getenv('KULTURHUS_DISABLE_WEBSITE')==='1'||!MailPolicy::allowed((string)getenv('APP_URL'))))return $counts;
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)return $counts;
+        if(!Db::acquireLock($this->db, $lock))return $counts;
         try{
             $ids=Db::run($this->db,"SELECT mail_id FROM native_social_mail_dispatch WHERE club_id=? AND state IN ('pending','ready') ORDER BY created_at,mail_id LIMIT 25",[$club])->fetchAll(PDO::FETCH_COLUMN);
             foreach($ids as$id){
@@ -72,6 +72,6 @@ final class Dispatcher
             }
             $counts['queued']=(int)Db::run($this->db,"SELECT COUNT(*) FROM native_social_mail_dispatch WHERE club_id=? AND state IN ('pending','ready')",[$club])->fetchColumn();
             return $counts;
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        }finally{Db::releaseLock($this->db, $lock);}
     }
 }

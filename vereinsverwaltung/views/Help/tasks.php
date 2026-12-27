@@ -5,7 +5,9 @@ $taskHelpState=$renderedTaskHelp??\Kulturhus\Verein\Permissions::navigationRead(
 http_response_code($taskHelpState['status']);
 $taskHelpText=static fn(string $source):string=>\Kulturhus\Native\Language\TaskHelpMessages::text($source,$managerLanguageMessages);
 ?>
+<?php if(empty($embeddedTaskHelp)):?>
 <div class="page-heading"><h1><?=e($taskHelpText('Aufgabenhilfe'))?></h1></div>
+<?php endif ?>
 <div class="content task-help" data-task-help="<?=e($taskHelpState['state'])?>">
 <?php if(in_array($taskHelpState['state'],['invalid','blocked'],true)):?>
 <section class="card" data-task-help-error><p role="alert"><?=e($taskHelpText($taskHelpState['message']))?></p>

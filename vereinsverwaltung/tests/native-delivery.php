@@ -15,6 +15,9 @@ $cipher=Db::run($db,"SELECT ciphertext FROM native_private_settings WHERE club_i
 try{$box->open('mail:another-club',$cipher);check(false,'context binding');}catch(DomainException){check(true,'encrypted credentials bound to tenant/purpose');}
 $gateway=new NewsletterGateway($db,$club,$box);$outbox=new Outbox($db,$box);$deliveries=[];
 $gateway->signup('person@example.invalid','Testperson',['events','news'],'192.0.2.1',true);
+$subscriber=Db::run($db,'SELECT id FROM khn_newsletter_subscribers WHERE club_id=?',[$club])->fetchColumn();
+check(Db::run($db,"SELECT recipient_key FROM native_delivery_jobs WHERE club_id=? AND kind='confirm'",[$club])->fetchColumn()
+    ===Kulturhus\Native\Delivery\NewsletterRecipients::key($box,$club,$subscriber),'signup indexes only the scoped recipient fingerprint');
 $records=$outbox->run(function($club,$payload)use(&$deliveries){$deliveries[]=$payload;return 'synthetic-message-1';});check(count($records)===1&&$records[0]['status']==='sent','anonymous signup queues and delivers exactly one synthetic DOI');
 preg_match('~https://example\.invalid/newsletter/bestaetigen/\?token=([a-f0-9]{64})(?:\s|$)~',$deliveries[0]['text'],$link);$token=$link[1]??'';check(strlen($token)===64,'DOI token carried only in private mail payload');
 check($gateway->redeem($token,'confirm'),'public DOI confirmation needs no operator identity');check(!$gateway->redeem($token,'confirm'),'confirmation replay rejected');
@@ -55,6 +58,21 @@ $indexes = $db->query("SELECT INDEX_NAME,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_I
 check($indexes['delivery_club_due']==='club_id,status,due_at,id,kind'
     && $indexes['delivery_club_started']==='club_id,status,started_at,id,kind'
     && $original!==[] && $snapshot()===$original, 'delivery indexes upgrade in place without rewriting job data');
+$db->exec('ALTER TABLE native_delivery_jobs DROP INDEX delivery_recipient, DROP COLUMN recipient_key');
+$db->exec("UPDATE native_schema_versions SET version=16 WHERE module='delivery'");
+$legacy=$snapshot();
+SchemaRegistry::install($db);
+SchemaRegistry::assertCurrent($db);
+$upgraded=$snapshot();
+foreach ($upgraded as &$row) {
+    if (!array_key_exists('recipient_key',$row)||$row['recipient_key']!==null) throw new RuntimeException('Unexpected legacy recipient');
+    unset($row['recipient_key']);
+}
+unset($row);
+check($legacy===$upgraded&&$db->query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)
+    FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='native_delivery_jobs'
+    AND index_name='delivery_recipient'")->fetchColumn()==='club_id,recipient_key,kind,id',
+    'version 16 upgrade keeps existing messages and creates the recipient index');
 
 $other = new Access($db, 'outsider');
 $queue = static fn(Access $actor, string $kind, string $name, string $day) =>

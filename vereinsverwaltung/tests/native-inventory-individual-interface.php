@@ -14,6 +14,38 @@ foreach([['0'],['wrong'=>['name'=>'0']],array_fill(0,51,$draft['units'][0])]as$r
 foreach(['serial_number','unit_value','source','acquired_on','location']as$field){$v=$entered;$v['units'][0][$field]=['0'];$refuse($v,$query,422,'whole original unit field is checked before cleaning '.$field);$check(InventoryIndividualForm::original($v)['units'][0][$field]===['0'],'whole original unit field remains exact '.$field);}
 $v=$body;$v['common']['acquired_on']='0000-01-01';$refuse($v,$query,422,'invalid original date never becomes an empty native date control');$v=$body;$v['common']['ownership']='invented';$refuse($v,$query,422,'unknown original ownership never becomes club property');
 $reviewBody=$entered;unset($reviewBody['individual_step']);$guard($reviewBody,$query);$review=InventoryIndividualForm::review($db,$i,$f,$sources,$reviewBody,'own-list-admin',$csrf);$check($review['review']&&array_column($review['preview'],'unit_value_cents')===[200,300]&&$review['preview'][0]['data']['serial_number']==='0','real read-only review keeps independent 200 and 300 cent prices and serial zero');$confirmed=$reviewBody+['confirmed'=>'1','review_token'=>$review['review_token']];[$mc,$mr]=InventoryIndividualForm::confirm($confirmed,'own-list-admin',$csrf);$check($mc['source_kind']==='expense'&&$mc['source_id']===$entry&&!isset($mr[0]['source_kind'])&&!isset($mr[0]['location']),'normalisation inherits only the explicitly labelled common source and location');foreach([['common'=>array_replace($common,['notes'=>'changed after review'])],['units'=>[array_replace($draft['units'][0],['unit_value'=>'4.00']),$draft['units'][1]]],['review_token'=>str_repeat('0',64)]]as$change){try{InventoryIndividualForm::confirm(array_replace($confirmed,$change),'own-list-admin',$csrf);$check(false,'changed reviewed intent must refuse');}catch(DomainException$e){$check($e->getCode()===409,'changed reviewed whole intent cannot be confirmed silently');}}
+$probe=$reviewBody;
+$selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$reviewMany=static function(array $input)use($guard,$query,$db,$i,$f,$sources,$csrf):array{
+    $guard($input,$query);
+    return InventoryIndividualForm::review($db,$i,$f,$sources,$input,'own-list-admin',$csrf);
+};
+foreach ([2,50] as $qty) {
+    $probe['unit_count']=(string)$qty;
+    for($n=0;$n<$qty;++$n) {
+        $probe['units'][$n]=array_replace($reviewBody['units'][0],['code'=>'B-'.($n+1),'serial_number'=>'B-S-'.($n+1),'source'=>'inherit']);
+    }
+    $base=$selects();
+    $many=$reviewMany($probe);
+    $reads=$selects()-$base;
+    if($qty===2)$small=$reads;
+    $check($reads===$small && $reads<=24 && count($many['preview'])===$qty
+        && $many['preview'][$qty-1]['source']['id']===$entry && $many['preview'][$qty-1]['location']['id']===$place,
+        "$qty original pieces share one location and invoice within $reads selects");
+}
+foreach(['serial_number'=>'b-s-1','code'=>' B-1 '] as $field=>$value){
+    $duplicate=$probe;
+    $duplicate['units'][49][$field]=$value;
+    try{$reviewMany($duplicate);$check(false,'duplicate in this batch must fail');}
+    catch(DomainException $e){$check($e->getCode()===422 && str_contains($e->getMessage(),'1 und 50'),
+        'duplicate identifies both original rows for '.$field);}
+}
+$missing=$probe;
+$missing['units'][49]['source']='expense:missing';
+try{$reviewMany($missing);$check(false,'missing source on last row must fail');}
+catch(DomainException $e){$check($e->getCode()===404 && str_contains($e->getMessage(),'50'),'missing document identifies the affected unit');}
+$missing['units'][49]['source']='none';
+$check($reviewMany($missing)['preview'][49]['source']===null,'explicit none does not inherit the common expense');
 $v=$reviewBody;$v['common']['location']=$foreignPlace;try{InventoryIndividualForm::review($db,$i,$f,$sources,$v,'own-list-admin',$csrf);$check(false,'foreign actual location must refuse');}catch(DomainException$e){$check(InventoryIndividualForm::status($e)===404,'actual other-club location cannot enter a reviewed group');}
 $nf=$body;unset($nf['price_suggestion'],$nf['common']['source'],$nf['common']['value_note'],$nf['individual_step']);$nq=$query;unset($nq['source']);$guard($nf,$nq,'own-individual-no-finance');$nfd=InventoryIndividualForm::draft($nf+['individual_step'=>'prepare'],false);$check(!isset($nfd['units'][0]['unit_value'],$nfd['units'][0]['source']),'inventory writer without Finance prepares no hidden price or source controls');$v=$nf;$v['units']=$nfd['units'];$v['units'][0]['unit_value']='3.00';$refuse($v,$nq,403,'inventory-only actor cannot inject nested independent prices','own-individual-no-finance');$refuse($body,$query,403,'read-only actor cannot open an individual creation request','own-list-reader');$check(!isset(InventoryIndividualForm::original($confirmed+['csrf'=>$csrf,'password'=>'never-retain-private-password'])['review_token'])&&!isset(InventoryIndividualForm::original($confirmed+['csrf'=>$csrf])['csrf']),'whole original review excludes transport tokens and unrelated credentials');$check(ownOriginalDatabaseHash($db,$tables)===$before,'all whole earlier invoice PDF payments cash stock role document and schema originals stay exact through review preparation and refusals');
 // Real confirmed group keeps exactly one physical unit per item and never books its invoice again.
@@ -21,5 +53,20 @@ $group=$i->createIndividualItems($mc,$mr,$request);$items=$i->items(['group'=>$g
 $faultRows=$mr;foreach($faultRows as$n=>&$row){$row['serial_number']='OWN-FAULT-IND-'.$n;$row['name']='0 Own actual group rollback '.$n;}unset($row);$faultKey=$key();$before=ownOriginalDatabaseHash($db,$tables);$db->exec("CREATE TRIGGER own_individual_interface_audit_failure BEFORE INSERT ON audit_events FOR EACH ROW BEGIN IF NEW.action='inventory.individual-create' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Owned disposable individual audit failure'; END IF; END");try{try{$i->createIndividualItems($mc,$faultRows,$faultKey);$check(false,'late individual SQL failure required');}catch(PDOException){$check(true,'real late individual group audit failure reaches transaction boundary');}}finally{$db->exec('DROP TRIGGER own_individual_interface_audit_failure');}$check(ownOriginalDatabaseHash($db,$tables)===$before&&InventoryIndividualForm::saved($db,'own-list-admin',$faultKey,$query)===null,'all child items stocks documents independent prices and events roll back with the parent group');$resumed=$i->createIndividualItems($mc,$faultRows,$faultKey);$check(count($i->items(['group'=>$resumed]))===2,'same original group key resumes after complete SQL rollback');$check(array_column($f->accounts(),null,'id')[$cash]['balance_cents']===500,'protected physical cash remains exactly five euros');
 $ack=new class($cfg)extends PDO{public bool$lose=false;public function __construct(array$c){parent::__construct('mysql:host=127.0.0.1;port=13371;dbname='.$c['database'].';charset=utf8mb4',$c['username'],$c['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);}public function commit():bool{$result=parent::commit();if($this->lose){$this->lose=false;throw new PDOException('Owned lost actual individual COMMIT acknowledgement');}return$result;}};$lostRows=$mr;foreach($lostRows as$n=>&$row){$row['serial_number']='OWN-LOST-IND-'.$n;$row['name']='0 Own actual committed individual '.$n;}unset($row);$lostKey=$key();$ack->lose=true;try{(new Inventory($ack,'own-list-admin'))->createIndividualItems($mc,$lostRows,$lostKey);$check(false,'lost actual individual acknowledgement required');}catch(PDOException$e){$check($e->getMessage()==='Owned lost actual individual COMMIT acknowledgement'&&!$ack->inTransaction(),'actual committed individual group retains its original lost acknowledgement');}$saved=InventoryIndividualForm::saved($db,'own-list-admin',$lostKey,$query);$before=ownOriginalDatabaseHash($db,$tables);$check($saved!==null&&count($i->items(['group'=>$saved['group']]))===2&&(new Inventory($ack,'own-list-admin'))->createIndividualItems($mc,$lostRows,$lostKey)===$saved['group']&&ownOriginalDatabaseHash($db,$tables)===$before,'lost actual individual response resolves one complete group without duplicate stock or child documents');
 foreach([true,false]as$sameKey){$raceRows=$mr;foreach($raceRows as$n=>&$row){$row['serial_number']='OWN-RACE-'.($sameKey?'SAME':'DIFF').'-'.$n;$row['name']='0 Own concurrent individual '.($sameKey?'same':'different').' '.$n;}unset($row);$raceKeys=[$key(),$key()];if($sameKey)$raceKeys[1]=$raceKeys[0];$barrier=dirname(getenv('KH_NATIVE_TEST_CONFIG')).'/individual-race-'.bin2hex(random_bytes(12)).'.ready';$workers=[];for($n=0;$n<2;$n++){$p=proc_open([...TestSupport::phpCommand(),__DIR__.'/inventory-individual-worker.php'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);fwrite($pipes[0],json_encode(['common'=>$mc,'units'=>$raceRows,'key'=>$raceKeys[$n],'barrier'=>$barrier],JSON_THROW_ON_ERROR));fclose($pipes[0]);$workers[]=[$p,$pipes];}file_put_contents($barrier,'owned ready');chmod($barrier,0600);$results=[];try{foreach($workers as[$p,$pipes]){$out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);if(proc_close($p)!==0)throw new RuntimeException('Owned concurrent individual worker failed.');$results[]=json_decode(trim($out),true,32,JSON_THROW_ON_ERROR);}}finally{unlink($barrier);}$success=array_values(array_filter($results,static fn(array$r):bool=>isset($r['group'])));$groups=array_unique(array_column($success,'group'));$check(($sameKey?count($success)===2:count($success)===1)&&count($groups)===1&&count($i->items(['group'=>$groups[0]]))===2,'two actual concurrent PHP creators produce exactly one complete group with '.($sameKey?'identical':'different').' keys and the same physical serials');}
+foreach(['code'=>$items[0]['code'],'serial_number'=>'0'] as $field=>$value){
+    $duplicate=$probe;
+    $duplicate['units'][49][$field]=$value;
+    try{$reviewMany($duplicate);$check(false,'existing number must fail');}
+    catch(DomainException $e){$check($e->getCode()===422 && str_contains($e->getMessage(),'50'),
+        'existing stored number identifies the affected row for '.$field);}
+}
 if(getenv('DVM_INVENTORY_INDIVIDUAL_BROWSER')==='1'){require __DIR__.'/support/inventory-individual-interface-browser.php';runOwnedInventoryIndividualBrowser($db,$place,$entry,$doc,$cash,$cashItem);}
+$mixed=[];
+foreach (['','INV-731924','','inv-731930',''] as $n=>$code) {
+    $mixed[]=array_replace($mr[0],['name'=>'Mixed '.($n+1),'serial_number'=>'MIXED-'.$n,'code'=>$code]);
+}
+$mixedGroup=$i->createIndividualItems($mc,$mixed,$key());
+$codes=array_column($i->items(['group'=>$mixedGroup]),'code','name');
+$check(count($codes)===5 && $codes['Mixed 3']==='INV-731925' && $codes['Mixed 5']==='INV-731931',
+    'automatic numbering respects higher manual numbers within the same locked batch');
 echo json_encode(['suite'=>'native-inventory-individual-interface','checks'=>$checks,'original_tables'=>count($tables),'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

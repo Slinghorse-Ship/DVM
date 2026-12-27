@@ -49,18 +49,7 @@ final class Numbering
     public static function allocate(PDO $db,string $club,string $kind,string $date,string $object,int $fallback=0):string
     {
         if(!$db->inTransaction()||!in_array($kind,['invoice','expense','member'],true))throw new DomainException('Nummernvergabe benötigt einen eigenen laufenden Fachvorgang.');
-        try{
-            $q=$db->prepare("SELECT c.id,s.payload FROM clubs c LEFT JOIN club_settings s
-                ON s.club_id=c.id AND s.section='numbers' WHERE c.id=? FOR SHARE NOWAIT");
-            $q->execute([$club]);
-            $row=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$row)throw new DomainException('Eigenen aktiven Verein auswählen.',403);
-        }catch(\PDOException $failure){
-            if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))
-                throw new DomainException('Nummernkreis wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);
-            throw $failure;
-        }
-        $payload=$row['payload'];
+        $payload=self::lockedRules($db,$club);
         $namespace=$kind==='member'?'member':'receipt';
         if(!$payload&&$fallback>0)$value=sprintf('KH-%05d',$fallback);
         else{
@@ -74,5 +63,78 @@ final class Numbering
         if($namespace==='member'){$q=$db->prepare('SELECT 1 FROM memberships WHERE club_id=? AND member_number=? FOR SHARE NOWAIT');$q->execute([$club,$value]);$exists=$exists||$q->fetchColumn();}
         if($exists)throw new DomainException('Nummer '.$value.' ist bereits vergeben. Bitte den nächsten Wert im Nummernkreis erhöhen.');
         $db->prepare('INSERT INTO assigned_numbers VALUES(?,?,?,?)')->execute([$club,$namespace,$value,$object]);return $value;
+    }
+
+    private static function lockedRules(PDO $db,string $club):?string
+    {
+        try{
+            $q=$db->prepare("SELECT c.id,s.payload FROM clubs c LEFT JOIN club_settings s
+                ON s.club_id=c.id AND s.section='numbers' WHERE c.id=? FOR SHARE NOWAIT");
+            $q->execute([$club]);
+            $row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$row)throw new DomainException('Eigenen aktiven Verein auswählen.',403);
+        }catch(\PDOException $failure){
+            if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))
+                throw new DomainException('Nummernkreis wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);
+            throw $failure;
+        }
+        return $row['payload'];
+    }
+
+    /** Read only. The final review locks the rule and any existing counter.
+     * Creating the counter and reserving numbers is deferred until acceptance. */
+    public static function memberSequence(PDO $db,string $club,bool $locked):array
+    {
+        $q=$db->prepare("SELECT s.payload,n.next_number FROM clubs c
+            LEFT JOIN club_settings s ON s.club_id=c.id AND s.section='numbers'
+            LEFT JOIN number_counters n ON n.club_id=c.id AND n.kind='member'
+            WHERE c.id=?".($locked?' FOR SHARE NOWAIT':''));
+        $q->execute([$club]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$row)throw new DomainException('Eigenen aktiven Verein auswählen.',403);
+        $rule=self::memberRule($row['payload']);
+        return [$rule,max((int)($row['next_number']?:1),(int)$rule['next'])];
+    }
+
+    private static function memberRule(?string $payload):array
+    {
+        return ($payload?json_decode($payload,true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults('numbers'))['member'];
+    }
+
+    /** In workbook order. Only generated numbers consume the member counter.
+     * The caller inserts the memberships in the same transaction. Both unique
+     * keys remain authoritative if a concurrent writer claims a number. */
+    public static function allocateMembers(PDO $db,string $club,array $startsByMembership):array
+    {
+        if(!$db->inTransaction())throw new \LogicException('A member import needs a transaction.');
+        if(!$startsByMembership)return [];
+        $rule=self::memberRule(self::lockedRules($db,$club));
+        $first=(int)$rule['next'];
+        $db->prepare("INSERT INTO number_counters(club_id,kind,next_number) VALUES(?,'member',?)
+            ON DUPLICATE KEY UPDATE next_number=next_number")->execute([$club,$first]);
+        $q=$db->prepare("SELECT next_number FROM number_counters WHERE club_id=? AND kind='member' FOR UPDATE NOWAIT");
+        $q->execute([$club]);
+        $n=max((int)($q->fetchColumn()?:1),$first);
+        $numbers=[];$reservations=[];
+        foreach($startsByMembership as$id=>$start){
+            if($n>999999999)throw new DomainException('Nummernkreis ausgeschöpft.');
+            $value=self::format($rule,$n++,$start);
+            $numbers[$id]=$value;
+            $reservations[]=[$club,'member',$value,$id];
+        }
+        $marks=implode(',',array_fill(0,count($numbers),'?'));
+        $q=$db->prepare("SELECT member_number FROM memberships WHERE club_id=? AND member_number IN ($marks) LIMIT 1 FOR SHARE NOWAIT");
+        $q->execute([$club,...array_values($numbers)]);
+        $taken=$q->fetchColumn();
+        if($taken!==false)throw new DomainException('Nummer '.$taken.' ist bereits vergeben. Bitte den nächsten Wert im Nummernkreis erhöhen.');
+        try{
+            \Kulturhus\Verein\Infrastructure\Database\PreparedQueries::insertRows($db,
+                'INSERT INTO assigned_numbers(club_id,namespace,value,object_id)',$reservations);
+        }catch(\PDOException $e){
+            if((int)($e->errorInfo[1]??0)!==1062)throw $e;
+            throw new DomainException('Eine Mitgliedsnummer ist bereits reserviert. Bitte den nächsten Wert im Nummernkreis prüfen.',409,$e);
+        }
+        $db->prepare("UPDATE number_counters SET next_number=? WHERE club_id=? AND kind='member'")->execute([$n,$club]);
+        return $numbers;
     }
 }

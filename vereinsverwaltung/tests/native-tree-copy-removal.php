@@ -42,4 +42,19 @@ for($index=0;$index<2;++$index){$worker=proc_open([...TestSupport::phpCommand(),
 $replayed=[];foreach($workers as[$worker,$pipes]){$output=stream_get_contents($pipes[1]);$errors=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$status=proc_close($worker);check($status===0&&$errors==='','actual concurrent cleanup worker completes');$result=json_decode($output,true,32,JSON_THROW_ON_ERROR);$replayed[]=$result['replayed'];}sort($replayed);check($replayed===[false,true]&&snapshot($db,$originalTables)===$before,'concurrent exact cleanup produces one deletion and one safe replay with every original preserved');
 $manager=new Manager($db,$admin,dirname(getenv('KH_NATIVE_TEST_CONFIG')).'/cleanup-media','own-csrf');$result=$manager->action('website',['operation'=>'tree-copy-forget','copy_job'=>$job3['id'],'version'=>$job3['version'],'copy_forget_confirm'=>'1','csrf'=>'own-csrf'],[]);check(($result['section']??null)==='copy-jobs'&&!isset($result['copy_job']),'normal manager cleanup redirects to the bounded job list without a removed job focus');
 reject(fn()=>$manager->action('website',['operation'=>'tree-copy-forget','copy_job'=>$job3['id'],'version'=>$job3['version'],'copy_forget_confirm'=>'1','csrf'=>'wrong'],[]),DomainException::class,'closed-job cleanup retains the existing protected manager CSRF boundary');
+
+// A child modified after the snapshot must stop the batch, including during the final recheck.
+foreach(['advance','complete'] as $phase){
+    $root=$pages->save(['title'=>'Parent '.$phase,'slug'=>'parent-'.$phase]);
+    $child=$pages->save(['title'=>'Child '.$phase,'slug'=>'child-'.$phase,'parent_id'=>$root['id']]);
+    $batch=$jobs->create($root['id'],$root['version'],['title'=>'Copy '.$phase,'slug'=>'copy-'.$phase]);
+    check($batch['total']===2,'copy includes both pages for '.$phase);
+    if($phase==='complete')$batch=$jobs->advance($batch['id'],$batch['version']);
+    $pages->save(array_replace($child,['title'=>'New child title']),$child['version']);
+    $before=snapshot($db,[...$originalTables,'khcms_tree_copy_items']);
+    $result=$phase==='advance'?$jobs->advance($batch['id'],$batch['version']):$jobs->complete($batch['id'],$batch['version'],true);
+    check($result['status']==='paused' && $result['next_index']===$batch['next_index']
+        && str_contains($result['last_reason'],'Originalseite') && snapshot($db,[...$originalTables,'khcms_tree_copy_items'])===$before,
+        'changed child rolls back the entire '.$phase.' batch and preserves all originals');
+}
 echo json_encode(['checks'=>$checks,'live_transport'=>false],JSON_THROW_ON_ERROR)."\n";

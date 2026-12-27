@@ -6,6 +6,16 @@ use DomainException;
 /** Durable manual onboarding without storing or sending a recoverable password. */
 final class ManualMemberAccounts
 {
+    public const INSERT='INSERT INTO manual_member_accounts(club_id,contact_id,email,username,creation_key,state,send_mail,mail_status,application_id,requested_by,created_at)';
+
+    /** Values only. The caller must verify membership and write permissions. */
+    public static function newRow(array $actor,string $contact,string $name,string $email,bool $sendMail,string $applicationId=''):array
+    {
+        return [$actor['club_id'],$contact,$email,MemberLoginNames::fromName($name),bin2hex(random_bytes(32)),
+            filter_var($email,FILTER_VALIDATE_EMAIL)?'prepared':'needs_address',(int)$sendMail,
+            $sendMail?'pending':'disabled',$applicationId?:null,$actor['id'],gmdate('c')];
+    }
+
     public static function enqueue(PDO $db,array $actor,string $contact,bool $sendMail,string $applicationId=''):void
     {
         $a=Permissions::actor($db,$actor['id']);
@@ -14,12 +24,13 @@ final class ManualMemberAccounts
         $c=DocumentCatalog::query($db,'SELECT * FROM contacts WHERE club_id=? AND id=?',[$a['club_id'],$contact])->fetch();
         if(!$c||$c['kind']!=='person'||!DocumentCatalog::query($db,"SELECT 1 FROM memberships WHERE club_id=? AND contact_id=? AND ends_on IS NULL AND status IN ('aktiv','passiv')",[$a['club_id'],$contact])->fetchColumn())throw new DomainException('Aktuelle persönliche Mitgliedschaft erforderlich.');
         $old=DocumentCatalog::query($db,'SELECT * FROM manual_member_accounts WHERE club_id=? AND contact_id=?',[$a['club_id'],$contact])->fetch();
-        $state=filter_var($c['email'],FILTER_VALIDATE_EMAIL)?'prepared':'needs_address';
         if($old){
+            $state=filter_var($c['email'],FILTER_VALIDATE_EMAIL)?'prepared':'needs_address';
             if($old['mail_status']==='sending')throw new DomainException('Der Zugangsmail-Versand läuft bereits. Bitte später erneut prüfen.');
             $mail=in_array($old['mail_status'],['sent','uncertain'],true)?$old['mail_status']:($sendMail?'pending':'disabled');
             DocumentCatalog::query($db,'UPDATE manual_member_accounts SET email=?,state=?,send_mail=?,mail_status=?,requested_by=? WHERE club_id=? AND contact_id=?',[$c['email'],$state,(int)$sendMail,$mail,$a['id'],$a['club_id'],$contact]);
-        }else DocumentCatalog::query($db,'INSERT INTO manual_member_accounts(club_id,contact_id,email,username,creation_key,state,send_mail,mail_status,application_id,requested_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[$a['club_id'],$contact,$c['email'],MemberLoginNames::fromName($c['name']),bin2hex(random_bytes(32)),$state,(int)$sendMail,$sendMail?'pending':'disabled',$applicationId?:null,$a['id'],gmdate('c')]);
+        }else DocumentCatalog::query($db,self::INSERT.' VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+            self::newRow($a,$contact,$c['name'],$c['email'],$sendMail,$applicationId));
         DocumentCatalog::query($db,'INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,?,?)',[$a['club_id'],$a['id'],$sendMail?'identity.manual.requested-with-mail':'identity.manual.requested-without-mail',$contact,(int)$c['version'],gmdate('c')]);
     }
     public static function request(PDO $db,string $actor,string $contact,bool $sendMail):void

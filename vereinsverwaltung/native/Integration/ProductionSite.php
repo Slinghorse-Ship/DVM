@@ -71,15 +71,14 @@ final class ProductionSite
         if ($db instanceof \Kulturhus\Verein\MySqlDatabaseConnection && !$db->inTransaction()
             && WebsitePageAccess::supports($path,$method) && !\Kulturhus\Native\Demo\Runtime::active()) {
             // Release shared account/grant locks before sending HTML to a slow client.
-            $page=$db->beginPageRead();
+            $reader=WebsitePageAccess::begin($db,$club);
             ob_start();
             try {
-                $reader=new WebsitePageAccess($db,$club);
                 $handled=PublicSite::serve($db,$reader,$media,$private,$club,$origin);
                 $body=ob_get_contents();
             } finally {
                 ob_end_clean();
-                if($db->pageRead()===$page)$db->rollBack();
+                $reader->finish();
             }
             if($handled){echo $body;return;}
         }

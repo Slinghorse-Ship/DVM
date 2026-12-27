@@ -24,6 +24,21 @@ final class FintsAuthorizationRequired extends DomainException
 
 final class FintsScheduledSync
 {
+    /**
+     * Correlated with bank_account_mappings m. Keep the two equality columns
+     * in ORDER BY so MySQL can stop at the first key of fints_sync_runs_latest
+     * even for a dependent subquery. Only equal timestamps need the id sort.
+     */
+    public const LATEST_RUN_ID_SQL = "
+        SELECT /*+ INDEX(latest fints_sync_runs_latest) */ latest.id FROM fints_sync_runs latest
+        WHERE latest.club_id=m.club_id AND latest.mapping_id=m.id
+          AND latest.started_at=(
+            SELECT /*+ INDEX(newest fints_sync_runs_latest) */ newest.started_at FROM fints_sync_runs newest
+            WHERE newest.club_id=m.club_id AND newest.mapping_id=m.id
+            ORDER BY newest.club_id,newest.mapping_id,newest.started_at DESC LIMIT 1
+          )
+        ORDER BY latest.id DESC LIMIT 1";
+
     public const INTERVAL_MINUTES = 5;
     private const INTERVAL_SECONDS = self::INTERVAL_MINUTES * 60;
     private const DEFAULT_FIRST = '08:00';
@@ -31,13 +46,10 @@ final class FintsScheduledSync
 
     public function __construct(private PDO $db, private string $actor, private string $root, private ?object $engine = null)
     {
-        $this->table('fints_sync_settings');
-        $this->table('fints_sync_runs');
-    }
-
-    private function table(string $name): void
-    {
-        if (!Database::tableExists($this->db,$name)) {
+        // On a verified manager read the overview itself checks both tables.
+        // Standalone workers still check the schema before processing any job.
+        if (!Permissions::verifiedPage($db,$actor)
+            && Database::tableCount($db,['fints_sync_settings','fints_sync_runs'])!==2) {
             throw new DomainException('Die FinTS-Zeitplanung ist noch nicht eingerichtet.');
         }
     }
@@ -72,21 +84,32 @@ final class FintsScheduledSync
     }
 
     /** @return list<array<string,mixed>> */
-    public function overview(): array
+    public function overview(?string $accountId = null): array
     {
         $a = $this->access();
-        $rows = $this->q("SELECT m.id,m.provider,m.label,m.account_id,m.club_id,a.name account_name,
-            COALESCE(s.enabled,1) enabled,COALESCE(s.interval_minutes,?) interval_minutes,
-            COALESCE(s.first_time,?) first_time,COALESCE(s.second_time,?) second_time,
-            COALESCE(s.version,0) version,
-            (SELECT r.state FROM fints_sync_runs r WHERE r.club_id=m.club_id AND r.mapping_id=m.id ORDER BY r.started_at DESC,r.id DESC LIMIT 1) last_state,
-            (SELECT r.phase FROM fints_sync_runs r WHERE r.club_id=m.club_id AND r.mapping_id=m.id ORDER BY r.started_at DESC,r.id DESC LIMIT 1) last_phase,
-            (SELECT r.message FROM fints_sync_runs r WHERE r.club_id=m.club_id AND r.mapping_id=m.id ORDER BY r.started_at DESC,r.id DESC LIMIT 1) last_message,
-            (SELECT r.rows_count FROM fints_sync_runs r WHERE r.club_id=m.club_id AND r.mapping_id=m.id ORDER BY r.started_at DESC,r.id DESC LIMIT 1) last_rows,
-            (SELECT r.started_at FROM fints_sync_runs r WHERE r.club_id=m.club_id AND r.mapping_id=m.id ORDER BY r.started_at DESC,r.id DESC LIMIT 1) last_started_at
-            FROM bank_account_mappings m JOIN finance_accounts a ON a.club_id=m.club_id AND a.id=m.account_id
-            LEFT JOIN fints_sync_settings s ON s.club_id=m.club_id AND s.mapping_id=m.id
-            WHERE m.club_id=? AND m.provider='fints' ORDER BY a.name,m.label", [self::INTERVAL_MINUTES, self::DEFAULT_FIRST, self::DEFAULT_SECOND, $a['club_id']])->fetchAll();
+        $args = [self::INTERVAL_MINUTES, self::DEFAULT_FIRST, self::DEFAULT_SECOND, $a['club_id']];
+        $filter = '';
+        if ($accountId !== null) {
+            $filter = ' AND m.account_id=?';
+            $args[] = $accountId;
+        }
+        // Select the latest run once per visible mapping. Keep the original
+        // deterministic tie-breaker when two runs started in the same second.
+        try {
+            $rows = $this->q("SELECT m.id,m.provider,m.label,m.account_id,m.club_id,a.name account_name,
+                COALESCE(s.enabled,1) enabled,COALESCE(s.interval_minutes,?) interval_minutes,
+                COALESCE(s.first_time,?) first_time,COALESCE(s.second_time,?) second_time,
+                COALESCE(s.version,0) version,
+                r.state last_state,r.phase last_phase,r.message last_message,
+                r.rows_count last_rows,r.started_at last_started_at
+                FROM bank_account_mappings m JOIN finance_accounts a ON a.club_id=m.club_id AND a.id=m.account_id
+                LEFT JOIN fints_sync_settings s ON s.club_id=m.club_id AND s.mapping_id=m.id
+                LEFT JOIN fints_sync_runs r ON r.club_id=m.club_id AND r.mapping_id=m.id AND r.id=(".self::LATEST_RUN_ID_SQL.")
+                WHERE m.club_id=? AND m.provider='fints'".$filter." ORDER BY a.name,m.label", $args)->fetchAll();
+        } catch (\PDOException $failure) {
+            if ((int)($failure->errorInfo[1]??0)!==1146) throw $failure;
+            throw new DomainException('Die FinTS-Zeitplanung ist noch nicht eingerichtet.',0,$failure);
+        }
         return array_map(static function (array $row): array {
             $row['enabled'] = (int)$row['enabled'];
             $row['interval_minutes'] = self::INTERVAL_MINUTES;

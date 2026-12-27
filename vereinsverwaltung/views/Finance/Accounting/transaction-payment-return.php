@@ -9,8 +9,13 @@ catch(DomainException $failure){if($prPosted):?><p class="error" role="alert"><?
 if(!$prHistory&&!$prPosted&&count($prEntryIds)<1)return;
 if(!$prPosted&&!$prHistory&&($t['reversal_of']||$t['reversed_on']))return;
 $prSourceError='';$prSource=['entries'=>[],'originals'=>[],'eligible'=>false,'available'=>false];
-if(!$prHistory||$prPosted)try{$prSource=$finance->paymentReturnSource($t['id']);}catch(DomainException $failure){$prSourceError=$failure->getMessage();if(!$prPosted&&!$prHistory)return;}
-if(!$prHistory&&!$prPosted&&(!$finance->canWrite()||count($prSource['entries'])<1))return;
+// A whole return always requires a fully allocated movement. Keep its
+// history and explanation, but do not load unrelated receipt documents
+// just to reject an incomplete payment. Posted reviews always revalidate.
+if(!$prHistory&&!$prPosted&&!$finance->canWrite())return;
+$prIncomplete=!$prHistory&&!$prPosted&&(int)$t['remaining_cents']!==0;
+if(!$prIncomplete&&(!$prHistory||$prPosted))try{$prSource=$finance->paymentReturnSource($t['id']);}catch(DomainException $failure){$prSourceError=$failure->getMessage();if(!$prPosted&&!$prHistory)return;}
+if(!$prIncomplete&&!$prHistory&&!$prPosted&&count($prSource['entries'])<1)return;
 ?><link rel="stylesheet" href="payment-reversals.css?v=1">
 <?php foreach($prHistory as$prOriginal):?>
 <section class="card payment-reversal-workspace" data-payment-return-accepted="<?=e($prOriginal['id'])?>">

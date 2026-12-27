@@ -125,12 +125,12 @@ final class ContributionReminders
         return $facts;
     }
     /** Re-evaluate current balance and recipient from source records, not queued text. */
-    private function current(string $entryId,string $today,string $type,?string $ownDelivery=null):array
+    private function current(string $club,string $entryId,string $today,string $type,?string $ownDelivery=null):array
     {
-        $a=$this->actor();$entry=(new Finance($this->db,$this->actorId))->currentEntry($entryId);
+        $entry=(new Finance($this->db,$this->actorId))->currentEntry($entryId);
         $payer=$this->payerId($entry,$today);
-        $person=$this->payers($a['club_id'],[$payer])[$payer]??null;
-        $facts=$this->deliveryFacts($a['club_id'],[$entryId],$ownDelivery);
+        $person=$this->payers($club,[$payer])[$payer]??null;
+        $facts=$this->deliveryFacts($club,[$entryId],$ownDelivery);
         return $this->checkDelivery($entry,$today,$type,$payer,$person,$facts[$entryId]??[]);
     }
     private function payerId(array $entry,string $today):string
@@ -156,7 +156,7 @@ final class ContributionReminders
         if($type==='invoice'&&(int)$entry['remaining_cents']!==(int)$entry['amount_cents'])throw new DomainException('Teilzahlung vorhanden. Bitte den Restbetrag prüfen.');
         if($type==='invoice'&&$welcome)throw new DomainException('Erste Beitragsrechnung wird mit der Aufnahme versendet.');
         $last=$facts['last']??null;
-        foreach($welcome as $w){if(in_array($w['invoice_status'],['waiting','pending','sending','uncertain'],true))throw new DomainException('Erste Beitragsrechnung ist noch nicht sicher zugestellt.');if($w['invoice_sent_at']&&(!$last||$w['invoice_sent_at']>$last))$last=$w['invoice_sent_at'];}
+        foreach($welcome as $w){if(in_array($w['invoice_status'],['waiting','pending','sending','uncertain','blocked'],true))throw new DomainException('Erste Beitragsrechnung ist noch nicht sicher zugestellt.');if($w['invoice_sent_at']&&(!$last||$w['invoice_sent_at']>$last))$last=$w['invoice_sent_at'];}
         $cycle=0;
         if($type==='reminder'){
             $days=(int)self::day($entry['due_date'])->diff(self::day($today))->format('%r%a');if($days<=0)throw new DomainException('Zahlungsziel noch nicht überschritten.');
@@ -173,7 +173,7 @@ final class ContributionReminders
             if($own)$this->db->exec('START TRANSACTION');$actor=$this->actor();self::day($day);
             $delivery=$this->q('SELECT * FROM contribution_deliveries WHERE club_id=? AND id=?',[$actor['club_id'],$id])->fetch();
             if(!$delivery)throw new DomainException('Beitragsmailauftrag nicht verfügbar.',404);
-            $current=$this->current($delivery['entry_id'],$day,$delivery['type'],$id);
+            $current=$this->current($actor['club_id'],$delivery['entry_id'],$day,$delivery['type'],$id);
             $original=(new ContributionInvoices($this->db,$this->actorId))->currentOriginal($delivery['entry_id']);
             $message=ContributionMail::build($this->db,$actor['club_id'],$delivery['entry_id'],$delivery['type']);
             if($own)$this->db->commit();return compact('delivery','current','original','message');
@@ -231,18 +231,101 @@ final class ContributionReminders
         }
         return ['today'=>$today,'annual_due'=>substr($today,5)==='01-01','annual_candidates'=>$this->annualCandidates($a['club_id'],$today),'reminders'=>$reminders,'blocked'=>$blocked,'deliveries'=>$this->deliveries()];
     }
-    private function queue(string $entryId,string $type,string $today,?int $grant):?string
+    /** Shortlist only. The scheduler needs no recipient history or PDF bytes.
+     * Each candidate must still pass current() and the original/grant checks
+     * while its own entry is locked. The manual preview remains complete. */
+    private function dueEntries(string $club,string $today):array
     {
-        return $this->tx(function()use($entryId,$type,$today,$grant){$a=$this->actor(true);$c=$this->current($entryId,$today,$type);$old=$this->q('SELECT id FROM contribution_deliveries WHERE club_id=? AND entry_id=? AND type=? AND cycle=?',[$a['club_id'],$entryId,$type,$c['cycle']])->fetchColumn();if($old)return null;
+        $year=(int)substr($today,0,4);
+        $size=$this->q('SELECT COUNT(*) FROM (SELECT DISTINCT entry_id FROM member_dues_people
+            WHERE club_id=? AND year=? LIMIT 10001) dues',[$club,$year])->fetchColumn();
+        if($size>10000)throw new DomainException('Mehr als 10.000 Jahresbeiträge. Beitragslauf bitte eingrenzen.');
+        if(!$size)return [];
+        $paid=PaymentFunding::paidSql($this->db);
+        return $this->q("SELECT e.id FROM (
+                SELECT DISTINCT entry_id FROM member_dues_people WHERE club_id=? AND year=?
+            ) dues
+            JOIN finance_entries e ON e.club_id=? AND e.id=dues.entry_id
+            JOIN contribution_invoices i ON i.club_id=e.club_id AND i.entry_id=e.id
+            WHERE e.kind='contribution' AND e.status<>'cancelled' AND e.due_date<? AND i.state='issued'
+              AND NOT EXISTS(SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)
+              AND NOT EXISTS(SELECT 1 FROM contribution_deliveries d WHERE d.club_id=e.club_id AND d.entry_id=e.id
+                  AND (d.status IN ('sending','pending','uncertain')
+                       OR (d.type='reminder' AND d.cycle=FLOOR((DATEDIFF(?,e.due_date)-1)/30))))
+              AND $paid<e.amount_cents
+            ORDER BY e.id LIMIT 10001",[$club,$year,$club,$today,$today])->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    /** The caller owns the club/day lease. Return counts only, never private invoice data. */
+    public function scheduledReminders(string $club,string $today,int $grant):array
+    {
+        self::day($today);
+        if($this->db->inTransaction()||substr($today,5)==='01-01')
+            throw new \LogicException('Erinnerungen benötigen einen eigenen Tageslauf.');
+        if($this->actor(true)['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.',403);
+        $ids=$this->dueEntries($club,$today);
+        if(count($ids)>10000)throw new DomainException('Mehr als 10.000 Jahresbeiträge. Beitragslauf bitte eingrenzen.');
+        $busy=$errors=$queued=0;
+        foreach($ids as $entryId){
+            try{
+                if($this->queue($entryId,'reminder',$today,$grant,$club)!==null)++$queued;
+            }catch(\PDOException $failure){
+                if(!self::busy($failure))throw $failure;
+                ++$busy;
+            }catch(DomainException $failure){
+                if($failure->getCode()===503)++$busy;
+                else ++$errors;
+            }catch(\JsonException){++$errors;}
+        }
+        return ['status'=>$errors?'failed':($busy?'retry':'completed'),'created'=>0,'queued'=>$queued,
+            'blocked'=>$busy+$errors,'annual_candidates'=>0,'reminder_candidates'=>$queued+$busy+$errors];
+    }
+
+    private function queue(string $entryId,string $type,string $today,?int $grant,?string $scheduledClub=null):?string
+    {
+        $save=function()use($entryId,$type,$today,$grant,$scheduledClub){
+            $a=$this->actor(true);
+            if($scheduledClub!==null){
+                if($a['club_id']!==$scheduledClub||$grant===null)throw new DomainException('Vereinszuordnung inzwischen geändert.',403);
+                // Manual batch approval takes the exclusive club row when it
+                // compares before/after sets. Other row-scoped jobs can coexist.
+                $locked=$this->q('SELECT e.id FROM finance_entries e JOIN clubs c ON c.id=e.club_id
+                    WHERE e.club_id=? AND e.id=? FOR UPDATE OF e NOWAIT FOR SHARE OF c NOWAIT',[$scheduledClub,$entryId]);
+                if($locked->fetchColumn()!==$entryId)return null;
+            }
+            try{$c=$this->current($a['club_id'],$entryId,$today,$type);}
+            catch(DomainException $failure){
+                // The normal preview excludes paid, ineligible or recently
+                // contacted payers. A busy proof must instead be retried.
+                if($scheduledClub===null||$failure->getCode()!==0)throw $failure;
+                return null;
+            }
+            $old=$this->q('SELECT id FROM contribution_deliveries WHERE club_id=? AND entry_id=? AND type=? AND cycle=?',
+                [$a['club_id'],$entryId,$type,$c['cycle']])->fetchColumn();
+            if($old)return null;
             if($grant!==null){
                 $policy=new ContributionMailPolicy($this->db,$this->actorId);
-                $original=(new ContributionInvoices($this->db,$this->actorId))->currentOriginal($entryId);
-                if(!$policy->automaticAllowed($grant)||!$policy->coversInvoice($original['snapshot']))throw new DomainException('FinTS-Verbindung der Beitragsrechnung prüfen.');
+                $original=(new ContributionInvoices($this->db,$this->actorId))->deliveryOriginal(
+                    $a['club_id'],$entryId,$c['invoice']['document_id'],false);
+                if($policy->activeVersion($a['club_id'],$original['snapshot'])!==$grant)
+                    throw new DomainException('FinTS-Verbindung der Beitragsrechnung prüfen.');
             }
             $id=bin2hex(random_bytes(16));$this->q("INSERT INTO contribution_deliveries(club_id,id,entry_id,type,cycle,year,scheduled_for,recipient_contact_id,recipient_email,document_id,actor_id,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',?)",[$a['club_id'],$id,$entryId,$type,$c['cycle'],$c['year'],$today,$c['recipient']['id'],$c['recipient_email'],$c['invoice']['document_id'],$a['id'],self::now($today)]);
             $this->q("INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,'contribution.mail.queued',?,1,?)",[$a['club_id'],$a['id'],$id,self::now($today)]);
             if($grant!==null)$this->q("INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,'contribution.mail.fints',?,?,?)",[$a['club_id'],$a['id'],$id,$grant,gmdate('c')]);
-            return $id;});
+            return $id;
+        };
+        if($scheduledClub===null)return $this->tx($save);
+        if($this->db instanceof MySqlDatabaseConnection)$this->db->beginRowTransaction();
+        else $this->db->beginTransaction();
+        try{
+            $result=$save();
+            $this->db->commit();
+            return $result;
+        }catch(\Throwable $failure){
+            if($this->db->inTransaction())$this->db->rollBack();
+            throw $failure;
+        }
     }
     public function run(string $today,bool $execute=false,?int $grant=null,?string $invoiceDay=null):array
     {
@@ -268,74 +351,178 @@ final class ContributionReminders
         foreach($preview['reminders'] as $item){try{if($this->queue($item['entry_id'],'reminder',$today,$grant)!==null)++$preview['queued'];}catch(DomainException $e){$preview['errors'][]=['entry_id'=>$item['entry_id'],'reason'=>$e->getMessage()];}}
         return $preview;
     }
-    private function mark(string $id,string $state,string $reason='',string $expected='pending'):void
-    {
-        $club=$this->actor()['club_id'];$this->q('UPDATE contribution_deliveries SET status=?,reason=? WHERE club_id=? AND id=? AND status=?',[$state,$reason,$club,$id,$expected]);
-    }
-    /** Approval belongs to one delivery. A manual release supersedes an earlier automatic grant. */
-    private const APPROVAL="(SELECT a.action FROM audit_events a WHERE a.club_id=d.club_id
+    private const APPROVAL="JOIN LATERAL (SELECT /*+ JOIN_INDEX(a audit_club_object_sequence) */ a.sequence,a.action,a.object_version FROM audit_events a WHERE a.club_id=d.club_id
         AND a.object_id=d.id AND a.actor_id=d.actor_id
         AND a.action IN ('contribution.mail.approved','contribution.mail.release','contribution.mail.fints')
-        ORDER BY a.sequence DESC LIMIT 1)";
+        ORDER BY a.sequence DESC LIMIT 1) g ON TRUE";
+
     public static function dispatchApproved(PDO $db,string $club,string $url,callable $send,string $today):int
     {
-        $q=$db->prepare("SELECT DISTINCT d.actor_id FROM contribution_deliveries d
-            WHERE d.club_id=? AND d.status='pending' AND d.scheduled_for<=? AND ".self::APPROVAL." IS NOT NULL");
+        if(!MailPolicy::allowed($url))return 0;
+        $q=$db->prepare("SELECT DISTINCT d.actor_id FROM contribution_deliveries d ".self::APPROVAL."
+            WHERE d.club_id=? AND d.status='pending' AND d.scheduled_for<=?");
         $q->execute([$club,$today]);$sent=0;
         foreach($q->fetchAll(PDO::FETCH_COLUMN) as $actorId){
-            try{$actor=Permissions::finance($db,$actorId,true);}catch(DomainException){continue;}
-            if($actor['club_id']!==$club)continue;
-            $sent+=(new self($db,$actorId))->dispatch($url,$send,$today);
+            $sent+=(new self($db,$actorId))->dispatch($url,$send,$today,$club);
         }
         return $sent;
     }
-    public function dispatch(string $publicUrl,callable $send,?string $today=null):int
+
+    private static function busy(\Throwable $failure):bool
     {
-        if(!MailPolicy::allowed($publicUrl))return 0;if($this->db->inTransaction())throw new DomainException('Beitragsversand erst nach Abschluss des offenen Speichervorgangs starten.',503);$a=$this->actor(true);$today??=date('Y-m-d');self::day($today);$sent=0;
-        $rows=$this->q("SELECT d.*,".self::APPROVAL." AS approval FROM contribution_deliveries d WHERE d.club_id=? AND d.actor_id=? AND d.status='pending' AND d.scheduled_for<=? HAVING approval IS NOT NULL ORDER BY (approval='contribution.mail.fints'),d.scheduled_for,d.created_at,d.id LIMIT 20",[$a['club_id'],$a['id'],$today])->fetchAll();
-        foreach($rows as $delivery){
-            $policy=null;
-            if($delivery['approval']==='contribution.mail.fints'){
-                $grant=(int)$this->q("SELECT object_version FROM audit_events WHERE club_id=? AND actor_id=? AND object_id=? AND action='contribution.mail.fints' ORDER BY sequence DESC LIMIT 1",[$a['club_id'],$a['id'],$delivery['id']])->fetchColumn();
-                $policy=new ContributionMailPolicy($this->db,$a['id']);
-                if(!$policy->automaticAllowed($grant)){
-                    $state=$policy->state();
-                    if(!$state['automatic']||$state['version']!==$grant)$this->mark($delivery['id'],'skipped','Freigabe geändert. Bitte Versand manuell prüfen.');
-                    continue;
-                }
-            }
+        return $failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,1213,3572],true);
+    }
+
+    /** After transport, a manual decision or a concurrent lock must never
+     * cause this worker to requeue a potentially delivered message. */
+    private function finish(array $job,string $state,string $reason,?string $sentAt=null):bool
+    {
+        try{
+            // LIMIT forces materialization. Lock only the exact attempt and
+            // skip it if another operator is already reconciling its outcome.
+            $result=$this->q("UPDATE (
+                SELECT club_id,id FROM contribution_deliveries
+                WHERE club_id=? AND id=? AND actor_id=? AND status='sending' AND attempted_at=?
+                LIMIT 1 FOR UPDATE SKIP LOCKED
+            ) picked STRAIGHT_JOIN contribution_deliveries d ON d.club_id=picked.club_id AND d.id=picked.id
+            SET d.status=?,d.reason=?,d.sent_at=COALESCE(?,d.sent_at)",
+                [$job['club_id'],$job['id'],$job['actor_id'],$job['attempted_at'],$state,$reason,$sentAt]);
+            return $result->rowCount()===1;
+        }catch(\PDOException $failure){
+            if(!self::busy($failure))throw $failure;
+            return false;
+        }
+    }
+
+    private function deliveryCheck(array $job,string $today,?ContributionMailPolicy $policy,bool $withBytes):array
+    {
+        $actor=$this->actor(true);
+        if($actor['club_id']!==$job['club_id']||$actor['id']!==$job['actor_id'])
+            throw new DomainException('Finanzberechtigung des Versandauftrags wurde entzogen.');
+        try{
+            $current=$this->current($actor['club_id'],$job['entry_id'],$today,$job['type'],$job['id']);
+            if($current['recipient']['id']!==$job['recipient_contact_id']||$current['recipient_email']!==$job['recipient_email'])
+                throw new DomainException('Empfängerdaten wurden geändert. Versand neu prüfen.');
+            if((int)$job['year']!==$current['year'])throw new DomainException('Versand gehört nicht zum aktuellen Beitragsjahr.');
+            if($current['invoice']['document_id']!==$job['document_id'])
+                throw new DomainException('Beitragsrechnung geändert. Bitte erneut prüfen.');
+            $original=(new ContributionInvoices($this->db,$this->actorId))->deliveryOriginal(
+                $actor['club_id'],$job['entry_id'],$job['document_id'],$withBytes);
+        }catch(\JsonException $failure){
+            throw new DomainException('Gespeicherte Angaben sind unlesbar. Bitte Beitrag, Empfänger und Originalrechnung prüfen.',409,$failure);
+        }
+        if($policy&&!$policy->coversInvoice($original['snapshot']))
+            throw new DomainException('Bankverbindung geändert. Bitte erneut prüfen.');
+        return [$current,$original];
+    }
+
+    /** Use a primary-key lock only. Never lock the sorted queue or its audit history. */
+    private function claim(string $club,array $candidate,string $today):?array
+    {
+        $this->db->exec('START TRANSACTION');
+        try{
+            $job=$this->q("SELECT * FROM contribution_deliveries WHERE club_id=? AND id=? AND actor_id=?
+                AND status='pending' AND scheduled_for<=? FOR UPDATE SKIP LOCKED",
+                [$club,$candidate['id'],$this->actorId,$today])->fetch(PDO::FETCH_ASSOC);
+            if(!$job||$job['actor_id']!==$this->actorId||$job['club_id']!==$club)return null;
+            // Releases change the job under this same lock. Read the newest
+            // approval after acquiring it, even when the author did not change.
+            $approval=$this->q("SELECT g.sequence,g.action,g.object_version FROM contribution_deliveries d
+                ".self::APPROVAL." WHERE d.club_id=? AND d.id=? FOR SHARE OF d NOWAIT",
+                [$club,$job['id']])->fetch(PDO::FETCH_ASSOC);
+            if(!$approval||$approval['sequence']!==$candidate['sequence'])return null;
+            $grant=(int)$approval['object_version'];$policy=null;
             try{
-                $author=Permissions::actor($this->db,$delivery['actor_id']);if($author['club_id']!==$a['club_id']||$author['finance_access']!=='write')throw new DomainException('Finanzberechtigung des Versandauftrags wurde entzogen.');
-                $c=$this->current($delivery['entry_id'],$today,$delivery['type'],$delivery['id']);
-                if($c['recipient']['id']!==$delivery['recipient_contact_id']||$c['recipient_email']!==$delivery['recipient_email'])throw new DomainException('Empfängerdaten wurden geändert; Versand neu prüfen.');
-                if((int)$delivery['year']!==$c['year'])throw new DomainException('Versand gehört nicht zum aktuellen Beitragsjahr.');
-                $original=(new ContributionInvoices($this->db,$this->actorId))->currentOriginal($delivery['entry_id']);
-                $file=$original['file'];
-                if($file['document_id']!==$delivery['document_id']||($policy&&!$policy->coversInvoice($original['snapshot'])))throw new DomainException('Beitragsrechnung oder Bankverbindung geändert. Bitte erneut prüfen.');
-                $claim=$this->q("UPDATE contribution_deliveries SET status='sending',attempted_at=?,sent_remaining_cents=? WHERE club_id=? AND id=? AND status='pending'",[self::now($today),$c['remaining_cents'],$a['club_id'],$delivery['id']]);if($claim->rowCount()!==1)continue;
-            }catch(DomainException $e){if($e->getCode()!==503)$this->mark($delivery['id'],'skipped',$e->getMessage());continue;}
-            $transportStarted=false;$preparing=false;try{
-                $this->db->exec('START TRANSACTION');$preparing=true;$this->actor(true);
-                $locked=$this->db->prepare('SELECT status FROM contribution_deliveries WHERE club_id=? AND id=? FOR UPDATE NOWAIT');$locked->execute([$a['club_id'],$delivery['id']]);if($locked->fetchColumn()!=='sending')throw new DomainException('Versandauftrag inzwischen geändert. Erneut prüfen.',409);
-                // Claim first; then repeat all changing checks immediately before transport.
-                if(!MailPolicy::allowed($publicUrl))throw new DomainException('Mailversand gesperrt.');$author=Permissions::actor($this->db,$delivery['actor_id']);if($author['club_id']!==$a['club_id']||$author['finance_access']!=='write')throw new DomainException('Finanzberechtigung entzogen.');
-                $c=$this->current($delivery['entry_id'],$today,$delivery['type'],$delivery['id']);if($c['recipient_email']!==$delivery['recipient_email'])throw new DomainException('Empfänger geändert.');
-                $currentFile=(new ContributionInvoices($this->db,$this->actorId))->currentOriginal($delivery['entry_id'])['file'];if($currentFile['document_id']!==$file['document_id']||(int)$currentFile['revision']!==(int)$file['revision']||!hash_equals($file['sha256'],$currentFile['sha256']))throw new DomainException('Ursprüngliches Beitragsrechnungs-PDF wurde geändert. Versand erneut prüfen.',409);$file=$currentFile;
+                if($approval['action']==='contribution.mail.fints'){
+                    $policy=new ContributionMailPolicy($this->db,$this->actorId);
+                    if(!$policy->automaticAllowed($grant)){
+                        $state=$policy->state();
+                        if($state['automatic']&&$state['version']===$grant)return null;
+                        throw new DomainException('Freigabe geändert. Bitte Versand manuell prüfen.');
+                    }
+                }
+                [$current,$original]=$this->deliveryCheck($job,$today,$policy,false);
+            }catch(DomainException $failure){
+                if($failure->getCode()!==503){
+                    $this->q("UPDATE contribution_deliveries SET status='skipped',reason=? WHERE club_id=? AND id=? AND status='pending'",
+                        [$failure->getMessage(),$club,$job['id']]);
+                    $this->db->commit();
+                }
+                return null;
+            }
+            $job['attempted_at']=self::now($today);
+            $job['sent_remaining_cents']=$current['remaining_cents'];
+            $claim=$this->q("UPDATE contribution_deliveries SET status='sending',attempted_at=?,sent_remaining_cents=?
+                WHERE club_id=? AND id=? AND status='pending'",[$job['attempted_at'],$job['sent_remaining_cents'],$club,$job['id']]);
+            if($claim->rowCount()!==1)return null;
+            $job['status']='sending';
+            $this->db->commit();
+            return [$job,$original['proof'],$policy,$grant];
+        }finally{
+            if($this->db->inTransaction())$this->db->rollBack();
+        }
+    }
+
+    public function dispatch(string $publicUrl,callable $send,?string $today=null,?string $expectedClub=null):int
+    {
+        if(!MailPolicy::allowed($publicUrl))return 0;
+        if($this->db->inTransaction())throw new DomainException('Beitragsversand erst nach Abschluss des offenen Speichervorgangs starten.',503);
+        try{$a=$this->actor(true);}
+        catch(DomainException $failure){if($expectedClub!==null)return 0;throw $failure;}
+        if($expectedClub!==null&&$a['club_id']!==$expectedClub)return 0;
+        $today??=date('Y-m-d');self::day($today);$sent=0;$claims=0;
+        // Look past a busy first page, but still start at most 20 attempts per author.
+        $rows=$this->q("SELECT d.id,g.sequence FROM contribution_deliveries d ".self::APPROVAL."
+            WHERE d.club_id=? AND d.actor_id=? AND d.status='pending' AND d.scheduled_for<=?
+            ORDER BY (g.action='contribution.mail.fints'),d.scheduled_for,d.created_at,d.id LIMIT 80",[$a['club_id'],$a['id'],$today])->fetchAll();
+        foreach($rows as $candidate){
+            if($claims>=20)break;
+            try{$claim=$this->claim($a['club_id'],$candidate,$today);}
+            catch(\PDOException $failure){if(self::busy($failure))continue;throw $failure;}
+            if(!$claim)continue;
+            [$job,$proof,$policy,$grant]=$claim;
+            ++$claims;
+            $transportStarted=false;$preparing=false;
+            try{
+                $this->db->exec('START TRANSACTION');$preparing=true;
+                $locked=$this->q('SELECT * FROM contribution_deliveries WHERE club_id=? AND id=? FOR UPDATE NOWAIT',
+                    [$a['club_id'],$job['id']])->fetch(PDO::FETCH_ASSOC);
+                if($locked&&$locked['sent_remaining_cents']!==null)$locked['sent_remaining_cents']=(int)$locked['sent_remaining_cents'];
+                if($locked!==$job)throw new DomainException('Versandauftrag inzwischen geändert. Erneut prüfen.',409);
+                if(!MailPolicy::allowed($publicUrl))throw new DomainException('Mailversand gesperrt.');
                 if($policy&&!$policy->automaticAllowed($grant))throw new DomainException('FinTS-Abruf oder Freigabe prüfen.',503);
-                $mail=ContributionMail::build($this->db,$a['club_id'],$delivery['entry_id'],$delivery['type']);$subject=$mail['subject'];$text=$mail['text'];
-                $html=ApplicationMail::html($text,$publicUrl,$subject,'','',$delivery['type']==='reminder'?'ZAHLUNGSERINNERUNG':'BEITRAG',$mail['club_name'],$mail['html']);
-                if($mail['remaining_cents']!==$c['remaining_cents'])throw new DomainException('Zahlungsstand während der Nachrichtenvorbereitung geändert. Erneut prüfen.',409);
-                $this->q("UPDATE contribution_deliveries SET sent_remaining_cents=? WHERE club_id=? AND id=? AND status='sending'",[$mail['remaining_cents'],$a['club_id'],$delivery['id']]);$this->db->commit();$preparing=false;
-                if($policy&&!$policy->automaticAllowed($grant)){$this->mark($delivery['id'],'pending','FinTS-Freigabe prüfen.','sending');continue;}
-                $transportStarted=true;$result=$send($delivery['recipient_email'],$subject,$text,$html,($mail['attach_pdf']&&$mail['remaining_cents']===(int)$c['entry']['amount_cents'])?[['name'=>$file['name'],'bytes'=>$file['bytes'],'mime'=>'application/pdf']]:[],$delivery['type']==='reminder'?'reminders':'contributions');if($result===false)throw new \RuntimeException('Unklarer Transportstatus.');
-                $this->q("UPDATE contribution_deliveries SET status='sent',sent_at=?,sent_remaining_cents=?,reason='' WHERE club_id=? AND id=? AND status='sending'",[self::now($today),$c['remaining_cents'],$a['club_id'],$delivery['id']]);++$sent;
+                [$current,$original]=$this->deliveryCheck($job,$today,$policy,true);
+                if($original['proof']!==$proof)throw new DomainException('Ursprüngliches Beitragsrechnungs-PDF wurde geändert. Versand erneut prüfen.',409);
+                $mail=ContributionMail::lockedDelivery($this->db,$a['club_id'],$job['type'],$current['entry'],$original['snapshot']);
+                if($mail['remaining_cents']!==$current['remaining_cents'])
+                    throw new DomainException('Zahlungsstand während der Nachrichtenvorbereitung geändert. Erneut prüfen.',409);
+                if($job['sent_remaining_cents']!==$mail['remaining_cents'])
+                    $this->q("UPDATE contribution_deliveries SET sent_remaining_cents=? WHERE club_id=? AND id=? AND status='sending'",
+                        [$mail['remaining_cents'],$a['club_id'],$job['id']]);
+                $this->db->commit();$preparing=false;
+                $reminder=$job['type']==='reminder';
+                $html=ApplicationMail::html($mail['text'],$publicUrl,$mail['subject'],'','',$reminder?'ZAHLUNGSERINNERUNG':'BEITRAG',$mail['club_name'],$mail['html']);
+                $file=$original['file'];
+                $attachments=$mail['attach_pdf']&&$mail['remaining_cents']===(int)$current['entry']['amount_cents']
+                    ?[['name'=>$file['name'],'bytes'=>$file['bytes'],'mime'=>'application/pdf']]:[];
+                if($policy&&!$policy->automaticAllowed($grant))throw new DomainException('FinTS-Freigabe prüfen.',503);
+                $transportStarted=true;
+                $result=$send($job['recipient_email'],$mail['subject'],$mail['text'],$html,$attachments,$reminder?'reminders':'contributions');
+                if($result===false)throw new \RuntimeException('Unklarer Transportstatus.');
+                if($this->finish($job,'sent','',self::now($today)))++$sent;
             }catch(\Throwable $failure){
                 if($preparing&&$this->db->inTransaction())$this->db->rollBack();
-                if($failure instanceof \Kulturhus\Native\Delivery\DeliveryNotStarted)$this->mark($delivery['id'],$failure->retryable?'pending':'skipped',\Kulturhus\Native\Delivery\DeliveryNotStarted::LABELS[$failure->stage],'sending');
-                elseif(!$transportStarted&&$failure instanceof DomainException)$this->mark($delivery['id'],$failure->getCode()===503?'pending':'skipped',$failure->getMessage(),'sending');
-                elseif(!$transportStarted)$this->mark($delivery['id'],'pending','Nachrichtenvorbereitung nicht abgeschlossen. Vor einem neuen Serverlauf prüfen.','sending');
-                else $this->mark($delivery['id'],'uncertain','Versandergebnis ungeklärt; vor einem neuen Versuch manuell prüfen.','sending');
+                if($failure instanceof \Kulturhus\Native\Delivery\DeliveryNotStarted)
+                    $this->finish($job,$failure->retryable?'pending':'skipped',\Kulturhus\Native\Delivery\DeliveryNotStarted::LABELS[$failure->stage]);
+                elseif(!$transportStarted&&$failure instanceof DomainException)
+                    $this->finish($job,$failure->getCode()===503?'pending':'skipped',$failure->getMessage());
+                elseif(!$transportStarted)
+                    $this->finish($job,'pending','Nachrichtenvorbereitung nicht abgeschlossen. Vor einem neuen Serverlauf prüfen.');
+                else $this->finish($job,'uncertain','Versandergebnis ungeklärt. Vor einem neuen Versuch manuell prüfen.');
+            }finally{
+                unset($original,$file,$attachments);
             }
-        }return $sent;
+        }
+        return $sent;
     }
 }

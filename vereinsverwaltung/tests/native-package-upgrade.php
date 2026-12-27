@@ -4,7 +4,16 @@ if (($argv[1]??'')==='--old-install') {
     $input=json_decode(stream_get_contents(STDIN),true,16,JSON_THROW_ON_ERROR);
     require $input['source'].'/vereinsverwaltung/native/bootstrap.php';
     $db=new PDO($input['config']['dsn'],$input['config']['username'],$input['config']['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
-    echo json_encode((new Kulturhus\Native\Installer\Install($input['source']))->run($input['config'],$db),JSON_THROW_ON_ERROR); exit;
+    $config=$input['config'];
+    $installed=(new Kulturhus\Native\Installer\Install($input['source']))->run($config,$db);
+    // Only the original runtime may enqueue against the pre-upgrade schema.
+    $auth=Kulturhus\Native\Auth\Runtime::service($db,$config['target'].'/private/auth.key');
+    $login=$auth->passwordLogin($config['admin_email'],$config['admin_password'],'own-old-outbox');
+    $access=Kulturhus\Native\Integration\ManagerBridge::fromNativeSession($db,$auth,$login['session_token'])->access();
+    $originalBox=Kulturhus\Native\Shared\SecretBox::fromFile($config['target'].'/private/private.key');
+    $originalMessage=$input['message'];
+    $originalJob=(new \Kulturhus\Native\Delivery\Outbox($db,$originalBox))->enqueue($access->club(),'test','own-original-upgrade-intent',$originalMessage,'2050-10-25 18:30:00',$access);
+    echo json_encode($installed+['original_job'=>$originalJob],JSON_THROW_ON_ERROR); exit;
 }
 if (in_array($argv[1]??'',['--kill-switch','--kill-rollback'],true)) {
     if (getenv('KH_NATIVE_CI')!=='1') exit(1);
@@ -54,7 +63,8 @@ function upgradeRemove(string $path):void {
 try {
     $config=['target'=>$root,'dsn'=>'mysql:host=127.0.0.1;port=13371;dbname='.$fixture['database'].';charset=utf8mb4','username'=>$fixture['username'],'password'=>$fixture['password'],'club_id'=>'upgrade-test','club_name'=>'Own package upgrade club','hosts'=>'upgrade.example','admin_email'=>'upgrade@example.invalid','admin_password'=>'Own synthetic upgrade password 2026!'];
     $process=proc_open([...TestSupport::phpCommand(),__FILE__,'--old-install'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
-    fwrite($pipes[0],json_encode(['source'=>$prior,'config'=>$config],JSON_THROW_ON_ERROR)); fclose($pipes[0]);
+    $originalMessage=['to'=>'original-upgrade-reader@example.invalid','subject'=>'Original queued message ä🙂','html'=>'<p>Original protected pending mail</p>','text'=>'Original protected pending mail'];
+    fwrite($pipes[0],json_encode(['source'=>$prior,'config'=>$config,'message'=>$originalMessage],JSON_THROW_ON_ERROR)); fclose($pipes[0]);
     $output=stream_get_contents($pipes[1]); $errors=stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]);
     upgradeCheck(proc_close($process)===0 && json_decode($output,true)['status']==='installed' && $errors==='','actual previously committed source package installs independently');
     $oldReceipt=file_get_contents($root.'/installation.json');
@@ -64,6 +74,7 @@ try {
     file_put_contents($root.'/private/media/own-original.txt','Original private pixels');
     $db->exec("UPDATE clubs SET name='Original manually edited club' WHERE id='upgrade-test'");
     $db->exec('DROP TABLE IF EXISTS native_communication_save_requests');
+    $db->exec('DROP TABLE IF EXISTS native_newsletter_pdf_parts');
     $db->exec('DROP TABLE IF EXISTS native_communication_documents');
     $db->exec('DROP TABLE native_press_messages'); $db->exec("UPDATE native_schema_versions SET version=12 WHERE module='communication'");
     $db->exec('DROP TABLE IF EXISTS native_catalog_charges');$db->exec("UPDATE native_schema_versions SET version=4 WHERE module='identity'");
@@ -75,9 +86,7 @@ try {
     $access=\Kulturhus\Native\Integration\ManagerBridge::fromNativeSession($db,$auth,$originalLogin['session_token'])->access();
     $subscribers=new \Kulturhus\Native\Communication\Subscribers($db,$access);
     $originalSubscriber=$subscribers->recordWrittenConsent('original-upgrade-reader@example.invalid','Original consenting reader',['events','news'],'Own original documented consent before package update');
-    $originalMessage=['to'=>'original-upgrade-reader@example.invalid','subject'=>'Original queued message ä🙂','html'=>'<p>Original protected pending mail</p>','text'=>'Original protected pending mail'];
-    $originalBox=\Kulturhus\Native\Shared\SecretBox::fromFile($root.'/private/private.key');
-    $originalJob=(new \Kulturhus\Native\Delivery\Outbox($db,$originalBox))->enqueue($access->club(),'test','own-original-upgrade-intent',$originalMessage,'2050-10-25 18:30:00',$access);
+    $originalJob=json_decode($output,true,16,JSON_THROW_ON_ERROR)['original_job'];
     $query=$db->prepare('SELECT ciphertext FROM native_delivery_jobs WHERE id=?');$query->execute([$originalJob]);$originalCipher=$query->fetchColumn();
     $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN); sort($tables);
     $originalHash=ownOriginalDatabaseHash($db,$tables);
@@ -196,6 +205,7 @@ try {
     upgradeCheck($schemaDifferences===[]&&ownOriginalRowsHash($db,$contentLayout,$contentFilter)===$contentHash && (int)$db->query('SELECT COUNT(*) FROM native_press_messages')->fetchColumn()===0,'upgrade preserves every original cell and key, matches all declared additions and changes only reviewed role nullability');
     $query=$db->prepare('SELECT ciphertext,status FROM native_delivery_jobs WHERE id=?');$query->execute([$originalJob]);$retainedJob=$query->fetch();
     upgradeCheck($retainedJob['ciphertext']===$originalCipher && $retainedJob['status']==='pending' && \Kulturhus\Native\Shared\SecretBox::fromFile($root.'/private/private.key')->open('job:'.$access->club().':'.$originalJob,$retainedJob['ciphertext'])===$originalMessage,'actual pending encrypted native mail keeps original bytes, due state and restored original key');
+    upgradeCheck((int)$db->query('SELECT COUNT(*) FROM native_newsletter_pdf_parts')->fetchColumn()===0,'package upgrade initializes the private mail archive without rewriting old jobs');
     upgradeCheck(\Kulturhus\Native\Communication\DocumentAttachments::installed($db)&&(int)$db->query('SELECT COUNT(*) FROM native_communication_documents')->fetchColumn()===0,'actual older module upgrade adds empty private newsletter-PDF association without exposing website documents');
     upgradeCheck(\Kulturhus\Native\Communication\EditionSaveRequests::installed($db)&&(int)$db->query('SELECT COUNT(*) FROM native_communication_save_requests')->fetchColumn()===0,'actual older communication upgrade adds empty durable edition-save ledger without inventing originals');
     upgradeCheck($auth->resolve($originalLogin['session_token'])['actor_id']===$access->user()['id'] && $subscribers->get($originalSubscriber['id'])['name']==='Original consenting reader','actual original native session and written consent still work after whole package upgrade');

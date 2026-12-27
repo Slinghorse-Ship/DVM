@@ -36,7 +36,7 @@ final class RuntimeSchema
                 "CREATE TABLE IF NOT EXISTS native_image_capabilities(token_hash CHAR(64) PRIMARY KEY,club_id VARCHAR(64) NOT NULL,image_id CHAR(32) NOT NULL,format VARCHAR(8) NOT NULL DEFAULT 'png',expires_at DATETIME NULL)",
                 "CREATE TABLE IF NOT EXISTS native_club_settings (club_id VARCHAR(64) PRIMARY KEY, version INT NOT NULL, payload JSON NOT NULL, updated_by VARCHAR(64) NOT NULL, updated_at DATETIME NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS native_private_settings (club_id VARCHAR(64) NOT NULL, purpose VARCHAR(24) NOT NULL, version INT NOT NULL, ciphertext MEDIUMTEXT NOT NULL, updated_by VARCHAR(64) NOT NULL, PRIMARY KEY(club_id,purpose))",
-                "CREATE TABLE IF NOT EXISTS native_delivery_jobs (id CHAR(32) PRIMARY KEY, club_id VARCHAR(64) NOT NULL, dedupe CHAR(64) NOT NULL, kind VARCHAR(24) NOT NULL, actor_id VARCHAR(64) NOT NULL, authority VARCHAR(16) NOT NULL, capability VARCHAR(24) NOT NULL, due_at DATETIME NOT NULL, status VARCHAR(24) NOT NULL, ciphertext MEDIUMTEXT NOT NULL, attempts INT NOT NULL DEFAULT 0, external_id VARCHAR(200) NULL, reason VARCHAR(64) NULL, started_at DATETIME NULL, completed_at DATETIME NULL, UNIQUE(club_id,dedupe), INDEX(status,due_at))",
+                "CREATE TABLE IF NOT EXISTS native_delivery_jobs (id CHAR(32) PRIMARY KEY, club_id VARCHAR(64) NOT NULL, dedupe CHAR(64) NOT NULL, kind VARCHAR(24) NOT NULL, actor_id VARCHAR(64) NOT NULL, authority VARCHAR(16) NOT NULL, capability VARCHAR(24) NOT NULL, due_at DATETIME NOT NULL, status VARCHAR(24) NOT NULL, ciphertext MEDIUMTEXT NOT NULL, attempts INT NOT NULL DEFAULT 0, external_id VARCHAR(200) NULL, reason VARCHAR(64) NULL, started_at DATETIME NULL, completed_at DATETIME NULL, recipient_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL, UNIQUE(club_id,dedupe), INDEX(status,due_at))",
                 "CREATE TABLE IF NOT EXISTS native_delivery_sources (job_id CHAR(32) PRIMARY KEY, club_id VARCHAR(64) NOT NULL, module VARCHAR(24) NOT NULL, item_id CHAR(32) NOT NULL, item_version INT NOT NULL, INDEX(club_id,module,item_id), FOREIGN KEY(job_id) REFERENCES native_delivery_jobs(id) ON DELETE CASCADE)",
                 "CREATE TABLE IF NOT EXISTS native_newsletter_blocks (club_id VARCHAR(64) NOT NULL, email_hash CHAR(64) NOT NULL, created_at DATETIME NOT NULL, PRIMARY KEY(club_id,email_hash))",
                 "CREATE TABLE IF NOT EXISTS native_newsletter_rates (club_id VARCHAR(64) NOT NULL, fingerprint CHAR(64) NOT NULL, bucket BIGINT NOT NULL, count INT NOT NULL, PRIMARY KEY(club_id,fingerprint,bucket))",
@@ -60,7 +60,15 @@ final class RuntimeSchema
             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='native_delivery_jobs'
             GROUP BY INDEX_NAME")->fetchAll(PDO::FETCH_KEY_PAIR);
         $add = [];
+        $recipient = Db::run($db, "SELECT COLUMN_TYPE,COLLATION_NAME,IS_NULLABLE FROM information_schema.columns
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='native_delivery_jobs' AND COLUMN_NAME='recipient_key'")->fetch(PDO::FETCH_NUM);
+        if (!$recipient) {
+            $add[] = 'ADD COLUMN recipient_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL';
+        } elseif ($recipient !== ['char(64)','ascii_bin','YES']) {
+            throw new \DomainException('Abweichender Empfängerschlüssel für Versandaufträge.');
+        }
         foreach ([
+            'delivery_recipient' => 'club_id,recipient_key,kind,id',
             'delivery_club_due' => 'club_id,status,due_at,id,kind',
             'delivery_club_started' => 'club_id,status,started_at,id,kind',
         ] as $name => $columns) {

@@ -273,8 +273,14 @@ final class Permissions
             $fields='f.*,1 AS _end_menu_fields,';
             $join=" JOIN ($projection) f ON TRUE ";
         }
-        $sql="SELECT {$fields}".self::ROLE_COLUMNS." FROM actors a ".self::ROLE_JOINS."
-            $join WHERE a.id=? AND a.active=1".$lock;
+        // Background jobs and ProcessWire users must observe a disabled
+        // binding in the same statement as the role. actor_id is unique.
+        // The outer FOR SHARE also protects an existing binding when locked.
+        $checkBinding=!ProductionRuntime::nativeManager();
+        $bindingColumn=$checkBinding?',CASE WHEN pw.actor_id IS NULL THEN 1 ELSE pw.enabled END AS _binding_enabled':'';
+        $bindingJoin=$checkBinding?'LEFT JOIN processwire_identities pw ON pw.actor_id=a.id':'';
+        $sql="SELECT {$fields}".self::ROLE_COLUMNS."$bindingColumn FROM actors a ".self::ROLE_JOINS."
+            $bindingJoin $join WHERE a.id=? AND a.active=1".$lock;
         try {
             $q=$db->prepare($sql);
             $q->execute([...$parameters,$id]);
@@ -288,10 +294,9 @@ final class Permissions
         }
         if(!$a)throw new DomainException('Zugang nicht aktiv.');
         if($db instanceof MySqlDatabaseConnection)$db->checkManagerClub($a['club_id']);
-        // Disabled identity bindings also stop queued work which rechecks the actor directly.
-        if(!ProductionRuntime::nativeManager()){
-            $binding=$db->prepare('SELECT enabled FROM processwire_identities WHERE actor_id=?'.$lock);$binding->execute([$id]);$enabled=$binding->fetchColumn();
-            if($enabled!==false && !(bool)$enabled)throw new DomainException('Kontozuordnung gesperrt.');
+        if($checkBinding){
+            if(empty($a['_binding_enabled']))throw new DomainException('Kontozuordnung gesperrt.');
+            unset($a['_binding_enabled']);
         }
         return self::effectiveActor($a);
     }

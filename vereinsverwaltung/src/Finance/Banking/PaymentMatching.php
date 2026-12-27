@@ -78,7 +78,7 @@ trait PaymentMatching
     }
 
     /** Separate from actual payment dates and allocations, including on strict MySQL schemas. */
-    private static function pastSettledSql(bool $lock=false):string
+    public static function pastSettledSql(bool $lock=false):string
     {
         return "(e.kind='expense' AND e.status='open' AND INSTR(e.notes,'Vor Beginn der Kontoführung bezahlt, keine Erstattung offen · ')>0 AND
             COALESCE((SELECT h.action FROM audit_events h WHERE h.club_id=e.club_id AND h.object_id=e.id
@@ -95,14 +95,72 @@ trait PaymentMatching
         $row['payment_state']=$row['reversed_on']?'reversed':($row['status']==='cancelled'?'cancelled':($row['remaining_cents']===0?'paid':($row['allocated_cents']>0?'partial':'open')));
         return $row;
     }
+    /** Each panel may reuse one ordinary result only while the same verified
+     * page transaction is alive. Current proofs always take physical locks. */
+    private static ?\WeakMap $movementPanels=null;
+    private function movementRows(array $actor,string $panel,string $id,callable $read):array
+    {
+        if(!Permissions::verifiedPage($this->db,$this->actorId))return $read();
+        $page=$this->db->pageRead();
+        $key=[$actor['club_id'],$this->actorId,$id];
+        $saved=self::$movementPanels[$page][$panel]??null;
+        if($saved && $saved['key']===$key)return $saved['rows'];
+        $rows=$read();
+        if(count($rows)<=100){
+            self::$movementPanels??=new \WeakMap();
+            self::$movementPanels[$page]??=[];
+            self::$movementPanels[$page][$panel]=compact('key','rows');
+        }
+        return $rows;
+    }
+
+    /** The manager opens one original with shared locks before displaying
+     * return and settlement panels. The page transaction retains those locks.
+     * A write, a different source or a plain snapshot cannot supply this proof. */
+    public function originalMovement(string $id):array
+    {
+        if(!Permissions::verifiedPage($this->db,$this->actorId))return $this->transactionDetail($id,true);
+        $actor=$this->actor();
+        $row=$this->readTransactionDetail($actor,$id,true,$returned);
+        if($row['id']===$id){
+            $page=$this->db->pageRead();
+            self::$movementPanels??=new \WeakMap();
+            self::$movementPanels[$page]??=[];
+            self::$movementPanels[$page]['original']=['actor'=>$this->actorId,'row'=>$row,'returned'=>$returned];
+            // The locked original is already a complete display row. Reuse it
+            // only in this verified page and preserve MySQL SUM's decimal string
+            // for ordinary readers. Explicit current reads bypass movementRows.
+            $display=$row;
+            $display['allocated_cents']=(string)$row['allocated_cents'];
+            self::$movementPanels[$page]['movement']=[
+                'key'=>[$actor['club_id'],$this->actorId,$id],'rows'=>$display,
+            ];
+        }
+        return $row;
+    }
+
+    private function reviewedMovement(string $id,?int &$returned=null):array
+    {
+        if(!$this->db->inTransaction())throw new DomainException('Aktuelle Zahlungsprüfung benötigt einen gemeinsamen Speichervorgang.');
+        $actor=$this->actor();
+        if(Permissions::verifiedPage($this->db,$this->actorId)){
+            $saved=self::$movementPanels[$this->db->pageRead()]['original']??null;
+            if($saved && $saved['actor']===$this->actorId && $saved['row']['club_id']===$actor['club_id'] && $saved['row']['id']===$id){
+                $returned=$saved['returned'];
+                return $saved['row'];
+            }
+        }
+        return $this->readTransactionDetail($actor,$id,true,$returned);
+    }
+
     public function transactionDetail(string $id,bool $current=false):array
     {
         if($current&&!$this->db->inTransaction())throw new DomainException('Aktuelle Zahlungsprüfung benötigt einen gemeinsamen Speichervorgang.');
         $a=$this->actor();
         if($current)return $this->readTransactionDetail($a,$id,true);
-        return $this->receiptRows('movement',$id,fn()=>$this->readTransactionDetail($a,$id,false));
+        return $this->movementRows($a,'movement',$id,fn()=>$this->readTransactionDetail($a,$id,false));
     }
-    private function readTransactionDetail(array $a,string $id,bool $current):array
+    private function readTransactionDetail(array $a,string $id,bool $current,?int &$returned=null):array
     {
         $q=$this->db->prepare('SELECT t.*,a.name AS account_name,a.kind AS account_kind,'.($current?'0':$this->transactionAllocatedSql()).' AS allocated_cents,r.id AS reversed_by,r.booked_on AS reversed_on'.$this->transactionSourceColumns(true).' FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE t.club_id=? AND t.id=?'.($current?' FOR SHARE NOWAIT':''));
         $q->execute([$a['club_id'],$id]);$t=$q->fetch();if(!$t)throw new DomainException('Kontotransaktion nicht verfügbar.');
@@ -110,7 +168,7 @@ trait PaymentMatching
         if($current){$q=$this->db->prepare('SELECT cents,voided_at FROM finance_allocations FORCE INDEX (allocations_transaction) WHERE club_id=? AND transaction_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);foreach($q as$allocation)if($allocation['voided_at']===null)$t['allocated_cents']+=(int)$allocation['cents'];}
         if($current){$q=$this->db->prepare('SELECT cents FROM finance_internal_movements WHERE club_id=? AND (outgoing_id=? OR incoming_id=?) AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id,$id]);foreach($q as $movement)$t['allocated_cents']+=(int)$movement['cents'];}
         if($current&&self::excessReturnsAvailable($this->db)){$q=$this->db->prepare('SELECT cents FROM finance_excess_returns WHERE club_id=? AND (source_id=? OR returned_id=?) AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id,$id]);foreach($q as $movement)$t['allocated_cents']+=(int)$movement['cents'];}
-        if($current){$partial=PaymentFundingLedger::counter($this->db,$a['club_id'],$id,true);$t['allocated_cents']+=$partial['cents'];}
+        if($current){$partial=PaymentFundingLedger::counter($this->db,$a['club_id'],$id,true);$returned=(int)$partial['cents'];$t['allocated_cents']+=$returned;}
         $t['remaining_cents']=($t['reversal_of']||$t['reversed_on'])?0:abs((int)$t['cents'])-(int)$t['allocated_cents'];return $t;
     }
     public function transactions(array $filter=[]):array
@@ -130,11 +188,16 @@ trait PaymentMatching
     public function allocations(string $id,bool $byTransaction=false,bool $current=false):array
     {
         if($current&&!$this->db->inTransaction())throw new DomainException('Aktuelle Zahlungsprüfung benötigt einen gemeinsamen Speichervorgang.');
-        $a=$this->actor();if($byTransaction)$this->transactionDetail($id,$current);elseif($current)$this->currentEntry($id);else $this->entry($id);
+        $a=$this->actor();
+        if($byTransaction){
+            if($current)$this->reviewedMovement($id);
+            else $this->transactionDetail($id);
+        }elseif($current)$this->currentEntry($id);
+        else $this->entry($id);
         if($current)return $this->readAllocations($a,$id,$byTransaction,true);
-        if(!$byTransaction && $this->emptyReceiptPanel($id,'allocations'))return [];
-        return $this->receiptRows($byTransaction?'movement_links':'receipt_links',$id,
-            fn()=>$this->readAllocations($a,$id,$byTransaction,false));
+        if($byTransaction)return $this->movementRows($a,'movement_links',$id,fn()=>$this->readAllocations($a,$id,true,false));
+        if($this->emptyReceiptPanel($id,'allocations'))return [];
+        return $this->receiptRows('receipt_links',$id,fn()=>$this->readAllocations($a,$id,false,false));
     }
     private function readAllocations(array $a,string $id,bool $byTransaction,bool $current):array
     {
@@ -172,7 +235,12 @@ trait PaymentMatching
     }
     public function allocate(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key):string
     {
-        $id=$this->transaction(fn()=>$this->insertAllocation($transactionId,$transactionVersion,$entryId,$entryVersion,$amount,$key));
+        try{
+            $id=$this->transaction(fn()=>$this->insertAllocation($transactionId,$transactionVersion,$entryId,$entryVersion,$amount,$key,standalone:true));
+        }catch(\PDOException $busy){
+            if($this->db->inTransaction() || !in_array((int)($busy->errorInfo[1]??0),[1205,1213,3572],true))throw $busy;
+            throw new DomainException('Umsatz oder Beleg wird gerade bearbeitet. Bitte erneut prüfen.',409,$busy);
+        }
         DonationPreparation::afterSource($this->db,$this->actorId,'entry',$entryId);return $id;
     }
     /** Restricted to the displayed contacts. A family shares one allocation total. */
@@ -365,10 +433,17 @@ trait PaymentMatching
         $this->actor(true);
         return $this->insertAllocation($transactionId,$transactionVersion,$entryId,$entryVersion,$amount,$key);
     }
-    private function insertAllocation(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key):string
+    private function insertAllocation(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key,bool $standalone=false):string
     {
-        $a=$this->actor();self::requestKey($key);$cents=self::cents($amount);
-        $this->lockMovements([$transactionId]);$t=$this->transactionDetail($transactionId,true);$e=$this->currentEntry($entryId);
+        $a=$this->actor(true);self::requestKey($key);$cents=self::cents($amount);
+        // A standalone allocation only changes this movement and its receipt.
+        // transactionDetail locks the joined account FOR SHARE. Cash closures
+        // and composite operations still need exclusive account coordination.
+        $account=$this->lockMovementRow($a['club_id'],$transactionId);
+        if(!$standalone)$this->lockMovementAccount($account);
+        $t=$this->transactionDetail($transactionId,true);
+        if($standalone&&$t['account_kind']==='cash')$this->lockMovementAccount($account);
+        $e=$this->currentEntry($entryId);
         $fundingBefore=null;if(PaymentFundingLedger::hasBasis($this->db,$a['club_id'],$entryId,true)){$q=$this->db->prepare('SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE NOWAIT');$q->execute([$a['club_id'],$entryId]);$e=$this->currentEntry($entryId);$fundingBefore=PaymentFundingLedger::entry($this->db,$a['club_id'],$entryId,(int)$e['amount_cents'],true);}
         $q=$this->db->prepare('SELECT * FROM finance_allocations WHERE club_id=? AND request_key=?');$q->execute([$a['club_id'],$key]);
         if($old=$q->fetch()){

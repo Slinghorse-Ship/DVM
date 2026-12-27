@@ -94,15 +94,45 @@ final class Campaigns
             ]
             : null;
     }
+    /** A single edition owns the plan and all its delivery jobs. No club-wide writer lock. */
+    public function schedule(string $id,string $at,int $version):int
+    {
+        $due=Content::time($at);
+        return Db::rowLocked($this->db,function()use($id,$at,$version,$due):int{
+            $work=new Workspace($this->db,$this->access,'newsletter',$this->mediaRoot);
+            $work->schedule($id,$at,$version);
+            $jobs=$this->queueLocked($id,$due,null);
+            if (!$jobs) throw new \DomainException('Für diese Zielgruppe sind noch keine bestätigten Empfänger vorhanden.');
+            return count($jobs);
+        });
+    }
+
+    private function scheduledRecipients(array $item,string $due):?array
+    {
+        if ($item['status']!=='scheduled') return null;
+        $row=Db::run($this->db,"SELECT JSON_EXTRACT(payload,'$.recipient_ids') AS recipients
+            FROM khn_newsletter_jobs WHERE club_id=? AND item_id=? AND item_version=? AND due_at=?
+            AND status IN ('pending','ready') FOR SHARE",[$item['club_id'],$item['id'],$item['version'],$due])->fetchColumn();
+        $ids=is_string($row)?json_decode($row,true,8,JSON_THROW_ON_ERROR):null;
+        if (!is_array($ids)||!array_is_list($ids)) throw new \DomainException('Versandauswahl erneut prüfen.');
+        foreach ($ids as $id) Content::id($id);
+        return $ids;
+    }
+
     public function queue(
         string $id,
         string $due,
         ?string $testEmail = null,
     ): array {
+        return Db::atomic($this->db,fn()=>$this->queueLocked($id,$due,$testEmail));
+    }
+
+    private function queueLocked(string $id,string $due,?string $testEmail):array
+    {
         $item = (new Workspace($this->db, $this->access, "newsletter"))->get(
-            $id,
+            $id,true,
         );
-        $this->access->require(
+        $actor=$this->access->require(
             "newsletter",
             $testEmail === null ? "publish" : "edit",
         );
@@ -113,7 +143,8 @@ final class Campaigns
         ) {
             throw new \DomainException("Aktuelle Ausgabe benötigt Freigabe.");
         }
-        $club = $this->access->club();
+        $club=$actor['club_id'];
+        if ($item['club_id']!==$club) throw new \DomainException('Falscher Verein.');
         $digest = Digests\Plans::edition($this->db, $club, $id);
         if ($testEmail === null && $digest) {
             Digests\Plans::guard($this->db, $club, $digest);
@@ -138,6 +169,64 @@ final class Campaigns
         if ($origin === "") {
             throw new \DomainException("Vereinsdomain fehlt.");
         }
+        if ($testEmail!==null) {
+            $email=Content::email($testEmail);
+            if ($item['document_attachments']??[]) {
+                // The edition is locked. A repeated test must not create orphaned mail copies.
+                $hash=hash('sha256','test:'.$id.':'.$item['version'].':'.$email);
+                $previous=Db::run($this->db,"SELECT id FROM native_delivery_jobs
+                    WHERE club_id=? AND kind='test' AND dedupe=? FOR SHARE",[$club,$hash])->fetchColumn();
+                if ($previous!==false) return [$previous];
+            }
+            $render=$this->renderer($item,$digest,$email);
+            return [(new Outbox($this->db,$this->box))->enqueue(
+                $club,'test',$id.':'.$item['version'].':'.$email,$render(['email'=>$email],''),$due,$this->access,'edit'
+            )];
+        }
+
+        $subscribers=new Subscribers($this->db,$this->access);
+        $jobs=[];
+        $render=$batch=null;
+        $selection=$this->scheduledRecipients($item,$due);
+        foreach ($subscribers->campaignPages($club,$item['audience'],$selection) as $rows) {
+            $keys=[];
+            foreach ($rows as $row) {
+                $keys[$row['id']]=hash('sha256','campaign:'.$id.':'.$item['version'].':'.$row['id']);
+            }
+            $marks=implode(',',array_fill(0,count($keys),'?'));
+            // The locked edition serializes two scheduling attempts. Keep every accepted original,
+            // including sent, uncertain and cancelled jobs, without issuing unused unsubscribe links.
+            $existing=Db::run($this->db,"SELECT dedupe,id FROM native_delivery_jobs
+                WHERE club_id=? AND kind='campaign' AND dedupe IN ($marks) FOR SHARE",
+                [$club,...array_values($keys)])->fetchAll(PDO::FETCH_KEY_PAIR);
+            foreach ($rows as $row) {
+                $key=$keys[$row['id']];
+                if (isset($existing[$key])) {
+                    $jobs[]=$existing[$key];
+                    continue;
+                }
+                $batch??=new \Kulturhus\Native\Delivery\CampaignBatch($this->db,$this->box,$this->access,$item,$due);
+                $render??=$this->renderer($item,$digest,null);
+                $token=bin2hex(random_bytes(32));
+                $message=$render($row,$origin.'/newsletter/abmelden/?token='.$token);
+                $jobs[]=$batch->add($key,hash('sha256',$token),$message);
+            }
+            $batch?->flush();
+        }
+        // Recheck the session after rendering large editions, before committing any jobs.
+        if ($jobs) {
+            foreach (['publish','manage'] as $right) {
+                if ($this->access->require('newsletter',$right)['club_id']!==$club) throw new \DomainException('Falscher Verein.');
+            }
+        }
+        return $jobs;
+    }
+
+    /** Freeze one original only when a new message is actually needed. */
+    private function renderer(array $item,?array $digest,?string $testEmail):\Closure
+    {
+        $club=$item['club_id'];
+        $id=$item['id'];
         $link = $this->viewLink($id, $testEmail !== null);
         parse_str((string) parse_url($link, PHP_URL_QUERY), $query);
         $snapshot = self::publicView($this->db, $club, $query["token"])["item"];
@@ -146,31 +235,14 @@ final class Campaigns
         $snapshotHash=Db::run($this->db,'SELECT SHA2(snapshot_json,256) FROM native_campaign_views WHERE club_id=? AND token_hash=?',[$club,$viewHash])->fetchColumn();
         if(!is_string($snapshotHash)||!preg_match('/\A[a-f0-9]{64}\z/D',$snapshotHash))throw new \DomainException('Ursprüngliche Newsletterfassung prüfen.');
         $snapshot["browser_url"] = $link;
-        $recipients =
-            $testEmail !== null
-                ? [["id" => null, "email" => Content::email($testEmail)]]
-                : array_map(
-                    fn($r) => (new Subscribers($this->db, $this->access))->get(
-                        $r["id"],
-                    ),
-                    (new Subscribers($this->db, $this->access))->eligible(
-                        $item["audience"],
-                    ),
-                );
         $documents=($item['document_attachments']??[])?(new DocumentAttachments($this->db,$this->access,$this->mediaRoot??throw new \DomainException('PDF-Speicher fehlt.')))->freeze($item['document_attachments'],$testEmail!==null):[];
-        $ids = [];
-        foreach ($recipients as $recipient) {
-            $unsubscribe =
-                $testEmail !== null
-                    ? ""
-                    : $origin .
-                        "/newsletter/abmelden/?token=" .
-                        (new NewsletterGateway(
-                            $this->db,
-                            $club,
-                            $this->box,
-                        ))->unsubscribeToken($recipient["id"]);
-            $body = Content::preview($snapshot);
+        if ($documents) $documents=(new EditionPdfs($this->db,$this->box))->store($club,$viewHash,$documents);
+        $preview=Content::preview($snapshot);
+        $designed=isset($snapshot['_mail_design'])?Content::preview($snapshot,null,false,false):null;
+        return static function(array $recipient,string $unsubscribe) use (
+            $item,$digest,$testEmail,$id,$link,$viewHash,$snapshotHash,$snapshot,$documents,$preview,$designed
+        ):array {
+            $body=$preview;
             $body .=
                 '<p><a href="' .
                 htmlspecialchars($link, ENT_QUOTES) .
@@ -185,7 +257,7 @@ final class Campaigns
                     "<p>TESTVORSCHAU · keine wirksame Abmeldung</p>" . $body;
             }
             $plainBody=$body;
-            if(isset($snapshot['_mail_design']))$body=MailDesign::newsletter($snapshot,Content::preview($snapshot,null,false,false),$link,$unsubscribe,$testEmail!==null);
+            if($designed!==null)$body=MailDesign::newsletter($snapshot,$designed,$link,$unsubscribe,$testEmail!==null);
             $p = [
                 'newsletter_original'=>['item'=>$id,'version'=>(int)$item['version'],'view_hash'=>$viewHash,'snapshot_sha256'=>$snapshotHash],
                 "to" => $recipient["email"],
@@ -206,7 +278,8 @@ final class Campaigns
                         : [],
             ];
             if(!empty($snapshot['_mail_design']['logo_png']))$p['logo_png']=$snapshot['_mail_design']['logo_png'];
-            if($documents)$p['document_attachments']=$documents;
+            // A non-list marker makes an older MIME builder stop instead of silently omitting PDFs.
+            if ($documents) $p['document_attachments']=['archive_v1'=>$documents];
             if ($testEmail === null && $digest) {
                 $p["digest"] = [
                     "item_id" => $id,
@@ -229,22 +302,10 @@ final class Campaigns
                     ],
                 ];
             }
-            $ids[] = (new Outbox($this->db, $this->box))->enqueue(
-                $club,
-                $testEmail === null ? "campaign" : "test",
-                $id .
-                    ":" .
-                    $item["version"] .
-                    ":" .
-                    ($recipient["id"] ?? $recipient["email"]),
-                $p,
-                $due,
-                $this->access,
-                $testEmail === null ? "publish" : "edit",
-            );
-        }
-        return $ids;
+            return $p;
+        };
     }
+
     public function remind(string $subscriber): string
     {
         return (new ConfirmationReminders(

@@ -16,7 +16,7 @@ final class AssignmentRepository
     {
         $own=!$this->db->inTransaction();
         try{
-            if($own)$this->db->beginTransaction();
+            if($own)$this->db->exec('START TRANSACTION READ ONLY');
             $result=$operation();
             if($own)$this->db->commit();
             return$result;

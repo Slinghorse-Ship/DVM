@@ -56,6 +56,73 @@ class LocalAcceptance(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return release.run(self.root, self.output, [step or self.step()], ['core'], **kwargs)
 
+    def test_parallel_runs_have_separate_invoice_validator_locks(self):
+        config_dir = self.base / 'invoice-private/runtime-config'
+        config_dir.mkdir(parents=True)
+        config = {'java': '/java', 'jar': '../validator.jar', 'repository': 'repository',
+                  'scenarios': 'repository/scenarios.xml', 'python': 'py', 'packages': 'pkgs',
+                  'workdir': 'shared', 'validator_sha256': 'unchanged'}
+        for name in ('kosit', 'hybrid'):
+            (config_dir / (name + '.json')).write_text(json.dumps(config))
+        seen = set()
+        for attempt in ('v2', 'v3'):
+            temp = self.base / attempt
+            temp.mkdir()
+            with patch.dict(os.environ, {'DVM_LOCAL_RUNTIME': str(self.base)}, clear=True):
+                env = release.full_environment(self.root, self.step(), self.base, temp)
+            for name in ('kosit', 'hybrid'):
+                path = Path(env['VEREIN_' + name.upper() + '_RUNTIME'])
+                copy = json.loads(path.read_text())
+                self.assertEqual(copy['java'], '/java')
+                self.assertEqual(copy['jar'], str(config_dir / '../validator.jar'))
+                self.assertEqual(copy['validator_sha256'], config['validator_sha256'])
+                work = Path(copy['workdir'])
+                self.assertTrue(work.is_dir() and work.parent == temp)
+                self.assertNotIn(work, seen)
+                seen.add(work)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads((config_dir / (name + '.json')).read_text()), config)
+        override = {'DVM_LOCAL_RUNTIME': str(self.base), 'VEREIN_KOSIT_RUNTIME': 'explicit.json',
+                    'VEREIN_HYBRID_RUNTIME': 'explicit-hybrid.json'}
+        release.isolate_invoice_validators(override, self.base)
+        self.assertEqual(override['VEREIN_KOSIT_RUNTIME'], 'explicit.json')
+        self.assertEqual(override['VEREIN_HYBRID_RUNTIME'], 'explicit-hybrid.json')
+
+    def test_direct_native_run_isolates_defaults_preserves_override_and_cleans_up_on_failure(self):
+        (self.root / 'tools/ci/local-release.py').write_text((HERE / 'local-release.py').read_text())
+        (self.root / 'tools/cloud').mkdir()
+        (self.root / 'tools/cloud/start-test-databases.py').write_text('')
+        config_dir = self.base / 'invoice-private/runtime-config'
+        config_dir.mkdir(parents=True)
+        config = {'java': '/java', 'jar': 'validator.jar', 'repository': 'repo',
+                  'scenarios': 'repo/scenarios.xml', 'workdir': 'shared'}
+        (config_dir / 'kosit.json').write_text(json.dumps(config))
+        (self.base / 'bin').mkdir()
+        php = self.base / 'bin/php'
+        php.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+file = Path(os.environ['VEREIN_KOSIT_RUNTIME'])
+assert Path(json.loads(file.read_text())['workdir']).is_dir()
+assert os.environ['VEREIN_HYBRID_RUNTIME'] == 'explicit.json'
+print(file)
+sys.exit(23)
+""")
+        php.chmod(0o700)
+        env = {'DVM_LOCAL_RUNTIME': str(self.base), 'PATH': os.environ['PATH'],
+               'VEREIN_HYBRID_RUNTIME': 'explicit.json', 'TMPDIR': str(self.base)}
+        paths = []
+        for _ in range(2):
+            result = subprocess.run(['bash','tools/ci/local-native.sh','--core','owned'],
+                                    cwd=self.root, env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 23, result.stderr)
+            path = Path(result.stdout.strip())
+            self.assertEqual(path.parent.parent, self.base)
+            self.assertFalse(path.parent.exists())
+            paths.append(path)
+        self.assertNotEqual(*paths)
+        self.assertEqual(json.loads((config_dir / 'kosit.json').read_text()), config)
+
     def test_all_registrations_and_installation_are_present_once(self):
         steps = release.plan()
         registry = release.registration(release.ROOT)

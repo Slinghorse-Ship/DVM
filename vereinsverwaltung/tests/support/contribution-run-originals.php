@@ -24,7 +24,21 @@ function ownContributionRunOriginals(PDO $db,callable $check,array $f,array $fai
             $calls[]=compact('to','subject','text','html','attachments');return true;
         };
         $url='https://owned-contribution.example.invalid';
-        $sent=$worker->dispatch($url,$capture,$input['data']['day']);
+        $other=\Kulturhus\Native\TestSupport::db();
+        $other->beginTransaction();
+        try{
+            $first=Db::run($db,"SELECT * FROM contribution_deliveries WHERE club_id=? AND actor_id=? AND status='pending'
+                ORDER BY scheduled_for,created_at,id LIMIT 1",[$club,$actor])->fetch();
+            $locked=Db::run($other,'SELECT * FROM contribution_deliveries WHERE club_id=? AND id=? FOR UPDATE',[$club,$first['id']])->fetch();
+            $sent=$worker->dispatch($url,$capture,$input['data']['day']);
+            $afterLock=Db::run($db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND id=?',[$club,$first['id']])->fetch();
+            $check($first===$locked&&$first===$afterLock&&$sent===3&&count($calls)===3
+                &&!in_array($first['recipient_email'],array_column($calls,'to'),true)&&!$db->inTransaction(),
+                'locked first approved job stays byte-identical while all three available jobs of the same author finish');
+        }finally{if($other->inTransaction())$other->rollBack();}
+        $sent+=$worker->dispatch($url,$capture,$input['data']['day']);
+        $check(count(array_unique(array_column($calls,'to')))===4&&$calls[3]['to']===$first['recipient_email'],
+            'the next worker picks up only the previously locked delivery once');
         $check($sent===4&&count($calls)===4&&!in_array('own-commit-loss@example.invalid',array_column($calls,'to'),true),
             'single author dispatch leaves the other author’s approved reminder untouched');
         $sent+=ContributionReminders::dispatchApproved($db,$club,$url,$capture,$input['data']['day']);

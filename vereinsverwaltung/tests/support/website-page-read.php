@@ -55,6 +55,27 @@ use Kulturhus\Verein\Database;
         Db::run($db, 'UPDATE native_users SET active=1,club_id=? WHERE id=?', [str_repeat('f',64),$id]);
         $check($request($connection)[0]===403, 'public actor of another club rejected');
         Db::run($db, 'UPDATE native_users SET club_id=? WHERE id=?', [$nativeClub,$id]);
+        foreach ([$db,$connection] as $source) {
+            $scope=WebsitePageAccess::begin($source,$club,$id);
+            try {
+                $check($scope->club()===$nativeClub,'CMS read grant is bound to the correct club');
+                $writeRejected=false;
+                try { Db::run($source,'UPDATE native_users SET active=active WHERE id=?',[$id]); }
+                catch (PDOException $error) { $writeRejected=(int)($error->errorInfo[1]??0)===1792; }
+                $check($writeRejected,'SQL prevents writes during the CMS read');
+            } finally { $scope->finish(); }
+            $check(!$source->inTransaction() && WebsitePageAccess::snapshot($source)===null,'read scope has ended');
+            $other=WebsitePageAccess::begin($source,$club,$id);
+            try {
+                try { $scope->user(); $check(false,'expired CMS reader'); } catch (DomainException) {}
+                $check($other->user()['id']===$id,'fresh read can reuse the connection');
+            } finally { $other->finish(); }
+            $source->beginTransaction();
+            try {
+                try { WebsitePageAccess::begin($source,$club,$id); $check(false,'cannot join an existing transaction'); } catch (LogicException) {}
+                $check($source->inTransaction(),'the caller retains its transaction');
+            } finally { $source->rollBack(); }
+        }
         $connection->beginPageRead();
         $reader = new WebsitePageAccess($connection,$club);
         $selects = static fn() => (int)$connection->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);

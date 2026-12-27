@@ -82,5 +82,6 @@ foreach([1,2,3,20000] as $last)foreach(array_unique([1,min(2,$last),$last]) as $
         check(in_array((string)$target,$matches[1],true),'available first, previous, next and last pages stay reachable');
 }
 $choice=managerPageSelect('draft_page','17',1000000);
+check(str_contains($choice,' data-select-native'),'page choice stays a native selector regardless of label and option count');
 check(substr_count($choice,'<option')<27&&str_contains($choice,'value="17" selected')&&str_contains($choice,'value="1000000"'),'large draft catalogues have bounded selectable pages');
 echo "$n menu and role checks passed\n";

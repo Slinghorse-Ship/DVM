@@ -39,7 +39,9 @@ try {
     }
     $nativeMediaRoot=(string)getenv('KH_NATIVE_MANAGER_MEDIA_ROOT');
     if($nativeMediaRoot===''||!is_dir($nativeMediaRoot))throw new RuntimeException('Privater Medienspeicher fehlt.');
-    if ($personalBadge || $personalSupplierOptions) {
+    $videoPreview=($_GET['native_endpoint']??null)==='social-video'
+        && in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true);
+    if ($personalBadge || $personalSupplierOptions || $videoPreview) {
         // This response never writes flash or draft state. Other tabs may proceed.
         if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
     } else {

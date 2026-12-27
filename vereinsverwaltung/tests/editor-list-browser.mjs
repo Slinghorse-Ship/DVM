@@ -143,6 +143,12 @@ try {
         JSON.stringify(expected),
       width + " edit changes exactly its selected original value",
     );
+    await select.selectOption("3");
+    check(
+      (await editor.locator("[data-editor-field=media_ref]").inputValue()) === "" &&
+        (await editor.locator("[data-editor-field=url]").inputValue()) === "",
+      width + " event without an optional photo or link shows empty controls",
+    );
     await select.selectOption("50");
     await editor.locator("[data-editor-field=text]").fill("");
     await select.selectOption("99");

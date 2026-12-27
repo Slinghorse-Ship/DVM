@@ -71,6 +71,19 @@ export VEREIN_PYTHON="${VEREIN_PYTHON:-$task_runtime/invoice-runtime/python/run}
 task_ocr="$task_repo/.local/vereinsverwaltung/ocr-runtime.json"
 if [[ ! -f "$task_ocr" ]]; then task_ocr="$task_runtime/invoice-private/runtime-config/ocr.json"; fi
 export VEREIN_OCR_RUNTIME="${VEREIN_OCR_RUNTIME:-$task_ocr}"
+# Direct local suites need the same private validator locks as release attempts.
+if [[ "${GITHUB_ACTIONS:-}" != true && ( -z "${VEREIN_KOSIT_RUNTIME:-}" || -z "${VEREIN_HYBRID_RUNTIME:-}" ) ]]; then
+  task_validator_dir=$(mktemp -d -- "${TMPDIR:-/tmp}/dvm-local-validators.XXXXXXXX")
+  trap 'rm -rf -- "$task_validator_dir"' EXIT
+  python3 - "$task_validator_dir" <<'PY'
+import os, runpy, sys
+from pathlib import Path
+isolate = runpy.run_path('tools/ci/local-release.py')['isolate_invoice_validators']
+isolate(os.environ, Path(sys.argv[1]).resolve())
+PY
+  if [[ -f "$task_validator_dir/kosit.json" ]]; then export VEREIN_KOSIT_RUNTIME="$task_validator_dir/kosit.json"; fi
+  if [[ -f "$task_validator_dir/hybrid.json" ]]; then export VEREIN_HYBRID_RUNTIME="$task_validator_dir/hybrid.json"; fi
+fi
 export VEREIN_KOSIT_RUNTIME="${VEREIN_KOSIT_RUNTIME:-$task_runtime/invoice-private/runtime-config/kosit.json}"
 export VEREIN_HYBRID_RUNTIME="${VEREIN_HYBRID_RUNTIME:-$task_runtime/invoice-private/runtime-config/hybrid.json}"
 export PLAYWRIGHT_MODULE="${PLAYWRIGHT_MODULE:-$task_runtime/browser/node_modules/playwright/index.mjs}"
@@ -109,6 +122,7 @@ if [[ "$task_mode" == --components || "$task_mode" == --browsers || "$task_mode"
   node vereinsverwaltung/tests/photo-import-browser.mjs
   node vereinsverwaltung/tests/photo-editor-browser.mjs
   node vereinsverwaltung/tests/editor-list-browser.mjs
+  node vereinsverwaltung/tests/manager-navigation-assets.mjs
   node native-app/tests/native-client-browser.mjs
 fi
 if [[ "$task_mode" == --browsers || "$task_mode" == --all ]]; then
@@ -152,6 +166,7 @@ if [[ "$task_mode" == --browsers || "$task_mode" == --all ]]; then
     DVM_BANK_IMPORT_CORRECTIONS_BROWSER:native-bank-import-corrections \
     DVM_BANK_IMPORT_REVIEW_BROWSER:native-bank-import-review \
     DVM_BANK_RECEIPT_BROWSER:native-bank-receipt-flow \
+    DVM_CASH_SETTLEMENT_BROWSER:native-bank-receipt-flow \
     DVM_BANK_CATALOGUE_BROWSER:native-bank-catalogue \
     DVM_BANK_LEDGER_BROWSER:native-bank-ledger-interface \
     DVM_BANK_ACCOUNT_BROWSER:native-bank-account-interface \
@@ -173,6 +188,7 @@ if [[ "$task_mode" == --browsers || "$task_mode" == --all ]]; then
     DVM_OUTGOING_ELECTRONIC_BROWSER:native-outgoing-electronic-interface \
     DVM_XINVOICE_BROWSER:native-xinvoice-interface \
     DVM_DONATION_FORM_BROWSER:native-donation-form-interface \
+    DVM_DONATION_SIGNING_BROWSER:native-donation-form-interface \
     DVM_DONOR_CONTACT_BROWSER:native-donor-contact-interface \
     DVM_GOODS_DONATION_BROWSER:native-goods-donation-interface \
     DVM_FINANCE_REPORT_BROWSER:native-finance-report-interface \
@@ -184,6 +200,7 @@ if [[ "$task_mode" == --browsers || "$task_mode" == --all ]]; then
     DVM_INVOICE_OVERVIEW_BROWSER:native-invoice-overview \
     DVM_INVOICE_ARCHIVE_BROWSER:native-invoice-archive-interface \
     DVM_TASK_HELP_BROWSER:native-task-help \
+    DVM_MENU_PAGES_BROWSER:native-task-help \
     DVM_INVOICE_ASSIGNMENT_BROWSER:native-invoice-assignment \
     DVM_INVOICE_GUIDANCE_BROWSER:native-invoice-guidance \
     DVM_INVOICE_PAYMENT_REPORTS_BROWSER:native-invoice-payment-reports \
@@ -478,6 +495,9 @@ if [[ "$task_mode" == --browsers || "$task_mode" == --all ]]; then
     DVM_RECOVERY_CATALOGUE_BROWSER:native-media-recovery-catalogue; do
     if [[ "$task_case" == DVM_RASTER_PHOTOS_BROWSER:native-raster-photo-fallback ]]; then
       env DVM_RASTER_PHOTOS_BROWSER=1 DVM_RASTER_WEBSPACE_HTTP=1 php vereinsverwaltung/tests/ci-native.php native-raster-photo-fallback
+    elif [[ "$task_case" == DVM_BANK_RECEIPT_BROWSER:native-bank-receipt-flow ]]; then
+      # Settlement has its own disposable database in the complete run.
+      env DVM_BANK_RECEIPT_BROWSER=1 DVM_CASH_SETTLEMENT_BROWSER=0 php vereinsverwaltung/tests/ci-native.php native-bank-receipt-flow
     elif [[ "$task_case" == DVM_K_LEGACY_BROWSER:native-k-browser ]]; then
       env -u DVM_K_BROWSER_CASE DVM_K_LEGACY_BROWSER=1 php vereinsverwaltung/tests/ci-native.php native-k-browser
     else

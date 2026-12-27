@@ -65,6 +65,29 @@ final class OccasionForm
   if($draft['editing'])throw new DomainException('Regelbearbeitung speichert keine Jubiläumsregeln.',422);
   return Registry::rulesFromForm(array_column($draft['rows'],'name'),array_column($draft['rows'],'duration'),array_column($draft['rows'],'unit'));
  }
+ /** Only redisplay user-facing values. Never expose tokens, internal IDs or arbitrary request fields. */
+ public static function rejectedValues(array $query,array $post):array
+ {
+  $values=[];
+  $fields=[
+   'q'=>'Name suchen','from'=>'Stichtag von','to'=>'Stichtag bis','size'=>'Pro Seite',
+   'enabled'=>'Favorit','version'=>'Jubiläumsregeln','rule_name'=>'Jubiläumsregeln',
+   'rule_duration'=>'Jubiläumsregeln','rule_unit'=>'Jubiläumsregeln',
+  ];
+  foreach($fields as $key=>$label){
+   $source=in_array($key,['q','from','to','size'],true)?$query:$post;
+   $input=$source[$key]??null;
+   if(is_string($input))$input=[$input];
+   if(!is_array($input)||!array_is_list($input))continue;
+   foreach(array_slice($input,0,24) as $value){
+    if(is_string($value)&&$value!==''&&mb_check_encoding($value,'UTF-8')){
+     $values[$label][] = mb_strlen($value)>400?mb_substr($value,0,400).'…':$value;
+    }
+   }
+  }
+  return $values;
+ }
+
  public static function originals(array $query,array $post):string
  {
   $safe=array_intersect_key($post,array_flip(['action','id','enabled','favourite_return','version','occasion_complete','rule_name','rule_duration','rule_unit','rule_edit']));

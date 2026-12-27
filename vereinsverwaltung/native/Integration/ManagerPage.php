@@ -88,7 +88,8 @@ final class ManagerPage
         return match($query['view']??''){
             'dashboard'=>true,
             'finance'=>match($query['tab']??''){
-                'bank'=>($query['dues_review']??null)==='1',
+                // supports() separates journal filters from the dues review.
+                'bank'=>true,
                 'inbox'=>!isset($query['invoice_supplier_options']),
                 // A receipt may open a session-bound transfer draft.
                 'receipts','contributions'=>!isset($query['entry']),
@@ -136,6 +137,25 @@ final class ManagerPage
             return !array_diff(array_keys($query),['view','tab','dues_review','account','dues_filter',
                 'dues_search','dues_all','dues_page','dues_choose','dues_form']);
         }
+        if ($view==='finance' && $tab==='bank' && isset($query['transaction'])) {
+            // Displaying an existing draft or tag is a read. Capturing,
+            // comparing and saving these values always goes through POST.
+            foreach (['transaction','match_draft','payment_tag','tag_receipt'] as $field) {
+                if (isset($query[$field]) && !preg_match('/^[a-f0-9]{32}$/D',$query[$field])) return false;
+            }
+            if (isset($query['dues_panel']) && !in_array($query['dues_panel'],['current','former'],true)) return false;
+            if (isset($query['partial_panel']) && $query['partial_panel']!=='1') return false;
+            if (isset($query['tag_history'])) {
+                if (!in_array($query['tag_history'],['transaction','catalogue'],true)
+                    || ($query['tag_history']==='catalogue' && !isset($query['payment_tag']))) return false;
+                if (isset($query['tag_until']) && !preg_match('/\A[1-9][0-9]{0,9}\z/D',$query['tag_until'])) return false;
+                unset($query['tag_history'],$query['tag_until']);
+            }
+            unset($query['match_draft'],$query['payment_tag'],$query['tag_receipt'],$query['dues_panel'],$query['partial_panel']);
+            unset($query['transaction'],$query['match_q'],$query['match_page'],$query['own_q'],
+                $query['own_page'],$query['own_account'],$query['excess_q'],$query['excess_page'],
+                $query['excess_history_page']);
+        }
         if ($view==='finance' && $tab==='inbox' && ($query['invoice_supplier_options']??null)==='1') {
             return !array_diff(array_keys($query),['view','tab','invoice_supplier_options','q','page','selected','exact']);
         }
@@ -161,7 +181,8 @@ final class ManagerPage
                     default=>['tax_year','tax_preview'],
                 },
                 'contributions','receipts'=>['q','page','size','per_page','from','to','status','kind','sort','order','direction','account'],
-                'bank'=>['account','assignment','from','to','q','page'],
+                'bank'=>['account','assignment','from','to','q','page','cash_page',
+                    'bank_page','bank_q','bank_from','bank_to','bank_direction','bank_amount'],
                 'inbox'=>['inbox_doc','status','inbox_q','inbox_year','inbox_page'],
                 default=>[],
             },

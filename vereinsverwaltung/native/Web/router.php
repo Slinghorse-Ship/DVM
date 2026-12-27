@@ -127,7 +127,9 @@ try {
         header('Cache-Control: no-store');header('Content-Type: text/html; charset=utf-8');echo $view->render($state,$error,$_GET);exit;
     }
     if(preg_match('~^/social-video/([a-f0-9]{32})$~D',$path,$video)){
-        $file=(new \Kulturhus\Native\Communication\Videos($db,$access,$mediaRoot))->file($video[1]);
+        if(!in_array($method,['GET','HEAD'],true)){http_response_code(405);header('Allow: GET, HEAD');exit;}
+        if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+        $file=(new \Kulturhus\Native\Communication\Videos($db,$access,$mediaRoot))->preview($video[1]);
         \Kulturhus\Native\Web\VideoResponse::serve($file,$method,$_SERVER['HTTP_RANGE']??null);exit;
     }
     if(preg_match('~^/social-image/([a-f0-9]{32})/(news-d[07](?:-thumb)?)$~D',$path,$newsImage)){
@@ -350,6 +352,10 @@ try {
         if($json&&isset($result['image'])){header('Content-Type: application/json');echo json_encode(['ok'=>true,'image'=>$result['image']],JSON_THROW_ON_ERROR);exit;}
         if($json&&isset($result['press_picker'])){header('Content-Type: application/json');echo json_encode(['picker'=>Kulturhus\Native\Web\Communication\PressRecipientPicker::render($db,$access,$result['press_picker'],true)],JSON_THROW_ON_ERROR);exit;}
         if(isset($result['section']))$_GET['section']=$result['section'];
+        if($view==='newsletter'&&($result['planning_view']??null)==='history'){
+            unset($_GET['newsletter_job']);
+            $_GET=array_replace($_GET,Kulturhus\Native\Web\Communication\PlanningFormState::route($view,$result));
+        }
         if(($_POST['operation']??null)==='media-storage-recover'||($result['view']==='media'&&($result['section']??null)==='library'))unset($_GET['recover_source'],$_GET['storage_recoveries'],$_GET['recoveries_after']);
         if(isset($result['batch']))$_GET['batch']=$result['batch'];
         foreach(['tickets','comment','comments_page','comments_stream','comments_state','comments_list_page','comments_history_page','copy_job','list_id']as$key)if(isset($result[$key]))$_GET[$key]=$result[$key];
@@ -459,9 +465,9 @@ try {
         try{$access->require('press','read');$_GET['section']='events';$correction=new Manager($db,$access,$mediaRoot,$_SESSION['native_csrf'],!$secureAccounts);header('Content-Type: text/html; charset=utf-8');echo $correction->shell('<p role="alert">'.Html::e($error->getMessage()).'</p>'.$correction->main('press',''));}
         catch(Throwable){header('Content-Type: text/html; charset=utf-8');echo '<p role="alert">'.Html::e($error->getMessage()).'</p><a href="/?view=press&amp;section=events">Veranstaltung erneut auswählen</a>';}
     }
-    elseif(($view??null)==='press'&&($_POST['operation']??null)==='communication-schedule'&&is_string($_POST['id']??null)&&is_string($_POST['csrf']??null)&&isset($db,$access,$mediaRoot,$_SESSION['native_csrf'])&&hash_equals($_SESSION['native_csrf'],$_POST['csrf'])){
-        try{$access->require('press','publish');$_GET['section']='compose';$correction=new Manager($db,$access,$mediaRoot,$_SESSION['native_csrf'],!$secureAccounts);header('Content-Type: text/html; charset=utf-8');echo $correction->shell('<p role="alert">'.Html::e($error->getMessage()).'</p>'.$correction->main('press',$_POST['id']));}
-        catch(Throwable){header('Content-Type: text/html; charset=utf-8');echo '<p>'.Html::e($error->getMessage()).'</p><a href="/?view=press">Zur Presseredaktion</a>';}
+    elseif(in_array($view??null,['newsletter','press'],true)&&($_POST['operation']??null)==='communication-schedule'&&is_string($_POST['id']??null)&&is_string($_POST['csrf']??null)&&isset($db,$access,$mediaRoot,$_SESSION['native_csrf'])&&hash_equals($_SESSION['native_csrf'],$_POST['csrf'])){
+        try{$access->require($view,'publish');$_GET['section']='compose';$correction=new Manager($db,$access,$mediaRoot,$_SESSION['native_csrf'],!$secureAccounts);header('Content-Type: text/html; charset=utf-8');echo $correction->shell('<p role="alert">'.Html::e($error->getMessage()).'</p>'.$correction->main($view,$_POST['id']));}
+        catch(Throwable){header('Content-Type: text/html; charset=utf-8');echo '<p>'.Html::e($error->getMessage()).'</p><a href="/?view='.Html::e($view).'">Zur Redaktion</a>';}
     }
     elseif(in_array($view??null,['newsletter','press'],true)&&in_array($_POST['operation']??null,['communication-template-manage','communication-from-template'],true)&&is_string($_POST['csrf']??null)&&isset($db,$access,$mediaRoot,$_SESSION['native_csrf'])&&hash_equals($_SESSION['native_csrf'],$_POST['csrf'])){
         try{$access->require($view,'read');$state=['templates'=>Kulturhus\Native\Web\Communication\TemplateFormState::restore($_POST)];$_GET['section']='templates';$correction=new Manager($db,$access,$mediaRoot,$_SESSION['native_csrf'],!$secureAccounts);header('Content-Type: text/html; charset=utf-8');echo $correction->shell('<p role="alert">'.Html::e($error->getMessage()).'</p>'.$correction->main($view,'',PHP_INT_MAX,$state));}

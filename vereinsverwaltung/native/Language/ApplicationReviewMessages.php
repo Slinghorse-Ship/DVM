@@ -4,6 +4,7 @@ namespace Kulturhus\Native\Language;
 final class ApplicationReviewMessages
 {
  public const ENGLISH=[
+ 'Die Rechnung wurde nicht verschickt. Bitte mit der Kassenführung die E-Mail-Adresse, den offenen Betrag und die Originalrechnung prüfen. Bis zur Klärung wird keine Mahnung verschickt.'=>'The invoice was not sent. Please check the email address, outstanding amount and original invoice with the treasurer. No reminder will be sent until the issue is resolved.',
  'Entscheidungsangaben prüfen. Die ursprünglichen Eingaben bleiben lesbar.'=>'Check the decision details. Your original input remains readable.',
  'Einstimmiger Online-Beschluss des Vorstands.'=>'Unanimous online board decision.',
  'Aufnahmezuordnung prüfen.'=>'Check the admission assignment.',

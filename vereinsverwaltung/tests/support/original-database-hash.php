@@ -1,15 +1,18 @@
 <?php declare(strict_types=1);
 use Kulturhus\Native\Shared\Db;
 
-/** Return migrations exercise a fresh, isolated installation. Five independent
- * communication tables joined the initial 470 and must be preserved too. */
+/** Return migrations exercise a fresh, isolated installation. All 19 additions
+ * to the original 470 tables must survive each finance migration too. */
 function ownReturnFixtureTables(array $tables):bool
 {
-    $communication=[
+    $additional=[
+        'pos_preferences','pos_mail_reports','pos_sync','pos_imports','pos_originals',
+        'pos_rules','pos_reports','pos_card_credits','pos_statement','pos_closings',
+        'treasury_years','treasury_editions','treasury_events',
         'native_social_event_preparation_settings','native_social_event_preparation_history',
-        'native_social_event_preparations','native_stadtland_event_news','native_mailbox_outgoing',
+        'native_social_event_preparations','native_stadtland_event_news','native_mailbox_outgoing','native_newsletter_pdf_parts',
     ];
-    return count($tables)===475 && !array_diff($communication,$tables);
+    return count($tables)===489 && !array_diff($additional,$tables);
 }
 
 /** Explicit columns include INVISIBLE/generated originals; stream one row at a time. */

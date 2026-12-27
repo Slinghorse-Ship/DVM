@@ -25,22 +25,105 @@ final class MemberImport
   if(preg_match('/^[0-9]{1,5}(?:\.0+)?$/D',$value)){$n=(int)$value;if($n<1||$n>80000||(!$date1904&&$n===60))throw new DomainException('Excel-Datum ungültig.');$value=(new \DateTimeImmutable($date1904?'1904-01-01':($n<60?'1899-12-31':'1899-12-30')))->modify('+'.$n.' days')->format('Y-m-d');}
   foreach(['Y-m-d','d.m.Y','j.n.Y','d/m/Y'] as $format){$d=\DateTimeImmutable::createFromFormat('!'.$format,$value);if($d&&$d->format($format)===$value)return [$d->format('Y-m-d'),'day'];}throw new DomainException('Datum als TT.MM.JJJJ oder JJJJ-MM-TT eingeben.');
  }
+ /** Preview generated numbers in workbook order. The unique key also folds
+  * accents, so compare under the exact membership collation in MySQL. */
+ private function numberConflicts(#[\SensitiveParameter] array &$rows,string $club,bool $locked):void
+ {
+  $values=[];$rule=null;
+  foreach($rows as$i=>$row){
+   if(!in_array($row['state'],['new','convert'],true))continue;
+   $number=$row['record']['number'];
+   $automatic=$number==='';
+   if($automatic){
+    if($rule===null)[$rule,$next]=Numbering::memberSequence($this->db,$club,$locked);
+    if($next>999999999){
+     $rows[$i]['state']='review';
+     $rows[$i]['note']='Keine Mitgliedsnummer mehr frei. Bitte den Nummernkreis in den Einstellungen prüfen.';
+     continue;
+    }
+    $number=Numbering::format($rule,$next++,$row['record']['start']);
+    $rows[$i]['proposed_number']=$number;
+   }
+   $values[]=[$i,$number,(int)$automatic];
+  }
+  if(!$values)return;
+  $sql="SELECT candidate.idx,candidate.copies,m.id occupied,a.object_id reserved_id
+    FROM (
+     SELECT idx,num,generated_number,COUNT(*) OVER (PARTITION BY num) copies
+     FROM JSON_TABLE(?, '$[*]' COLUMNS(
+       idx INT PATH '$[0]',num VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[1]',
+       generated_number INT PATH '$[2]'
+     )) incoming
+    ) candidate LEFT JOIN memberships m FORCE INDEX (club_id) ON m.club_id=? AND m.member_number=candidate.num
+    LEFT JOIN assigned_numbers a ON candidate.generated_number=1 AND a.club_id=? AND a.namespace='member' AND a.value=candidate.num";
+  $q=DocumentCatalog::query($this->db,$sql.($locked?' FOR SHARE NOWAIT':''),[json_encode($values,JSON_THROW_ON_ERROR),$club,$club]);
+  while($match=$q->fetch(PDO::FETCH_ASSOC)){
+   $occupied=$match['occupied']!==null||$match['reserved_id']!==null;
+   if(!$occupied&&(int)$match['copies']===1)continue;
+   $idx=(int)$match['idx'];
+   $rows[$idx]['state']='review';
+   if(isset($rows[$idx]['proposed_number'])){
+    $rows[$idx]['note']='Die automatisch vorgeschlagene Nummer ist schon belegt. Bitte eine freie Nummer in die Datei eintragen oder den Nummernkreis prüfen.';
+   }else{
+    $rows[$idx]['note']=$occupied
+     ?'Diese Mitgliedsnummer ist bereits vergeben. Auch eine andere Schreibweise kann dieselbe Nummer ergeben.'
+     :'Diese Mitgliedsnummer kommt mehrfach in der Datei vor. Bitte auch ähnliche Schreibweisen prüfen.';
+   }
+  }
+ }
+
  public function preview(#[\SensitiveParameter] array $workbook,int $sheet,int $header,array $mapping,string $defaultStart='',bool $locked=false):array
  {
-  $registry=new Registry($this->db,$this->actor);if(!$registry->canWrite())throw new DomainException('Mitglieder-Schreibrecht erforderlich.');$a=Permissions::actor($this->db,$this->actor);
+  $a=Permissions::actor($this->db,$this->actor);if($a['members_access']!=='write')throw new DomainException('Mitglieder-Schreibrecht erforderlich.');
   if(!isset($workbook['sheets'][$sheet])||$header<1||$header>20)throw new DomainException('Tabellenblatt und Überschriftszeile prüfen.');$source=$workbook['sheets'][$sheet];
   foreach($mapping as $key=>$value)if(!isset(self::FIELDS[$key])||!is_string($value)||($value!==''&&(!preg_match('/\A(?:0|[1-9]|[1-5][0-9]|6[0-3])\z/D',$value))))throw new DomainException('Spaltenzuordnung prüfen.');
   $used=array_filter($mapping,static fn($value)=>$value!=='');if(count($used)!==count(array_unique($used)))throw new DomainException('Eine Dateispalte nur einem Feld zuordnen.');
   if(($mapping['name']??'')===''&&(($mapping['first']??'')===''||($mapping['last']??'')===''))throw new DomainException('Name oder Vorname und Nachname zuordnen.');
-  $contacts=DocumentCatalog::query($this->db,'SELECT c.*,m.member_number,m.status membership_status,m.starts_on,m.ends_on,m.version membership_version FROM contacts c LEFT JOIN memberships m ON m.club_id=c.club_id AND m.contact_id=c.id WHERE c.club_id=? ORDER BY c.id,m.id'.($locked?' FOR SHARE NOWAIT':''),[$a['club_id']])->fetchAll();
-  $norm=static fn($s)=>mb_strtolower(preg_replace('/\s+/u',' ',trim($s)));$rows=[];$seenNames=[];$seenNumbers=[];
-  $contactIndex=[];
-  foreach($contacts as $i=>$c){
-   foreach(['name'=>'name','number'=>'member_number','legacy'=>'legacy_member_number','email'=>'email'] as $field=>$column)
-    if($c[$column]!==null)$contactIndex[$field][$norm((string)$c[$column])][$i]=true;
+  $norm=static fn($s)=>mb_strtolower(preg_replace('/\s+/u',' ',trim($s)));
+  $keys=['name'=>'name','number'=>'member_number','legacy'=>'legacy_member_number','email'=>'email'];
+  $input=[];$wanted=[];$checkCollation=false;
+  foreach($source['rows'] as $index=>$values){
+   if($index<$header)continue;
+   $raw=[];$problem='';
+   foreach(self::FIELDS as $field=>$label){
+    $col=$mapping[$field]??'';
+    $raw[$field]=$col!==''?trim((string)($values[(int)$col]??'')):'';
+    if($col!==''&&!empty($source['formulas'][$index][(int)$col]))$problem='Formel oder Excel-Fehler in zugeordneter Spalte; zuerst als Werte speichern.';
+   }
+   if(!array_filter($raw,fn($v)=>$v!==''))continue;
+   if($raw['name']==='')$raw['name']=trim($raw['first'].' '.$raw['last']);
+   $input[$index]=[$raw,$problem];
+   $checkCollation=$checkCollation||preg_match('/[^\x00-\x7f]/',$raw['number']);
+   foreach($keys as $field=>$_)if($raw[$field]!=='')$wanted[$field][$norm($raw[$field])]=true;
   }
-  foreach($source['rows'] as $index=>$values){if($index<$header)continue;$raw=[];$problem='';foreach(self::FIELDS as $field=>$label){$col=$mapping[$field]??'';$raw[$field]=$col!==''?trim((string)($values[(int)$col]??'')):'';if($col!==''&&!empty($source['formulas'][$index][(int)$col]))$problem='Formel oder Excel-Fehler in zugeordneter Spalte; zuerst als Werte speichern.';}
-   if(!array_filter($raw,fn($v)=>$v!==''))continue;$record=$raw;$record['name']=$raw['name']!==''?$raw['name']:trim($raw['first'].' '.$raw['last']);$state='new';$target='';$note='Neues Mitglied anlegen';$matches=[];$warnings=[];
+  if(!$input)throw new DomainException('Keine Datenzeilen nach der Überschrift gefunden.');
+
+  // Every profile and period still participates in the confirmation, even when
+  // a change does not affect a visible match. Keep private free text in MySQL.
+  $sql='SELECT c.club_id,c.id,c.kind,c.name,c.email,c.version,c.birthday,c.honorary,
+    c.legacy_member_number,c.archived_at,SHA2(c.address,256) address_hash,SHA2(c.phone,256) phone_hash,
+    SHA2(c.notes,256) notes_hash,SHA2(c.custom_fields,256) custom_hash,
+    m.id period_id,m.member_number,m.status membership_status,m.starts_on,m.starts_precision,m.ends_on,m.version membership_version
+    FROM contacts c LEFT JOIN memberships m FORCE INDEX (membership_contact)
+      ON m.club_id=c.club_id AND m.contact_id=c.id WHERE c.club_id=? ORDER BY c.id,m.id';
+  $digest=hash_init('sha256');$contacts=[];$contactIndex=[];
+  foreach(\Kulturhus\Native\Shared\Db::stream($this->db,$sql.($locked?' FOR SHARE NOWAIT':''),[$a['club_id']])as$i=>$c){
+   hash_update($digest,json_encode($c,JSON_THROW_ON_ERROR)."\n");
+   $checkCollation=$checkCollation||preg_match('/[^\x00-\x7f]/',(string)$c['member_number']);
+   foreach($keys as$field=>$column){
+    if(!isset($wanted[$field])||$c[$column]===null)continue;
+    $key=$norm((string)$c[$column]);
+    if(isset($wanted[$field][$key])){
+     $contacts[$i]=$c;
+     $contactIndex[$field][$key][$i]=true;
+    }
+   }
+  }
+  unset($wanted);
+  $rows=[];$seenNames=[];$seenNumbers=[];
+  foreach($input as $index=>[$raw,$problem]){
+   unset($input[$index]);
+   $record=$raw;$state='new';$target='';$note='Neues Mitglied anlegen';$matches=[];$warnings=[];
    try{
     if($problem!=='')throw new DomainException($problem);if($record['name']===''||strlen($record['name'])>200||str_starts_with($record['name'],'='))throw new DomainException('Name fehlt oder ist ungültig.');
     foreach(['number','legacy'] as $field)if($record[$field]!==''&&!preg_match('/^[\pL\pN ._\/-]{1,80}$/uD',$record[$field]))throw new DomainException('Mitgliedsnummer prüfen.');
@@ -70,9 +153,11 @@ final class MemberImport
    $duplicates=[];foreach($matches as$id=>$versions){$c=$versions[0];$duplicates[]=['id'=>(string)$id,'name'=>$c['name'],'numbers'=>array_values(array_unique(array_filter(array_column($versions,'member_number'),static fn($n)=>is_string($n)))),'archived'=>$c['archived_at']!==null];}
    $rows[]=['line'=>$index+1,'state'=>$state,'target'=>$target,'record'=>$record,'note'=>$note,'matches'=>$duplicates,'shared_email'=>array_values($warnings)];
   }
-  if(!$rows)throw new DomainException('Keine Datenzeilen nach der Überschrift gefunden.');
+  unset($contacts,$contactIndex);
+  if($checkCollation||array_filter($rows,static fn($r)=>$r['record']['number']===''))
+   $this->numberConflicts($rows,$a['club_id'],$locked);
   $details=(new MemberImportDetails($this->db,$this->actor))->review($rows,$locked);$rows=$details['rows'];
-  return ['rows'=>$rows,'bank_count'=>count(array_filter($rows,static fn($row)=>in_array($row['state'],['new','convert'],true)&&($row['record']['_bank']??null)!==null)),'hash'=>hash('sha256',json_encode([$rows,$contacts,$details['source']],JSON_THROW_ON_ERROR))];
+  return ['rows'=>$rows,'bank_count'=>count(array_filter($rows,static fn($row)=>in_array($row['state'],['new','convert'],true)&&($row['record']['_bank']??null)!==null)),'hash'=>hash('sha256',json_encode([$rows,hash_final($digest),$details['source']],JSON_THROW_ON_ERROR))];
  }
  public function apply(#[\SensitiveParameter] array $book,int $sheet,int $header,array $mapping,string $start,string $expected,?MemberImportBankPermit $permit=null):array
  {

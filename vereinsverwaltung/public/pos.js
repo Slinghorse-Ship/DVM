@@ -43,3 +43,66 @@ document.querySelectorAll('[data-native-payment]').forEach(button => button.addE
   button.disabled = true;
   handler.postMessage({attempt: button.dataset.nativePayment, csrf: button.dataset.csrf});
 }));
+document.querySelectorAll('[data-pos-open]').forEach(link => link.addEventListener('click', () => {
+  const panel = document.querySelector(link.hash);
+  if (panel) panel.open = true;
+}));
+document.querySelectorAll('[data-pos-count]').forEach(input => {
+  const form = input.form;
+  input.addEventListener('input', () => {
+    const raw = input.value.trim().replace(',', '.');
+    const delta = Math.round(Number(raw) * 100) - Number(form.elements.expected.value);
+    const valid = /^\d+(?:\.\d{1,2})?$/.test(raw);
+    form.querySelector('[data-count-result]').textContent = !valid ? 'Bitte den gezählten Betrag eingeben.' :
+      delta === 0 ? 'Der Bestand stimmt.' : (delta > 0 ? 'Mehr als erwartet: ' : 'Es fehlen: ') + euro(Math.abs(delta));
+    form.elements.difference_confirm.checked = false;
+    form.querySelector('[data-difference]').open = valid && delta !== 0;
+  });
+});
+document.querySelectorAll('[data-desk-settings]').forEach(form => {
+  const update = () => form.querySelectorAll('[data-modes]').forEach(node => {
+    node.hidden = !node.dataset.modes.split(' ').includes(form.elements.mode.value);
+  });
+  form.addEventListener('change', update);
+  update();
+});
+function posCents(value) {
+  const input = value.trim().replace(',', '.');
+  return /^\d{1,10}(?:\.\d{1,2})?$/.test(input) ? Math.round(Number(input) * 100) : NaN;
+}
+document.querySelectorAll('[data-desk-count]').forEach(form => {
+  const update = () => {
+    const cents = key => posCents(form.elements.namedItem(key).value);
+    const received = cents('counted') - cents('opening') - cents('deposit') + cents('expenses') + cents('withdrawal');
+    const result = form.querySelector('[data-count-summary]');
+    result.textContent = Number.isFinite(received) ? 'Einnahmen laut Zählung ' + euro(received) : 'Bitte alle Beträge eintragen.';
+    if (form.dataset.cash && Number.isFinite(received)) {
+      result.textContent += ' · Differenz ' + euro(received - Number(form.dataset.cash));
+    }
+  };
+  form.addEventListener('input', event => {
+    if (event.target.type === 'text') {
+      form.elements.confirm.checked = false;
+      if (form.elements.variance) form.elements.variance.checked = false;
+    }
+    update();
+  });
+  update();
+});
+document.querySelectorAll('[data-practice]').forEach(panel => {
+  const given = panel.querySelector('[data-demo-given]');
+  const out = panel.querySelector('[data-demo-out]');
+  panel.addEventListener('input', () => { out.textContent = ''; });
+  panel.addEventListener('click', event => {
+    if (event.target.matches('[data-product], .pos-cart-row button')) out.textContent = '';
+  });
+  panel.querySelector('#pos-save-cart').addEventListener('click', () => {
+    const due = [...cart.values()].reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const delta = posCents(given.value) - due;
+    out.textContent = !Number.isFinite(delta) ? 'Gegebenen Betrag eintragen.' :
+      'Übung · ' + (delta < 0 ? 'Es fehlen ' : 'Rückgeld ') + euro(Math.abs(delta));
+  });
+  panel.querySelector('[data-demo-reset]').addEventListener('click', () => {
+    cart.clear(); renderCart(); given.value = ''; out.textContent = '';
+  });
+});

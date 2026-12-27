@@ -7,12 +7,19 @@ use DomainException;
 /** Shared provenance for single payments and deliberately confirmed net groups. Never installs schema. */
 final class BankEvidence
 {
+    private const GROUPS=['bank_payment_groups','bank_payment_group_items','bank_payment_group_links'];
+
+    /** Reuse the manager's module flags or populate the operation-local table cache once. */
+    public static function primeCatalogue(PDO $db):void
+    {
+        if(Permissions::pageModules($db)===null){
+            Database::tableCount($db,['bank_transaction_sources','finance_excess_returns',...self::GROUPS,...PaymentFunding::TABLES]);
+        }
+    }
+
     public static function groupsAvailable(PDO $db):bool
     {
-        $modules=Permissions::pageModules($db);
-        if(isset($modules['bank_groups']))return (bool)$modules['bank_groups'];
-        foreach(['bank_payment_groups','bank_payment_group_items','bank_payment_group_links']as$table)if(!Database::tableExists($db,$table))return false;
-        return true;
+        return (bool)(Permissions::pageModules($db)['bank_groups']??(Database::tableCount($db,self::GROUPS)===count(self::GROUPS)));
     }
 
     /** Same six columns as the historical single source; mutations continue to use their own table. */
@@ -80,6 +87,38 @@ SQL;
         return 'CASE WHEN EXISTS(SELECT 1 FROM bank_transaction_sources classic WHERE classic.club_id=t.club_id AND classic.transaction_id=t.id) THEN 0 ELSE ABS(t.cents)-'.$group.' END';
     }
 
+    /** Validate every component, including movements outside the selected page. */
+    private static function verifiedGroups(PDO $db,string $club,array $rows,string $lock):array
+    {
+        $groups=array_column($rows,null,'group_id');
+        ksort($groups,SORT_STRING);
+        $verified=[];
+        // One group has at most 40 ordinals. Keep at most 640 physical items
+        // in each batch, ordered consistently for readers taking shared locks.
+        foreach(array_chunk($groups,16,true) as $page){
+            $marks=implode(',',array_fill(0,count($page),'?'));
+            $q=$db->prepare("SELECT item.*,money.account_id AS actual_account_id,money.cents AS actual_cents
+                FROM bank_payment_group_items item FORCE INDEX (bank_group_ordinal)
+                STRAIGHT_JOIN finance_transactions money ON money.club_id=item.club_id AND money.id=item.transaction_id
+                WHERE item.club_id=? AND item.group_id IN ($marks)
+                ORDER BY item.group_id,item.ordinal".$lock);
+            $q->execute([$club,...array_keys($page)]);
+            $items=[];
+            foreach($q as $item)$items[$item['group_id']][]=$item;
+            foreach($page as $id=>$row){
+                $header=[
+                    'club_id'=>$club,'id'=>$row['group_id'],'account_id'=>$row['group_account'],
+                    'record_id'=>$row['group_record'],'total_cents'=>$row['total_cents'],
+                    'original_json'=>$row['group_json'],'original_sha256'=>$row['group_sha256'],
+                    'created_by'=>$row['group_created_by'],'created_at'=>$row['group_created_at'],
+                ];
+                $checked=BankPaymentGroups::verifyGroup($header,$items[$id]??[]);
+                $verified[$id]=(int)$checked['schema'];
+            }
+        }
+        return $verified;
+    }
+
     /** Lock physical tables directly: a locking outer SELECT cannot refresh an old UNION snapshot. */
     public static function proofs(PDO $db,string $club,array $transactions,bool $current=false):array
     {
@@ -88,13 +127,12 @@ SQL;
         $q=$db->prepare('SELECT s.transaction_id,s.record_id,s.kind,s.linked_by,s.linked_at,r.version AS bank_version,r.state AS bank_state,r.content_hash AS bank_hash,r.booked_on,r.cents AS bank_cents,r.cents AS evidence_cents,r.currency,r.bank_status,m.account_id FROM bank_transaction_sources s JOIN bank_import_records r ON r.club_id=s.club_id AND r.id=s.record_id JOIN bank_account_mappings m ON m.club_id=r.club_id AND m.id=r.mapping_id WHERE s.club_id=? AND s.transaction_id IN('.$marks.') ORDER BY s.transaction_id,s.record_id'.$lock);$q->execute($args);foreach($q as$row){$row['group_id']='';$row['proof_schema']=0;$out[$row['transaction_id']][]=$row;}
         if(self::groupsAvailable($db)){
             $sql="SELECT line.transaction_id,line.cents AS evidence_cents,binding.club_id,binding.id AS binding_id,binding.record_id,binding.record_version AS binding_version,binding.group_id,binding.operation,binding.actor_id,binding.reason,binding.original_json AS binding_json,binding.original_sha256 AS binding_sha256,binding.created_at AS binding_created_at,payment_group.account_id AS group_account,payment_group.record_id AS group_record,payment_group.total_cents,payment_group.original_json AS group_json,payment_group.original_sha256 AS group_sha256,payment_group.created_by AS group_created_by,payment_group.created_at AS group_created_at,r.version AS bank_version,r.state AS bank_state,r.content_hash AS bank_hash,r.booked_on,r.cents AS bank_cents,r.currency,r.bank_status,m.account_id FROM bank_payment_group_items line JOIN bank_payment_groups payment_group ON payment_group.club_id=line.club_id AND payment_group.id=line.group_id JOIN bank_payment_group_links binding ON binding.club_id=line.club_id AND binding.group_id=line.group_id JOIN bank_import_records r ON r.club_id=binding.club_id AND r.id=binding.record_id JOIN bank_account_mappings m ON m.club_id=r.club_id AND m.id=r.mapping_id WHERE line.club_id=? AND line.transaction_id IN($marks) AND binding.released_at IS NULL ORDER BY line.transaction_id,binding.record_id".$lock;
-            $q=$db->prepare($sql);$q->execute($args);$rows=$q->fetchAll();$verified=[];
+            $q=$db->prepare($sql);$q->execute($args);$rows=$q->fetchAll();
+            $verified=self::verifiedGroups($db,$club,$rows,$lock);
             foreach($rows as$row){
-                $header=['club_id'=>$club,'id'=>$row['group_id'],'account_id'=>$row['group_account'],'record_id'=>$row['group_record'],'total_cents'=>$row['total_cents'],'original_json'=>$row['group_json'],'original_sha256'=>$row['group_sha256'],'created_by'=>$row['group_created_by'],'created_at'=>$row['group_created_at']];
                 $binding=['club_id'=>$club,'id'=>$row['binding_id'],'record_id'=>$row['record_id'],'record_version'=>$row['binding_version'],'group_id'=>$row['group_id'],'operation'=>$row['operation'],'actor_id'=>$row['actor_id'],'reason'=>$row['reason'],'original_json'=>$row['binding_json'],'original_sha256'=>$row['binding_sha256'],'created_at'=>$row['binding_created_at']];BankPaymentGroups::verifyOriginal($binding);
-                if(!isset($verified[$header['id']])){$items=$db->prepare('SELECT item.*,money.account_id AS actual_account_id,money.cents AS actual_cents FROM bank_payment_group_items item JOIN finance_transactions money ON money.club_id=item.club_id AND money.id=item.transaction_id WHERE item.club_id=? AND item.group_id=? ORDER BY item.ordinal'.$lock);$items->execute([$club,$header['id']]);$checked=BankPaymentGroups::verifyGroup($header,$items->fetchAll());$verified[$header['id']]=(int)$checked['schema'];}
-                if($row['account_id']!==$header['account_id']||(int)$row['bank_cents']!==(int)$header['total_cents']||$row['bank_status']!=='BOOK'||$row['currency']!=='EUR')throw new DomainException('Bankoriginal und gespeicherter Sammelnettobetrag stimmen nicht überein.',409);
-                $proof=array_intersect_key($row,array_flip(['transaction_id','record_id','bank_version','bank_state','bank_hash','booked_on','bank_cents','evidence_cents','currency','bank_status','account_id']));$proof+=['group_id'=>$header['id'],'proof_schema'=>$verified[$header['id']],'kind'=>'reconciled','linked_by'=>$row['actor_id'],'linked_at'=>$row['binding_created_at']];$out[$row['transaction_id']][]=$proof;
+                if($row['account_id']!==$row['group_account']||(int)$row['bank_cents']!==(int)$row['total_cents']||$row['bank_status']!=='BOOK'||$row['currency']!=='EUR')throw new DomainException('Bankoriginal und gespeicherter Sammelnettobetrag stimmen nicht überein.',409);
+                $proof=array_intersect_key($row,array_flip(['transaction_id','record_id','bank_version','bank_state','bank_hash','booked_on','bank_cents','evidence_cents','currency','bank_status','account_id']));$proof+=['group_id'=>$row['group_id'],'proof_schema'=>$verified[$row['group_id']],'kind'=>'reconciled','linked_by'=>$row['actor_id'],'linked_at'=>$row['binding_created_at']];$out[$row['transaction_id']][]=$proof;
             }
         }
         foreach($out as&$rows)usort($rows,static fn(array $a,array $b):int=>strcmp($a['record_id'],$b['record_id']));unset($rows);return $out;

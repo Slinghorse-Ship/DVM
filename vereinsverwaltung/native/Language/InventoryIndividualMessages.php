@@ -5,6 +5,21 @@ final class InventoryIndividualMessages
 {
  public const BROWSER=['{count} vorbereitete Einzelstücke','Bitte die Preisangaben prüfen.','Bekannte Einzelpreise zusammen: {amount} · {unknown} Preise noch unbekannt'];
  public const ENGLISH=[
+  'Einzelstück {number} – Lagerort nicht verfügbar. Bitte neu auswählen.'=>'Item {number} – storage location unavailable. Please choose another one.',
+  'Einzelstück {number} – bitte einen aktiven Lagerort auswählen.'=>'Item {number} – choose an active storage location.',
+  'Einzelstück {number} – diese Inventarnummer ist bereits vergeben.'=>'Item {number} – this inventory number is already in use.',
+  'Einzelstück {number} – diese Seriennummer ist schon vergeben.'=>'Item {number} – this serial number is already in use.',
+  'Einzelstücke {first} und {number} haben dieselbe Inventarnummer. Bitte eine der beiden Angaben ändern.'=>'Items {first} and {number} have the same inventory number. Please change one of them.',
+  'Einzelstücke {first} und {number} haben dieselbe Seriennummer. Bitte eine der beiden Angaben ändern.'=>'Items {first} and {number} have the same serial number. Please change one of them.',
+  'Einzelstück {number} – bitte eine Bezeichnung eintragen.'=>'Item {number} – enter a name.',
+  'Einzelstück {number} – bitte den tatsächlichen Lagerort auswählen.'=>'Item {number} – select the actual storage location.',
+  'Einzelstück {number} – der Beleg ist nicht verfügbar. Bitte die Zuordnung prüfen.'=>'Item {number} – the document is unavailable. Please check the selection.',
+  'Einzelstück {number} – bitte den Preis prüfen. Beispiel 12,50 €.'=>'Item {number} – check the price. For example, enter 12.50.',
+  'Einzelstück {number} – bitte die Herkunft des Stückwerts angeben.'=>'Item {number} – specify the source of the unit value.',
+  'Angaben korrigieren'=>'Correct details',
+  'Zu Einzelstück {number}'=>'Go to item {number}',
+  'Ursprüngliche Angaben anzeigen'=>'Show original entries',
+  'Hier finden Sie Ihre Eingaben zum Vergleichen. Änderungen nehmen Sie im Formular vor.'=>'Compare your entries here. Make changes in the form.',
   'Ursprüngliche Einzelstück-Vorgangskennung vollständig prüfen.'=>'Check the complete original individual-item request identifier.',
   'Ursprüngliche Einzelstückangaben vollständig prüfen. Diese Eingabeform wird nicht übernommen.'=>'Check the complete original individual-item details. This input format is not accepted.',
   'Ursprüngliche Einzelstückzahl vollständig prüfen.'=>'Check the complete original individual-item count.',

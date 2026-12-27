@@ -60,10 +60,11 @@ final class PublicSite
             return $siteAlias ? self::missingPage($db,$publicAccess,$origin,$method) : false;
         }
         $owned = $isExtension || $isStatus || $siteAlias || $route === '/' || $isMedia || $isDocument || $isFile || $isFeed || $isSearch || $special || $isTickets || $isWebhook || \Kulturhus\Native\Web\PublicRoutes::ownsAlias($route);
+        $contentReader=null;
         try {
             $origin = rtrim($origin, '/');
-            $publicAccess->require('website', 'read');
-            if ($managerClub === '' || !hash_equals(ManagerBridge::clubKey($managerClub), $publicAccess->club())) throw new DomainException('Öffentlicher Vereinszugang nicht verfügbar.');
+            $actor=$publicAccess->require('website', 'read');
+            if ($managerClub === '' || !hash_equals(ManagerBridge::clubKey($managerClub), $actor['club_id'])) throw new DomainException('Öffentlicher Vereinszugang nicht verfügbar.');
             if(FileRoutes::serve($db,$publicAccess,$mediaRoot,$route,$method,true))return true;
             $extensions=null;
             if(\Kulturhus\Native\Shared\Db::run($db,"SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='native_extensions'")->fetchColumn())$extensions=new \Kulturhus\Native\Extensions\Runtime($db,$managerClub);
@@ -97,6 +98,17 @@ final class PublicSite
                 if(!$image)return self::error(404,'Bild nicht verfügbar.',$method);self::headers();header('Content-Type: '.$image['mime']);header('Cache-Control: private, no-store');return self::file($image['path'],$method);
             }
             if (\Kulturhus\Native\Web\WebsiteManifest::serve($db, $publicAccess, $route, $method)) return true;
+            // Dynamic CMS slugs are not all known to the front controller. Only start a
+            // page after action endpoints, downloads and integrations have been excluded.
+            if ($publicAccess::class===Access::class && !$db->inTransaction() && $siteBase===null
+                && in_array($method,['GET','HEAD'],true) && !$isFeed && !$isFile && !$isMedia && !$isDocument
+                && !$isSearch && !$isWebhook && $route!=='/robots.txt'
+                && !in_array(explode('/',$slug,2)[0],['mitglied-werden','newsletter','newsletter-confirm','newsletter-unsubscribe'],true)) {
+                $contentReader=WebsitePageAccess::begin($db,$managerClub,$actor['id']);
+                ob_start();
+                $publicAccess=$contentReader;
+                $publicAccess->require('website','read');
+            }
             $pages = new Pages($db, $publicAccess);
             $identity = \Kulturhus\Native\Shared\Identity::forClub($db, $publicAccess->club());
             $identity['website_design'] = \Kulturhus\Native\Cms\WebsiteDesign::forClub($db, $publicAccess->club())['template'];
@@ -206,6 +218,12 @@ final class PublicSite
         } catch (\Throwable $error) {
             error_log('Public site error: ' . $error::class . ' at ' . basename($error->getFile()) . ':' . $error->getLine());
             return self::error(500, 'Die Website ist vorübergehend nicht verfügbar.', $method);
+        } finally {
+            if ($contentReader!==null) {
+                $body=ob_get_clean();
+                $contentReader->finish();
+                echo $body;
+            }
         }
     }
 

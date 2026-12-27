@@ -19,7 +19,10 @@ const context=async(js,role='admin',width=390)=>{
  await c.request.get(origin+'/own-test-enter?role='+role);return c;
 };
 const submit=async(page,action,button)=>{
- const response=page.waitForResponse(r=>r.request().method()==='POST');await form(page,action).getByRole('button',{name:button,exact:true}).click({noWaitAfter:true});return response;
+ const control=form(page,action).getByRole('button',{name:button,exact:true});
+ await control.waitFor({state:'visible'});
+ const [response]=await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'),control.click({noWaitAfter:true})]);
+ return response;
 };
 try{
  for(const js of [true,false])for(const width of [320,390,820,1440])for(const size of [16,32]){
@@ -50,13 +53,26 @@ try{
    await mailFrame.contentFrame().locator('body').evaluate(body=>{const extra=document.createElement('div');extra.id='own-height-test';for(let i=0;i<35;i++){const p=document.createElement('p');p.textContent='Synthetic longer mail line '+i;extra.append(p);}body.append(extra);});
    await page.waitForFunction(h=>document.querySelector('[data-mailbox-html]').getBoundingClientRect().height>h+500,shortHeight);check(await mailFrame.evaluate(node=>node.getBoundingClientRect().height)>shortHeight+500,'long original mail grows without the former fixed-height internal scroll box');
    await mailFrame.contentFrame().locator('#own-height-test').evaluate(node=>node.remove());await page.waitForFunction(h=>Math.abs(document.querySelector('[data-mailbox-html]').getBoundingClientRect().height-h)<3,shortHeight);check(true,'mail shrinks again when its rendered content becomes short');
-   const surface=page.locator('[data-mailbox-rich] [data-richtext-surface]');await surface.fill('Line one\nLine two\nLine three');const smallReply=await surface.evaluate(node=>node.getBoundingClientRect().height);await surface.fill(Array.from({length:30},(_,i)=>'Synthetic answer line '+i).join('\n'));const longReply=await surface.evaluate(node=>node.getBoundingClientRect().height);check(smallReply<180&&longReply>smallReply+300,'reply editor follows short and long text content');await surface.fill('');
+   const surface=page.locator('[data-mailbox-rich] [data-richtext-surface]');await surface.fill('Line one\nLine two\nLine three');const smallReply=await surface.evaluate(node=>node.getBoundingClientRect().height);await surface.fill(Array.from({length:30},(_,i)=>'Synthetic answer line '+i).join('\n'));const longReply=await surface.evaluate(node=>node.getBoundingClientRect().height);check(smallReply<180&&longReply>smallReply+300,'reply editor follows short and long text content');await surface.fill('Unsaved synthetic reply for navigation check');
   }
   check(await page.locator('.mailbox-attachment-download').count()===3,'incoming file list includes binary image and PDF attachments');
   for(const[name,sha]of Object.entries(fixture.data.attachment_hashes)){const link=page.locator('.mailbox-attachment-download').filter({hasText:name}),response=await c.request.get(new URL(await link.getAttribute('href'),page.url()).href);check(response.status()===200&&createHash('sha256').update(await response.body()).digest('hex')===sha&&response.headers()['content-disposition'].startsWith('attachment')&&response.headers()['cache-control'].includes('no-store'),'actual '+name+' download preserves its source bytes and private disposition');}
   const image=page.locator('.mailbox-attachment-preview');await image.scrollIntoViewIfNeeded();await image.evaluate(node=>node.decode());check(await image.evaluate(node=>node.naturalWidth>0),'attached raster image displays directly inside the conversation');
   const binary=await c.request.get(new URL(await page.locator('.mailbox-attachment-download').filter({hasText:'original.bin'}).getAttribute('href'),page.url()).href);check((await binary.body()).toString('hex')==='00010203ff','non-image attachment remains an exact downloadable file');
   const deniedFilePost=await c.request.post(new URL(await page.locator('.mailbox-attachment-download').first().getAttribute('href'),page.url()).href,{form:{action:'mailbox-fetch'}});check(deniedFilePost.status()===405,'attachment download refuses writes before any mailbox action');
+  const backToList=async(discardReply=false)=>{
+   await page.getByRole('link',{name:'Zurück zur Liste',exact:true}).click();
+   if(discardReply){
+    const confirm=page.locator('dialog[open]').getByRole('button',{name:'Änderungen verwerfen',exact:true});
+    await confirm.waitFor();
+    check(await page.locator('[data-mailbox-rich] [data-richtext-surface]').innerText()==='Unsaved synthetic reply for navigation check',
+     'back navigation keeps the unsaved reply until explicit confirmation');
+    await confirm.click();
+   }
+   await page.locator('[data-mailbox-list]').waitFor();
+   check(!new URL(page.url()).searchParams.has('mail'),'mobile back link returns to the message list');
+  };
+  await backToList(js);
   const stoppedFetch=await submit(page,'mailbox-fetch','Nachrichten abrufen');check(stoppedFetch.status()===422,'actual local IMAP policy blocks a provider fetch without moving the saved cursor; HTTP '+stoppedFetch.status());
   await page.getByText('Postfachabruf ist in dieser Umgebung gesperrt.',{exact:true}).waitFor();
   await page.goto(url({mail:id}));check(await form(page,'mailbox-settings').count()===0,'no credentials form in inbox');await page.goto(origin+'/vereinsverwaltung/?view=settings&section=mail&mailbox_account=board');const settings=form(page,'mailbox-settings');const settingsBefore=await values(settings);
@@ -68,6 +84,8 @@ try{
   check(await form(page,'mailbox-settings').locator('input[name="mailbox[imap_user]"]').inputValue()==='Own unsaved changed mailbox user'&&await form(page,'mailbox-settings').locator('input[type="password"]').inputValue()==='','settings rejection retains the own username without redisplaying the password');
   await page.getByRole('link',{name:'Gespeicherten Postfachzugang öffnen',exact:true}).click();await form(page,'mailbox-settings').locator('input[name="mailbox[imap_user]"][value="own-user"]').waitFor({state:'attached'});
   await page.goto(url({mail:id}));
+  check(await page.getByText('Du kannst auch ohne zugewiesene Person antworten.',{exact:true}).isVisible(),
+   'unassigned message explains that replying does not require an assignment');
   const download=page.waitForEvent('download');await page.getByRole('link',{name:'Original mit Anhängen herunterladen (.eml)',exact:true}).click();
   const bytes=await readFile(await(await download).path());check(createHash('sha256').update(bytes).digest('hex')===fixture.data.hashes[mode],'actual browser downloads every original MIME and attachment byte unchanged');
   const head=await c.request.head(url({mailbox_original:id}));check(head.status()===200&&(await head.body()).length===0&&Number(head.headers()['content-length'])===bytes.length,'HEAD checks original size without returning a body or changing state');
@@ -97,10 +115,10 @@ try{
   check(await page.locator('.mailbox-composer').count()===1&&await page.locator('[data-mailbox-reply-jump]').count()===1,'archived messages offer the actual reply editor directly');
   await page.getByText('Zuständigkeit und Ablage',{exact:true}).click();await form(page,'mailbox-change').locator('select[name="message_state"]').selectOption('active');
   check((await submit(page,'mailbox-change','Zuständigkeit und Ablage speichern')).status()===303,'explicit restore keeps the same original message and reply');await form(page,'mailbox-change').locator('input[name="mail_version"][value="4"]').waitFor({state:'attached'});
-  await page.locator('[data-mailbox-reply-jump]').click();check(new URL(page.url()).hash==='#mailbox-reply'&&await page.getByText('Du kannst auch ohne zugewiesene Person antworten.',{exact:true}).count()===1,'visible Reply jumps straight to the editor without making responsibility mandatory');
+  await page.locator('[data-mailbox-reply-jump]').click();check(new URL(page.url()).hash==='#mailbox-reply'&&await form(page,'mailbox-change').locator('select[name="assigned_to"]').inputValue()===fixture.data.board,'Reply jumps to the editor and restoring the message retains its assignment');
   check((await submit(page,'mailbox-trash','Mail löschen')).status()===303,'one visible delete click moves the selected message to trash');await form(page,'mailbox-restore').waitFor();check(await page.locator('.mailbox-composer').count()===0&&await page.getByText('Die Nachricht liegt im Papierkorb. Stelle sie wieder her, um zu antworten.',{exact:true}).count()===1,'trash shows restore instead of an active reply editor');
-  const folderPicker=page.locator('.mailbox-folders').locator('xpath=ancestor::details[contains(@class,"module-navigation")]');if(await folderPicker.count()&&!await folderPicker.evaluate(node=>node.open))await folderPicker.locator(':scope > summary').click();
-  await page.getByRole('link',{name:'Papierkorb',exact:true}).click();await page.locator('[data-mailbox-list] a[href*="mail='+id+'"]').click();const retainedDownload=await c.request.get(url({mail:id,mailbox_state:'trashed',mailbox_original:id}));check(createHash('sha256').update(await retainedDownload.body()).digest('hex')===fixture.data.hashes[mode],'trashed mail still has every original attachment byte');
+  await backToList();
+  await page.getByRole('navigation',{name:'Postfachordner'}).getByRole('link',{name:/^Papierkorb(?:\s+\d+)?$/}).click();await page.locator('[data-mailbox-list] a[href*="mail='+id+'"]').click();const retainedDownload=await c.request.get(url({mail:id,mailbox_state:'trashed',mailbox_original:id}));check(createHash('sha256').update(await retainedDownload.body()).digest('hex')===fixture.data.hashes[mode],'trashed mail still has every original attachment byte');
   check((await submit(page,'mailbox-restore','Wiederherstellen')).status()===303,'restore returns the exact original to the inbox');await page.locator('.mailbox-composer').waitFor();check(await page.locator('[data-mailbox-reply-jump]').count()===1,'restored message can be answered directly again');
 
   check(await page.getByText('Verlauf der Zuständigkeit und Ablage · 5',{exact:true}).count()===1,'assignment archive restore and both trash decisions remain in the visible history');await c.close();

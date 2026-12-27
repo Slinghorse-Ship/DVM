@@ -32,6 +32,11 @@ if($ppThisVoid&&($partialReturnReviewed??false)&&$ppVoidReview)$ppVoidHash=$ppVo
 </form></details><?php endif?>
 </section><?php endforeach;
 if(!$finance->canWrite()||(!$assignable&&!$ppPosted))return;
+$ppOpen=$ppPosted||input($_GET,'partial_panel')==='1';
+$ppTitle=$ppText('Teilbetrag oder mehrere ursprüngliche Zahlungen zurückgekommen');
+if(!empty($deferMatchSearches)&&!$ppOpen): ?>
+<div class="card"><a class="bank-match-link" href="<?=e(url($transactionContext+['partial_panel'=>1]))?>#partial-return-choice"><?=e($ppTitle)?></a></div>
+<?php return;endif;
 $ppDraft=static fn(string$name,string$fallback=''):string=>$ppPosted?input($_POST,$name,$fallback):$fallback;$ppAmounts=[];$ppChoices=[];$ppReview=null;$ppCatalogue=null;$ppError='';
 try{$ppAmounts=Finance::partialReturnDraftAmounts($ppPosted?($_POST['partial_amounts']??[]):[]);}catch(DomainException$failure){$ppError=$failure->getMessage();}
 foreach($ppAmounts as$ppAmount)try{$ppChoices[$ppAmount['allocation_id']]=$finance->partialReturnChoice($t['id'],$ppAmount['allocation_id']);}catch(DomainException$failure){$ppError=$failure->getMessage();}
@@ -40,8 +45,8 @@ $ppHash=$ppDraft('partial_review_hash');$ppVersion=$ppDraft('partial_counter_ver
 if($ppRefresh&&$ppReview){$ppHash=$ppReview['hash'];$ppVersion=(string)$ppReview['review']['counter']['version'];}
 try{$ppCatalogue=$finance->partialReturnCandidatesPage($t['id'],$ppDraft('partial_page','1'),$ppDraft('partial_q'));}catch(DomainException$failure){$ppError=$failure->getMessage();}
 ?>
-<details class="card payment-reversal-workspace" data-partial-return-workspace <?=$ppPosted?'open':''?>>
-<summary><?=e($ppText('Teilbetrag oder mehrere ursprüngliche Zahlungen zurückgekommen'))?></summary>
+<details class="card payment-reversal-workspace" id="partial-return-choice" data-partial-return-workspace <?=$ppOpen?'open':''?>>
+<summary><?=e($ppTitle)?></summary>
 <p><?=e($ppText('Dieser vorhandene Umsatz ist eine tatsächliche Rückzahlung. Wähle die ursprünglichen Zahlungszuordnungen und die jeweils zurückgekommenen Beträge. Die Belege bleiben gültig; nur diese Beträge werden wieder offen.'))?></p>
 <p class="muted"><?=e($ppText('Eine bis vierzig ursprüngliche Zahlungen sind möglich, auch von verschiedenen eigenen Konten. Für laufende Lastschriften, bescheinigte Spenden, private Auslagen und Rechnungskorrekturen den zugehörigen Fachablauf verwenden.'))?></p>
 <?php if($ppError!==''):?><p class="error" role="alert"><?=e($ppText($ppError))?></p><?php endif?>

@@ -32,7 +32,7 @@ trait PaymentGroupReversals
     {
         if(!in_array($intent,['correct-documents','reopen-demands'],true))throw new \LogicException('Explicit whole payment intent required.');
         $reopen=$intent==='reopen-demands';$issuedOriginals=[];$debitOrders=[];
-        $a=$this->actor();$t=$this->transactionDetail($source,$current);
+        $a=$this->actor();$t=$current?$this->reviewedMovement($source):$this->transactionDetail($source);
         $links=array_values(array_filter($this->allocations($source,true,$current),static fn(array $l):bool=>$l['voided_at']===null));
         $byEntry=[];foreach($links as $link)$byEntry[$link['entry_id']][]=$link;ksort($byEntry,SORT_STRING);
         $entries=[];$positions=[];$originals=[];$approvals=[];$orders=[];$eligible=count($byEntry)>=($reopen?1:2)&&count($byEntry)<=40;
@@ -61,15 +61,24 @@ trait PaymentGroupReversals
         return ['transaction'=>$t,'allocations'=>$links,'entries'=>$entries,'positions'=>$positions,'originals'=>$originals,'approvals'=>$approvals,'orders'=>$orders,'eligible'=>$eligible,'available'=>$reopen?$this->paymentReturnsAvailable():$this->groupReversalsAvailable()]+($reopen?['issued_originals'=>$issuedOriginals,'debit_orders'=>$debitOrders]:[]);
     }
 
+    /** The panel and its candidate search use the same locked facts on a
+     * verified read page. Never mix correcting receipts with reopening demands.
+     * Reviews and writes call groupReversalSourceFacts directly. */
+    private function returnDisplayFacts(string $source,string $intent):array
+    {
+        return $this->movementRows($this->actor(),$intent,$source,
+            fn()=>$this->groupReversalSourceFacts($source,true,false,$intent));
+    }
+
     public function groupReversalSource(string $source):array
     {
-        return $this->bankCatalogueRead(fn():array=>$this->groupReversalSourceFacts($source,true));
+        return $this->bankCatalogueRead(fn():array=>$this->returnDisplayFacts($source,'correct-documents'));
     }
 
     public function groupReversalCandidatesPage(string $source,mixed $page=1,mixed $search=''):array
     {
         return $this->bankCatalogueRead(function()use($source,$page,$search):array{
-            $s=$this->groupReversalSourceFacts($source,true);if(!$s['eligible'])throw new DomainException('Zuerst alle vollständig bezahlten Belege derselben gemeinsamen Zahlung prüfen.',409);
+            $s=$this->returnDisplayFacts($source,'correct-documents');if(!$s['eligible'])throw new DomainException('Zuerst alle vollständig bezahlten Belege derselben gemeinsamen Zahlung prüfen.',409);
             $t=$s['transaction'];return $this->transactionsPage(['account'=>$t['account_id'],'direction'=>$t['cents']>0?'expense':'income','amount'=>self::decimal(abs((int)$t['cents'])),'from'=>$t['booked_on'],'to'=>$this->businessDay(),'assignment'=>'open','available'=>true,'q'=>$search],$page,20);
         });
     }

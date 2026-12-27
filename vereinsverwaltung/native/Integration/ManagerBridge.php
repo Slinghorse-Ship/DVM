@@ -63,11 +63,11 @@ final class ManagerBridge
     }
 
     /** Reviewed manager reads and command preludes only. Repair and optional-schema fallbacks use the regular entry. */
-    public static function bindPage(PDO $db,\Kulturhus\Native\Auth\Service $auth,#[\SensitiveParameter] string $token,bool $directory=false,bool $identityOnly=false,bool $dashboard=false): ?array
+    public static function bindPage(PDO $db,\Kulturhus\Native\Auth\Service $auth,#[\SensitiveParameter] string $token,bool $directory=false,bool $identityOnly=false,bool $dashboard=false,bool $lockedMovement=false): ?array
     {
         if (!$db instanceof \Kulturhus\Verein\MySqlDatabaseConnection || $db->inTransaction()
             || !ProductionRuntime::nativeManager()) return null;
-        $page=$db->beginPageRead();
+        $page=$db->beginPageRead($lockedMovement);
         $bound=false;
         try {
             [$session,$renew,$display]=\Kulturhus\Verein\Permissions::authenticatePage($db,$auth,$token,$identityOnly,$dashboard);

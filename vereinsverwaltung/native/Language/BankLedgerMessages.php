@@ -12,6 +12,8 @@ final class BankLedgerMessages
         'Betrag mit höchstens zwei Nachkommastellen eingeben, zum Beispiel 25,50.'=>'Enter an amount with up to two decimal places, for example 25.50.',
         'Bankumsätze abrufen'=>'Retrieve bank transactions',
         'Ansicht aktualisieren'=>'Refresh view',
+        'Ursprüngliche Eingaben anzeigen'=>'View original entries',
+        'Hier kannst du deine Eingaben zum Vergleichen kopieren. Änderungen trägst du im Formular ein.'=>'Copy your original entries here for comparison. Make any changes in the form.',
         'Aktuellen Stand laden'=>'Load current settings',
         'Die Kontoeinstellungen konnten nicht übernommen werden. Öffne das Konto erneut und prüfe die Eingaben.'=>'The account settings could not be applied. Reopen the account and check the fields.',
         'Die aktuellen Kontoeinstellungen sind geladen. Prüfe deine Änderungen und speichere sie.'=>'Current account settings loaded. Review your changes and save them.',

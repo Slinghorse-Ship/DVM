@@ -36,8 +36,6 @@ final class Tasks
     }
     public static function prune(\PDO $db,string $club,int $now):int
     {
-        return Db::atomic($db,static function()use($db,$club,$now):int{
-            $ids=Db::run($db,"SELECT id FROM native_system_runs WHERE club_id=? AND finished_at<? AND status IN ('completed','cancelled') ORDER BY finished_at DESC,id DESC LIMIT 1000,100 FOR UPDATE",[$club,$now-90*86400])->fetchAll(\PDO::FETCH_COLUMN);foreach($ids as$id)Db::run($db,'DELETE FROM native_system_runs WHERE club_id=? AND id=? AND status IN (\'completed\',\'cancelled\')',[$club,$id]);return count($ids);
-        });
+        return \Kulturhus\Native\Shared\OperationalHistory::tasks($db, $club, $now);
     }
 }

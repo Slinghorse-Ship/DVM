@@ -43,6 +43,7 @@ final class ApplicationCatalogueMessages
  'E-Mail-Adresse ergänzen'=>'Add email address',
  'Mitgliedszugang zuordnen'=>'Link member account',
  'Nachricht prüfen'=>'Review message',
+ 'Versand gestoppt · Rechnung und E-Mail-Adresse prüfen'=>'Delivery stopped · check the invoice and email address',
  'Wartet auf Aufnahmemail'=>'Waiting for welcome email',
  'Keine Rechnung erforderlich'=>'No invoice required',
  'Status prüfen'=>'Review status',

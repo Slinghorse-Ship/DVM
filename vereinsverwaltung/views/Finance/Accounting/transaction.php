@@ -18,10 +18,32 @@ $transactionSource=['manual'=>'Manuell erfasst','legacy'=>'Aus bisheriger Buchha
 <p class="notice"><a href="<?= e(url(bankTransactionContext($t['reversal_of']??$t['reversed_by'],$_GET))) ?>"><?= $t['reversal_of']?'Ursprüngliche Buchung ansehen':'Gegenbuchung ansehen' ?></a></p>
 <?php endif ?>
 <div class="content matching-layout finance-match-workspace" data-finance-match-workspace><aside><section class="card transaction-summary"><span class="muted"><?= e($t['account_name']) ?></span><h2><?= e($t['counterparty']!==''?$t['counterparty']:$financeMatchText('Kontoumsatz')) ?></h2><strong class="amount-large <?= $t['cents']<0?'negative':'positive' ?>"><?= e(euro((int)$t['cents'])) ?></strong><p><?= e($t['description']) ?></p><dl class="data-list"><dt><?= e($financeMatchText('Herkunft')) ?></dt><dd><?= e($financeMatchText($transactionSource)) ?></dd><dt><?= e($financeMatchText('Buchungsdatum')) ?></dt><dd><?= e(dateDe($t['booked_on'])) ?></dd><dt><?= e($financeMatchText($offsetPair?'Ausgeglichen':'Zugeordnet')) ?></dt><dd><?= e(euro($summaryAllocated)) ?></dd><dt><?= e($financeMatchText('Am Umsatz noch zuzuordnen')) ?></dt><dd><strong data-transaction-remaining="<?= $summaryRemaining ?>"><?= e(euro($summaryRemaining)) ?></strong></dd></dl><p class="muted"><?= e($financeMatchText($offsetPair?'Buchung und Gegenbuchung gleichen sich aus. Hier ist nichts mehr zuzuordnen.':'Bereits erfasster Kontoumsatz. Zum Zuordnen keinen zweiten Umsatz anlegen.')) ?></p><?php if(($t['bank_proved_cents']??0)>0&&($t['bank_unproved_cents']??0)>0):?><p class="notice" data-bank-proof-partial><?=e($bankProofText('Derzeit durch Banknachweise belegt'))?>: <?=e(euro((int)$t['bank_proved_cents']))?><br><?=e($bankProofText('Noch ohne Banknachweis'))?>: <?=e(euro((int)$t['bank_unproved_cents']))?></p><?php endif ?></section></aside><section>
-<?php if($assignable&&$t['cents']>0&&!$financeMatchBody):
-try{$choices=$finance->duesPayers();}catch(DomainException){$choices=[];}
-if($finance->canWrite()): $reviewList=false;require __DIR__.'/../Banking/dues-payment-form.php';
-endif;endif ?>
+<?php
+// Only defer closed searches on a plain GET. Preserve every field and the
+// existing recovery path for submitted forms, retained drafts and special routes.
+$deferMatchSearches=!$financeMatchSavedPost && !$financeMatchBody && !isset($_GET['match_draft'])
+    && input($_GET,'transaction')===$t['id']
+    && bankReadWithoutEditors('finance','bank',$_SERVER['REQUEST_METHOD']??'GET',$_GET);
+if($assignable&&$t['cents']>0&&!$financeMatchBody):
+// The payer list, family hints and annual balances are only needed when
+// the form is open. Keep explicit contribution references and POST recovery eager.
+$duesPanel=input($_GET,'dues_panel');
+if($deferMatchSearches && $duesPanel==='' && !Finance::mentionsDues($t)):
+    $yearHint=Finance::duesYearHint($t);
+?>
+<div class="card bank-dues-links">
+ <a href="<?=e(url($transactionContext+['dues_panel'=>'current']))?>#bank-dues"><?=e($financeMatchText('Mitgliedsbeitrag zuordnen'))?></a>
+ <?php if(!$yearHint['multiple'] && Finance::offersPastDues($t,(int)$yearHint['year'])): ?>
+ <a href="<?=e(url($transactionContext+['dues_panel'=>'former']))?>#bank-former"><?=e($financeMatchText('Beitrag {year} für ein ehemaliges Mitglied zuordnen',['year'=>$yearHint['year']]))?></a>
+ <?php endif ?>
+</div>
+<?php else:
+    try{$choices=$finance->duesPayers();}catch(DomainException){$choices=[];}
+    $reviewList=false;
+    require __DIR__.'/../Banking/dues-payment-form.php';
+endif;
+unset($duesPanel);
+endif ?>
 <?php require __DIR__.'/payment-tags.php';require __DIR__.'/finance-match-original.php';require __DIR__.'/../Banking/internal-movements.php'; ?>
 <?php require __DIR__.'/../Banking/excess-returns.php'; ?>
 <?php require __DIR__.'/transaction-group-reversal.php';require __DIR__.'/transaction-payment-return.php';require __DIR__.'/transaction-partial-return.php';require __DIR__.'/transaction-transfer-execution.php'; ?>

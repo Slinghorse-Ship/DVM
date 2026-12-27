@@ -74,10 +74,11 @@ try{
  $calls=0;$jobs=$outbox->run(static function()use(&$calls){$calls++;return 'unexpected';},10,['campaign'],$club);
  $check($calls===0&&count($jobs)===1&&$jobs[0]['id']===$queued&&$jobs[0]['status']==='cancelled','a previously queued actual worker job is cancelled without invoking any transport');
  $check(!$service->confirm($pendingToken),'old pending confirmation cannot reactivate an unsubscribed original');
- $unsub=$service->get($rows[1]['id']);
+ $deny(fn()=>$service->get($rows[1]['id']),'revoked recipient hidden from active contacts');
+ $unsub=Db::run($db,'SELECT * FROM khn_newsletter_subscribers WHERE club_id=? AND id=?',[$club,$rows[1]['id']])->fetch(PDO::FETCH_ASSOC);
  $check($unsub['email']===$rows[1]['email']&&$unsub['consent_evidence']===$rows[1]['consent_evidence']&&$unsub['confirmed_at']===$rows[1]['confirmed_at']&&$unsub['status']==='unsubscribed','unsubscribe keeps the original address and prior consent proof');
- $check($service->unsubscribeSelected([$unsub['id']=>2],'No duplicate state',true)===0,'an already unsubscribed original produces no duplicate event');
- $check($service->updateProfile($unsub['id'],2,'Human after unsubscribe',['events'])['status']==='unsubscribed','profile cannot reactivate an unsubscribed recipient');
+ $deny(fn()=>$service->unsubscribeSelected([$unsub['id']=>2],'No duplicate state',true),'an already unsubscribed original cannot be selected again');
+ $deny(fn()=>$service->updateProfile($unsub['id'],2,'Human after unsubscribe',['events']),'profile cannot reactivate an unsubscribed recipient');
  $check(!in_array($unsub['id'],array_column($service->eligible('events'),'id'),true),'revoked recipient immediately leaves new campaign selection');
  for($i=0;$i<9;$i++){$r=$service->get($rows[3]['id']);$service->updateProfile($r['id'],$r['version'],'History human '.$i,['events','news']);}
  $history=$service->historyPage($rows[3]['id']);$older=$service->historyPage($rows[3]['id'],2);

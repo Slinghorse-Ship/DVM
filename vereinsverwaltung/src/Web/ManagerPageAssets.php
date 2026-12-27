@@ -92,6 +92,8 @@ final class ManagerPageAssets
   'finance-outgoing.js',
   'finance-preferences.css',
   'finance-preferences.js',
+  'treasury.css',
+  'treasury.js',
   'finance-reports.css',
   'finance-reports.js',
   'finance-workflows.css',

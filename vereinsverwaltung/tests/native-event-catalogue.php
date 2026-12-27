@@ -398,11 +398,11 @@ check(
         $notice["event_status"] === "cancelled",
     "cancellation notice never copies private or unapproved external title/body",
 );
+$noticeEditor = $manager->main("events", $cancelId);
 check(
-    str_contains(
-        $manager->main("events", $cancelId),
-        "öffentlicher Absagehinweis",
-    ),
+    str_contains($noticeEditor, "Absagehinweis öffentlich") &&
+    str_contains($noticeEditor, "page-unpublish") &&
+    str_contains($noticeEditor, ">Offline nehmen</button>"),
     "original editor identifies the still-public cancellation and its explicit offline action",
 );
 check(
@@ -530,7 +530,7 @@ check(
         $ld["startDate"] === "2030-01-20T19:00:00+01:00",
     "Event structured data uses the original date, cancellation and current separate club identity",
 );
-$html = $site->page("veranstaltungen", 1, ["q" => "%_ literal.*"]);
+$html = $site->page("veranstaltungen", 1, ["jahr" => "2030", "q" => "%_ literal.*"]);
 check(
     str_contains($html, "Bühne %_ literal.*") &&
         !str_contains($html, "PRIVATE-DRAFT"),

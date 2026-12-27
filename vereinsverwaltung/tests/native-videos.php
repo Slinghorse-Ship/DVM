@@ -114,7 +114,8 @@ try {
     $check($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN)===$tables,'all storage and rejection paths perform no schema changes');
     foreach($files as$path=>$hash)$check(hash_file('sha256',$path)===$hash,'every earlier original file, publication raster, private proof key and video byte remains exact');
     $check($store->file($earlier)===$earlierFile,'earlier exact video descriptor is never regenerated or silently rebound');
-    echo json_encode(['suite'=>'native-videos','checks'=>$n,'new_videos'=>7+(($browser||$studio||$audioBrowser)?1:0),'browser'=>$browser||$studio||$audioBrowser,'studio'=>$studio,'audio'=>$audioBrowser,'live_transport'=>false],JSON_THROW_ON_ERROR).PHP_EOL;
+    if($targetLabel==='native-videos')require __DIR__.'/support/video-preview.php';
+    echo json_encode(['suite'=>'native-videos','checks'=>$n,'new_videos'=>7+(int)($browser||$studio||$audioBrowser)+(int)($targetLabel==='native-videos'),'browser'=>$browser||$studio||$audioBrowser,'studio'=>$studio,'audio'=>$audioBrowser,'live_transport'=>false],JSON_THROW_ON_ERROR).PHP_EOL;
 } finally {
     if(is_resource($server)){proc_terminate($server);proc_close($server);}
     if(is_dir($root)){foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$f)$f->isDir()&&!$f->isLink()?rmdir($f->getPathname()):unlink($f->getPathname());rmdir($root);}

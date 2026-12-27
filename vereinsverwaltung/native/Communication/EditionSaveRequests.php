@@ -94,7 +94,7 @@ final class EditionSaveRequests
         $hash=$this->inputHash($data,$version);
         $proofs=$this->module==='press'?self::photoProofs($files):DocumentAttachments::fileProofs($files);if($files)$hash=hash('sha256',json_encode([$hash,$proofs],JSON_THROW_ON_ERROR));
         $lock='edition-save:'.substr(hash('sha256',json_encode([$this->db->query('SELECT DATABASE()')->fetchColumn(),$actor['club_id'],$this->module,$actor['id'],$key],JSON_THROW_ON_ERROR)),0,48);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,2)',[$lock])->fetchColumn()!==1)throw new DomainException('Speicherung läuft. Gespeicherten Stand prüfen.');
+        if(!Db::acquireLock($this->db, $lock, 2))throw new DomainException('Speicherung läuft. Gespeicherten Stand prüfen.');
         try{
             try{
                 return \Kulturhus\Native\Cms\UploadTransaction::run($this->db,function($transaction)use($actor,$key,$hash,$data,$version,$files,$proofs):array{
@@ -134,6 +134,6 @@ final class EditionSaveRequests
                 }
                 throw$error;
             }
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock])->fetchColumn();}
+        }finally{Db::releaseLock($this->db, $lock);}
     }
 }

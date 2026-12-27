@@ -42,7 +42,11 @@
     if(saved.has(form)){await window.KulturhusNavigation.navigate(saved.get(form),{replace:true});return;}
     const expectedId=form.elements.namedItem('id')?.value,body=new FormData(form),status=form.querySelector('[data-save-status]');
     const progress=document.createElement('p');progress.setAttribute('role','status');progress.textContent=contentText('Wird gespeichert …');form.before(progress);
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000),wasInert=form.inert;
+    // Press originals are decoded sequentially. Each decoder can run for 45 s.
+    // Keep the normal deadline for text and already stored attachments.
+    const originals=module==='press'?body.getAll('press_photos[]').filter(file=>file instanceof File&&file.size>0).length:0;
+    const timeout=45000*(1+Math.min(originals,10));
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout),wasInert=form.inert;
     pending.add(form);form.inert=true;form.setAttribute('aria-busy','true');let destination=null;
     try{
       const response=await fetch(form.getAttribute('action')||location.href,{method:'POST',body,credentials:'same-origin',redirect:'error',signal:controller.signal,headers:{Accept:'application/json'}});

@@ -23,6 +23,7 @@ final class Schema
         PostCorrectionSchema::install($db);
         EditionSaveRequests::install($db);
         DocumentAttachments::install($db);
+        EditionPdfs::install($db);
         EventPreparationSchema::install($db);
         foreach (self::MODULES as $module) {
             $items = self::table($module, 'items');

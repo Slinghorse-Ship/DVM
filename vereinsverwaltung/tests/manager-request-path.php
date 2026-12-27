@@ -35,10 +35,40 @@ foreach([[],['view'=>'dashboard','document_file'=>'abc'],['view'=>'dashboard','p
     ['view'=>'finance','tab'=>'inbox','invoice_supplier_options'=>'1'],
     ['view'=>'finance','tab'=>'inbox','assign_mode'=>'1'],['view'=>'finance','tab'=>'inbox','document_file'=>'abc'],
     ['view'=>'finance','tab'=>'receipts','entry'=>'abc'],['view'=>'finance','tab'=>'contributions','new_entry'=>'1'],
-    ['view'=>'finance','tab'=>'receipts','per_page'=>[]],['view'=>'finance','tab'=>'bank'],
+    ['view'=>'finance','tab'=>'receipts','per_page'=>[]],
     ['view'=>'finance','tab'=>'bank','dues_review'=>'1','enable_continue'=>'1'],
     ['native_endpoint'=>'chat-status','chat_badge'=>'1','item'=>'']] as $route){
     $check(!ManagerPage::summaryRead($route,'GET',[],[]),'specialized and unresolved requests retain their handlers');
+}
+$journal=['view'=>'finance','tab'=>'bank'];
+foreach([$journal,$journal+['account'=>'bank','bank_page'=>'2','bank_q'=>'0','assignment'=>'open',
+    'bank_from'=>'2026-01-01','bank_to'=>'2026-12-31','bank_amount'=>'2,50','bank_direction'=>'out'],
+    $journal+['account'=>'cash','cash_page'=>'2','from'=>'2026-01-01','to'=>'2026-12-31']] as $route){
+    foreach(['GET','HEAD'] as $method)$check(ManagerPage::summaryRead($route,$method,[],[]),'journal and cash filters share the verified read');
+    $check(!ManagerPage::summaryRead($route,'POST',[],[]) && !ManagerPage::summaryRead($route,'GET',['action'=>'create-account'],[])
+        && !ManagerPage::summaryRead($route,'GET',[],['file'=>[]]),'bank writes never use the early release path');
+}
+foreach(['payment_order','bank_import','new_account','new_transaction','fints','edit_account','directory',
+    'cash_settle','year_review','document_file','transaction','entry','import_original','unknown'] as $key){
+    $check(!ManagerPage::supports($journal+['bank_page'=>'2',$key=>'1'],'GET'),'bank action preserves full dispatch '.$key);
+}
+$check(!ManagerPage::supports($journal+['bank_q'=>[]],'GET'),'malformed journal query uses full validation');
+$movement=$journal+['account'=>'sample','transaction'=>str_repeat('f',32),'bank_page'=>'2'];
+foreach([$movement,$movement+['match_draft'=>str_repeat('a',32)],$movement+['payment_tag'=>str_repeat('c',32)],
+    $movement+['tag_history'=>'transaction'],$movement+['tag_history'=>'transaction','tag_until'=>'10'],
+    $movement+['tag_history'=>'catalogue','payment_tag'=>str_repeat('c',32)],
+    $movement+['partial_panel'=>'1'],$movement+['dues_panel'=>'current'],$movement+['dues_panel'=>'former'],$movement+['tag_receipt'=>str_repeat('d',32)],$movement+['match_q'=>'0','match_page'=>'2','own_q'=>'','own_page'=>'1','own_account'=>'cash',
+    'excess_q'=>'0','excess_history_page'=>'1','excess_page'=>'3']] as $query){
+    foreach(['GET','HEAD'] as $method)$check(ManagerPage::summaryRead($query,$method,[],[]),'exact payment and candidate pages share a verified read');
+    $check(!ManagerPage::supports($query,'POST') && !ManagerPage::summaryRead($query,'GET',['action'=>'allocate'],[])
+        && !ManagerPage::summaryRead($query,'GET',[],['file'=>[]]),'allocation, edits and uploads keep the write path');
+}
+foreach([['tag_history'=>'catalogue'],['tag_history'=>'other'],['tag_until'=>'1'],
+    ['tag_history'=>'transaction','tag_until'=>[]],['tag_history'=>'transaction','tag_until'=>'0'],
+    ['entry'=>str_repeat('e',32)],['match_draft'=>'held'],['payment_tag'=>'other'],['tag_receipt'=>[]],['dues_panel'=>[]],['dues_panel'=>'other'],['partial_panel'=>[]],['partial_panel'=>'0'],['dues_review'=>'1'],['quick_match'=>'1'],
+    ['match_q'=>[]],['transaction'=>[]],['transaction'=>''],['transaction'=>str_repeat('a',32)."\n"],
+    ['payment_order'=>'1'],['unknown'=>'1']] as $special){
+    $check(!ManagerPage::supports(array_replace($movement,$special),'GET'),'partial and special payment requests retain full handling');
 }
 $modules=json_decode(file_get_contents(__DIR__.'/../src/module-files.json'),true,64,JSON_THROW_ON_ERROR);
 $check((require __DIR__.'/../src/compiled-module-files.php')===$modules,'release module map matches development');

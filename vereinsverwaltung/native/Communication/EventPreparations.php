@@ -191,6 +191,33 @@ final class EventPreparations
         return $updated;
     }
 
+    /** Bound source payloads in memory and retain the chronological queue order. */
+    private function missingSlots(Access $access, string $club, array $ids, array $config, DateTimeImmutable $now): \Generator
+    {
+        $catalogue = new Events($this->db, $club, $access);
+        foreach (array_chunk($ids, 25) as $batch) {
+            $events = $catalogue->publicBatchById($batch);
+            if (!$events) continue;
+            $marks = implode(',', array_fill(0, count($batch), '?'));
+            $prepared = Db::run($this->db, "SELECT page_id,kind,slot FROM native_social_event_preparations
+                WHERE club_id=? AND page_id IN ($marks)", [$club, ...$batch])->fetchAll(PDO::FETCH_ASSOC);
+            $existing = [];
+            foreach ($prepared as $row) {
+                $existing[$row['page_id']][$row['kind']][$row['slot']] = true;
+            }
+            foreach ($batch as $id) {
+                $event = $events[$id] ?? null;
+                if (!$event || (empty($event['media_ids']) && $event['event_external_id'] !== null)) continue;
+                foreach (self::slots($event, $config, $now) as $slot) {
+                    $seen = $existing[$id][$slot['kind']] ?? [];
+                    if ($slot['kind'] === 'story' && $slot['slot'] === 'initial' && $seen) continue;
+                    if (isset($seen[$slot['slot']])) continue;
+                    yield [$id, $event, $slot];
+                }
+            }
+        }
+    }
+
     public function run(string $club, int $limit = 3, ?DateTimeImmutable $now = null): array
     {
         if ($this->db->inTransaction() || $limit < 1 || $limit > 20) throw new DomainException('Eigene begrenzte Entwurfsvorbereitung erforderlich.');
@@ -198,7 +225,7 @@ final class EventPreparations
         $now = $now->setTimezone(new DateTimeZone('UTC'));
         $result = ['created'=>0, 'ready'=>0, 'review'=>0, 'failed'=>0];
         $lock = 'social-event-drafts:'.substr(hash('sha256', $club), 0, 42);
-        if ((int)Db::run($this->db, 'SELECT GET_LOCK(?,0)', [$lock])->fetchColumn() !== 1) return $result;
+        if (!Db::acquireLock($this->db, $lock)) return $result;
         try {
             $row = Db::run($this->db, 'SELECT * FROM native_social_event_preparation_settings WHERE club_id=?', [$club])->fetch();
             if (!$row || !(int)$row['enabled']) return $result;
@@ -212,29 +239,21 @@ final class EventPreparations
             foreach ($jobs as $job) { $this->render($access, $job, $result, $now); --$remaining; }
             if ($remaining === 0) return $result;
             $events = Db::run($this->db, "SELECT page_id FROM khcms_events WHERE club_id=? AND starts_at>? AND starts_at<=? AND status IN ('scheduled','sold_out') ORDER BY starts_at,page_id LIMIT 500", [$club, $now->format('Y-m-d H:i:s'), $now->modify('+'.$config['horizon_days'].' days')->format('Y-m-d H:i:s')])->fetchAll(PDO::FETCH_COLUMN);
-            foreach ($events as $id) {
-                $event = (new Events($this->db, $club, $access))->publicId($id, true);
-                if (!$event) continue;
-                if (empty($event['media_ids']) && Db::run($this->db,'SELECT 1 FROM native_event_sources
-                    WHERE club_id=? AND page_id=?',[$club,$id])->fetchColumn()) continue;
-                foreach (self::slots($event, $config, $now) as $slot) {
-                    if ($slot['kind'] === 'story' && $slot['slot'] === 'initial' && Db::run($this->db, "SELECT 1 FROM native_social_event_preparations WHERE club_id=? AND page_id=? AND kind='story' LIMIT 1", [$club, $id])->fetchColumn()) continue;
-                    if (Db::run($this->db, 'SELECT 1 FROM native_social_event_preparations WHERE club_id=? AND page_id=? AND slot=? AND kind=?', [$club, $id, $slot['slot'], $slot['kind']])->fetchColumn()) continue;
-                    $job = Db::atomic($this->db, function () use ($access, $row, $config, $event, $slot, $club, $id): array {
-                        $current = $this->settings($access);
-                        if (!$current['enabled'] || $current['version'] !== (int)$row['version']) throw new DomainException('Veranstaltungsautomatik inzwischen geändert. Neu laden.');
-                        $draft = (new EventDrafts($this->db, $access))->create($id, $event['published_version'], 'website', false, $config['locale'], $slot['kind'], $slot['label'], $config['design'], $config['animation']);
-                        Db::run($this->db, "INSERT INTO native_social_event_preparations VALUES(?,?,?,?,?,?,?,?,'pending','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))", [$club, $id, $slot['slot'], $slot['kind'], $draft['id'], $draft['version'], $event['published_version'], $row['version']]);
-                        return Db::run($this->db, 'SELECT * FROM native_social_event_preparations WHERE club_id=? AND item_id=?', [$club, $draft['id']])->fetch();
-                    });
-                    ++$result['created'];
-                    if ($this->checkpoint) ($this->checkpoint)('draft-created', $job);
-                    $this->render($access, $job, $result, $now);
-                    if (--$remaining === 0) return $result;
-                }
+            foreach ($this->missingSlots($access, $club, $events, $config, $now) as [$id, $event, $slot]) {
+                $job = Db::atomic($this->db, function () use ($access, $row, $config, $event, $slot, $club, $id): array {
+                    $current = $this->settings($access);
+                    if (!$current['enabled'] || $current['version'] !== (int)$row['version']) throw new DomainException('Veranstaltungsautomatik inzwischen geändert. Neu laden.');
+                    $draft = (new EventDrafts($this->db, $access))->create($id, $event['published_version'], 'website', false, $config['locale'], $slot['kind'], $slot['label'], $config['design'], $config['animation']);
+                    Db::run($this->db, "INSERT INTO native_social_event_preparations VALUES(?,?,?,?,?,?,?,?,'pending','',1,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))", [$club, $id, $slot['slot'], $slot['kind'], $draft['id'], $draft['version'], $event['published_version'], $row['version']]);
+                    return Db::run($this->db, 'SELECT * FROM native_social_event_preparations WHERE club_id=? AND item_id=?', [$club, $draft['id']])->fetch();
+                });
+                ++$result['created'];
+                if ($this->checkpoint) ($this->checkpoint)('draft-created', $job);
+                $this->render($access, $job, $result, $now);
+                if (--$remaining === 0) return $result;
             }
             return $result;
-        } finally { Db::run($this->db, 'SELECT RELEASE_LOCK(?)', [$lock]); }
+        } finally { Db::releaseLock($this->db, $lock); }
     }
 
     private function render(Access $access, array $job, array &$result, DateTimeImmutable $now): void

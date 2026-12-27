@@ -10,6 +10,22 @@ $render=static function(string $account,string $locale='de',array $body=[],strin
 $shown=$render($bank);$check($shown['xp']->query('//*[@id="fints-schedule"]')->length===1,'actual existing bank page exposes its automatic retrieval controls');
 $tables=array_values(array_diff($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN),['native_auth_sessions','native_auth_limits','native_language_preferences']));$before=ownOriginalDatabaseHash($db,$tables);$scheduler=new FintsScheduledSync($db,'own-list-admin',dirname(getenv('KH_NATIVE_TEST_CONFIG')));
 $check(count($scheduler->overview())===1&&$scheduler->overview()[0]['id']===$mapping,'FinTS overview never schedules another provider mapping');
+$check($scheduler->overview($other)===[] && $scheduler->overview($cash)===[] && $scheduler->overview($bank)===$scheduler->overview(),
+    'only the exact bank selection can display its schedule, including before the first run');
+$db->beginTransaction();
+try{
+    $insert=$db->prepare("INSERT INTO fints_sync_runs(club_id,id,mapping_id,window_key,state,phase,message,rows_count,started_at)
+        VALUES ('own-list-club',?,?,?,?,?,?,?,?)");
+    foreach([['run-z','2026-06-01 10:00:00',3],['run-b','2026-06-01 10:05:00',7],['run-a','2026-06-01 10:05:00',5]] as [$id,$started,$count]){
+        $insert->execute([$id,$mapping,$id,$id==='run-b'?'complete':'failed','phase-'.$id,'message-'.$id,$count,$started]);
+    }
+    $latest=$scheduler->overview($bank);
+    $check(count($latest)===1 && $latest[0]['last_state']==='complete' && $latest[0]['last_phase']==='phase-run-b'
+        && $latest[0]['last_message']==='message-run-b' && $latest[0]['last_rows']===7 && $latest[0]['last_started_at']==='2026-06-01 10:05:00',
+        'all fields describe the same newest run with the original id tie-breaker');
+    $foreign=new FintsScheduledSync($db,'own-list-foreign',dirname(getenv('KH_NATIVE_TEST_CONFIG')));
+    $check($foreign->overview($bank)===[],'a different club cannot inspect a known schedule or run');
+}finally{$db->rollBack();}
 foreach(['de','en']as$locale){$shown=$render($bank,$locale);$xp=$shown['xp'];$check(str_contains($shown['html'],$locale==='en'?'Automatic bank retrieval':'Automatischer Umsatzabruf'),'actual schedule labels follow personal '.$locale);$link=$xp->evaluate('string(//*[@id="fints-schedule"]//a[@data-fints-schedule-connect]/@href)');parse_str((string)parse_url($link,PHP_URL_QUERY),$route);$check(($route['account']??'')===$bank&&($route['fints']??'')==='1','actual manual bank link retains the correct account '.$locale);$check($xp->evaluate('string(//*[@id="fints-schedule"]//input[@name="schedule_version"]/@value)')==='0'&&$xp->evaluate('string(//*[@id="fints-schedule"]//input[@name="account_id"]/@value)')===$bank,'actual schedule form binds original account and configuration version '.$locale);}
 $check($render($cash)['xp']->query('//*[@id="fints-schedule"]')->length===0,'cashbook does not expose bank retrieval settings');$check($render($bank,'en',[],'own-list-reader')['xp']->query('//*[@id="fints-schedule"]//form')->length===0,'finance reader sees status without a write form');$check(ownOriginalDatabaseHash($db,$tables)===$before,'all live schedule view reads preserve every whole business original and schema');
 $scheduler->saveSchedule($mapping,false,'08:00','18:00',0,$bank);$row=$scheduler->overview()[0];$check($row['enabled']===0&&$row['version']===1&&$row['interval_minutes']===5,'explicit versioned pause changes exactly the selected fixed-cadence schedule');

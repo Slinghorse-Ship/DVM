@@ -5,11 +5,11 @@ require __DIR__ . '/support/original-database-hash.php';
 use Kulturhus\Native\TestSupport;
 use Kulturhus\Native\Shared\{Access, Db, Identity, SecretBox};
 use Kulturhus\Native\Cms\Pages;
-use Kulturhus\Native\Communication\{Schema, Subscribers};
+use Kulturhus\Native\Communication\Subscribers;
 use Kulturhus\Native\Integration\ManagerBridge;
-use Kulturhus\Verein\Database;
+use Kulturhus\Native\Installer\SchemaRegistry;
 
-$db = TestSupport::db(); Database::migrate($db); TestSupport::seed($db); Schema::install($db); Kulturhus\Native\Cms\Schema::install($db);
+$db = TestSupport::db(); SchemaRegistry::install($db); TestSupport::seed($db);
 $managerClub = 'own-newsletter-' . bin2hex(random_bytes(6)); $club = ManagerBridge::clubKey($managerClub);
 Db::run($db,'INSERT INTO clubs(id,name) VALUES(?,?)',[$managerClub,'Eigene Newsletterprüfung Ä']);
 foreach (['admin','reader'] as $role) {
@@ -52,6 +52,7 @@ try{
     $check($doc->query('//link[contains(@href,"bootstrap-6.0.0-alpha.1.min.css")]')->length===1,'actual newsletter uses the local alpha base once');
     $check($doc->evaluate('string(//link[@rel="canonical"]/@href)')===$origin.'/newsletter/','actual newsletter canonical uses the trusted form origin');
     $check(in_array('Cache-Control: no-store',$headers,true)&&in_array('Referrer-Policy: no-referrer',$headers,true),'actual form protects caching and capability referrers');
+    usleep(2050000); // Respect the public form's minimum reading time.
     $input=['csrf'=>$csrf,'email'=>'fresh-owned@example.invalid','name'=>'Fresh Ä <marker>','purposes'=>['events'],'consent'=>'1'];
     foreach([['purposes'=>[]],['purposes'=>[['events']]],['email'=>['invalid']],['name'=>['invalid']],['website'=>['invalid']],['consent'=>'0']]as$bad){
         $before=ownOriginalDatabaseHash($db,$tables);[$status,$error]=$http('/newsletter/','POST',array_replace($input,$bad));
@@ -61,7 +62,7 @@ try{
     [$status,$error]=$http('/newsletter/','POST',array_replace($input,['csrf'=>'wrong']));
     $check($status===403&&$xpath($error)->evaluate('string(//input[@name="email"]/@value)')===$input['email'],'actual rejected CSRF retains the original address');
     [$status,$html]=$http('/newsletter/','POST',$input);
-    $check($status===200&&str_contains(html_entity_decode($html,ENT_QUOTES|ENT_HTML5,'UTF-8'),'erhältst du eine Bestätigungsmail'),'actual valid signup queues a private confirmation');
+    $check($status===200&&str_contains(html_entity_decode($html,ENT_QUOTES|ENT_HTML5,'UTF-8'),'Prüfe dein E-Mail-Postfach'),'actual valid signup queues a private confirmation');
     $subscriber=Db::run($db,'SELECT * FROM khn_newsletter_subscribers WHERE club_id=? AND email=?',[$club,$input['email']])->fetch();
     $check($subscriber&&$subscriber['status']==='pending'&&$subscriber['name']===$input['name']&&json_decode($subscriber['purposes'],true)===['events'],'actual native signup stores exact chosen originals pending DOI');
     $job=Db::run($db,"SELECT * FROM native_delivery_jobs WHERE club_id=? AND kind='confirm'",[$club])->fetch();
@@ -77,11 +78,18 @@ try{
     }
     [$status]=$http($confirmPath,'POST',['csrf'=>'wrong','token'=>$confirm[1]]);$check($status===403,'confirmation requires its current own session');
     $before=ownOriginalDatabaseHash($db,$tables);$http('/newsletter/bestaetigen/','POST',['csrf'=>$csrf,'token'=>$foreignToken]);$check(ownOriginalDatabaseHash($db,$tables)===$before,'foreign original capability cannot mutate another club');
-    [$status,$html]=$http($confirmPath,'POST',['csrf'=>$csrf,'token'=>$confirm[1]]);$check($status===200&&str_contains($html,'Anmeldung bestätigt.'),'actual native confirmation accepts the exact fresh capability');
+    [$status,$html]=$http($confirmPath,'POST',['csrf'=>$csrf,'token'=>$confirm[1]]);$notice=$xpath($html)->evaluate('string(//*[@id="newsletter-form"])');
+    $check($status===200&&str_contains($notice,'Anmeldung bestätigt.'),'actual native confirmation accepts the exact fresh capability');
     $confirmed=Db::run($db,'SELECT * FROM khn_newsletter_subscribers WHERE club_id=? AND id=?',[$club,$subscriber['id']])->fetch();$check($confirmed['status']==='confirmed','actual confirmation activates only its selected new subscriber');
     $before=ownOriginalDatabaseHash($db,$tables);$http($confirmPath,'POST',['csrf'=>$csrf,'token'=>$confirm[1]]);$check(ownOriginalDatabaseHash($db,$tables)===$before,'actual confirmation replay writes nothing');
     [$status,$html]=$http($unsubscribePath,'POST',['List-Unsubscribe'=>'One-Click','token'=>$unsubscribe[1]]);$check($status===200&&str_contains($html,'Abmeldung wurde bearbeitet'),'actual one-click withdrawal retains its native mail-client contract');
-    $withdrawn=Db::run($db,'SELECT * FROM khn_newsletter_subscribers WHERE club_id=? AND id=?',[$club,$subscriber['id']])->fetch();$check($withdrawn['status']==='unsubscribed'&&$withdrawn['name']===''&&$withdrawn['consent_evidence']===''&&$withdrawn['purposes']==='[]','actual withdrawal removes only the selected new personal data');
+    foreach (['khn_newsletter_subscribers'=>'id','khn_newsletter_tokens'=>'subscriber_id','khn_newsletter_consent_events'=>'subscriber_id'] as $table=>$field) {
+        $check(!Db::run($db,"SELECT 1 FROM $table WHERE club_id=? AND $field=?",[$club,$subscriber['id']])->fetchColumn(),
+            'actual withdrawal removes selected personal data in '.$table);
+    }
+    $check(!Db::run($db,'SELECT 1 FROM native_delivery_jobs WHERE club_id=? AND id=?',[$club,$job['id']])->fetchColumn()
+        &&Db::run($db,'SELECT 1 FROM native_newsletter_blocks WHERE club_id=? AND email_hash=?',[$club,$box->fingerprint('email:'.$input['email'])])->fetchColumn(),
+        'withdrawal removes the pending mail and keeps a suppression fingerprint');
     $before=ownOriginalDatabaseHash($db,$tables);$http($unsubscribePath,'POST',['List-Unsubscribe'=>'One-Click','token'=>$unsubscribe[1]]);$check(ownOriginalDatabaseHash($db,$tables)===$before,'actual one-click withdrawal replay is idempotent');
     if(getenv('DVM_NEWSLETTER_BROWSER')==='1'){
         putenv('DVM_NEWSLETTER_APP_ORIGIN='.$origin);$before=ownOriginalDatabaseHash($db,$tables);

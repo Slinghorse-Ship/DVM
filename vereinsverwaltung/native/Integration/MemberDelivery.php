@@ -47,29 +47,20 @@ final class MemberDelivery
             "html" => $html,
             "attachments" => $attachments,
         ]);
-        $sent = MembershipWelcome::dispatch(
+        $sent = MembershipWelcome::dispatchWithCleanup(
             $db,
             $club,
             $origin,
             $adapt($membershipSend),
             static function (string $application, string $contact) use (
-                $db,
                 $accounts,
                 $club,
                 $origin,
             ): array {
-                if (
-                    !Db::run(
-                        $db,
-                        "SELECT 1 FROM manual_member_accounts m JOIN membership_applications a ON a.club_id=m.club_id AND a.id=m.application_id WHERE m.club_id=? AND m.contact_id=? AND m.application_id=? AND a.status='accepted'",
-                        [$club, $contact, $application],
-                    )->fetchColumn()
-                ) {
-                    throw new DomainException(
-                        "Originaler Aufnahmeauftrag fehlt.",
-                    );
+                $account = $accounts->prepareWelcome($club, $contact, $application);
+                if ($account === null) {
+                    return MembershipWelcome::RETRY_ACCESS;
                 }
-                $account = $accounts->prepare($club, $contact);
                 if (isset($account["setup_token"])) {
                     $account["setup_url"] =
                         $origin . "/invite?token=" . $account["setup_token"];
@@ -81,23 +72,7 @@ final class MemberDelivery
                 unset($account["setup_token"]);
                 return $account;
             },
-            static function (string $application) use (
-                $db,
-                $accounts,
-                $club,
-            ): void {
-                $contact = Db::run(
-                    $db,
-                    "SELECT contact_id FROM membership_welcome WHERE club_id=? AND application_id=? AND welcome_status='sent'",
-                    [$club, $application],
-                )->fetchColumn();
-                if (!$contact) {
-                    throw new DomainException(
-                        "Bestätigter Willkommensversand fehlt.",
-                    );
-                }
-                $accounts->acknowledge($club, $contact);
-            },
+            static fn() => $accounts->cleanupWelcomes($club),
             $invoiceSend
                 ? $adapt($invoiceSend)
                 : static function (): never {

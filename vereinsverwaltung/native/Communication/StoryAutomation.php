@@ -57,7 +57,7 @@ final class StoryAutomation
         if($this->db->inTransaction()||$limit<1||$limit>20)throw new DomainException('Begrenzten Story-Lauf separat ausführen.');
         $now??=new DateTimeImmutable('now',new DateTimeZone('UTC'));$now=$now->setTimezone(new DateTimeZone('UTC'));
         $result=['prepared'=>0,'review'=>0,'deliveries'=>[],'transport'=>$send?'enabled':'disabled'];$lock='auto-stories:'.substr(hash('sha256',$club),0,45);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)return $result;
+        if(!Db::acquireLock($this->db, $lock))return $result;
         try{
             $row=Db::run($this->db,'SELECT * FROM native_social_event_preparation_settings WHERE club_id=?',[$club])->fetch();
             $config=$row?EventPreparations::config(json_decode($row['config_json'],true,32,JSON_THROW_ON_ERROR)):null;
@@ -95,7 +95,7 @@ final class StoryAutomation
                 },min(200,$limit*2),['meta'],$club,$ids);
             }
             return $result;
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        }finally{Db::releaseLock($this->db, $lock);}
     }
 
     private function prepare(Access $access,array $settings,array $p,array $event,DateTimeImmutable $at,DateTimeImmutable $now):void

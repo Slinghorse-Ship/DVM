@@ -147,6 +147,10 @@ final class DonationCollections
  private static function ids(mixed $rows):array{if(!is_array($rows)||!array_is_list($rows)||count($rows)>100)throw new DomainException('Höchstens 100 Zuwendungen auswählen.');foreach($rows as $id)if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))throw new DomainException('Zuwendungsauswahl prüfen.');if(count(array_unique($rows))!==count($rows))throw new DomainException('Zuwendung doppelt ausgewählt.');sort($rows);return $rows;}
  public function build(array $input):array
  {
+  return $this->buildSnapshot($input,new DonationSignature($this->db,$this->actor));
+ }
+ private function buildSnapshot(array $input,DonationSignature $signature):array
+ {
   $a=$this->access(true);if(array_diff(array_keys($input),['contact_id','from','to','payment_ids','waiver_ids','reviewed']))throw new DomainException('Unbekannte Angaben zur Sammelbestätigung.');
   if(($input['reviewed']??'')!=='1')throw new DomainException('Zuwendungen, Zeitraum und Ausstellungsberechtigung ausdrücklich prüfen.');
   foreach(['from','to'] as $key){$v=$input[$key]??'';if(!is_string($v))throw new DomainException('Zeitraum prüfen.');$d=\DateTimeImmutable::createFromFormat('!Y-m-d',$v);if(!$d||$d->format('Y-m-d')!==$v||$v>date('Y-m-d'))throw new DomainException('Zeitraum prüfen.');}
@@ -171,14 +175,18 @@ final class DonationCollections
   if(count(array_unique($links))>30)throw new DomainException('Höchstens 30 unterschiedliche Spendenbelege pro Sammelbestätigung auswählen.');
   if($total>9999999999)throw new DomainException('Gesamtbetrag zu groß.');
   $tax=(new Settings($this->db,$this->actor))->section('tax')['data'];
-  $procedure=$waivers?[]:(new DonationSignature($this->db,$this->actor))->procedure($tax);
+  $procedure=$waivers?[]:$signature->procedure($tax);
   return ['kind'=>'donation_collection','collection'=>['donor'=>DonationForms::donorAddress($person),'contact_id'=>$person['id'],'from'=>$input['from'],'to'=>$input['to'],'amount_cents'=>$total,'rows'=>$rows,'form'=>$base['donation_form'],'non_deductible_memberships'=>($tax['membership_deductible']??'')==='no'],'children'=>$children,'links'=>array_values(array_unique($links)),'issued_by'=>$a['id'],'issued_on'=>date('Y-m-d'),'signature_mode'=>$procedure?'board_facsimile':'handwritten','procedure'=>$procedure,'template_sha256'=>hash_file('sha256',dirname(__DIR__, 2).'/../resources/donation-forms/collective-original.pdf')];
  }
  public function issue(array $input,string $key,?string $expectedHash=null):string
  {
   $a=$this->access(true);if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Formular neu öffnen.');ksort($input);$hash=hash('sha256',json_encode($input,JSON_THROW_ON_ERROR));$old=$this->q('SELECT * FROM donation_receipts WHERE club_id=? AND request_key=?',[$a['club_id'],$key])->fetch();
   if($old){if($old['input_hash']!==$hash||$old['issued_by']!==$a['id'])throw new DomainException('Vorgangskennung anders verwendet.');(new Documents($this->db,$this->actor))->document($old['document_id']);return $old['document_id'];}
-  $snapshot=$this->build($input);if($expectedHash===null||!hash_equals(hash('sha256',json_encode($snapshot,JSON_THROW_ON_ERROR)),$expectedHash))throw new DomainException('Zuerst aktuelle Sammelvorschau prüfen.');$id='ZB-'.date('Y').'-'.strtoupper(bin2hex(random_bytes(6)));$snapshot['receipt_number']=$id;$bytes=(new DonationSignature($this->db,$this->actor))->render($snapshot);
+  $signature=new DonationSignature($this->db,$this->actor);
+  $snapshot=$this->buildSnapshot($input,$signature);
+  if($expectedHash===null||!hash_equals(hash('sha256',json_encode($snapshot,JSON_THROW_ON_ERROR)),$expectedHash))throw new DomainException('Zuerst aktuelle Sammelvorschau prüfen.');
+  $id='ZB-'.date('Y').'-'.strtoupper(bin2hex(random_bytes(6)));$snapshot['receipt_number']=$id;
+  $bytes=$signature->renderPrepared($snapshot);
   $before=function()use($input,$snapshot){$current=$this->build($input);unset($snapshot['receipt_number']);if($current!==$snapshot)throw new DomainException('Zuwendungen oder Nachweise wurden seit der Vorschau geändert.');};
   $after=function(string $doc)use($snapshot,$a,$id,$key,$hash){
    $this->q('INSERT INTO donation_receipts(club_id,id,document_id,request_key,input_hash,kind,source_id,issued_at,issued_by) VALUES(?,?,?,?,?,?,?,?,?)',[$a['club_id'],$id,$doc,$key,$hash,'money',$snapshot['collection']['rows'][0]['source_id'],gmdate('c'),$a['id']]);

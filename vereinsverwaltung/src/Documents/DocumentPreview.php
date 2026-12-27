@@ -90,6 +90,7 @@ final class DocumentPreview
         $process=null;$pipes=[];
         try{
             $renderer=isset($document['volunteer_general'])?'render-volunteer-general.py':(isset($document['collection'])?'render-donation-collection.py':(isset($document['volunteer_form'])?'render-volunteer-form.py':(isset($document['invitation_batch'])?'render-invitations.py':(isset($document['donation_form'])?'render-donation-form.py':(isset($document['record'])?'render-record.py':'render-document.py')))));
+            if(isset($document['treasury']))$renderer='render-treasury.py';
             if(isset($document['activity_review']))$renderer='render-activity-report.py';
             if(isset($document['event_voucher_cards']))$renderer='render-event-vouchers.py';
             if(isset($document['balance_report']))$renderer='render-balance-report.py';

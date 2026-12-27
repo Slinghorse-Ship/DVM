@@ -59,7 +59,7 @@ final class Monitor
     }
     public function check(string $id):array {
         if($this->db->inTransaction())throw new \DomainException('Dienstprüfung außerhalb einer Geschäftsbuchung starten.');$a=$this->actor();$d=$this->descriptor($id,$a);if($d['state']!=='not_checked')throw new \DomainException('Dieser Dienst kann derzeit nicht geprüft werden.');
-        $lock='dvm-status-'.substr(hash('sha256',$a['club_id'].':'.$id),0,45);if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new \DomainException('Diese Prüfung läuft bereits.');
+        $lock='dvm-status-'.substr(hash('sha256',$a['club_id'].':'.$id),0,45);if(!Db::acquireLock($this->db, $lock))throw new \DomainException('Diese Prüfung läuft bereits.');
         try{
             if($this->beforeCheck){($this->beforeCheck)($id,$a);$again=$this->actor();if($again['club_id']!==$a['club_id'])throw new \DomainException('Vereinszuordnung geändert.');$d=$this->descriptor($id,$again);if($d['state']!=='not_checked')throw new \DomainException('Dieser Dienst kann derzeit nicht geprüft werden.');}
             $last=$this->row($a['club_id'],$id,$d['context']);$age=$last?($this->clock)()-strtotime($last['checked_at'].' UTC'):PHP_INT_MAX;if($last&&$age>=0&&$age<30)return $this->summarize($id,$d,$last,($this->clock)())+['cached'=>true];
@@ -71,7 +71,7 @@ final class Monitor
             $observed=$result['observed_at']??null;if($observed!==null&&(!is_int($observed)||$observed<0||$observed>($this->clock)())){$state='application_error';$reason='invalid_observation_time';$observed=null;}
             $time=gmdate('Y-m-d H:i:s',($this->clock)());$row=['id'=>bin2hex(random_bytes(16)),'club_id'=>$a['club_id'],'service'=>$id,'context_sha256'=>$d['context'],'state'=>$state,'reason'=>$reason,'kind'=>$d['kind'],'checked_at'=>$time,'observed_at'=>$observed!==null?gmdate('Y-m-d H:i:s',$observed):null,'duration_ms'=>$ms];
             Db::run($this->db,'INSERT INTO native_status_checks VALUES(?,?,?,?,?,?,?,?,?,?)',array_values($row));return $this->summarize($id,$fresh,$row,($this->clock)());
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        }finally{Db::releaseLock($this->db, $lock);}
     }
     public function history(string $id,mixed $page=1):array {
         $a=$this->actor();$d=$this->descriptor($id,$a);if($d['state']==='restricted')throw new \DomainException('Keine Berechtigung für diesen Verlauf.');

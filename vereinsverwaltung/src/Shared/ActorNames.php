@@ -14,6 +14,34 @@ final class ActorNames
   $login=self::name($this->db,$actor['club_id'],$id);if($login!==$id)return $login;
   $q=$this->db->prepare("SELECT c.name,s.payload FROM actors a LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id LEFT JOIN club_settings s ON s.club_id=a.club_id AND s.section=CONCAT('account:',a.id) WHERE a.club_id=? AND a.id=?");
   $q->execute([$actor['club_id'],$id]);$row=$q->fetch(PDO::FETCH_ASSOC);
+  return self::fallbackLabel($row,$text);
+ }
+ /** Resolve an authorized history once per distinct actor, using only the viewer's club. */
+ public function labels(array $ids,?callable $text=null):array
+ {
+  $ids=array_values(array_unique(array_filter($ids,static fn($id)=>is_string($id)&&$id!=='')));
+  if(!$ids)return [];
+  $club=Permissions::actor($this->db,$this->viewer)['club_id'];
+  $text??=static fn(string $source):string=>$source;
+  $labels=[];$missing=[];
+  foreach(self::rows($this->db,$club,array_map(static fn($id)=>['id'=>$id],$ids)) as $row){
+   if($row['name']!==$row['id'])$labels[$row['id']]=$row['name'];
+   else $missing[]=$row['id'];
+  }
+  foreach(array_chunk($missing,200) as $group){
+   $marks=implode(',',array_fill(0,count($group),'?'));
+   $q=$this->db->prepare("SELECT a.id,c.name,s.payload FROM actors a
+    LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id
+    LEFT JOIN club_settings s ON s.club_id=a.club_id AND s.section=CONCAT('account:',a.id)
+    WHERE a.club_id=? AND a.id IN ($marks)");
+   $q->execute([$club,...$group]);
+   $records=$q->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+   foreach($group as $id)$labels[$id]=self::fallbackLabel($records[$id]??false,$text);
+  }
+  return $labels;
+ }
+ private static function fallbackLabel(array|false $row,callable $text):string
+ {
   if(!$row)return $text('Name nicht verfügbar');
   $name=trim((string)($row['name']??''));
   if($name!=='')return $name;

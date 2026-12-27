@@ -60,7 +60,7 @@ final class WebsiteWorkspace
         $result=$this->eventSearch->listing($filters,self::PAGE_SIZE);$filters['page']=$result['page'];
         if(($query['tickets']??null)==='1'){$filters['tickets']='1';return '<h2>Tickets verwalten</h2><p>Wähle die Veranstaltung für Ticketangebot, Bestellungen oder Einlass.</p>'.$this->listing('events',$result['rows'],$filters,true,$result['years'],$result['total']);}
         $workflow=(new \Kulturhus\Native\Events\Workflow($this->db,$this->access))->get();
-        $sync='<details class="panel website-eventbrite" id="event-provider-sync"><summary>'.Html::e(\Kulturhus\Native\Events\Workflow::SOURCES[$workflow['source']]).'</summary>';
+        $sync='<details class="panel website-eventbrite" id="event-provider-sync"><summary>'.Html::e($this->contentText(\Kulturhus\Native\Events\Workflow::SOURCES[$workflow['source']])).'</summary>';
         try{$this->access->require('website','manage');$sync.=('<a class="btn btn-outline theme-secondary" data-nav href="/?view=settings">' . Html::e($this->contentText('Verbindung einrichten')) . '</a>');}catch(DomainException){}
         if($this->canEdit()&&$workflow['source']==='both'){
             $sync.='<form method="post">'.Html::hidden('csrf',$this->csrf)

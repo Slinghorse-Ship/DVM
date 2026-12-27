@@ -2,6 +2,7 @@
 namespace Kulturhus\Verein;
 use Kulturhus\Native\Communication\Mail\{Guard,Mime};
 use Kulturhus\Native\Shared\SecretBox;
+use Kulturhus\Native\Pos\ReportMail;
 use Kulturhus\Native\Integration\ManagerBridge;
 use PDO;use DomainException;
 use Kulturhus\Verein\Infrastructure\Database\Transactions;
@@ -142,14 +143,17 @@ final class InvoiceMailbox
             $batch=($read??[InvoiceMailboxTransport::class,'read'])($config,(int)$r['uidvalidity'],(int)$r['last_uid']);
             if(!is_array($batch)||!is_array($batch['messages']??null)||count($batch['messages'])>25)throw new DomainException('Ungültiger Postfachabruf.');
             $docs=new Documents($this->db,$this->actor);$last=($batch['uidvalidity']==$r['uidvalidity'])?(int)$r['last_uid']:0;
+            $reportMail=ReportMail::connect($this->db,$this->actor,$a['club_id'],$r['mailbox_key']);
+            $reportCount=0;
             $rules=$batch['messages']?$this->guardRules($a['club_id'],$config):[];
-            foreach($batch['messages'] as $mail){$purgedAttachment=false;++$result['messages'];$this->access(false);if($this->q('SELECT 1 FROM invoice_mailboxes WHERE club_id=? AND version=? AND lock_until=? AND lock_until>?',[$a['club_id'],$r['version'],$lease,time()])->fetchColumn()===false)throw new DomainException('Abruf abgelaufen.');$uid=(int)$mail['uid'];$eventMail=$mail;$eventMail['uid']=$batch['uidvalidity'].':'.$uid;if($uid<1||$uid<=$last)throw new DomainException('Postfachreihenfolge prüfen.');
+            foreach($batch['messages'] as $mail){$routed=false;$headers=[];$purgedAttachment=false;++$result['messages'];$this->access(false);if($this->q('SELECT 1 FROM invoice_mailboxes WHERE club_id=? AND version=? AND lock_until=? AND lock_until>?',[$a['club_id'],$r['version'],$lease,time()])->fetchColumn()===false)throw new DomainException('Abruf abgelaufen.');$uid=(int)$mail['uid'];$eventMail=$mail;$eventMail['uid']=$batch['uidvalidity'].':'.$uid;if($uid<1||$uid<=$last)throw new DomainException('Postfachreihenfolge prüfen.');
                 if(empty($mail['error'])&&(!is_string($mail['original']??null)||$mail['original']==='')){
                     ++$result['failed'];$this->event($r,'failed',$eventMail,'','Originalmail fehlt. Kein automatischer Import.');$last=$uid;continue;
                 }
                 if(empty($mail['error'])){
                     $raw=$mail['original'];
-                    [$decision,$reason]=Guard::assess($raw,Mime::mailbox($raw),$rules);
+                    $headers=Mime::mailbox($raw);
+                    [$decision,$reason]=Guard::assess($raw,$headers,$rules);
                     unset($raw);
                     if(Guard::held($decision)){
                         $label=$decision==='risk'?'Betrugsverdacht':'Spam';
@@ -158,6 +162,18 @@ final class InvoiceMailbox
                     }
                 }
                 foreach($mail['attachments'] as $file){if($this->q('SELECT 1 FROM invoice_mailboxes WHERE club_id=? AND version=? AND lock_until=? AND lock_until>?',[$a['club_id'],$r['version'],$lease,time()])->fetchColumn()===false)throw new DomainException('Abruf abgelaufen.');try{
+                    if($reportMail&&empty($mail['error'])&&$reportMail->candidate($headers,$file['name'])){
+                        Transactions::run($this->db,function()use($reportMail,$mail,$batch,$r,$eventMail,$file,$lease){
+                            $box=$this->row($r['club_id']);
+                            if(!$box||$box['version']!=$r['version']||$box['lock_until']!=$lease||$lease<=time())
+                                throw new \RuntimeException('Postfachabruf abgelaufen.');
+                            $this->original($r,$mail,(int)$batch['uidvalidity'],null);
+                            $reportMail->enqueue($eventMail['uid'],$file);
+                            $this->event($r,'sumup',$eventMail,$file['name'],'Bericht zur Prüfung an die Veranstaltungskasse übergeben. Keine Buchung.');
+                        });
+                        $routed=true;++$reportCount;
+                        continue;
+                    }
                     if(!in_array(strtolower(pathinfo($file['name'],PATHINFO_EXTENSION)),['pdf','xml','png','jpg','jpeg','heic','heif'],true))throw new DomainException('Nur Rechnungs-PDF, XML und Bilder werden übernommen.');
                     [$name,,$hash]=Documents::inspectFile($file['name'],$file['bytes']);$requestKey=substr(hash('sha256','invoice-mail:'.$a['club_id'].':'.$hash),0,32);if($docs->purgedUploadRequest($requestKey)){$purgedAttachment=true;++$result['existing'];continue;}
                     $existingDocument=$this->q('SELECT document_id FROM invoice_mail_imports WHERE club_id=? AND content_hash=?',[$a['club_id'],$hash])->fetchColumn();
@@ -168,7 +184,7 @@ final class InvoiceMailbox
                     try{$docs->upload($name,$file['bytes'],['title'=>$name,'kind'=>'receipt','document_date'=>$date,'scope'=>'finance','notes'=>$notes,'links'=>[]],substr(hash('sha256','invoice-mail:'.$a['club_id'].':'.$hash),0,32),function($id)use($a,$hash,$sender,$subject,$date,$uid,$batch,$suggested,$r,$mail,$config){$this->original($r,$mail,(int)$batch['uidvalidity'],$id);$this->q('INSERT INTO invoice_mail_imports(club_id,content_hash,document_id,sender,subject,received_at,imported_at,message_uid,suggested_entry,mailbox_key,message_id,original_date,mailbox_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[$a['club_id'],$hash,$id,$sender,$subject,$date,gmdate('c'),$batch['uidvalidity'].':'.$uid,$suggested,$r['mailbox_key'],mb_substr((string)($mail['message_id']??''),0,500),mb_substr((string)($mail['original_date']??''),0,200),$config['email'].' · '.$config['folder']]);});}catch(\Throwable $storeError){throw new \RuntimeException('Dokument konnte nicht gespeichert werden.',0,$storeError);}++$result['new'];$this->event($r,'imported',$eventMail,$name);
                 }catch(DomainException){++$result['failed'];$this->event($r,'failed',$eventMail,(string)($file['name']??''),'Anhang nicht übernommen: Format, Größe oder Dokumentangaben prüfen. Original bleibt im Postfach.');}}
                 $hasDocument=$this->q('SELECT 1 FROM invoice_mail_original_links WHERE club_id=? AND mailbox_key=? AND message_uid=? LIMIT 1',[$a['club_id'],$r['mailbox_key'],$eventMail['uid']])->fetchColumn();
-                if(!$hasDocument&&!$purgedAttachment&&empty($mail['error'])){
+                if(!$routed&&!$hasDocument&&!$purgedAttachment&&empty($mail['error'])){
                     $this->db->beginTransaction();try{
                         if($this->q('SELECT 1 FROM invoice_mailboxes WHERE club_id=? AND version=? AND lock_until=? AND lock_until>?',[$a['club_id'],$r['version'],$lease,time()])->fetchColumn()===false)throw new DomainException('Abruf abgelaufen.');
                         $this->original($r,$mail,(int)$batch['uidvalidity'],null);
@@ -179,10 +195,20 @@ final class InvoiceMailbox
                 }
                 if(!empty($mail['error'])){++$result['failed'];$this->event($r,'failed',$eventMail,'','Nachricht zu groß oder MIME-Struktur/Anhang beschädigt. Original im Postfach manuell prüfen.');}$last=$uid;
             }
-            $status=$result['new'].' neu, '.$result['existing'].' bereits vorhanden, '.$result['mail_only'].' E-Mails ohne Beleg, '.$result['failed'].' Anhänge nicht übernommen; '.$result['messages'].' Nachrichten geprüft.';
-            if($this->q('UPDATE invoice_mailboxes SET uidvalidity=?,last_uid=?,last_run=?,last_status=? WHERE club_id=? AND version=? AND lock_until=? AND lock_until>?',[(int)$batch['uidvalidity'],$last,gmdate('c'),$status,$a['club_id'],$r['version'],$lease,time()])->rowCount()!==1)throw new DomainException('Abruf konnte wegen einer zwischenzeitlichen Änderung nicht abgeschlossen werden.');return $result+['status'=>'ok'];
+            if($reportMail)$result['sumup']=$reportCount;
+            $status=($reportCount?$reportCount.' SumUp-Anhänge an die Kasse, ':'').$result['new'].' neu, '.$result['existing'].' bereits vorhanden, '.$result['mail_only'].' E-Mails ohne Beleg, '.$result['failed'].' Anhänge nicht übernommen; '.$result['messages'].' Nachrichten geprüft.';
+            if($this->q('UPDATE invoice_mailboxes SET uidvalidity=?,last_uid=?,last_run=?,last_status=? WHERE club_id=? AND version=? AND lock_until=? AND lock_until>?',[(int)$batch['uidvalidity'],$last,gmdate('c'),$status,$a['club_id'],$r['version'],$lease,time()])->rowCount()!==1)throw new DomainException('Abruf konnte wegen einer zwischenzeitlichen Änderung nicht abgeschlossen werden.');
         }catch(\Throwable){$this->event($r,'failed',[],'','Abruf nicht abgeschlossen. Zugang und Verbindung prüfen; Cursor bleibt unverändert.');$this->q('UPDATE invoice_mailboxes SET last_run=?,last_status=? WHERE club_id=? AND version=? AND lock_until=?',[gmdate('c'),'Abruf fehlgeschlagen. Server, Passwort und Laufzeit prüfen; keine Nachricht gelöscht.',$a['club_id'],$r['version'],$lease]);throw new DomainException('Rechnungsfach konnte nicht abgerufen werden. Server, Passwort und Laufzeit prüfen.');}
         finally{$this->q('UPDATE invoice_mailboxes SET lock_until=0 WHERE club_id=? AND lock_until=? AND version=?',[$a['club_id'],$lease,$r['version']]);}
+        // Independent, retryable processing after committing the IMAP cursor and releasing the lease.
+        if($reportMail){
+            try{$result['sumup_reports']=$reportMail->process();}
+            catch(\Throwable){
+                $this->event($r,'failed',[],'','SumUp-Berichte warten auf Prüfung. Kassenzugang und Postfachbindung prüfen.');
+                $result['sumup_reports']=['pending'=>true];
+            }
+        }
+        return $result+['status'=>'ok'];
     }
     public static function worker(PDO $db,string $key):array{$out=[];foreach($db->query('SELECT configured_by FROM invoice_mailboxes')->fetchAll() as $r){try{$out[]=(new self($db,$r['configured_by'],$key))->fetch();}catch(\Throwable){$out[]=['status'=>'failed'];}}return $out;}
     /** Select only at invoice delivery; an enabled broken adapter must never fall back silently. */

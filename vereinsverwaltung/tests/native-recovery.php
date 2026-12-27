@@ -165,7 +165,17 @@ try {
     $recoverySubscriber=$recoverySubscribers->recordWrittenConsent('own-recovery-subscriber@example.invalid','Own original subscriber',['events','news'],'Own original signed subscriber consent');
     $recoverySubscribers->updateProfile($recoverySubscriber['id'],1,'Human recovery profile',['events']);
     $recoverySubscribers->unsubscribeSelected([$recoverySubscriber['id']=>2],'Human original opt-out request',true);
-    $recoverySubscriber=$recoverySubscribers->get($recoverySubscriber['id']);$recoverySubscriberHistory=$recoverySubscribers->history($recoverySubscriber['id']);
+    // Opt-outs are hidden from the workspace. Compare the synthetic stored evidence independently.
+    $subscriberSnapshot=static function(PDO $connection)use($newsAccess,$recoverySubscriber):array{
+        $args=[$newsAccess->club(),$recoverySubscriber['id']];
+        return [
+            \Kulturhus\Native\Shared\Db::run($connection,'SELECT * FROM khn_newsletter_subscribers WHERE club_id=? AND id=?',$args)->fetch(PDO::FETCH_ASSOC),
+            \Kulturhus\Native\Shared\Db::run($connection,'SELECT * FROM khn_newsletter_consent_events WHERE club_id=? AND subscriber_id=? ORDER BY created_at,id',$args)->fetchAll(PDO::FETCH_ASSOC),
+        ];
+    };
+    $subscriberEvidence=$subscriberSnapshot($db);
+    recoveryCheck($subscriberEvidence[0]['status']==='unsubscribed'&&count($subscriberEvidence[1])>=3,'original consent, profile change and opt-out are present before relocation');
+    recoveryReject(fn()=>$recoverySubscribers->get($recoverySubscriber['id']),'original opted-out subscriber is hidden');
     $templateRecoveryOriginals=[];$templateRecoveryDrafts=[];
     foreach(['press','newsletter']as$module){
         $templates=new \Kulturhus\Native\Communication\Workspace($db,$newsAccess,$module,$root.'/private/media');
@@ -192,6 +202,10 @@ try {
     require __DIR__.'/support/own-website-pdf.php';$websitePdfBytes=ownWebsitePdf('Own original website recovery PDF');$websitePdfSource=$work.'/own-website.pdf';file_put_contents($websitePdfSource,$websitePdfBytes);
     $newsletterPdfKey=bin2hex(random_bytes(16));$newsletterPdfInput=['id'=>'','title'=>'Own immutable recovered newsletter PDF','body_html'=>'<p>Own exact original recovered PDF text</p>','kind'=>'edition','template'=>'newsletter-standard','audience'=>'news','blocks'=>[],'document_attachments'=>[],'attachment_rights'=>[]];$newsletterPdfFiles=[['path'=>$websitePdfSource,'name'=>'Own newsletter original.pdf']];
     $newsletterPdfOriginal=(new \Kulturhus\Native\Communication\EditionSaveRequests($db,$newsAccess,$root.'/private/media'))->save($newsletterPdfInput,0,$newsletterPdfKey,$newsletterPdfFiles);$newsletterPdfRows=$db->query('SELECT * FROM native_communication_documents ORDER BY document_id')->fetchAll();
+    $newsletterPdfView=bin2hex(random_bytes(32));
+    $frozen=(new \Kulturhus\Native\Communication\DocumentAttachments($db,$newsAccess,$root.'/private/media'))->freeze($newsletterPdfOriginal['document_attachments']);
+    $newsletterPdfManifest=\Kulturhus\Native\Shared\Db::atomic($db,static fn()=>
+        (new \Kulturhus\Native\Communication\EditionPdfs($db,$pressBox))->store($newsAccess->club(),$newsletterPdfView,$frozen));
     $websiteDocumentStore=new \Kulturhus\Native\Cms\WebsiteDocuments($db,$newsAccess,$root.'/private/website-documents');$websiteDocuments=$websiteDocumentStore->uploadMany([['path'=>$websitePdfSource,'name'=>'Own public website original.pdf'],['path'=>$websitePdfSource,'name'=>'Own private website original.pdf']]);
     $websitePages=new \Kulturhus\Native\Cms\Pages($db,$newsAccess);$websiteDocumentPage=$websitePages->save(['title'=>'Own synthetic document recovery page','slug'=>'own-website-pdf-recovery','document_links'=>[['id'=>$websiteDocuments[0]['id'],'label'=>'Own original file']]]);$websiteDocumentPage=$websitePages->publish($websiteDocumentPage['id'],$websiteDocumentPage['version']);$websitePublishedOriginal=$websitePages->publicPage($websiteDocumentPage['slug']);
     $imageSource=$work.'/own-synthetic-image.png';$pixels=imagecreatetruecolor(16,12);imagefill($pixels,0,0,imagecolorallocate($pixels,30,120,80));imagepng($pixels,$imageSource);unset($pixels);
@@ -314,6 +328,8 @@ try {
     $stripeRecoveryInput=['account_id'=>'acct_RECOVERY','mode'=>'test','secret_key'=>'sk_test_recoveryonly','webhook_secret'=>'whsec_recoveryonly'];
     (new \Kulturhus\Native\Integration\Accounts($db,$box))->save($newsAccess,'stripe',$stripeRecoveryInput,0);
     $stripeRecoveryOriginal=\Kulturhus\Native\Shared\Db::run($db,"SELECT * FROM native_private_settings WHERE club_id=? AND purpose='api-stripe'",[$newsAccess->club()])->fetch();
+    $previousMailRoot=getenv('VEREIN_PRIVATE_ROOT');
+    putenv('VEREIN_PRIVATE_ROOT='.$root.'/private');
     $mailboxRecoveryRaw="From: Original recovery sender <sender@example.invalid>\r\nReply-To: reply@example.invalid\r\nTo: mailbox@example.invalid\r\nSubject: Own mailbox recovery original\r\nMessage-ID: <own-mailbox-recovery@example.invalid>\r\nContent-Type: multipart/mixed; boundary=own-recovery-mail\r\n\r\n--own-recovery-mail\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nOwn exact human source ä🙂\r\n--own-recovery-mail\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=original.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAAECA/8=\r\n--own-recovery-mail--\r\n";
     $mailboxRecoveryAccount=static fn()=>['host'=>'smtp.example.invalid','port'=>587,'username'=>'mailbox@example.invalid','password'=>'Own recovery synthetic SMTP secret','from'=>'mailbox@example.invalid','reply_to'=>'mailbox@example.invalid'];
     $mailboxRecovery=new \Kulturhus\Verein\Communication\Mailbox($db,'native-install-admin',$pressKey,static fn()=>['uidvalidity'=>61,'messages'=>[['uid'=>1,'original'=>$mailboxRecoveryRaw]]],static fn()=>throw new RuntimeException('No real recovery mail'),$mailboxRecoveryAccount);
@@ -321,6 +337,7 @@ try {
     $mailboxRecoveryMessage=$mailboxRecovery->listing()['rows'][0];$mailboxRecovery->change($mailboxRecoveryMessage['id'],1,\Kulturhus\Native\Integration\ManagerBridge::actorKey('native-install-admin',$config['club_id']),'active');
     $mailboxRecoveryReply=$mailboxRecovery->saveReply($mailboxRecoveryMessage['id'],bin2hex(random_bytes(16)),0,'Own unsent human recovery reply ä🙂');
     $mailboxRecoveryRows=[];foreach(['native_mailbox_messages','native_mailbox_replies','native_mailbox_events']as$table)$mailboxRecoveryRows[$table]=$db->query('SELECT * FROM '.$table.' ORDER BY 1,2,3')->fetchAll();
+    putenv($previousMailRoot===false?'VEREIN_PRIVATE_ROOT':'VEREIN_PRIVATE_ROOT='.$previousMailRoot);
     $service=new Recovery($source);
     $newsletterRecoveryWork=new \Kulturhus\Native\Communication\Workspace($db,$newsAccess,'newsletter',$root.'/private/media');
     $newsletterRecoveryItem=$newsletterRecoveryWork->save(['title'=>'Own exact newsletter recovery source','body'=>'Actual original newsletter history ä🙂']);
@@ -394,10 +411,12 @@ try {
     recoveryCheck(!file_exists($work.'/foreign'),'populated database refusal creates no target files');
     $result=$service->restore($archive,$key,$restore,$restored);
     foreach($mailboxRecoveryRows as$table=>$rows)recoveryCheck($restored->query('SELECT * FROM '.$table.' ORDER BY 1,2,3')->fetchAll()===$rows,'actual encrypted relocation retains original general mailbox bytes: '.$table);
+    putenv('VEREIN_PRIVATE_ROOT='.$target.'/private');
     $restoredMailboxKey=\Kulturhus\Verein\Infrastructure\Runtime\ServerKey::nativeRuntime($target.'/private/private.key');
     $restoredMailbox=new \Kulturhus\Verein\Communication\Mailbox($restored,'native-install-admin',$restoredMailboxKey,null,static fn()=>throw new RuntimeException('No recovery SMTP handoff'),$mailboxRecoveryAccount);
     recoveryCheck($restoredMailbox->original($mailboxRecoveryMessage['id'])===$mailboxRecoveryRaw,'relocated persistent key decrypts the exact general message and attachment bytes');
     recoveryCheck($restoredMailbox->reply($mailboxRecoveryReply['id'])['payload']===$mailboxRecoveryReply['payload']&&$restoredMailbox->history($mailboxRecoveryMessage['id'])['total']===1,'restored human reply and original assignment remain readable without a second SMTP handoff');
+    putenv($previousMailRoot===false?'VEREIN_PRIVATE_ROOT':'VEREIN_PRIVATE_ROOT='.$previousMailRoot);
     recoveryCheck($result['restored']&&$result['background_jobs']==='held-for-review','actual native restore completes with background jobs held');
     $restoredSeriesRegistry=new \Kulturhus\Verein\Registry($restored,$inspectionRecoveryActor);$restoredSeriesRows=[];foreach(array_keys($seriesRecoveryRows)as$table)$restoredSeriesRows[$table]=$restored->query('SELECT * FROM '.$table.' ORDER BY 1,2')->fetchAll();
     recoveryCheck($restoredSeriesRows===$seriesRecoveryRows&&$restoredSeriesRegistry->appointmentSeriesOriginal($seriesRecoveryId,$seriesRecoveryKey)===$seriesRecoveryOriginal,'actual encrypted relocation retains complete recurring rules, protected exceptions, original snapshots and immutable accepted intentions');
@@ -511,7 +530,9 @@ PHP;
     recoveryCheck($creationRestoredProof['signature_review_intact']&&$creationRestoredProof['unchanged']&&count(array_filter($creationRestoredProof['signature_paths'],static fn(string $path):bool=>str_starts_with($path,$target.'/app/vereinsverwaltung/src/')))===4,'independent restored signature and reminder helpers use only actual recovered code and preserve a fresh explicit read-only review without creating any restored business row or delivery');
     $restoredFreeBefore=ownOriginalDatabaseHash($restored,$restoredSeriesTables);recoveryCheck($restoredFree->saveRow($freeRecoveryTarget,'',0,$freeRecoveryValues,$freeRecoveryKey)===$freeRecoveryRow&&ownOriginalDatabaseHash($restored,$restoredSeriesTables)===$restoredFreeBefore,'accepted formula-row retry after relocation changes no restored record or original expression');
     $restoredSubscribers=new \Kulturhus\Native\Communication\Subscribers($restored,new \Kulturhus\Native\Shared\Access($restored,$newsAccess->user()['id']));
-    recoveryCheck($restoredSubscribers->get($recoverySubscriber['id'])===$recoverySubscriber&&$restoredSubscribers->history($recoverySubscriber['id'])===$recoverySubscriberHistory,'encrypted relocation preserves the exact changed profile, earlier consent and human unsubscribe history');
+    recoveryReject(fn()=>$restoredSubscribers->get($recoverySubscriber['id']),'restored opted-out subscriber stays hidden');
+    recoveryReject(fn()=>$restoredSubscribers->history($recoverySubscriber['id']),'restored opted-out history stays hidden');
+    recoveryCheck($subscriberSnapshot($restored)===$subscriberEvidence,'encrypted relocation preserves the exact changed profile, earlier consent and human unsubscribe history');
     recoveryCheck(!in_array($recoverySubscriber['id'],array_column($restoredSubscribers->eligible('events'),'id'),true),'relocated unsubscribe cannot become an eligible campaign recipient');
     $restoredPressJob=\Kulturhus\Native\Shared\Db::run($restored,'SELECT * FROM native_delivery_jobs WHERE id=?',[$pressJob])->fetch();$restoredPressBox=SecretBox::fromFile($target.'/private/private.key');
     recoveryCheck((new \Kulturhus\Native\Communication\PressContacts($restored,new \Kulturhus\Native\Shared\Access($restored,$newsAccess->user()['id'])))->get($pressStatusContact['id'])===$pressStatusOriginal,'actual encrypted relocation preserves exact collectively deactivated press contact version, address, name and outlet');
@@ -643,6 +664,11 @@ PHP;
     $relocatedNewsletterPdf=new \Kulturhus\Native\Communication\DocumentAttachments($restored,$restoredNewsAccess,$target.'/private/media');$relocatedPdfFile=$relocatedNewsletterPdf->file($newsletterPdfOriginal,$newsletterPdfOriginal['document_attachments'][0]['id']);
     recoveryCheck(file_get_contents($relocatedPdfFile['path'])===$websitePdfBytes&&str_starts_with($relocatedPdfFile['path'],$target.'/private/communication-documents/')&&$restored->query('SELECT * FROM native_communication_documents ORDER BY document_id')->fetchAll()===$newsletterPdfRows,'actual encrypted relocation retains exact private newsletter PDF bytes original rights and distinct storage');
     recoveryCheck($restoredNewsletterSaves->review($newsletterPdfKey)===$newsletterPdfOriginal&&\Kulturhus\Native\Communication\DocumentAttachments::open($relocatedNewsletterPdf->freeze($newsletterPdfOriginal['document_attachments']))[0]['bytes']===$websitePdfBytes,'actual restored original PDF remains bound to its exact saved edition and real mail copy');
+    $recoveredFiles=(new \Kulturhus\Native\Communication\EditionPdfs($restored,SecretBox::fromFile($target.'/private/private.key')))
+        ->files($restoredNewsAccess->club(),['newsletter_original'=>['view_hash'=>$newsletterPdfView],
+            'document_attachments'=>['archive_v1'=>$newsletterPdfManifest]]);
+    recoveryCheck(\Kulturhus\Native\Communication\DocumentAttachments::open($recoveredFiles)[0]['bytes']===$websitePdfBytes,
+        'relocated worker opens the exact shared mail copy with the restored private key');
     $restoredRetentionRows=[];foreach(array_keys($retentionRows)as$table)$restoredRetentionRows[$table]=$restored->query('SELECT * FROM '.$table)->fetchAll();recoveryCheck($restoredRetentionRows===$retentionRows&&(new \Kulturhus\Native\Cms\MediaRetention($restored,$restoredNewsAccess))->get()===$retentionRule,'actual encrypted restore keeps the complete versioned original retention rule and immutable history');
     $restoredRemovalRows=[];foreach(array_keys($removalRows)as$table)$restoredRemovalRows[$table]=$restored->query('SELECT * FROM '.$table)->fetchAll();recoveryCheck($restoredRemovalRows===$removalRows,'actual encrypted restore retains every complete original removal operation, state and history row');recoveryCheck(hash_file('sha256',$target.'/private/'.$removedJournal)===$removedJournalHash,'relocated restored quarantine retains exact original journal bytes');$restoredRemovedStore=new \Kulturhus\Native\Cms\MediaRemoval($restored,$restoredNewsAccess,$target.'/private/media');recoveryCheck($restoredRemovedStore->get($removedImage)===$removedState,'restored quarantine retains its committed original state and retention identity');$restoredImageStore=new \Kulturhus\Native\Cms\Media($restored,$restoredNewsAccess,$target.'/private/media');recoveryReject(fn()=>$restoredImageStore->variant($removedImage,'medium'),'restored ordinary preview cannot bypass quarantined state');$restoredRemovedStore->restore($removedImage,1,$removedOperation);foreach($removedPixels as$size=>$sha)recoveryCheck(hash_file('sha256',$restoredImageStore->variant($removedImage,$size)['path'])===$sha,'actual relocated image recovery returns exact original '.$size.' pixels');$restoredMeta=new \Kulturhus\Native\Cms\MediaMetadata($restored,$restoredNewsAccess,SecretBox::fromFile($target.'/private/private.key'));recoveryCheck($restoredMeta->privateProof($removedImage,1)===$removedProof,'actual restored removed image retains its original encrypted proof');recoveryCheck($db->query('SELECT * FROM khcms_media_removal_states')->fetchAll()===$removalRows['khcms_media_removal_states']&&hash_file('sha256',$root.'/private/'.$removedJournal)===$removedJournalHash,'restoring a copied quarantine leaves source state and original journal byte exact');
     $relocatedOrphanOwner=$target.'/private/media/'.hash('sha256',$restoredNewsAccess->club());foreach($orphanRecoveredBytes as$size=>$sha)recoveryCheck(hash_file('sha256',$restoredImageStore->variant($orphanRecovered['id'],$size)['path'])===$sha&&hash_file('sha256',$relocatedOrphanOwner.'/'.$orphanRecoverySource.'/'.$size.'.png')===$sha,'actual relocation retains both exact original orphan and recovered '.$size.' pixels');recoveryCheck($restored->query("SELECT * FROM khcms_media WHERE id='".$orphanRecovered['id']."'")->fetch()===$orphanRecoveredRow,'actual encrypted restore preserves the same distinct recovered identity and original source fingerprint');

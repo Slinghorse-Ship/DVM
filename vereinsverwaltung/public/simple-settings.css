@@ -26,3 +26,10 @@
 .simple-settings .settings-mail-status{display:flex;flex-wrap:wrap;gap:10px 24px;padding:14px 0}
 .simple-settings [id]{scroll-margin-top:90px}
 @media(max-width:760px){.simple-settings .form-grid{grid-template-columns:1fr}.simple-settings .settings-panel-body{padding:18px}.simple-settings details.settings-panel>summary{padding:18px}.simple-settings .settings-actions{flex-wrap:wrap;align-items:stretch}.simple-settings .settings-actions>*{flex:1 1 100%}.simple-settings .section-heading{flex-wrap:wrap;gap:12px}}
+
+.simple-settings :is(.section-heading h2,[data-registration-panel] summary,[data-registration-settings] h2){
+ min-width:0;
+ max-width:100%;
+ overflow-wrap:anywhere;
+ hyphens:auto;
+}

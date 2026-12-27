@@ -6,6 +6,18 @@ use Kulturhus\Native\{TestSupport,Installer\SchemaRegistry,Integration\ManagerBr
 use Kulturhus\Verein\{Finance,Documents,Inventory};
 $db=TestSupport::db();SchemaRegistry::install($db);$n=0;
 $check=static function(bool $ok,string $label)use(&$n):void{if(!$ok)throw new RuntimeException($label);++$n;echo 'PASS '.$label."\n";};
+$journal=['view'=>'finance','tab'=>'bank','account'=>'bank','bank_page'=>'2','bank_q'=>'0','bank_amount'=>'2,50'];
+$check(bankReadWithoutEditors('finance','bank','GET',$journal)
+    &&bankReadWithoutEditors('finance','','GET',['view'=>'finance'])
+    &&bankReadWithoutEditors('finance','bank','GET',$journal+['transaction'=>'t','match_q'=>'0','match_page'=>'2']),
+    'journal, default finance page and receipt matching can defer unrelated tools');
+foreach(['bank_import','new_document','new_entry','account_edit','directory','cash_settle','new_account','payment_order','unknown'] as $name){
+    $check(!bankReadWithoutEditors('finance','bank','GET',$journal+[$name=>'1']),'preserve full tools for '.$name);
+}
+$check(!bankReadWithoutEditors('finance','bank','POST',$journal)
+    &&!bankReadWithoutEditors('finance','bank','GET',['account'=>[]])
+    &&!bankReadWithoutEditors('finance','inbox','GET',[])
+    &&!bankReadWithoutEditors('documents','','GET',[]),'submitted, malformed and other pages retain all tools');
 $key=static fn()=>bin2hex(random_bytes(16));
 $db->exec("INSERT INTO clubs VALUES('catalogue-own','Own ledger interface'),('catalogue-foreign','Foreign ledger');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('catalogue-admin','catalogue-own','member',1),('catalogue-reader','catalogue-own','member',0),('catalogue-foreign','catalogue-foreign','member',1);INSERT INTO settings_roles(club_id,id,name,description,members_access,finance_access,settings_access,version) VALUES('catalogue-own','read-catalogue','Read catalogue','','none','read',0,1);INSERT INTO settings_role_assignments VALUES('catalogue-reader','catalogue-own','read-catalogue',1)");
 $f=new Finance($db,'catalogue-admin');$bank=$f->createAccount('Umsätze ä🙂','offline','1000','2020-01-01');$cash=$f->createAccount('Kassenoriginal <&> ä🙂','cash','100','2020-01-01');

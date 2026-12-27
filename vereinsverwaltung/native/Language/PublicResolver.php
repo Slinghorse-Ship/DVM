@@ -80,6 +80,46 @@ final class PublicResolver
         foreach($links as &$link){$original=$this->publicOriginal('p.id=?',[$link['id']]);if(!$original)continue;$config=$settings->state()['config'];$alternates=$this->alternates($original,$config);$path=$alternates[$locale]??$locale.'/'.$link['slug'];$resolved=$this->resolve($path);if(!$resolved)continue;$link['slug']=$resolved['canonical_path'];$link['title']=$resolved['page']['title'];$link['label']=$resolved['page']['nav_label']?:$resolved['page']['title'];}
         return $links;
     }
+    /** One sitemap batch. Only enabled translations of still-public matching originals. */
+    public function sitemapAlternates(array $published):array
+    {
+        if (!$published) return [];
+        if (count($published)>100) throw new \InvalidArgumentException('Maximal 100 Seiten pro Sitemap-Abfrage.');
+        $config=(new Settings($this->db,$this->access))->state()['config'];
+        $locales=[];
+        foreach ($config['languages'] as $language) {
+            if ($language['enabled'] && $language['code']!==$config['source']) $locales[]=$language['code'];
+        }
+        if (!$locales) return [];
+        $versions=array_column($published,'published_revision','id');
+        if (!$versions) return [];
+        $ids=implode(',',array_fill(0,count($versions),'?'));
+        $marks=implode(',',array_fill(0,count($locales),'?'));
+        [$policy,$params]=\Kulturhus\Native\Cms\TemplatePolicy::readFilter($this->db,$this->access,'p',true);
+        $rows=Db::run($this->db,"SELECT p.id,p.published_revision,l.locale,
+                JSON_UNQUOTE(JSON_EXTRACT(t.payload_json,'$.slug')) AS slug
+            FROM khcms_pages p
+            JOIN khcms_revisions r ON r.club_id=p.club_id AND r.page_id=p.id AND r.revision=p.published_revision
+            JOIN native_language_pages l ON l.club_id=p.club_id AND l.page_id=p.id
+            JOIN native_language_revisions t ON t.club_id=l.club_id AND t.page_id=l.page_id
+                AND t.locale=l.locale AND t.revision=l.published_revision AND t.source_revision=p.published_revision
+            LEFT JOIN khcms_archives a ON a.club_id=p.club_id AND a.page_id=p.id
+            LEFT JOIN khcms_trash x ON x.club_id=p.club_id AND x.page_id=p.id
+            WHERE p.id IN ($ids) AND l.locale IN ($marks) AND a.page_id IS NULL AND x.page_id IS NULL
+                AND ($policy) AND ".NewsChannels::where('website'),[...array_keys($versions),...$locales,...$params]);
+        $paths=[];
+        foreach ($rows as $row) {
+            if (($versions[$row['id']]??null)===(int)$row['published_revision']) {
+                $paths[$row['id']][$row['locale']]=$row['locale'].'/'.$row['slug'];
+            }
+        }
+        foreach ($paths as $id=>$links) {
+            $paths[$id]=[];
+            foreach ($locales as $locale) if (isset($links[$locale])) $paths[$id][]=$links[$locale];
+        }
+        return $paths;
+    }
+
     public function alternates(array $original,array $config):array
     {
         $payload=json_decode($original['payload_json'],true,64,JSON_THROW_ON_ERROR);$links=[$config['source']=>$payload['slug']];

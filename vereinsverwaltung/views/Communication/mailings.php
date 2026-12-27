@@ -4,6 +4,7 @@ use Kulturhus\Native\Language\MailingMessages;
 $mailingPageState??=MailingPage::prepare($db,(string)$_SESSION['actor'],$_GET);
 $s=$mailingPageState;if($s['status']>=400&&http_response_code()<400)http_response_code($s['status']);
 $t=static fn(string $text,array $values=[]):string=>MailingMessages::text($text,$managerLanguageMessages??MailingMessages::messages('de'),$values);
+$mailboxText=static fn(string $source):string=>\Kulturhus\Native\Language\MailboxMessages::text($source,$managerLanguageMessages??[]);
 $m=$s['mailing'];$f=$s['form'];$context=$s['context'];
 $filters=$context===null?[]:array_filter(['mailing_q'=>$context['query'],'mailing_state'=>$context['state'],'mailing_page'=>(string)$context['page']],static fn($v)=>$v!=='');
 $link=static fn(array $extra=[]):string=>MailingForm::url($extra+$filters);
@@ -14,9 +15,9 @@ $states=['draft'=>'Entwurf','queued'=>'Im Postausgang','sent'=>'An Mailserver ü
 <div class="mx-shell mx-send" data-mailbox>
 <div class="mx-head">
  <h1><?= e($t('Rundmails & Briefe')) ?></h1>
- <nav class="mx-accounts" aria-label="<?= e($t('Postfach')) ?>">
+ <nav class="mx-accounts" aria-label="<?= e($mailboxText('Postfach')) ?>">
  <?php foreach(\Kulturhus\Verein\Communication\Mailbox::ACCOUNTS as$mailboxId=>$mailboxLabel): ?>
-  <a aria-label="<?= e($t('Postfach').' · '.$t($mailboxLabel)) ?>" href="<?= e('?'.http_build_query(['view'=>'messages','tab'=>'inbox','mailbox_account'=>$mailboxId])) ?>"><?= e($t($mailboxLabel)) ?></a>
+  <a aria-label="<?= e($mailboxText('Postfach').' · '.$mailboxText($mailboxLabel)) ?>" href="<?= e('?'.http_build_query(['view'=>'messages','tab'=>'inbox','mailbox_account'=>$mailboxId])) ?>"><?= e($mailboxText($mailboxLabel)) ?></a>
  <?php endforeach ?>
  </nav>
  <a class="mx-out" href="?view=messages&amp;tab=letter"><?= e($t('Einzelbrief')) ?></a>

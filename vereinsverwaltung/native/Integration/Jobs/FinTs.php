@@ -28,7 +28,7 @@ final class FinTs
         }
         if (getenv('KH_NATIVE_CI') === '1' || getenv('VEREIN_MODE') !== 'production' || getenv('VEREIN_FINTS_DISABLE_TRANSPORT') === '1') return $disabled;
         $lock = 'dvm-fints-job-' . substr(hash('sha256', $club), 0, 40);
-        if ((int) Db::run($db, 'SELECT GET_LOCK(?,0)', [$lock])->fetchColumn() !== 1) return ['worker' => 'native-fints', 'transport' => 'read-only', 'bank_sync' => ['status' => 'busy', 'rows' => 0, 'counts' => []]];
+        if (!Db::acquireLock($db, $lock)) return ['worker' => 'native-fints', 'transport' => 'read-only', 'bank_sync' => ['status' => 'busy', 'rows' => 0, 'counts' => []]];
         try {
             $counts = []; $rows = 0;
             $scan = (new FintsScheduledSync($db, $actor, $root))->runDue();
@@ -40,6 +40,6 @@ final class FinTs
             }
             $review = ($counts['needs_auth'] ?? 0) + ($counts['needs_setup'] ?? 0) + ($counts['failed'] ?? 0) > 0;
             return ['worker' => 'native-fints', 'transport' => 'read-only', 'bank_sync' => ['status' => $review ? 'needs_review' : 'checked', 'rows' => $rows, 'counts' => $counts]];
-        } finally { Db::run($db, 'SELECT RELEASE_LOCK(?)', [$lock]); }
+        } finally { Db::releaseLock($db, $lock); }
     }
 }

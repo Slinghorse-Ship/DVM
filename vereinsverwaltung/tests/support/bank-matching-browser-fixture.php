@@ -1,5 +1,8 @@
 <?php declare(strict_types=1);
 require_once __DIR__.'/free-list-interface-browser-fixture.php';
+$member=$key();
+$db->prepare("INSERT INTO contacts(id,club_id,kind,name,email) VALUES(?,'catalogue-own','person','Synthetic Payer','dues@example.invalid')")->execute([$member]);
+$db->prepare("INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on) VALUES(?,'catalogue-own',?,'Dues-01','aktiv','2020-01-01')")->execute([$key(),$member]);
 $profiles=[];$cases=[];
 foreach(['front','direct'] as $app)foreach([false,true] as $js)foreach(['de','en'] as $locale){
  $tag=$app.'-'.($js?'js':'nojs').'-'.$locale;$box=$f->createAccount('Cash original '.$tag,'cash','100','2020-01-01');

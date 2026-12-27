@@ -469,6 +469,24 @@ können weitere Prüfungen und Abfragen auslösen.
   Die Verbindung nutzt für diesen Vorgang `READ COMMITTED`, damit freie
   Indexbereiche zwischen Vereinen unabhängig bleiben. Im selben Verein
   warten solche Vorgänge aufeinander.
+- Beim Zuordnen von Zahlungstags startet der Manager mit `beginRowTransaction()`
+  eine Transaktion für den jeweiligen Kontoumsatz. Er prüft die Schreibrechte
+  erneut und sperrt den Umsatz sowie die Auswahlversion. Der Umsatz schützt
+  auch die erste Zuordnung, für die noch keine Versionszeile existiert.
+  Die betroffenen Tags bleiben bis zum Abschluss gegen Umbenennung und
+  Deaktivierung geschützt. Nur hinzugefügte und entfernte Verknüpfungen ändern
+  sich. Auswahlversion, vollständiger Verlauf und Prüfprotokoll werden gemeinsam
+  gespeichert.
+- Beim Umbenennen oder Deaktivieren eines Zahlungstags sperrt der Manager
+  den jeweiligen Katalogeintrag und prüft seine Version. Der eindeutige
+  Index `payment_tag_name` verhindert doppelte Namen innerhalb eines Vereins.
+  Nur das Anlegen benötigt eine gemeinsame Prüfung der Grenze von 200 Tags.
+  `beginTagCreationTransaction()` reserviert dafür vor dem Zählen eine eigene
+  MySQL-Sperre je Datenbank und Verein. Wartet ein Aufruf länger als eine
+  Sekunde, erhält er einen wiederholbaren Konflikt. Die Reservierung endet
+  mit Commit oder Rollback. Ohne Vereinsbindung bleibt die datenbankweite
+  Koordination erhalten. Direkte PDO-Aufrufe ohne Managerverbindung sichern
+  die Zählung beim Anlegen über die Vereinszeile ab.
 - Ein einfacher Beleg ohne weitere Aktionen verwendet bei bestätigter
   Vereinsbindung `beginReceiptTransaction()`. Er teilt die Wartungssperre
   mit anderen Anfragen und prüft das Finanzrecht in der Transaktion.

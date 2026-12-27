@@ -1,0 +1,57 @@
+<?php declare(strict_types=1);
+use Kulturhus\Native\Shared\Db;
+use Kulturhus\Native\Pos\Register;
+use Kulturhus\Verein\Finance;
+
+check(\Kulturhus\Native\Pos\Settlement::lines(['benefit_cents'=>100,'total_cents'=>300,'discount_cents'=>0,
+    'lines'=>[['amount_cents'=>400,'kind'=>'goods']]])===[],'legacy member benefit stays payable without guessing tax');
+$station=$register->open($event,$account,0,['name'=>'Regressionskasse']);
+$base=['csrf'=>str_repeat('a',64),'shift'=>$station];
+$item=$register->saveProduct(['label'=>'Kaffee','price'=>'4.00','sphere'=>'wirtschaftlich']);
+$newCart=fn()=>$web->action($base+['operation'=>'cart-manual','manual_quantity'=>'1','manual_product'=>$item,'request_key'=>bin2hex(random_bytes(16))]);
+$giftCart=$register->cart($station,[['id'=>$gift,'quantity'=>1]],0,bin2hex(random_bytes(16)));
+$register->tender($giftCart['id'],1,2000,'',0,2000);
+$voucher=$register->receipt($giftCart['id'])['issued_vouchers'][0]['code'];
+$buy=$newCart();
+$web->action($base+['operation'=>'tender','sale'=>$buy['sale'],'version'=>'1','tender_mode'=>'voucher','voucher_code'=>$voucher]);
+$next=$newCart();
+check(!str_contains($web->render($next),$voucher),'a new cart cannot reuse another customer’s voucher');
+for($i=0;$i<51;$i++){
+    $later=$newCart();
+    $register->cancel($later['sale'],1);
+}
+check(str_contains($web->render(['shift'=>$station]),$next['sale']),'older unresolved cart remains accessible after 51 newer carts');
+reject(fn()=>$register->close($station,2000),'open carts still block closing');
+$register->cancel($next['sale'],1);
+reject(fn()=>$register->close($station,1990),'unexplained discrepancy still blocked');
+reject(fn()=>$register->close($station,1990,'Kleingeld fehlt',1900),'a changed expected amount needs renewed confirmation');
+$closed=$register->close($station,1990,'Kleingeld fehlt',2000);
+$proof=$register->closing($station);
+check($proof['variance_cents']===-10&&$proof['report']['unassigned']===2000,'sold gift stays for review and difference remains separate');
+check((int)Db::run($db,'SELECT cents FROM finance_transactions WHERE id=?',[$proof['adjustment_id']])->fetchColumn()===-10,'difference booked separately at exact cents');
+check($register->close($station,1990)['transfer_id']===$closed['transfer_id'],'no repeated cash movement for a closed shift');
+reject(fn()=>(new Register($db,'other-cashier'))->export($station),'foreign club cannot export closing');
+$taxShift=$register->open($event,$account,0,['name'=>'Steuerprüfung']);
+$tea=$register->saveProduct(['label'=>'Tee','price'=>'1.19','sphere'=>'wirtschaftlich','tax_mode'=>'19']);
+$book=$register->saveProduct(['label'=>'Buch','price'=>'1.07','sphere'=>'zweck','tax_mode'=>'7']);
+$cart=$register->cart($taxShift,[['id'=>$tea,'quantity'=>2],['id'=>$book,'quantity'=>1]],0,bin2hex(random_bytes(16)));
+$register->tender($cart['id'],1,345,'',0,400);
+$receipt=$register->receipt($cart['id']);
+check(array_column($receipt['tax'],'tax')===[38,7],'exact included VAT is frozen per line');
+check(str_contains($web->render(['sale'=>$cart['id'],'receipt'=>1]),'19 % USt'),'print receipt shows VAT');
+$register->saveProduct(['id'=>$tea,'label'=>'Tee','price'=>'2.00','sphere'=>'zweck','tax_mode'=>'exempt'],1);
+$register->close($taxShift,345);
+$reported=$register->closing($taxShift)['report'];
+check($reported['groups']['4/44000']['tax']===38&&$reported['groups']['3/43000']['gross']===107&&$reported['unassigned']===0,'closing keeps original tax treatment and both separate spheres');
+$entry=$finance->entry($reported['entries'][0]);
+check($entry['allocated_cents']===345&&$entry['status']==='paid','cash income original allocated to the actual cash receipt');
+$csv=iterator_to_array($register->export($taxShift));
+check(count($csv)===3&&$csv[1][12]===345&&$csv[2][12]===''&&!str_contains(json_encode($csv),$voucher),'internal report does not duplicate tender or expose gift codes');
+reject(fn()=>(new Register($db,'helper'))->export($taxShift),'helper cannot export finance data');
+$cardShift=$register->open($event,$account,0,['name'=>'Parallelzahlung']);
+$cardCart=$register->cart($cardShift,[['id'=>$book,'quantity'=>1]],0,bin2hex(random_bytes(16)));
+$register->tender($cardCart['id'],1,0);
+$attempt=$register->attempt($cardCart['id'],'sumup-tap');
+$outside=false;
+$register->start($attempt['id'],function($a)use($db,&$outside){$outside=!$db->inTransaction();return ['external_id'=>$a['reference']];});
+check($outside&&str_contains($web->render(['shift'=>$cardShift,'sale'=>$cardCart['id']]),'Zahlungsstand aktualisieren'),'provider runs without an open transaction and pending attempt reopens directly');

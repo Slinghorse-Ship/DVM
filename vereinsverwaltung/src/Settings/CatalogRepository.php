@@ -12,7 +12,7 @@ final class CatalogRepository
     private function read(callable $operation):array
     {
         $own=!$this->db->inTransaction();
-        try{if($own)$this->db->beginTransaction();$result=$operation();if($own)$this->db->commit();return$result;}
+        try{if($own)$this->db->exec('START TRANSACTION READ ONLY');$result=$operation();if($own)$this->db->commit();return$result;}
         catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Tarife werden gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw$failure;}
     }
     public function actor(bool $write=false):array

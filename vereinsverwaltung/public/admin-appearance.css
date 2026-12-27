@@ -295,7 +295,7 @@ body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation
 body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation .module-navigation-links>nav+nav{background:var(--admin-bg)}
 body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation .module-navigation-links>nav>a{
  flex:0 1 auto;min-width:0;width:auto;min-height:44px;max-width:100%;padding:.55rem .85rem;text-align:center;justify-content:center;
- border:1px solid var(--admin-line);border-radius:.5rem;background:var(--admin-surface);color:var(--admin-ink);font-size:.94rem;white-space:normal;overflow-wrap:anywhere
+ border:1px solid var(--admin-line);border-radius:.5rem;background:var(--admin-surface);color:var(--admin-ink);font-size:1rem;white-space:normal;overflow-wrap:anywhere
 }
 body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation .module-navigation-links>nav>a:is(:hover,:focus-visible,[aria-current]){
  background:var(--admin-selected);border-color:var(--admin-accent);color:var(--admin-accent)
@@ -304,7 +304,7 @@ body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation
 body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation .module-navigation-links>nav>a:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 @media(max-width:700px){
  body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation .module-navigation-links>nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem;padding:.4rem}
- body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation .module-navigation-links>nav>a{font-size:.875rem;padding:.35rem}
+ body[data-admin-view][data-admin-color] :is(#main,#workspace) .module-navigation .module-navigation-links>nav>a{padding:.35rem}
  body[data-admin-view][data-admin-color] .module-navigation .module-navigation-links>nav>a:last-child:nth-child(odd){grid-column:1/-1}
 }
 
@@ -326,3 +326,9 @@ main .manager-pager strong{color:var(--admin-accent);background:var(--admin-sele
 #workspace #gallery-search{scroll-margin-top:8rem}
 #navigation .subnav .finance-tax-heading{display:block;border-top:1px solid var(--admin-line);margin:.45rem .65rem 0;padding:.6rem .25rem .25rem;color:var(--admin-ink);font-size:.875rem}
 body[data-admin-view] main .document-area-tools{margin-inline:clamp(.5rem,2.5vw,2rem)}
+
+[data-cache-panel] .cache-warmup label{min-width:0;max-width:100%;overflow-wrap:anywhere}
+body [data-cache-panel] .cache-warmup input[type=checkbox]:is([name=warm_daily],[name=warm_changes]){
+  flex:0 0 44px;min-inline-size:44px;min-block-size:44px
+}
+[data-cache-panel] .cache-warmup :is(input[type=time],button,progress){min-width:0;max-width:100%;overflow-wrap:anywhere}

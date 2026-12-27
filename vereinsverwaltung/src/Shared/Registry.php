@@ -11,6 +11,7 @@ final class Registry
     private bool $insideTransaction=false;
     use MemberOverview;
     use MemberFamilies;
+    use MemberImportWrites;
     use AppointmentSeries;
     public function __construct(private PDO $db, private string $actorId, private ?WebsiteCalendar $websiteCalendar = null) {}
 
@@ -118,15 +119,37 @@ final class Registry
         $q->execute([$c['club_id'], $contactId]);
         return $q->fetchAll();
     }
+    private static function contactFields(string $kind,string $name,string $email,string $address):array
+    {
+        $name = trim($name); $email = trim($email); $address = trim($address);
+        if (!in_array($kind, ['person', 'organisation'], true) || $name === '' || strlen($name) > 200
+            || strlen($email) > 254 || ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) || strlen($address) > 1000) {
+            throw new DomainException('Bitte Art, Name, E-Mail und Anschrift prüfen.');
+        }
+        return [$name,$email,$address];
+    }
+
+    private static function contactDetails(array $details):array
+    {
+        $phone=trim((string)($details['phone']??''));$birthday=trim((string)($details['birthday']??''));
+        $notes=trim((string)($details['notes']??''));$honorary=!empty($details['honorary'])?1:0;
+        if(strlen($phone)>80||strlen($notes)>10000)throw new DomainException('Telefon oder Notiz ist zu lang.');
+        if($birthday!==''){self::date($birthday);if($birthday>date('Y-m-d'))throw new DomainException('Geburtstag darf nicht in der Zukunft liegen.');}
+        return [$phone,$birthday,$notes,$honorary];
+    }
+
+    private static function legacyNumber(mixed $value):string
+    {
+        $legacy=trim((string)$value);
+        if($legacy!==''&&!preg_match('/^[\pL\pN ._\/-]{1,80}$/uD',$legacy))throw new DomainException('Alte Mitgliedsnummer ist ungültig (höchstens 80 Zeichen).');
+        return $legacy;
+    }
+
     public function saveContact(?string $id, int $version, string $kind, string $name, string $email, string $address, ?array $details = null): string
     {
         $save=function () use ($id, $version, $kind, $name, $email, $address, $details): string {
             $a = $this->actor(true);
-            $name = trim($name); $email = trim($email); $address = trim($address);
-            if (!in_array($kind, ['person', 'organisation'], true) || $name === '' || strlen($name) > 200
-                || strlen($email) > 254 || ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) || strlen($address) > 1000) {
-                throw new DomainException('Bitte Art, Name, E-Mail und Anschrift prüfen.');
-            }
+            [$name,$email,$address]=self::contactFields($kind,$name,$email,$address);
             if ($id === null) {
                 $id = bin2hex(random_bytes(16));
                 $this->db->prepare('INSERT INTO contacts (id,club_id,kind,name,email,address) VALUES (?,?,?,?,?,?)')
@@ -142,16 +165,12 @@ final class Registry
                 ++$version;
             }
             if ($details!==null) {
-                $phone=trim((string)($details['phone']??''));$birthday=trim((string)($details['birthday']??''));
-                $notes=trim((string)($details['notes']??''));$honorary=!empty($details['honorary'])?1:0;
-                if(strlen($phone)>80||strlen($notes)>10000)throw new DomainException('Telefon oder Notiz ist zu lang.');
-                if($birthday!==''){self::date($birthday);if($birthday>date('Y-m-d'))throw new DomainException('Geburtstag darf nicht in der Zukunft liegen.');}
+                [$phone,$birthday,$notes,$honorary]=self::contactDetails($details);
                 $this->db->prepare('UPDATE contacts SET phone=?,birthday=?,notes=?,honorary=? WHERE club_id=? AND id=?')
                     ->execute([$phone,$birthday!==''?$birthday:null,$notes,$honorary,$a['club_id'],$id]);
             }
             if ($details!==null && array_key_exists('legacy_member_number',$details)) {
-                $legacy=trim((string)$details['legacy_member_number']);
-                if($legacy!==''&&!preg_match('/^[\pL\pN ._\/-]{1,80}$/uD',$legacy))throw new DomainException('Alte Mitgliedsnummer ist ungültig (höchstens 80 Zeichen).');
+                $legacy=self::legacyNumber($details['legacy_member_number']);
                 $this->db->prepare('UPDATE contacts SET legacy_member_number=? WHERE club_id=? AND id=?')->execute([$legacy,$a['club_id'],$id]);
             }
             if($details!==null&&array_key_exists('custom_fields',$details))MemberCustomFields::save($this->db,$a['club_id'],$id,$details['custom_fields'],(int)($details['custom_fields_version']??-1));
@@ -187,32 +206,33 @@ final class Registry
             return $contact;
         });
     }
-    public function importMembers(callable $reviewedRows,?callable $afterCreate=null):array
+    private static function membershipStart(string $start,string $startPrecision):void
     {
-        return $this->transaction(function()use($reviewedRows,$afterCreate){$this->actor(true);$ids=[];$byLine=[];$rows=$reviewedRows();foreach($rows as $row){if($row['state']==='existing')continue;if(!in_array($row['state'],['new','convert'],true))throw new DomainException('Importzeile nicht freigegeben.');$r=$row['record'];$id=$row['target'];
-            if($row['state']==='new')$id=$this->saveContact(null,0,'person',$r['name'],$r['email'],$r['address'],['phone'=>$r['phone'],'birthday'=>$r['birthday'],'legacy_member_number'=>$r['legacy']]);
-            if($row['state']==='convert'&&$r['legacy']!==''){$current=$this->contact($id);if(($current['legacy_member_number']??'')!==''&&$current['legacy_member_number']!==$r['legacy'])throw new DomainException('Alte Mitgliedsnummer inzwischen geändert.');$this->db->prepare('UPDATE contacts SET legacy_member_number=?,version=version+1 WHERE club_id=? AND id=?')->execute([$r['legacy'],$current['club_id'],$id]);}
-            $membership=$this->addMembership($id,$r['number'],$r['status']==='passiv'?'passiv':'aktiv',$r['start'],$r['end']===''?false:null,null,$r['start_precision']);if($r['end']!=='')$this->endMembership($membership,1,$r['end']);$ids[]=$id;$byLine[$row['line']]=$id;
-        }if($afterCreate!==null)$afterCreate($rows,$byLine);return $ids;});
+        if(!in_array($startPrecision,['day','year'],true))throw new DomainException('Datumsgenauigkeit prüfen.');if($startPrecision==='year'){if(!preg_match('/^(18|19|20)[0-9]{2}-01-01$/D',$start)||(int)substr($start,0,4)>(int)date('Y'))throw new DomainException('Eintrittsjahr prüfen.');}
+        self::date($start);
     }
+
+    private static function membershipFields(string $number,string $status):void
+    {
+        if (!preg_match('/^[\pL\pN ._\/-]{1,80}$/uD', $number) || !in_array($status,['aktiv','passiv'],true)) {
+            throw new DomainException('Mitgliedsnummer oder Status ungültig.');
+        }
+    }
+
     public function addMembership(string $contactId, string $number, string $status, string $start, ?bool $sendAccessMail = null, ?array $familyChoice = null, string $startPrecision = 'day'): string
     {
         return $this->transaction(function () use ($contactId,$number,$status,$start,$sendAccessMail,$familyChoice,$startPrecision): string {
             $a = $this->actor(true); $this->contact($contactId);
-            if(!in_array($startPrecision,['day','year'],true))throw new DomainException('Datumsgenauigkeit prüfen.');if($startPrecision==='year'){if(!preg_match('/^(18|19|20)[0-9]{2}-01-01$/D',$start)||(int)substr($start,0,4)>(int)date('Y'))throw new DomainException('Eintrittsjahr prüfen.');}
-            self::date($start);$id=bin2hex(random_bytes(16));
+            self::membershipStart($start,$startPrecision);
+            $id=bin2hex(random_bytes(16));
             if($number==='')$number=Numbering::allocate($this->db,$a['club_id'],'member',$start,$id);
-            if (!preg_match('/^[\pL\pN ._\/-]{1,80}$/uD', $number) || !in_array($status,['aktiv','passiv'],true)) {
-                throw new DomainException('Mitgliedsnummer oder Status ungültig.');
-            }
-            self::date($start);
+            self::membershipFields($number,$status);
             $q = $this->db->prepare('SELECT 1 FROM memberships WHERE club_id=? AND member_number=?');
             $q->execute([$a['club_id'],$number]);
             if ($q->fetchColumn()) throw new DomainException('Diese Mitgliedsnummer ist bereits vergeben.');
-            $this->db->prepare('INSERT INTO memberships (id,club_id,contact_id,member_number,status,starts_on) VALUES (?,?,?,?,?,?)')
-                ->execute([$id,$a['club_id'],$contactId,$number,$status,$start]);
+            $this->db->prepare('INSERT INTO memberships (id,club_id,contact_id,member_number,status,starts_on,starts_precision) VALUES (?,?,?,?,?,?,?)')
+                ->execute([$id,$a['club_id'],$contactId,$number,$status,$start,$startPrecision]);
             if($familyChoice!==null)$this->assignFamilyLocked($contactId,(string)($familyChoice['expected']??''),(string)($familyChoice['target']??''),(string)($familyChoice['name']??''));
-            $this->db->prepare('UPDATE memberships SET starts_precision=? WHERE club_id=? AND id=?')->execute([$startPrecision,$a['club_id'],$id]);
             DocumentCatalog::register($this->db,$a['club_id'],'contact',$contactId);$this->audit($a,'membership.created',$id,1);
             if($sendAccessMail!==null)ManualMemberAccounts::enqueue($this->db,$a,$contactId,$sendAccessMail);
             return $id;
@@ -436,9 +456,22 @@ final class Registry
     }
     public function exportMemberWorkbook(string $scope,string $search):string
     {
-        return $this->transaction(function()use($scope,$search):string{$a=$this->actor(true);$records=MemberWorkbook::records($this->db,$this->actorId,$scope,$search);$bytes=MemberWorkbook::create($records);$current=$this->actor(true);if($current['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang seit der Auswahl geändert.');$this->audit($a,'members.excel.exported',bin2hex(random_bytes(16)),1);return$bytes;});
+        // Read a consistent export and append its audit event. No membership,
+        // tariff or family is edited, so no club-wide writer is needed.
+        return Transactions::preference($this->db,function()use($scope,$search):string{
+            $a=$this->actor(true);
+            $records=MemberWorkbook::records($this->db,$this->actorId,$scope,$search);
+            $bytes=MemberWorkbook::create($records);
+            if($this->actor(true)['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang seit der Auswahl geändert.');
+            $this->audit($a,'members.excel.exported',bin2hex(random_bytes(16)),1);
+            return $bytes;
+        });
     }
     public function exportContacts(array $ids,array $columns,string $format='csv',string $asOf=''): string
+    {
+        return Transactions::preference($this->db,fn()=>$this->selectedContactsExport($ids,$columns,$format,$asOf));
+    }
+    private function selectedContactsExport(array $ids,array $columns,string $format,string $asOf):string
     {
         $a=$this->actor(true);
         $labels=['name'=>'Name','email'=>'E-Mail','address'=>'Anschrift','phone'=>'Telefon','birthday'=>'Geburtstag'];
@@ -446,13 +479,31 @@ final class Registry
         if($asOf!=='')$labels+=['member_number'=>'Mitgliedsnummer','member_status'=>'Mitgliedschaft am Stichtag','as_of'=>'Stichtag'];
         if(!in_array($format,['csv','xlsx'],true)||!array_is_list($ids)||!array_is_list($columns)||array_filter($ids,fn($id)=>!is_string($id))||array_filter($columns,fn($column)=>!is_string($column))||count($ids)<1||count($ids)>100||count($ids)!==count(array_unique($ids))||!$columns||count($columns)!==count(array_unique($columns))||array_diff($columns,array_keys($labels)))throw new DomainException('Bitte 1 bis 100 Profile, das Dateiformat und gültige Spalten wählen.');
         $headers=array_map(fn($c)=>$labels[$c],$columns);$rows=[];
+        // Only project the already allowlisted columns. Restore the exact
+        // submitted order, and reject the entire selection if any ID is absent.
+        $fields=implode(',',array_merge(['id'],array_diff($columns,['as_of'])));
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        if($asOf===''){
+            $source='contacts';
+            $where='club_id=? AND archived_at IS NULL AND ';
+            $args=[$a['club_id']];
+        }else{
+            [$projection,$args]=$this->contactProjection($a,$asOf);
+            $source="($projection) snapshot";
+            $where='';
+        }
+        $query=$this->db->prepare("SELECT $fields FROM $source WHERE {$where}id IN ($marks)");
+        $query->execute([...$args,...$ids]);
+        $selected=array_column($query->fetchAll(PDO::FETCH_ASSOC),null,'id');
         foreach($ids as $id){
-            if($asOf==='')$c=$this->contact($id);
-            else{[$projection,$args]=$this->contactProjection($a,$asOf);$query=$this->db->prepare('SELECT * FROM ('.$projection.') snapshot WHERE id=?');$query->execute([...$args,$id]);$c=$query->fetch();if(!$c)throw new DomainException('Profil nicht verfügbar.');$c['member_status']=self::memberStatusLabels()[$c['member_status']];$c['as_of']=$asOf;}
+            $c=$selected[$id]??throw new DomainException('Profil nicht verfügbar.');
+            if(isset($c['member_status']))$c['member_status']=self::memberStatusLabels()[$c['member_status']];
+            $c['as_of']=$asOf;
             $rows[]=array_map(fn($column)=>(string)($c[$column]??''),$columns);
         }
         if($format==='xlsx'){require_once dirname(__DIR__, 1).'/Communication/ContactSpreadsheet.php';$bytes=ContactSpreadsheet::create($headers,$rows);}
         else{$stream=fopen('php://temp','r+');try{fputcsv($stream,$headers,';','"','',"\r\n");foreach($rows as $row){foreach($row as &$value)if(preg_match('/^[\s]*[=+@-]/u',$value)||preg_match('/^[\t\r\n]/',$value))$value="'".$value;unset($value);fputcsv($stream,$row,';','"','',"\r\n");}rewind($stream);$bytes="\xEF\xBB\xBF".stream_get_contents($stream);}finally{fclose($stream);}}
+        if($this->actor(true)['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang seit der Auswahl geändert.');
         $this->audit($a,'contacts.exported',bin2hex(random_bytes(16)),1);return $bytes;
     }
     public function canWriteCalendar():bool{return $this->canWrite()||BoardAccess::allowed($this->db,$this->actorId);}

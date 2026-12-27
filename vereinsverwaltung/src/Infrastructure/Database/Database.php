@@ -14,9 +14,14 @@ final class MySqlDatabaseConnection extends PDO
     {
         return $this->pageRead !== null && $this->inTransaction() ? $this->pageRead : null;
     }
-    public function beginPageRead(): object
+    public function beginPageRead(bool $lockedMovement=false): object
     {
         if ($this->inTransaction()) throw new \LogicException('Eine eigene Lesetransaktion ist erforderlich.');
+        // A bank detail locks its existing movement and reads its children
+        // FOR SHARE. InnoDB next-key locks on empty ranges would otherwise
+        // prevent the first allocation to an unrelated movement. This setting
+        // applies only to the next transaction, never to the session.
+        if($lockedMovement)$this->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         $this->exec('START TRANSACTION READ ONLY');
         return $this->pageRead = new \stdClass();
     }
@@ -47,6 +52,25 @@ final class MySqlDatabaseConnection extends PDO
 
     public function beginTransaction():bool
     {
+        return $this->beginWrite(true);
+    }
+
+    /** Only a bound manager may fall back to a read-only check on contention.
+     * False means no lock and no transaction. Maintenance always waits as before. */
+    public function tryBeginClubTransaction():bool
+    {
+        return $this->beginWrite($this->managerClub===null);
+    }
+
+    /** Only new payment tags compete for the last available catalogue slot.
+     * Use the same cleanup and maintenance barrier as any other bound writer. */
+    public function beginTagCreationTransaction():void
+    {
+        $this->beginWrite(true,tagCreation:$this->managerClub!==null);
+    }
+
+    private function beginWrite(bool $wait,bool $tagCreation=false):bool
+    {
         if(parent::inTransaction())return parent::beginTransaction();
         // A server-side deadlock can end a transaction before PHP can roll it back.
         // Do not acquire another reference to its connection-level lock.
@@ -61,9 +85,13 @@ final class MySqlDatabaseConnection extends PDO
             if(!$row||$row[1]!==$this->managerClub)throw new \DomainException('Vereinszuordnung nicht verfügbar.');
             $scope=$row[0]."\0".$row[1];
         }
-        $key='verein-write-'.substr(hash('sha256',$scope),0,48);
-        $q=$this->prepare('SELECT GET_LOCK(?,10)');$q->execute([$key]);
-        if((int)$q->fetchColumn()!==1)throw new \DomainException('Ein Speichervorgang läuft bereits. Bitte erneut versuchen.');
+        $key=($tagCreation?'dvm-tag-create-':'verein-write-').substr(hash('sha256',$scope),0,48);
+        $timeout=$tagCreation?1:($wait?10:0);
+        $q=$this->prepare("SELECT GET_LOCK(?,$timeout)");$q->execute([$key]);
+        $locked=$q->fetchColumn();
+        if($tagCreation && (int)$locked!==1)throw new \DomainException('Zahlungstags werden gerade bearbeitet. Bitte erneut prüfen.',503);
+        if(!$wait&&($locked===0||$locked==='0'))return false;
+        if((int)$locked!==1)throw new \DomainException('Ein Speichervorgang läuft bereits. Bitte erneut versuchen.');
         $this->writerLock=$key;
         return $this->startWrite();
     }
@@ -82,9 +110,15 @@ final class MySqlDatabaseConnection extends PDO
         }
     }
 
-    /** A plain receipt owns its numbering row. Keep the maintenance barrier,
-     * but leave other modules in the same club free to write. */
     public function beginReceiptTransaction():void
+    {
+        $this->beginRowTransaction();
+    }
+
+    /** Only for commands that lock their own versioned rows or sequence.
+     * Keep the maintenance barrier and fall back to normal serialization
+     * when no verified manager club has been bound to this connection. */
+    public function beginRowTransaction():void
     {
         if($this->managerClub===null||parent::inTransaction()){
             $this->beginTransaction();
@@ -191,6 +225,34 @@ final class Database
         if(isset(self::$tableCache[$db]))return $read();
         self::$tableCache[$db]=[];
         try{return $read();}finally{unset(self::$tableCache[$db]);}
+    }
+    /** Batch optional schema checks only inside the existing operation scope. */
+    public static function tableCount(PDO $db,array $tables):int
+    {
+        $known=self::$tableCache[$db]??[];
+        $wanted=array_fill_keys($tables,false);
+        $missing=array_diff_key($wanted,$known);
+        if($missing){
+            // With a small IN-list MySQL can still enumerate every table in
+            // the schema. Drive the lookup from the exact requested names.
+            $count=count($missing);
+            if($count===1){
+                $sql='SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?';
+            }elseif($count<=32){
+                $names='SELECT ? AS n'.str_repeat(' UNION ALL SELECT ?',$count-1);
+                $sql="SELECT t.table_name FROM ($names) candidate STRAIGHT_JOIN information_schema.tables t
+                    ON t.table_schema=DATABASE() AND t.table_name=candidate.n";
+            }else{
+                $marks=implode(',',array_fill(0,$count,'?'));
+                $sql="SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ($marks)";
+            }
+            $q=$db->prepare($sql);
+            $q->execute(array_keys($missing));
+            foreach($q->fetchAll(PDO::FETCH_COLUMN) as $name)$missing[$name]=true;
+            $known+=$missing;
+            if(isset(self::$tableCache[$db]))self::$tableCache[$db]=$known;
+        }
+        return count(array_filter(array_intersect_key($known,$wanted)));
     }
     public static function tableExists(PDO $db,string $table): bool
     {

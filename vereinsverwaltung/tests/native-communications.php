@@ -150,7 +150,9 @@ check($written['status'] === 'confirmed' && count($subscribers->eligible('all'))
 $expired = '';
 $exp = $subscribers->requestConsent('expired@example.invalid','Abgelaufen',['news'],'Synthetisch',static function ($value) use (&$expired): void { $expired = $value; });
 Db::run($db,'UPDATE khn_newsletter_tokens SET expires_at=? WHERE club_id=? AND subscriber_id=?',['2000-01-01 00:00:00',$admin->club(),$exp['id']]);
-check(!$subscribers->confirm($expired) && $subscribers->get($exp['id'])['status'] === 'pending','expired DOI does not activate recipient');
+check(!$subscribers->confirm($expired) && Db::run($db,'SELECT status FROM khn_newsletter_subscribers WHERE club_id=? AND id=?',
+    [$admin->club(),$exp['id']])->fetchColumn()==='pending','expired DOI does not activate recipient');
+denied(fn()=>$subscribers->get($exp['id']),'expired request is hidden until cleanup');
 
 $contacts = new PressContacts($db,$admin);
 $contact = $contacts->save(['email'=>'PRESS@example.invalid','name'=>'Testredaktion','outlet'=>'Synthetische Zeitung']);

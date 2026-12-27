@@ -108,6 +108,31 @@ $db->exec("DELETE FROM admission_board WHERE actor_id='limited'");
 $check(!$board(),'board revocation immediately visible after menu');
 $db->exec("INSERT INTO contacts(id,club_id,kind,name) VALUES('fav','a','person','Sample');
     INSERT INTO processwire_identities(pw_user_id,actor_id,enabled) VALUES(11,'limited',0)");
+$actorSelects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$before=$actorSelects();
+try{
+    Permissions::actor($db,'limited');
+    throw new RuntimeException('Disabled ProcessWire binding accepted');
+}catch(DomainException $error){
+    $check($error->getMessage()==='Kontozuordnung gesperrt.' && $actorSelects()===$before+1,
+        'one current actor statement rejects a disabled identity binding');
+}
+$db->exec("UPDATE processwire_identities SET enabled=1 WHERE actor_id='limited'");
+$db->beginTransaction();
+try{
+    $before=$actorSelects();
+    $role=Permissions::actor($db,'limited');
+    $check($role['id']==='limited' && !array_key_exists('_binding_enabled',$role) && $actorSelects()===$before+1,
+        'a re-enabled identity shares the current role read without exposing binding flags');
+    $other->exec('START TRANSACTION');
+    try{
+        $other->query("SELECT enabled FROM processwire_identities WHERE actor_id='limited' FOR UPDATE NOWAIT");
+        throw new RuntimeException('Identity row not locked');
+    }catch(PDOException $failure){
+        $check((int)($failure->errorInfo[1]??0)===3572,'role read keeps the current identity protected until transaction end');
+    }finally{$other->rollBack();}
+}finally{$db->rollBack();}
+$other->exec("UPDATE processwire_identities SET enabled=0 WHERE actor_id='limited'");
 $directory=new \Kulturhus\Verein\ClubChat($db,'manager');
 $before=$count();$available=array_column($directory->directory(),'id');$directoryCost=$count()-$before;
 $check(in_array('manager',$available,true)&&!in_array('other',$available,true)&&!in_array('limited',$available,true),'chat excludes foreign and disabled accounts');

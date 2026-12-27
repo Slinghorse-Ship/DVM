@@ -18,7 +18,7 @@ final class Settings
         $this->access->require('website','read');
         $club=$this->access->club();
         $page=$this->access instanceof \Kulturhus\Native\Integration\WebsitePageAccess
-            && $this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection ? $this->db->pageRead() : null;
+            ? \Kulturhus\Native\Integration\WebsitePageAccess::snapshot($this->db) : null;
         if($page && isset(self::$pageSettings[$page][$club]))return self::$pageSettings[$page][$club];
         try{$row=Db::run($this->db,'SELECT version,config_json FROM native_language_settings WHERE club_id=?',[$club])->fetch();}
         catch(\PDOException $error){if($error->getCode()!=='42S02')throw $error;$row=false;}

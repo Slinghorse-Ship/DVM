@@ -21,7 +21,10 @@ function ownSystemRetention(PDO $db,string $club,string $other,Authority $admin,
         finally{$db->exec('DROP TRIGGER IF EXISTS '.$trigger);}
         systemCheck(systemRows($db)===$before,'late retention SQL failure restores every earlier original in its actual batch');
     }
+    $multiDeletes=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_delete_multi'")->fetchColumn(1);
+    $prior=$multiDeletes();
     $plan=$tasks->listing()[0];$tasks->save('cache-cleanup',$plan['version'],true,5,$now);systemCheck($runner->tick()['completed']===1,'a freshly authorized actual local task performs its own bounded maintenance');$plan=$tasks->listing()[0];$tasks->save('cache-cleanup',$plan['version'],false,5,$now);
+    systemCheck($multiDeletes()===$prior+2,'exactly one batch deletion per eligible system history');
     systemCheck((int)Db::run($db,'SELECT COUNT(*) FROM native_system_events WHERE club_id=? AND notice=0 AND created_at<?',[$club,$now-90*86400])->fetchColumn()===1000&&(int)Db::run($db,"SELECT COUNT(*) FROM native_system_runs WHERE club_id=? AND status IN ('completed','cancelled') AND finished_at<?",[$club,$now-90*86400])->fetchColumn()===1000,'actual successful private maintenance retains the newest thousand old eligible events and runs');
     $unread=[];$journal=new Journal($db,$second);$pages=$journal->listing(['state'=>'unread'])['pages'];for($page=1;$page<=$pages;$page++)$unread=[...$unread,...array_column($journal->listing(['state'=>'unread','page'=>$page])['rows'],'id')];
     systemCheck(in_array($notice,$unread,true)&&(int)Db::run($db,'SELECT COUNT(*) FROM native_system_acknowledgements WHERE club_id=? AND event_id=?',[$club,$notice])->fetchColumn()===1,'another person keeps an old unread operational notice despite one original personal acknowledgement and automatic retention');

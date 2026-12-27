@@ -119,7 +119,7 @@ final class VideoRecovery
         Content::id($source);Content::id($item);if(!preg_match('/\A[a-f0-9]{64}\z/D',$fingerprint))throw new InvalidArgumentException('Videodatei erneut prüfen.');
         $name=Content::text($name,255,true);if(basename(str_replace('\\','/',$name))!==$name)throw new InvalidArgumentException('Einfachen Videonamen angeben.');
         $actor=$this->actor(true);$club=$actor['club_id'];$lock='video-recovery:'.substr(hash('sha256',$source),0,49);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new Conflict('Video-Wiederherstellung läuft bereits.');
+        if(!Db::acquireLock($this->db, $lock))throw new Conflict('Video-Wiederherstellung läuft bereits.');
         try{
             $plan=$this->row($source,$club);
             if($plan&&($plan['fingerprint']!==$fingerprint||$plan['item_id']!==$item))throw new Conflict('Ursprünglichen Vorgang und Beitrag auswählen.');
@@ -149,6 +149,6 @@ final class VideoRecovery
                 $this->same($actor,$this->actor(true));
             });
             return $plan+['created'=>true,'state'=>'complete'];
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        }finally{Db::releaseLock($this->db, $lock);}
     }
 }

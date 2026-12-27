@@ -22,11 +22,17 @@ trait InternalMovements
     {
         $a=$this->actor(true);sort($ids,SORT_STRING);
         foreach(array_unique($ids) as $id){
-            $q=$this->db->prepare('SELECT account_id FROM finance_transactions WHERE club_id=? AND id=? FOR UPDATE NOWAIT');
-            $q->execute([$a['club_id'],$id]);
-            $account=$q->fetchColumn();if(!$account)throw new DomainException('Kontoumsatz nicht verfügbar.');
-            $this->lockMovementAccount($account);
+            $this->lockMovementAccount($this->lockMovementRow($a['club_id'],$id));
         }
+    }
+
+    private function lockMovementRow(string $club,string $id):string
+    {
+        $q=$this->db->prepare('SELECT account_id FROM finance_transactions WHERE club_id=? AND id=? FOR UPDATE NOWAIT');
+        $q->execute([$club,$id]);
+        $account=$q->fetchColumn();
+        if(!$account)throw new DomainException('Kontoumsatz nicht verfügbar.');
+        return $account;
     }
 
     private function lockMovementAccount(string $id):void

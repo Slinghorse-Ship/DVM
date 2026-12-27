@@ -21,12 +21,51 @@ final class ContributionInvoices
             $result=compact('invoice','file','snapshot','original');if($own)$this->db->commit();return $result;
         }catch(\Throwable$failure){if($own&&$this->db->inTransaction())$this->db->rollBack();if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Beitragsrechnung oder Zahlung wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw $failure;}
     }
-    private static function verify(array $invoice,array $file,array $original):array
+    private static function verify(array $invoice,array $file,array $original,bool $digestOnly=false):array
     {
         if($original['trashed'])throw new DomainException('Beitragsrechnung zuerst aus dem Papierkorb wiederherstellen.',409);
         $snapshot=json_decode($file['snapshot'],true,64,JSON_THROW_ON_ERROR);
-        if($file['mime']!=='application/pdf'||!str_starts_with($file['bytes'],'%PDF-')||!hash_equals($file['sha256'],hash('sha256',$file['bytes']))||($snapshot['draft']??null)!==($invoice['state']==='draft')||$original['document']['kind']!=='invoice'||$original['document']['origin']!=='generated')throw new DomainException('Ursprüngliches Beitragsrechnungs-PDF bitte prüfen lassen.',503);
+        $prefix=$digestOnly?$file['prefix']:substr($file['bytes'],0,5);
+        $digest=$digestOnly?$file['digest']:hash('sha256',$file['bytes']);
+        if($file['mime']!=='application/pdf'||$prefix!=='%PDF-'||!hash_equals($file['sha256'],$digest)||($snapshot['draft']??null)!==($invoice['state']==='draft')||$original['document']['kind']!=='invoice'||$original['document']['origin']!=='generated')throw new DomainException('Ursprüngliches Beitragsrechnungs-PDF bitte prüfen lassen.',503);
         return $snapshot;
+    }
+
+    /** Called with the invoice locked by the contribution worker. Inspect the
+     * first revision in MySQL, transfer the PDF only for final preparation. */
+    public function deliveryOriginal(string $club,string $entryId,string $documentId,bool $withBytes):array
+    {
+        $head=(new Documents($this->db,$this->actorId))->lockedFinancialHeads($club,[$documentId])[$documentId];
+        $file=$head['file']??throw new DomainException('Ursprüngliches Beitragsrechnungs-PDF fehlt.',503);
+        $fields=$withBytes?'f.bytes':"LEFT(f.bytes,5) AS prefix,SHA2(f.bytes,256) AS digest";
+        $row=DocumentCatalog::query($this->db,"SELECT i.state,f.snapshot,$fields
+            FROM contribution_invoices i JOIN document_files f ON f.club_id=i.club_id AND f.document_id=i.document_id
+            WHERE i.club_id=? AND i.entry_id=? AND i.document_id=? AND f.revision=? FOR SHARE NOWAIT",
+            [$club,$entryId,$documentId,$file['revision']])->fetch(PDO::FETCH_ASSOC);
+        if(!$row)throw new DomainException('Beitragsrechnung inzwischen geändert. Bitte erneut prüfen.',409);
+        $snapshot=self::verify($row,$file+$row,$head,!$withBytes);
+        $proof=[$file['revision'],$file['sha256'],hash('sha256',$row['snapshot'])];
+        if($withBytes)$file['bytes']=$row['bytes'];
+        return compact('snapshot','proof','file');
+    }
+
+    /** Internal first-invoice worker. The caller holds the admission and
+     * invoice locks. Read the file and its snapshot from the same revision. */
+    public static function admissionOriginal(PDO $db,string $club,array $invoice):array
+    {
+        if(!$db->inTransaction())throw new \LogicException('Gesperrte Aufnahme erforderlich.');
+        $file=DocumentCatalog::query($db,"SELECT f.name,f.mime,f.bytes,f.sha256,f.snapshot,d.kind,d.origin,
+            (SELECT h.action FROM document_history h WHERE h.club_id=d.club_id AND h.document_id=d.id
+                AND h.action IN ('trashed','trash-restored') ORDER BY h.sequence DESC LIMIT 1 FOR SHARE NOWAIT) AS last_action
+            FROM documents d JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id
+            WHERE d.club_id=? AND d.id=? ORDER BY f.revision DESC LIMIT 1 FOR SHARE NOWAIT",
+            [$club,$invoice['document_id']])->fetch(PDO::FETCH_ASSOC);
+        if(!$file)throw new DomainException('Ursprüngliches Beitragsrechnungs-PDF fehlt.');
+        $snapshot=self::verify($invoice,$file,['document'=>$file,'trashed'=>$file['last_action']==='trashed']);
+        if(($snapshot['recipient_email']??null)!==$invoice['recipient_email']
+            ||($snapshot['payment_reference']??null)!==$invoice['display_number'])
+            throw new DomainException('Rechnungsempfänger oder Rechnungsnummer prüfen.');
+        return [$snapshot,array_intersect_key($file,array_flip(['name','mime','bytes']))];
     }
 
     /** Keep PDF bytes out of the review. Fetch at most 8 MiB together, or a single larger file. */

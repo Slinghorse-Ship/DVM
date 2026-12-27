@@ -72,5 +72,29 @@ $paidOther=$money($bank,'income','100','Actual independent receipt payment');$f-
 $check($view->evaluate('string(//form[@data-finance-match-form]//input[@name="entry_id"]/@value)')===$uiEntry&&$view->evaluate('string(//form[@data-finance-match-form]//input[@name="entry_version"]/@value)')==='1'&&$f->entry($uiEntry)['payment_state']==='paid'&&ownOriginalDatabaseHash($db,$tables)===$before,'a concurrently paid original remains visible with its originally submitted stale version instead of silently choosing a different unpaid receipt');
 $deny(fn()=>$f->allocate($uiSource,1,$uiEntry,1,'17,03',$uiPost['request_key']),'concurrently paid old selection still cannot allocate another payment');
 $check(ownOriginalDatabaseHash($db,$tables)===$before,'refusing the retained concurrent original preserves every whole money and receipt record');
+$explicit=$money($bank,'income','54','Mitgliedsbeitrag für 2022');
+$ambiguous=$money($bank,'income','53','Sommer 2021 und 2022');
+$check(Finance::mentionsDues($f->transactionDetail($explicit)) && !Finance::mentionsDues($f->transactionDetail($ambiguous)),
+    'the same payment description opens dues as in the contribution review');
+$explicitView=$render(['transaction'=>$explicit],[],$uiSession);
+$check($explicitView->query('//*[@data-past-dues]//input[@name="dues_year" and @value="2022"]')->length===1
+    && $explicitView->query('//*[contains(@class,"bank-dues-links")]')->length===0,
+    'an explicit fee immediately shows the forms for the referenced year instead of the booking year');
+$ambiguousView=$render(['transaction'=>$ambiguous],[],$uiSession);
+$check($ambiguousView->query('//a[contains(@href,"dues_panel=current")]')->length===1
+    && $ambiguousView->query('//a[contains(@href,"dues_panel=former")]')->length===0,
+    'multiple years never open a former-member form for a guessed year');
+$check($ambiguousView->query('//a[contains(@href,"partial_panel=1")]')->length===1
+    && $ambiguousView->query('//a[contains(@href,"own_page=1")]')->length===1
+    && $ambiguousView->query('//*[@data-partial-return-workspace or @name="own_q"]')->length===0,
+    'an ordinary payment initially offers links without rendering either hidden catalogue');
+$partialView=$render(['transaction'=>$ambiguous,'partial_panel'=>'1'],[],$uiSession);
+$check($partialView->query('//*[@data-partial-return-workspace and @open]//form[@data-partial-return]')->length===1
+    && $partialView->query('//*[@name="own_q"]')->length===0,
+    'requesting partial refunds leaves the transfer catalogue closed');
+$transferView=$render(['transaction'=>$ambiguous,'own_page'=>'1'],[],$uiSession);
+$check($transferView->query('//*[@id="own-movement"]//details[@open]//input[@name="own_q"]')->length===1
+    && $transferView->query('//*[@data-partial-return-workspace]')->length===0,
+    'requesting an internal transfer leaves the partial return catalogue closed');
 if(getenv('DVM_BANK_MATCHING_BROWSER')==='1')require __DIR__.'/support/bank-matching-browser-fixture.php';
 echo json_encode(['suite'=>'native-bank-matching-interface','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

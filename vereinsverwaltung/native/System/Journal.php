@@ -1,6 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Native\System;
 use Kulturhus\Native\Shared\Db;
+use Kulturhus\Native\Integration\Jobs\RunCatalogue;
 
 /** Typed event codes and closed context deliberately exclude free text, secrets and request bodies. */
 final class Journal
@@ -8,8 +9,35 @@ final class Journal
     public function __construct(private readonly \PDO $db,private readonly Authority $authority){}
     public static function record(\PDO $db,string $club,string $code,array $context,bool $notice,string $source,int $now):string
     {
-        $context=Catalog::context($code,$context);if($club===''||strlen($club)>128||strlen($source)>500||$now<1)throw new \InvalidArgumentException('Systemereignis prüfen.');$hash=hash('sha256',$code.'\0'.$source);$id=bin2hex(random_bytes(16));
-        Db::run($db,'INSERT INTO native_system_events VALUES(?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id',[$id,$club,$code,Catalog::EVENTS[$code][0],(int)$notice,json_encode($context,JSON_THROW_ON_ERROR),$hash,$now]);return (string)Db::run($db,'SELECT id FROM native_system_events WHERE club_id=? AND source_hash=?',[$club,$hash])->fetchColumn();
+        $hash = self::insert($db, $club, $code, $context, $notice, [$source], $now);
+        return (string) Db::run($db, 'SELECT id FROM native_system_events WHERE club_id=? AND source_hash=?', [$club,$hash])->fetchColumn();
+    }
+
+    /** Observe the ten latest warnings without reloading each notice or changing its acknowledgement. */
+    public static function recordWorkerReviews(\PDO $db, string $club, int $now): int
+    {
+        $ids = Db::run($db, 'SELECT id FROM native_worker_runs WHERE club_id=? AND ('.RunCatalogue::REVIEW.')
+            ORDER BY started_at DESC,id DESC LIMIT 10', [$club])->fetchAll(\PDO::FETCH_COLUMN);
+        if ($ids) self::insert($db, $club, 'worker_review', ['count'=>1], true, $ids, $now);
+        return count($ids);
+    }
+
+    private static function insert(\PDO $db, string $club, string $code, array $context, bool $notice, array $sources, int $now): string
+    {
+        $json = json_encode(Catalog::context($code, $context), JSON_THROW_ON_ERROR);
+        if ($club === '' || strlen($club) > 128 || $now < 1 || !$sources || count($sources) > 10) {
+            throw new \InvalidArgumentException('Systemereignis prüfen.');
+        }
+        $values = [];
+        $args = [];
+        foreach ($sources as $source) {
+            if (strlen($source) > 500) throw new \InvalidArgumentException('Systemereignis prüfen.');
+            $hash = hash('sha256', $code.'\0'.$source);
+            $values[] = '(?,?,?,?,?,?,?,?)';
+            array_push($args, bin2hex(random_bytes(16)), $club, $code, Catalog::EVENTS[$code][0], (int) $notice, $json, $hash, $now);
+        }
+        Db::run($db, 'INSERT INTO native_system_events VALUES'.implode(',', $values).' ON DUPLICATE KEY UPDATE id=id', $args);
+        return $hash;
     }
     public static function pageNumber(mixed $value):int{if((!is_string($value)&&!is_int($value))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$value)||(int)$value>1000000)throw new \DomainException('Gültige Systemseite auswählen.');return (int)$value;}
     public function listing(array $query=[]):array
@@ -27,9 +55,6 @@ final class Journal
     {
         // A personal acknowledgement never resolves somebody else's notice.
         // Only ordinary information is eligible for automatic retention cleanup.
-        return Db::atomic($db,static function()use($db,$club,$now):int{
-            $ids=Db::run($db,'SELECT id FROM native_system_events WHERE club_id=? AND created_at<? AND notice=0 ORDER BY created_at DESC,id DESC LIMIT 1000,100 FOR UPDATE',[$club,$now-90*86400])->fetchAll(\PDO::FETCH_COLUMN);
-            foreach($ids as$id)Db::run($db,'DELETE FROM native_system_events WHERE club_id=? AND id=? AND notice=0',[$club,$id]);return count($ids);
-        });
+        return \Kulturhus\Native\Shared\OperationalHistory::information($db, $club, $now);
     }
 }

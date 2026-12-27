@@ -31,8 +31,15 @@ try{for(const locale of locales)for(const js of javascriptModes){profiles++;
   const rich=form.locator('[data-kh-richtext]');check(await rich.count()>0,'actual rich text editor mounted');
   // A failed private navigation must preserve the current form and its original input.
   const link=page.locator('a[data-nav][href*="section=templates"]').first();check(await link.count()===1,'real private navigation exists');
-  const menu=link.locator('xpath=ancestor::details[1]');if(await menu.count()&&!await menu.getAttribute('open'))await menu.locator('summary').first().tap();
-  await page.route('**/*section=templates*',r=>r.abort('failed'));await link.click();const discard=page.getByRole('button',{name:locale==='en'?'Discard changes':'Änderungen verwerfen',exact:true});if(await discard.isVisible())await discard.click();await page.waitForTimeout(350);check(await form.locator('input[name=title]').inputValue()===original,'failed navigation retains unsaved source text');await page.unroute('**/*section=templates*');
+  const menu=link.locator('xpath=ancestor::details[1]');
+  if(await menu.count() && !await menu.evaluate(node=>node.open))await menu.locator(':scope > summary').tap();
+  let attempted=false;
+  await page.route('**/*section=templates*',r=>{attempted=true;return r.abort('failed');});
+  await link.click();
+  await page.getByRole('button',{name:locale==='en'?'Discard changes':'Änderungen verwerfen',exact:true}).click();
+  await page.locator('[data-manager-navigation-error]').waitFor({state:'visible'});
+  check(attempted && await form.locator('input[name=title]').inputValue()===original,'failed navigation retains unsaved source text');
+  await page.unroute('**/*section=templates*');
   const editable=rich.locator('[contenteditable=true]').first();if(await editable.count()){await editable.fill('0 Original Text Suchen ä🙂');check((await editable.innerText()).includes('0 Original Text Suchen ä🙂'),'formatted human content stays literal');}
  }
  if(locale==='en'&&js){

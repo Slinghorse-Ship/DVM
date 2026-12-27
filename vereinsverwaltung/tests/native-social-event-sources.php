@@ -195,7 +195,7 @@ check(
     "source preparation creates no provider publication job",
 );
 // Existing manager calendar originals stay in their original tables and use calendar authority.
-\Kulturhus\Native\Integration\Schema::install($db);
+\Kulturhus\Native\Integration\Schema::install($db);\Kulturhus\Native\Auth\Schema::install($db);
 Db::run($db,"INSERT INTO clubs VALUES('social-calendar-a','Calendar A'),('social-calendar-b','Calendar B')");
 Db::run($db,"INSERT INTO actors(id,club_id,role,is_superuser) VALUES('calendar-social-admin','social-calendar-a','members',1),('calendar-social-foreign','social-calendar-b','members',1),('calendar-social-editor','social-calendar-a','editor',1)");
 $managerAccess=(new \Kulturhus\Native\Integration\ManagerBridge($db,'calendar-social-admin','native',static fn()=>null))->access();

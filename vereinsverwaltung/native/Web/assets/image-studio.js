@@ -591,13 +591,22 @@
         loadThumbnails();
       }, { root: root.querySelector("[data-studio-photo-choices]") })
       : null;
-    const watchThumbnail = (button) => thumbnailObserver?.observe(button);
+    const watchThumbnail = (button) => {
+      if (thumbnailObserver) thumbnailObserver.observe(button);
+      else if (!button.hidden && !button.querySelector('img')?.hasAttribute('src')) {
+        visibleThumbnails.add(button);
+        loadThumbnails();
+      }
+    };
     for (const button of root.querySelectorAll("[data-studio-photo-id]")) watchThumbnail(button);
     on(photoGallery, "toggle", loadThumbnails);
     controller.signal.addEventListener("abort", () => thumbnailObserver?.disconnect(), { once: true });
     on(root.querySelector('[data-studio-photo-search]'), 'input', event => {
       const query = event.target.value.trim().toLocaleLowerCase();
-      for (const button of root.querySelectorAll('[data-studio-photo-id]')) button.hidden = !button.textContent.toLocaleLowerCase().includes(query);
+      for (const button of root.querySelectorAll('[data-studio-photo-id]')) {
+        button.hidden = !button.textContent.toLocaleLowerCase().includes(query);
+        if (!thumbnailObserver) watchThumbnail(button);
+      }
     });
     on(root.querySelector('[data-studio-photo-search]'), 'keydown', event => { if(event.key==='Enter')event.preventDefault(); });
     on(root.querySelector("[data-safe-area]"), "change", () => void render());

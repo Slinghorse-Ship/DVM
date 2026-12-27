@@ -131,7 +131,7 @@ final class VideoRemoval
         Content::id($source);Content::id($operation);$club=$this->access->require('social','manage')['club_id'];
         if($this->db->inTransaction())throw new \DomainException('Videofortsetzung benötigt einen eigenen Vorgang.');
         $lock='video-removal:'.substr(hash('sha256',$club.':'.$source),0,50);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)throw new Conflict('Videovorgang wird bereits fortgesetzt.');
+        if(!Db::acquireLock($this->db, $lock))throw new Conflict('Videovorgang wird bereits fortgesetzt.');
         try{
             return Db::atomic($this->db,function()use($source,$club,$operation):array{
                 $actor=$this->access->require('social','manage');if($actor['club_id']!==$club)throw new \DomainException('Vereinszuordnung geändert.');
@@ -145,6 +145,6 @@ final class VideoRemoval
                 $next=['removing'=>'removed','restoring'=>'active','purging'=>'purged'][$state['state']];
                 $this->change($source,$club,$state['version']+1,$next,$operation,$actor['id']);return $this->current($source,$club);
             });
-        }finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        }finally{Db::releaseLock($this->db, $lock);}
     }
 }

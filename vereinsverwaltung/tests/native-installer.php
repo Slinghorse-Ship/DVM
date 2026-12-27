@@ -53,6 +53,42 @@ try {
     installerCheck((int)$db->query('SELECT COUNT(*) FROM native_assignment_prices')->fetchColumn()===0&&(int)$db->query('SELECT COUNT(*) FROM native_assignment_price_changes')->fetchColumn()===0,'fresh identity seven creates no personal price or price decision');
     installerCheck((int)$db->query('SELECT COUNT(*) FROM native_catalog_automation')->fetchColumn()===0&&(int)$db->query('SELECT COUNT(*) FROM native_catalog_automation_runs')->fetchColumn()===0,'fresh installation enables no recurring policy and invents no scheduled charge');
     installerCheck((int)$db->query("SELECT version FROM native_schema_versions WHERE module='cms'")->fetchColumn()===\Kulturhus\Native\Installer\SchemaRegistry::VERSIONS['cms']&&(int)$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('khcms_news_policy','khcms_news_policy_history','khcms_news_approvals')")->fetchColumn()===3,'fresh declared CMS installs private policy and immutable approval tables');
+    // Simulate the last published versions on this disposable installer fixture.
+    $db->exec("DROP TABLE treasury_years,treasury_editions,treasury_events");
+    $db->exec("DELETE FROM native_schema_versions WHERE module='treasury'");
+    \Kulturhus\Native\Installer\SchemaRegistry::install($db);
+    foreach(['treasury_years','treasury_editions','treasury_events']as$table)
+        installerCheck((int)$db->query("SELECT COUNT(*) FROM $table")->fetchColumn()===0,
+            "Upgrade installs empty $table without publishing prior financial records");
+    $db->exec("DROP TABLE pos_mail_reports");
+    $db->exec("ALTER TABLE pos_preferences DROP COLUMN report_mailbox, DROP COLUMN report_forward");
+    $db->exec("UPDATE native_schema_versions SET version=4 WHERE module='pos'");
+    \Kulturhus\Native\Installer\SchemaRegistry::install($db);
+    installerCheck($db->query("SHOW COLUMNS FROM pos_preferences LIKE 'report_mailbox'")->fetch()['Default']===''
+        &&$db->query("SHOW COLUMNS FROM pos_preferences LIKE 'report_forward'")->fetch()['Default']===''
+        &&(int)$db->query('SELECT COUNT(*) FROM pos_mail_reports')->fetchColumn()===0,
+        'POS 4 upgrade leaves incoming report processing off and has no invented attachments');
+    $db->exec("ALTER TABLE pos_preferences DROP COLUMN settle_bank");
+    $db->exec("UPDATE native_schema_versions SET version=3 WHERE module='pos'");
+    \Kulturhus\Native\Installer\SchemaRegistry::install($db);
+    installerCheck($db->query("SHOW COLUMNS FROM pos_preferences LIKE 'settle_bank'")->fetch()['Default']==='',
+        'POS 3 upgrade leaves automatic payout booking disabled');
+    foreach(['ALTER TABLE native_ticket_offers DROP COLUMN door_capacity','DROP TABLE pos_preferences',
+        "UPDATE native_schema_versions SET version=2 WHERE module='pos'",
+        "UPDATE native_schema_versions SET version=20 WHERE module='cms'"]as$sql)$db->exec($sql);
+    \Kulturhus\Native\Installer\SchemaRegistry::install($db);
+    installerCheck((int)$db->query('SELECT COUNT(*) FROM pos_preferences')->fetchColumn()===0
+        &&(string)$db->query("SHOW COLUMNS FROM native_ticket_offers LIKE 'door_capacity'")->fetch()['Default']==='0',
+        'POS 2 and CMS 20 upgrade without enabling a merchant or reserving tickets');
+    foreach(['ALTER TABLE pos_products DROP COLUMN tax_mode','DROP TABLE pos_closings',
+        'ALTER TABLE pos_sales DROP INDEX pos_recent','ALTER TABLE native_ticket_offers DROP COLUMN tax_mode',
+        "UPDATE native_schema_versions SET version=1 WHERE module='pos'",
+        "UPDATE native_schema_versions SET version=19 WHERE module='cms'"]as$sql)$db->exec($sql);
+    \Kulturhus\Native\Installer\SchemaRegistry::install($db);
+    installerCheck($db->query("SHOW COLUMNS FROM pos_products LIKE 'tax_mode'")->fetch()['Default']==='review'
+        &&$db->query("SHOW COLUMNS FROM native_ticket_offers LIKE 'tax_mode'")->fetch()['Default']==='review'
+        &&$db->query("SHOW INDEX FROM pos_sales WHERE Key_name='pos_recent'")->fetch()!==false
+        &&(int)$db->query('SELECT COUNT(*) FROM pos_closings')->fetchColumn()===0,'POS 1 and CMS 19 upgrade without inventing tax rules or closings');
     $newCmsTables=['khcms_tree_copy_jobs','khcms_tree_copy_items','khcms_tree_copy_removals','khcms_page_tombstones','khcms_purged_paths','khcms_template_policy_state'];
     foreach($newCmsTables as$table)installerCheck((int)$db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'fresh CMS 18 adds no copy, purge or access decisions: '.$table);
     installerCheck((int)$db->query("SELECT version FROM native_schema_versions WHERE module='language'")->fetchColumn()===1,'fresh language schema is explicitly installed without enabling translations');
@@ -85,7 +121,7 @@ try {
         $db->exec("UPDATE native_schema_versions SET version=18 WHERE module='cms'");
         \Kulturhus\Native\Installer\SchemaRegistry::install($db);
         installerCheck($endIndex()===['club_id','ends_at','starts_at']
-            && (int)$db->query("SELECT version FROM native_schema_versions WHERE module='cms'")->fetchColumn()===19
+            && (int)$db->query("SELECT version FROM native_schema_versions WHERE module='cms'")->fetchColumn()===\Kulturhus\Native\Installer\SchemaRegistry::VERSIONS['cms']
             && ownOriginalDatabaseHash($db,$cms18OldTables,$cms18RegistryFilter)===$cms18OriginalHash,
             'CMS 18 preserves business rows with calendar index '.$state);
     }
@@ -250,7 +286,7 @@ try {
     foreach($eventPreparationTables as$table)$db->exec('DROP TABLE '.$table);
     $db->exec("UPDATE native_schema_versions SET version=18 WHERE module='communication'");
     \Kulturhus\Native\Installer\SchemaRegistry::install($db);
-    installerCheck((int)$db->query("SELECT version FROM native_schema_versions WHERE module='communication'")->fetchColumn()===19&&ownOriginalDatabaseHash($db,$eventPreparationOld)===$eventPreparationHash,'actual communication 18 update preserves every earlier complete original row');
+    installerCheck((int)$db->query("SELECT version FROM native_schema_versions WHERE module='communication'")->fetchColumn()===20&&ownOriginalDatabaseHash($db,$eventPreparationOld)===$eventPreparationHash,'actual communication 18 update preserves every earlier complete original row');
     foreach($eventPreparationTables as$table)installerCheck((int)$db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'event preparation update adds only an empty own table '.$table);
 
     foreach ([

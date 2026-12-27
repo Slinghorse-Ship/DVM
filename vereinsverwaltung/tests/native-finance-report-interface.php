@@ -24,5 +24,6 @@ $state=FinanceReportState::read($reports,$base,'2026');$check($state['report']==
 $db->beginTransaction();$db->exec("UPDATE clubs SET name='Own preceding report caller work' WHERE id='own-list-club'");$caller=ownOriginalDatabaseHash($db,$tables);FinanceReportState::read($reports,$base,'2026');$check($db->inTransaction()&&ownOriginalDatabaseHash($db,$tables)===$caller,'real preceding caller transaction survives report reading');$db->rollBack();
 try{FinanceReportState::read(new FinanceReports($db,'own-report-general'),$base,'2026');throw new RuntimeException('Unprivileged report accepted.');}catch(DomainException){$check(true,'current finance authority is checked before filter repair');}
 require __DIR__.'/support/report-bank-coding-checks.php';
+require __DIR__.'/support/treasury.php';
 if(getenv('DVM_FINANCE_REPORT_BROWSER')==='1')require __DIR__.'/support/finance-report-interface-browser-fixture.php';
 echo json_encode(['suite'=>'native-finance-report-interface','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

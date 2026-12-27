@@ -49,6 +49,29 @@ final class PaymentFundingLedger
         $q=$db->prepare('SELECT allocation_id FROM finance_allocation_funding WHERE club_id=? AND entry_id=? LIMIT 1'.$lock);$q->execute([$club,$entry]);return $q->fetchColumn()!==false;
     }
 
+    /** Lock only the requested entries' funding rows, in bounded batches.
+     * Presence never replaces verification of the full ledger and its originals.
+     * @return array<string,true>
+     */
+    public static function currentBasisEntries(PDO $db,string $club,array $entries):array
+    {
+        if(!$entries)return [];
+        $lock=self::lock($db,true);
+        $entries=array_unique($entries);
+        if(!PaymentFunding::available($db))return [];
+        sort($entries,SORT_STRING);
+        $basis=[];
+        // Keep a complete SEPA batch (up to 500 entries) in one read.
+        foreach(array_chunk($entries,500) as $batch){
+            $marks=implode(',',array_fill(0,count($batch),'?'));
+            $q=$db->prepare('SELECT entry_id FROM finance_allocation_funding FORCE INDEX (funding_entry)
+                WHERE club_id=? AND entry_id IN ('.$marks.') ORDER BY entry_id'.$lock);
+            $q->execute([$club,...$batch]);
+            foreach($q as $row)$basis[$row['entry_id']]=true;
+        }
+        return $basis;
+    }
+
     /** A preview creates nothing. A later accepted decision stores every original baseline atomically. */
     public static function storeBaselines(PDO $db,array $ledger,string $actor,string $created):array
     {

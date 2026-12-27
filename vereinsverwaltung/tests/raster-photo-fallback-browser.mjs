@@ -37,7 +37,16 @@ try{
   await form(p).locator('[name=title]').fill(title);if(js)await form(p).locator('[contenteditable=true]').fill(human);else await form(p).locator('textarea[name=body_html]').fill(human);
   await p.locator('.press-photo-attachments summary').click();const input=p.locator('#native-press-module-photos');
   await input.setInputFiles([file('jpeg'),file('png'),file('invalid')]);if(js)await p.waitForFunction(()=>!document.querySelector('#native-press-module-photos').disabled,null,{timeout:120000});
-  await form(p).getByRole('button',{name:'Entwurf speichern',exact:true}).first().click({timeout:150000});await form(p).waitFor();
+  // A fetch keeps the same form mounted throughout validation. Wait for the
+  // rejected POST and the unlocked form before selecting replacement files.
+  const [rejected]=await Promise.all([
+   p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===new URL(p.url()).pathname,{timeout:150000}),
+   form(p).getByRole('button',{name:'Entwurf speichern',exact:true}).first().click({timeout:150000})
+  ]);
+  check(rejected.status()===422,'corrupt photo is rejected by the server '+mode+'/'+variant+' HTTP '+rejected.status());
+  await form(p).waitFor();
+  if(js&&mode==='integrated')await form(p).locator('[data-save-status]:visible').waitFor();
+  check(await form(p).evaluate(el=>!el.inert&&el.getAttribute('aria-busy')!=='true'),'retry available only after rejection '+mode+'/'+variant);
   check(await form(p).locator('[name=title]').inputValue()===title,'corrupt mixed source preserves the actual human title '+mode+'/'+variant);
   check((js?await form(p).locator('[contenteditable=true]').innerText():await form(p).locator('textarea[name=body_html]').inputValue()).includes(human),'corrupt mixed source preserves actual human text '+mode+'/'+variant);
   check(!(new URL(p.url()).searchParams.get(mode==='integrated'?'native_item':'item')),'failed atomic press batch does not create a partial edition '+mode+'/'+variant);

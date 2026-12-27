@@ -28,13 +28,13 @@ try{
   const scope={account:f.data.bank,bank_page:'26',bank_q:'',assignment:'open',bank_from:'2021-06-01',bank_to:'2021-06-01',bank_direction:'income',bank_amount:'2.50'};
   await go(page,url(origin,scope));await page.locator('[data-bank-journal-paged]').waitFor();
   check(await page.locator('[data-bank-journal-row]').count()<=40,'bounded complete bank page');
-  const originalPage=await page.locator('[name=bank_page][type=number]').inputValue();
+  const originalPage=await page.locator('select[name=bank_page]').inputValue();
   check(Number(originalPage)>=25,'old ledger page is still accessible after earlier assignments');
   await layout(page,'paginated bank list');if(app==='front'&&!js)await page.screenshot({path:'/workspace/kulturhus-bank-catalogue-mobile.png',fullPage:true});
   await page.locator('[data-bank-transaction="'+data.source+'"]').getByRole('link').first().click();await page.getByRole('heading',{name:'Kontoumsatz zuordnen',exact:true}).waitFor();
   check(new URL(page.url()).searchParams.get('bank_page')===originalPage,'opening original preserves actual bank page');
   check(new URL(page.url()).searchParams.get('bank_from')===scope.bank_from,'opening original preserves date filters');
-  if(data.receipt==='receipt-0'){
+  if(data.reference==='CAT-00000'){
    const pager=page.locator('form').filter({has:page.locator('select[name=match_page]')});await pager.locator('[name=match_page]').selectOption('51');await pager.getByRole('button',{name:'Seite anzeigen',exact:true}).click();
   }else{
    const search=page.locator('form').filter({has:page.getByLabel('Beleg suchen',{exact:true})});await search.getByLabel('Beleg suchen',{exact:true}).fill(data.reference);await search.getByRole('button',{name:'Suchen',exact:true}).click();await page.waitForURL(u=>u.searchParams.get('match_q')===data.reference);

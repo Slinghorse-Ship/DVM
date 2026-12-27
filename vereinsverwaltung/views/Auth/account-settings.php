@@ -43,7 +43,7 @@ $accountNotificationCount=count(array_intersect($notificationState['selected'],$
       if(in_array($key,['admin_view','admin_color','admin_density'],true))continue;
       $field[0]=$accountText($field[0]);
       if($key==='start_view'){$field[2]=$accountStartViews;if(!isset($field[2][$sd[$key]??'']))$sd[$key]='dashboard';}
-      settingsField($key,$field,$sd);
+      $settingsField($key,$field,$sd);
      } ?>
     </div>
     <div class="settings-actions"><button class="btn btn-solid theme-primary" type="submit"><?= e($accountText('Anzeigeeinstellungen speichern')) ?></button><a class="btn btn-outline theme-secondary button secondary" href="<?= e(url(['view'=>'settings','tab'=>'account'])) ?>#account-profile"><?= e($accountText('Änderungen verwerfen')) ?></a></div>

@@ -624,7 +624,15 @@
   for(const status of scope.querySelectorAll('[data-social-save-state]')){
    if(mounted.has(status))continue;mounted.add(status);
    const workspace=status.closest('.social-editor-workflow')?.parentElement,form=workspace?.querySelector('#social-compose form');if(!workspace||!form)continue;
-   const content=()=>JSON.stringify([...new FormData(form)].filter(([name,value])=>typeof value==='string'&&!['csrf','save_request_key','version','identity_version','id','operation','view'].includes(name)));
+   const metadata=new Set(['csrf','save_request_key','version','identity_version','id','operation','view']);
+   const content=()=>{
+    const fields=new FormData(form);
+    // The form may mount before the format switch disables inactive editors.
+    const kind=form.elements.namedItem('kind')?.value;
+    if(kind && kind!=='story')fields.delete('story_json');
+    if(kind && kind!=='carousel')fields.delete('carousel_json');
+    return JSON.stringify([...fields].filter(([name,value])=>typeof value==='string'&&!metadata.has(name)));
+   };
    const controller=new AbortController(),initial=content();let videoDirty=false,queued=false;
    const update=()=>{queued=false;if(!status.isConnected)return;const parts=[];
     const textChanged=content()!==initial;if(textChanged)parts.push(status.dataset.text);

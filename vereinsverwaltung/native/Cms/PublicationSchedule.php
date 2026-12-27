@@ -106,7 +106,7 @@ final class PublicationSchedule
         $rows=Db::run($db,"SELECT * FROM khcms_publication_schedule WHERE ((status='pending' AND due_at<=?) OR status='processing')".($club!==null?' AND club_id=?':'')." ORDER BY due_at,sequence_id LIMIT ".$limit,$club!==null?[$now,$club]:[$now])->fetchAll();
         foreach($rows as $candidate){
             $lock=self::lockName($db,$candidate['page_id']);
-            if((int)Db::run($db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)continue;
+            if(!Db::acquireLock($db, $lock))continue;
             try{
                 $job=Db::run($db,'SELECT * FROM khcms_publication_schedule WHERE id=?'.($club!==null?' AND club_id=?':''),$club!==null?[$candidate['id'],$club]:[$candidate['id']])->fetch();
                 if(!$job||!in_array($job['status'],['pending','processing'],true)||(int)$job['due_at']>$now)continue;
@@ -151,7 +151,7 @@ final class PublicationSchedule
                     }
                 }
                 $results[]=self::present(Db::run($db,'SELECT * FROM khcms_publication_schedule WHERE id=?',[$job['id']])->fetch());
-            }finally{Db::run($db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+            }finally{Db::releaseLock($db, $lock);}
         }
         return $results;
     }
@@ -200,7 +200,7 @@ final class PublicationSchedule
     {
         if($this->db->inTransaction())throw new \LogicException('Planung benötigt eine eigene Transaktion.');
         $lock=self::lockName($this->db,$page);
-        if((int)Db::run($this->db,'SELECT GET_LOCK(?,5)',[$lock])->fetchColumn()!==1)throw new Conflict('Veröffentlichung wird gerade bearbeitet. Bitte erneut versuchen.');
-        try{return $operation();}finally{Db::run($this->db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+        if(!Db::acquireLock($this->db, $lock, 5))throw new Conflict('Veröffentlichung wird gerade bearbeitet. Bitte erneut versuchen.');
+        try{return $operation();}finally{Db::releaseLock($this->db, $lock);}
     }
 }

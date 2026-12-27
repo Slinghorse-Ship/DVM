@@ -45,7 +45,16 @@ try{
   await ef.locator('[name=bank_password]').fill(f.password);await submit(page,ef,profile.javascript?'tap':'keyboard');const ready=page.locator('[data-member-bank-export-confirm]');check(await ready.locator('[name=action]').inputValue()==='member-excel-bank-download'&&await ready.locator('[name=bank_export_hash]').inputValue()===edata.bank_export_hash,'personal export confirmation retains the exact original reviewed selection hash');
   await fit(page,profile.tag+'-export');await page.screenshot({path:f.root+'/member-details-ui-'+profile.tag+'-export.png',fullPage:true});
   const downloadPromise=page.waitForEvent('download');await ready.locator('button').click();const download=await downloadPromise;check(download.suggestedFilename()==='DVM-Mitglieder-mit-Bankdaten.xlsx','actual protected download uses its explicit spreadsheet filename');const path=f.root+'/member-details-ui-'+profile.tag+'-download.xlsx';await download.saveAs(path);downloads.push({tag:profile.tag,path});
-  await submit(page,page.locator('form:has(input[name=action][value=member-excel-bank-cancel])'));check(!new URL(page.url()).searchParams.has('bank_export_id'),'closing the original export returns to the members workbook area');await c.close();
+  // The cancel POST can complete while the download page is still idle.
+  // Wait for the redirected workbook and its controls before checking the URL.
+  await Promise.all([
+   page.waitForURL(u=>u.origin===f.origin&&u.searchParams.get('view')==='members'&&u.searchParams.get('import')==='1'&&!u.searchParams.has('bank_export_id')),
+   submit(page,page.locator('form:has(input[name=action][value=member-excel-bank-cancel])'))
+  ]);
+  await page.locator('[data-member-import-upload] form').waitFor();
+  check(!new URL(page.url()).searchParams.has('bank_export_id')&&await page.locator('[data-member-bank-export]').count()===0,
+   'closing the original export returns to the members workbook area');
+  await c.close();
  }
  for(const role of ['editor','reader','member']){const c=await browser.newContext();await c.request.get(f.origin+'/own-test-enter?role='+role+'&locale=en',{maxRedirects:0});const r=await c.request.get(url);check(r.status()===403&&!(await r.text()).includes('Own imported payer'),'current unrelated role cannot access private member workbooks '+role);await c.close();}
  check(external===0&&errors.length===0,'no external requests or browser script errors');const result={suite:'member-details-browser',checks,profiles:f.profiles.length,render_states:states,browser_posts:posts,explicit_api_posts:apiPosts,external_requests:external,script_errors:errors,downloads};await writeFile(f.root+'/member-details-ui-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));

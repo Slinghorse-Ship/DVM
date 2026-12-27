@@ -38,19 +38,34 @@ final class ContributionMailPolicy
         if(DocumentCatalog::query($this->db,"SELECT 1 FROM bank_import_records WHERE club_id=? AND mapping_id=? AND cents>0 AND state IN ('review','conflict') LIMIT 1",[$club,$row['id']])->fetchColumn())return null;
         return ['mapping'=>$row['id'],'account'=>$row['account_id'],'identity'=>$identity];
     }
-    public function state():array
+    private function inspect(?string $expectedClub=null):array
     {
         $a=Permissions::finance($this->db,$this->actor);
+        if($expectedClub!==null&&$a['club_id']!==$expectedClub)
+            throw new DomainException('Vereinszuordnung inzwischen geändert.',403);
         $setting=$this->setting($a['club_id']);$data=$setting['data'];
         $link=$this->connection($a['club_id']);
         $automatic=($data['mode']??'')==='fints';
-        $active=$automatic&&$link!==null&&($data['link']??null)===$link;
-        if($active){
+        $active=$automatic&&$link!==null&&($data['link']??null)===$link&&is_string($data['approved_by']??null);
+        if($active&&($data['approved_by']??null)===$a['id'])$active=$a['finance_access']==='write';
+        elseif($active){
             try{$active=Permissions::finance($this->db,$data['approved_by'],true)['club_id']===$a['club_id'];}
             catch(DomainException){$active=false;}
         }
-        return ['version'=>$setting['version'],'automatic'=>$automatic,'active'=>$active,'available'=>$link!==null,
-            'approved_by'=>$data['approved_by']??null,'can_write'=>$a['finance_access']==='write'];
+        return [['version'=>$setting['version'],'automatic'=>$automatic,'active'=>$active,'available'=>$link!==null,
+            'approved_by'=>$data['approved_by']??null,'can_write'=>$a['finance_access']==='write'],$link];
+    }
+    public function state():array
+    {
+        return $this->inspect()[0];
+    }
+    /** One fresh decision binds the principal, grant and original invoice to the same bank lookup. */
+    public function activeVersion(string $club,?array $invoice=null):?int
+    {
+        [$state,$link]=$this->inspect($club);
+        if(!$state['can_write']||!$state['active']||$state['approved_by']!==$this->actor)return null;
+        if($invoice!==null&&!self::matches($link,$invoice))return null;
+        return $state['version'];
     }
     public function automaticAllowed(?int $version=null):bool
     {
@@ -62,17 +77,19 @@ final class ContributionMailPolicy
         $raw=DocumentCatalog::query($db,'SELECT payload FROM club_settings WHERE club_id=? AND section=?',[$club,self::SECTION])->fetchColumn();
         if(!$raw)return null;
         $data=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
-        if(($data['mode']??'')!=='fints'||empty($data['approved_by']))return null;
+        if(($data['mode']??'')!=='fints'||!is_string($data['approved_by']??null)||$data['approved_by']==='')return null;
         try{
-            $actor=Permissions::finance($db,$data['approved_by'],true);
-            if($actor['club_id']===$club&&(new self($db,$actor['id']))->automaticAllowed())return $actor['id'];
+            if((new self($db,$data['approved_by']))->activeVersion($club)!==null)return $data['approved_by'];
         }catch(DomainException){}
         return null;
     }
     public function coversInvoice(array $snapshot):bool
     {
         $a=Permissions::finance($this->db,$this->actor,true);
-        $link=$this->connection($a['club_id']);
+        return self::matches($this->connection($a['club_id']),$snapshot);
+    }
+    private static function matches(?array $link,array $snapshot):bool
+    {
         if(!$link||($snapshot['payment_account_id']??null)!==$link['account'])return false;
         return $link['identity']===hash('sha256','iban:'.\Kulturhus\Verein\Iban::normalize($snapshot['values']['VEREINS_IBAN']??''));
     }

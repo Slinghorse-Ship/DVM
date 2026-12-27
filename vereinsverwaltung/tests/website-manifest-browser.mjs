@@ -13,7 +13,8 @@ try{
   await page.goto(f.origin+'/',{waitUntil:'networkidle'});
   const session=await context.newCDPSession(page);
   const manifest=await session.send('Page.getAppManifest');
-  check(manifest.url===f.origin+'/site.webmanifest'&&manifest.errors.length===0,'Chromium discovers valid original website manifest '+width+'/'+javaScriptEnabled);
+  const href=await page.locator('link[rel="manifest"]').getAttribute('href');
+  check(/^\/site\.webmanifest\?v=[a-f0-9]{12}$/.test(href)&&manifest.url===f.origin+href&&manifest.errors.length===0,'Chromium discovers valid original website manifest '+width+'/'+javaScriptEnabled);
   const data=JSON.parse(manifest.data);
   check(data.name==='Ähren & Freunde <Verein>'&&data.start_url==='/'&&data.scope==='/','actual browser shortcut opens own public website');
   check(await page.locator('meta[name="theme-color"]').getAttribute('content')===data.theme_color,'browser chrome and manifest retain the same selected theme');

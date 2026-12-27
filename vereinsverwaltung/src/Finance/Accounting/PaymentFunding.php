@@ -7,9 +7,10 @@ use PDO;
 /** Explicit read projections. Financial decisions must separately lock their physical source rows. */
 final class PaymentFunding
 {
+    public const TABLES=['finance_allocation_funding','finance_partial_returns','finance_partial_return_items'];
     public static function available(PDO $db):bool
     {
-        $found=(int)(Permissions::pageModules($db)['funding_tables']??$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('finance_allocation_funding','finance_partial_returns','finance_partial_return_items')")->fetchColumn());
+        $found=(int)(Permissions::pageModules($db)['funding_tables']??Database::tableCount($db,self::TABLES));
         if($found!==0&&$found!==3)throw new DomainException('Die Zuordnung von Teilrückzahlungen benötigt die vollständig abgeschlossene Paketwartung. Ursprünglichen Stand zuerst prüfen.',503);
         return $found===3;
     }
@@ -23,14 +24,14 @@ final class PaymentFunding
     public static function remainingSql(PDO $db,string $alias='l'):string
     {
         $a=self::alias($alias);if(!self::available($db))return $a.'.cents';
-        return "($a.cents-COALESCE((SELECT SUM(part.cents) FROM finance_partial_return_items part JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id WHERE part.club_id=$a.club_id AND part.allocation_id=$a.id AND refund.voided_at IS NULL),0))";
+        return "($a.cents-COALESCE((SELECT /*+ JOIN_INDEX(part partial_return_original) */ SUM(part.cents) FROM finance_partial_return_items part JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id WHERE part.club_id=$a.club_id AND part.allocation_id=$a.id AND refund.voided_at IS NULL),0))";
     }
 
     /** Current receipt paid amount subtracts actual active returned funding. */
     public static function entryReturnedSql(PDO $db,string $alias='e'):string
     {
         $a=self::alias($alias);if(!self::available($db))return '0';
-        return "COALESCE((SELECT SUM(part.cents) FROM finance_partial_return_items part JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id WHERE part.club_id=$a.club_id AND part.entry_id=$a.id AND refund.voided_at IS NULL),0)";
+        return "COALESCE((SELECT /*+ JOIN_INDEX(part partial_return_entry) */ SUM(part.cents) FROM finance_partial_return_items part JOIN finance_partial_returns refund ON refund.club_id=part.club_id AND refund.id=part.return_id WHERE part.club_id=$a.club_id AND part.entry_id=$a.id AND refund.voided_at IS NULL),0)";
     }
 
     public static function paidSql(PDO $db,string $alias='e'):string
@@ -38,9 +39,12 @@ final class PaymentFunding
         return self::netPaid(self::alias($alias),self::entryReturnedSql($db,$alias));
     }
 
+    // Dependent sums need the exact owner key. A club-only index scan for
+    // every candidate grows quadratically with a club's allocation history.
+    // The full-ledger aggregates below keep their own access plan.
     private static function netPaid(string $a,string $returned):string
     {
-        return "(COALESCE((SELECT SUM(l.cents) FROM finance_allocations l WHERE l.club_id=$a.club_id AND l.entry_id=$a.id AND l.voided_at IS NULL AND NOT EXISTS(SELECT 1 FROM finance_transactions returned WHERE returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id)),0)-$returned)";
+        return "(COALESCE((SELECT /*+ JOIN_INDEX(l allocations_entry) */ SUM(l.cents) FROM finance_allocations l WHERE l.club_id=$a.club_id AND l.entry_id=$a.id AND l.voided_at IS NULL AND NOT EXISTS(SELECT 1 FROM finance_transactions returned WHERE returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id)),0)-$returned)";
     }
 
     /** Unfiltered active receipts only. Sum each ledger once without multiplying
@@ -84,7 +88,7 @@ final class PaymentFunding
         return "COALESCE((SELECT /*+ JOIN_INDEX(refund partial_return_counter) */ SUM(refund.cents) FROM finance_partial_returns refund WHERE refund.club_id=$a.club_id AND refund.counter_id=$a.id AND refund.voided_at IS NULL),0)";
     }
 
-    private const ORIGINAL_CONSUMPTION='COALESCE((SELECT SUM(l.cents) FROM finance_allocations l WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL),0)';
+    private const ORIGINAL_CONSUMPTION='COALESCE((SELECT /*+ JOIN_INDEX(l allocations_transaction) */ SUM(l.cents) FROM finance_allocations l WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL),0)';
 
     /** Whole original allocations stay consumed, plus neutral movements and actual refund parts. */
     public static function consumedSql(PDO $db):string

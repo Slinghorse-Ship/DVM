@@ -101,7 +101,13 @@ try{
         $get=$http();$csrf=$xpath($get['body'])->evaluate('string(//input[@name="csrf"]/@value)');$check($get['status']===200&&strlen($csrf)===64,$app.' actual app establishes anonymous newsletter CSRF');
         $check((bool)array_filter($get['headers'],static fn($h)=>strtolower($h)==='cache-control: no-store'),$app.' public response is never cached');
         $input=['csrf'=>$csrf,'name'=>'Own private name','purposes'=>['events'],'consent'=>'1','website'=>''];
-        $post=static fn(string$kind,array$replace=[])=>$http('POST',array_replace($input,['email'=>$app.'-'.$kind.'@example.invalid'],$replace));
+        $post=static function(string $kind,array $replace=[])use($http,$input,$app):array{
+            // A successful submission consumes the opening time. Use a fresh form
+            // and respect the same minimum reading time as an actual visitor.
+            $http('GET');
+            usleep(2050000);
+            return $http('POST',array_replace($input,['email'=>$app.'-'.$kind.'@example.invalid'],$replace));
+        };
         $clearRates=static fn()=>Db::run($db,'DELETE FROM native_newsletter_rates WHERE club_id=?',[$entry['club']]);
         foreach(['foreign-logo','write-fault']as$scenario){
             $clearRates();
@@ -117,7 +123,7 @@ try{
             $before=$rowHash($entry['club']);$responses=[];$logBefore=(string)file_get_contents($log);
             foreach(['confirmed','pending','new-'.$scenario]as$kind)$responses[$kind]=$post($kind);
             foreach($responses as$kind=>$response)file_put_contents($proof.'/'.$app.'-'.$scenario.'-'.$kind.'.html',$response['body']);
-            $worlds[$app][$scenario]=array_map(static fn($r)=>['status'=>$r['status'],'sha256'=>hash('sha256',$r['body']),'generic'=>str_contains($r['body'],'Bestätigungsmail'),'error'=>str_contains($r['body'],'role="alert"')],$responses);
+            $worlds[$app][$scenario]=array_map(static fn($r)=>['status'=>$r['status'],'sha256'=>hash('sha256',$r['body']),'generic'=>str_contains(html_entity_decode($r['body'],ENT_QUOTES|ENT_HTML5,'UTF-8'),'Prüfe dein E-Mail-Postfach'),'error'=>str_contains($r['body'],'role="alert"')],$responses);
             $same=count(array_unique(array_map(static fn($r)=>$r['status'].'|'.hash('sha256',$r['body']),$responses)))===1;
             $check($baseline?!$same:$same,$app.' '.$scenario.($baseline?' original response divergence actually reproduced':' same HTTP status and exact HTML for confirmed pending new'));
             $check($rowHash($entry['club'])===$before,$app.' '.$scenario.' original subscriber token consent and outbox bytes unchanged');
@@ -125,7 +131,7 @@ try{
             $check(array_map('intval',$rates)===[1,1,1,3],$app.' '.$scenario.' only exact three IP and three email budget increments committed');
             $afterLog=(string)file_get_contents($log);$newLog=substr($afterLog,strlen($logBefore));
             $check(!str_contains($newLog,'OWN_UNSAFE')&&!str_contains($newLog,'recipient@example.invalid')&&!str_contains($newLog,'SECRET_SOURCE'),$app.' operational log contains no injected recipient token or exception secret');
-            if(!$baseline)$check(substr_count($newLog,'newsletter_signup_preparation_failed')===2,$app.' each failed preparation records one closed redacted event');
+            if(!$baseline)$check(substr_count($newLog,'newsletter_signup_preparation_failed')===1,$app.' only a new address attempts preparation while a live pending link stays untouched');
             if($trigger){$db->exec('DROP TRIGGER own_newsletter_privacy_insert');$trigger=false;}
             Db::run($db,'UPDATE native_club_settings SET payload=? WHERE club_id=?',[json_encode($entry['identity'],JSON_THROW_ON_ERROR),$entry['club']]);
         }
@@ -135,7 +141,7 @@ try{
             foreach($invalids as$bad){$r=$post('invalid',$bad);$check($r['status']===200&&$xpath($r['body'])->query('//*[@role="alert"]')->length===1,$app.' malformed input keeps actual correctable feedback');}
             $r=$post('csrf',['csrf'=>'wrong']);$check($r['status']===403&&$xpath($r['body'])->evaluate('string(//input[@name="email"]/@value)')===$app.'-csrf@example.invalid',$app.' CSRF rejection keeps input and remains403');
             $check(ownOriginalDatabaseHash($db,$tables)===$before,$app.' malformed inputs and CSRF cause no database write at all');
-            $r=$post('bot',['website'=>'bot']);$check($r['status']===200&&str_contains($r['body'],'Bestätigungsmail')&&!str_contains($r['body'],'role="alert"'),$app.' honeypot has neutral success');
+            $r=$post('bot',['website'=>'bot']);$check($r['status']===200&&str_contains(html_entity_decode($r['body'],ENT_QUOTES|ENT_HTML5,'UTF-8'),'Prüfe dein E-Mail-Postfach')&&!str_contains($r['body'],'role="alert"'),$app.' honeypot has neutral success');
             $check(ownOriginalDatabaseHash($db,$tables)===$before,$app.' honeypot causes no rate subscriber token or job writes');
             $r=$post('happy');$check($r['status']===200&&!str_contains($r['body'],'token=')&&!str_contains($r['body'],'happy@example.invalid'),$app.' happy public result contains no private DOI or recipient');
             $subscriber=Db::run($db,'SELECT * FROM khn_newsletter_subscribers WHERE club_id=? AND email=?',[$entry['club'],$app.'-happy@example.invalid'])->fetch();

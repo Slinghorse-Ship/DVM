@@ -369,6 +369,7 @@ return [
     'MemberImportBankPermit.php'=>'People/Members/MemberImportBankPermit.php',
     'MemberImportDetails.php'=>'People/Members/MemberImportDetails.php',
     'MemberImportReader.php'=>'People/Members/MemberImportReader.php',
+    'MemberImportWrites.php'=>'People/Members/MemberImportWrites.php',
     'MemberLoginNames.php'=>'People/Members/MemberLoginNames.php',
     'MemberOverview.php'=>'People/Members/MemberOverview.php',
     'MemberWorkbook.php'=>'People/Members/MemberWorkbook.php',

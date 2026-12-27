@@ -113,9 +113,17 @@ final class ImageHistory
     {
         Content::id($item);if($slides<1||$slides>10||$version<1||!preg_match('/^[a-f0-9]{64}$/D',$fingerprint)||!in_array($kind,['post','story','carousel'],true))throw new DomainException('Freigegebene Bildfassung prüfen.');
         return Db::atomic($this->db,function()use($item,$version,$fingerprint,$kind,$slides):array {
-            $club=$this->club();$ids=[];
-            $list=$this->projection('id','club_id=? AND item_id=? AND item_version=? AND content_hash=? AND kind=? AND slide=?',true);
-            for($slide=0;$slide<$slides;++$slide){$id=Db::run($this->db,'SELECT id FROM '.$list.' ORDER BY '.self::ORDER.' LIMIT 1',[$club,$item,$version,$fingerprint,$kind,$slide])->fetchColumn();if($id!==false)$ids[]=$id;}
+            $club=$this->club();
+            // The inner current read sees freshly committed originals even with an older snapshot.
+            // Rank just the keys and timestamp, then load the winning documents in slide order.
+            $list=$this->projection('id,slide',
+                'club_id=? AND item_id=? AND item_version=? AND content_hash=? AND kind=? AND slide>=0 AND slide<?',true);
+            $order=self::ORDER;
+            $ids=Db::run($this->db,"SELECT id FROM (
+                SELECT id,slide,ROW_NUMBER() OVER(PARTITION BY slide ORDER BY $order) AS position_in_slide
+                FROM $list
+            ) ranked WHERE position_in_slide=1 ORDER BY slide LIMIT 10",
+                [$club,$item,$version,$fingerprint,$kind,$slides])->fetchAll(PDO::FETCH_COLUMN);
             $this->sameClub($club);return $this->originals($item,$ids);
         });
     }

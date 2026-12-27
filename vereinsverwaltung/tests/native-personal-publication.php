@@ -200,7 +200,7 @@ denied(fn()=>$connection->replyIdentity($editor),'publisher does not gain privat
 check($connection->publicationIdentity($editor)===$identity,'publisher gets only the safe original target binding');
 $id=$publisher->queue($editor,$current[1]['id'],$current[1]['version'],gmdate('Y-m-d H:i:s'),$mediaRoot,true);$run($id);check($run($id)[0]['status']==='sent','publisher without manage permission completes the exact original publication');
 // A real manager calendar keeps its own current permissions and original version.
-Kulturhus\Native\Integration\Schema::install($db);Db::run($db,"INSERT INTO clubs VALUES('personal-calendar','Personal Calendar')");Db::run($db,"INSERT INTO actors(id,club_id,role,is_superuser) VALUES('personal-calendar-admin','personal-calendar','members',1)");
+Kulturhus\Native\Integration\Schema::install($db);\Kulturhus\Native\Auth\Schema::install($db);Db::run($db,"INSERT INTO clubs VALUES('personal-calendar','Personal Calendar')");Db::run($db,"INSERT INTO actors(id,club_id,role,is_superuser) VALUES('personal-calendar-admin','personal-calendar','members',1)");
 $manager=(new Kulturhus\Native\Integration\ManagerBridge($db,'personal-calendar-admin','native',static fn()=>null))->access();$managerClub=$manager->club();$registry=new Kulturhus\Verein\Registry($db,'personal-calendar-admin');
 Kulturhus\Native\Auth\Schema::install($db);Db::run($db,'INSERT INTO native_auth_accounts(id,actor_id,email,active,verified,created_at) VALUES(?,?,?,1,1,?)',[bin2hex(random_bytes(16)),$manager->user()['id'],'calendar-admin@example.invalid',time()]);
 (new Kulturhus\Verein\Settings($db,'personal-calendar-admin'))->save('club',array_replace(Kulturhus\Verein\SettingsSchema::defaults('club'),['name'=>'Eigener Kalenderverein','street'=>'Eigener Weg']),0);

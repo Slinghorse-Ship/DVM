@@ -27,7 +27,15 @@ $check(!$outgoingPrivate&&$outgoingCode===403&&$outgoingReadOnly,'actual finance
 $check(!$contributionPrivate&&$contributionCode===403&&$contributionReadOnly,'actual finance-only contribution issuance refuses current private signature pixels and rolls back every document notification and business row');
 $check($oldPreserved,'already issued actual contribution returns its exact earlier original file and all business rows despite a later malformed current logo');
 $board->save($png,2,true);$current=$s->section('paper');
-$refuse=static function(callable $read,int $code)use($db,$tables):bool{$before=ownOriginalDatabaseHash($db,$tables);$rejected=false;try{$read();}catch(DomainException $failure){$rejected=$failure->getCode()===$code;}return $rejected&&ownOriginalDatabaseHash($db,$tables)===$before;};
+// Keep both full database comparisons outside the lock response timer.
+$refuse=static function(callable $read,int $code,?float &$elapsedMs=null)use($db,$tables):bool{
+    $before=ownOriginalDatabaseHash($db,$tables);
+    $rejected=false;
+    $started=hrtime(true);
+    try{$read();}catch(DomainException $failure){$rejected=$failure->getCode()===$code;}
+    $elapsedMs=(hrtime(true)-$started)/1e6;
+    return $rejected&&ownOriginalDatabaseHash($db,$tables)===$before;
+};
 $check($current['data']['signature']!==$signature['id']&&$current['data']['logo']===$signature['id']&&$refuse(fn()=>$outgoing->preview($id),403),'actual outgoing finance reader also refuses a genuine historical signature reference after the board has replaced its current signature');
 $check($refuse(fn()=>$issuer->issue($nextEntry),403),'actual contribution finance reader also refuses historical private signature pixels with every complete row unchanged');
 $before=ownOriginalDatabaseHash($db,$tables);$check($issuer->issue($oldEntry)===$oldIssued&&$docs->file($oldIssued['document_id'])===$oldFile&&ownOriginalDatabaseHash($db,$tables)===$before,'replacement of the current private signature preserves the complete already issued legal invoice and its original byte stream');
@@ -41,9 +49,10 @@ $check($new['state']==='issued'&&$newSnapshot['paper']['sender_name']==='Own leg
 $busyEntry=$f->createEntry(array_replace($entryInput,['description'=>'Own locked-logo contribution']),$key());$busyBefore=ownOriginalDatabaseHash($db,$tables);
 $cfg=\Kulturhus\Native\TestSupport::config();$busyDb=new PDO('mysql:host='.$cfg['host'].';port='.$cfg['port'].';dbname='.$cfg['database'].';charset=utf8mb4',$cfg['username'],$cfg['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);$busyDb->beginTransaction();$busyDb->prepare('SELECT id FROM settings_assets WHERE club_id=? AND id=? FOR UPDATE')->execute(['own-paper-finance',$paper['data']['logo']]);
 try{
- $db->beginTransaction();$started=microtime(true);$busy=$refuse(fn()=>$outgoing->preview($id),503);$caller=$db->inTransaction();$db->rollBack();
- $check($busy&&$caller&&microtime(true)-$started<2&&ownOriginalDatabaseHash($db,$tables)===$busyBefore,'actual independent logo row lock refuses an outgoing preview promptly with a retryable domain result and preserves its existing caller transaction and every complete row');
- $started=microtime(true);$busy=$refuse(fn()=>$issuer->issue($busyEntry),503);
- $check($busy&&!$db->inTransaction()&&microtime(true)-$started<2&&ownOriginalDatabaseHash($db,$tables)===$busyBefore,'actual independent logo row lock refuses contribution issuance promptly and rolls back its entire invoice transaction without a document or notification');
+ $db->beginTransaction();$busy=$refuse(fn()=>$outgoing->preview($id),503,$previewMs);$caller=$db->inTransaction();$db->rollBack();
+ $check($busy&&$caller&&$previewMs<2000&&ownOriginalDatabaseHash($db,$tables)===$busyBefore,'actual independent logo row lock refuses an outgoing preview promptly with a retryable domain result and preserves its existing caller transaction and every complete row');
+ $busy=$refuse(fn()=>$issuer->issue($busyEntry),503,$issueMs);
+ echo json_encode(['locked_logo_ms'=>['preview'=>$previewMs,'issue'=>$issueMs]]).PHP_EOL;
+ $check($busy&&!$db->inTransaction()&&$issueMs<2000&&ownOriginalDatabaseHash($db,$tables)===$busyBefore,'actual independent logo row lock refuses contribution issuance promptly and rolls back its entire invoice transaction without a document or notification');
 }finally{if($db->inTransaction())$db->rollBack();$busyDb->rollBack();}
 })($db,$check);

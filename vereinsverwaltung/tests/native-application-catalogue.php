@@ -21,6 +21,19 @@ $check($catalogue->page(['applications_page'=>'999999'])['page']===84,'out-of-ra
 $check($catalogue->page(['applications_q'=>'%_!'])['total']===1&&$catalogue->page(['applications_q'=>'ä🙂'])['total']===1,'human search treats wildcard-like text literally and retains original Unicode');
 $check($catalogue->page(['applications_q'=>'Own catalogue applicant 0502'])['total']===1&&$catalogue->page(['applications_q'=>'PERSON-502@EXAMPLE.INVALID'])['total']===1,'actual full human name and case-independent email find an original beyond five hundred');
 $check($catalogue->page(['applications_q'=>'no matching admission'])['total']===0&&$catalogue->page(['applications_q'=>'no matching admission'])['pages']===1,'empty search retains counted first page and no fabricated row');
+$selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$start=$selects();
+$catalogue->page();
+$listQueries=$selects()-$start;
+$start=$selects();
+$lastSearch=$catalogue->page(['applications_q'=>'Own catalogue applicant','applications_page'=>'999999']);
+$check($selects()-$start===$listQueries-1,'search obtains the exact total and visible results in one statement');
+$check($lastSearch['page']===84&&$lastSearch['total']===503&&$lastSearch['pages']===84
+    &&array_column($lastSearch['rows'],'id')===array_slice($ids,-5),
+    'one search preserves the last partial page and stable order even beyond the final page');
+$emptySearch=$catalogue->page(['status'=>'','applications_q'=>'no matching admission','applications_page'=>'500']);
+$check($emptySearch['rows']===[]&&$emptySearch['delivery']===[]&&$emptySearch['total']===0
+    &&$emptySearch['page']===1&&$emptySearch['pages']===1,'empty mixed search has one empty page');
 $check(array_keys($first['rows'][0])===['id','status','submitted_at','version','first_name','last_name','email'],'bounded list returns only summary metadata without original consent or complete answer payload');
 $check((new MembershipApplicationCatalogue($db,'own-admission-board'))->page()['total']===503,'actual personally assigned board office can read its own short application catalogue');
 Db::run($db,"UPDATE admission_board SET enabled=0 WHERE actor_id='own-admission-board'");$deny(fn()=>(new MembershipApplicationCatalogue($db,'own-admission-board'))->page(),'removed current personal board office immediately loses private catalogue access');Db::run($db,"UPDATE admission_board SET enabled=1 WHERE actor_id='own-admission-board'");
@@ -33,6 +46,17 @@ $make=static function(string$name)use($intake,$answers){return$intake->submit(ar
 $accepted=$make('Own completed original');$intake->review($accepted,1,'accepted','Original documented board decision','OWN-ADM-1','2026-10-14','',true,'2026-10-14','single');
 $rejected=$make('Own rejected original');$intake->review($rejected,1,'rejected','Original rejected board decision','','','',true,'2026-10-14','');
 $check($catalogue->page(['status'=>'accepted'])['total']===1&&$catalogue->page(['status'=>'rejected'])['total']===1&&$catalogue->page(['status'=>''])['total']===505,'actual original acceptance and refusal remain separately discoverable with correct overall count');
+$completed=$catalogue->page(['status'=>'accepted']);
+$delivery=Db::run($db,"SELECT w.welcome_status,w.invoice_status,i.state AS invoice_state FROM membership_welcome w
+    LEFT JOIN contribution_invoices i ON i.club_id=w.club_id AND i.entry_id=w.entry_id
+    WHERE w.club_id=? AND w.application_id=?",['own-catalog-a',$accepted])->fetch(PDO::FETCH_ASSOC);
+$check($delivery&&$completed['delivery']===[$accepted=>$delivery]&&$first['delivery']===[]
+    &&$catalogue->page(['status'=>'rejected'])['delivery']===[]
+    &&(new MembershipApplicationCatalogue($db,'own-price-other'))->page(['status'=>''])['delivery']===[],
+    'only visible own accepted applications carry the three delivery labels, without payment or mail data');
+$focused=$catalogue->page(['status'=>'','applications_q'=>'Own completed original','applications_page'=>5]);
+$check($focused['delivery']===$completed['delivery']&&$focused['rows']===$completed['rows']
+    &&$focused['page']===1&&$focused['total']===1,'mixed search keeps only matching original summaries and their delivery state');
 if(getenv('DVM_APPLICATION_CATALOGUE_BROWSER')==='1'){
  $a=$make('Own actual browser applicant A');$b=$make('Own actual browser applicant B');
  require __DIR__.'/support/catalog-pricing-browser-fixture.php';$browser=ownCatalogPricingBrowser($db,['applications'=>[$a,$b],'foreign'=>$foreign,'older'=>$ids[502]]);

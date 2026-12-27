@@ -21,9 +21,24 @@ try{
  for(const profile of fixture.data.profiles){
   if(selected&&profile.name!==selected)continue;console.log('Actual receipt navigation '+profile.name+' '+profile.role);
   const origin=fixture.origins[profile.app],context=await browser.newContext({javaScriptEnabled:profile.js,viewport:{width:390,height:1000},hasTouch:true}),page=await context.newPage();const errors=[];
-  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(external++,route.abort()));page.on('pageerror',error=>errors.push(error.message));page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.startsWith('/vereinsverwaltung/'))financialPosts++;});
+  let languagePosts=0;
+  await context.route('**/*',route=>{
+   const request=route.request(),url=new URL(request.url());
+   if(url.origin!==origin){external++;return route.abort();}
+   if(request.method()==='POST'&&url.pathname.startsWith('/vereinsverwaltung/')){
+    const form=new URLSearchParams(request.postData()||'');
+    if(languagePosts===0&&url.pathname==='/vereinsverwaltung/'&&url.searchParams.get('view')==='settings'
+      &&url.searchParams.get('tab')==='account'&&url.searchParams.get('account_native')==='1'
+      &&form.get('action')==='account-native'&&form.get('operation')==='select-language'
+      &&form.get('interface_locale')===profile.locale){languagePosts++;return route.continue();}
+    financialPosts++;return route.abort();
+   }
+   return route.continue();
+  });
+  page.on('pageerror',error=>errors.push(error.message));
   await go(page,origin+'/login');await page.locator('[name=email]').fill(fixture.accounts[profile.role].email);await page.locator('[name=password]').fill(fixture.password);await page.getByRole('button',{name:'Anmelden und Vereinsmanager öffnen',exact:true}).click();
   await go(page,origin+'/account?section=language#account-language');const language=page.locator('form').filter({has:page.locator('[name=operation][value=select-language]')});await language.locator('[name=interface_locale]').selectOption(profile.locale);await language.getByRole('button').click();await page.waitForLoadState('networkidle');check(await page.locator('html').getAttribute('lang')===profile.locale,'actual personal language preference is selected');
+  check(languagePosts===1,'only the requested personal language change was submitted to account settings');
   let keyboard=false;
   for(const row of fixture.data.cases){
    if(row.state==='open')console.log('Actual source '+row.kind+' in '+profile.name);

@@ -24,7 +24,7 @@ final class Mail
         foreach($rows as$id){
             // Same advisory lock as checkout/reconciliation, released by MySQL on process death.
             $lock='ticket:'.substr(hash('sha256',$club.':'.$id),0,56);
-            if((int)Db::run($db,'SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1)continue;
+            if(!Db::acquireLock($db, $lock))continue;
             try{
                 $message=Db::atomic($db,static function()use($db,$box,$club,$id,&$result):?array{
                     $order=Db::run($db,'SELECT * FROM native_ticket_orders WHERE club_id=? AND id=? FOR UPDATE',[$club,$id])->fetch();
@@ -61,7 +61,7 @@ final class Mail
                     if($completed){$result['sent']++;continue;}
                     Db::run($db,"UPDATE native_ticket_mail SET status='uncertain',updated_at=UTC_TIMESTAMP(6) WHERE club_id=? AND order_id=? AND status='sending'",[$club,$id]);$result['uncertain']++;
                 }
-            }finally{Db::run($db,'SELECT RELEASE_LOCK(?)',[$lock]);}
+            }finally{Db::releaseLock($db, $lock);}
         }
         return $result;
     }

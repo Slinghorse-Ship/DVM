@@ -56,7 +56,7 @@ $collectionKey=input($_POST,'request_key',bin2hex(random_bytes(16)));
 <section class="card"><h2>Jahresbestätigungen für Mitgliedsbeiträge</h2>
 <p>Zahlungen werden nach Zahlungseingang und zahlender Person zusammengefasst. Ein Familienbeitrag zählt einmal. Rückzahlungen und bereits bescheinigte Beträge sind abgezogen.</p>
 <p>Hinterlegter Zeitraum <?= e($annualDues['scope']) ?> · Bescheiddatum <?= e($annualDues['notice']) ?></p>
-<?php if(!$annualDues['enabled']): ?><p role="status">Beitragsbestätigungen sind gesperrt. Vor der Freigabe den gültigen Bescheid, das Bescheiddatum und den Beitragsabzug für die betroffenen Jahre in den <a href="?view=settings&amp;section=tax">Steuerdaten</a> prüfen.</p><?php endif ?>
+<?php if(!$annualDues['enabled']): ?><p role="status">Beitragsbestätigungen sind gesperrt. Vor der Freigabe den gültigen Bescheid, das Bescheiddatum und den Beitragsabzug für die betroffenen Jahre in den <a href="?view=settings&amp;section=tax"><?= e(\Kulturhus\Native\Language\AnnualTaxMessages::text('Steuerdaten',$collectionMessages)) ?></a> prüfen.</p><?php endif ?>
 <?php if(!$annualDues['groups']): ?><p>Noch keine zugeordneten Beitragszahlungen. <a href="?view=finance&amp;tab=bank&amp;bank_direction=income&amp;assignment=pending">Offene Eingänge prüfen</a></p><?php endif ?>
 <?php foreach($annualDues['groups'] as $dues): ?>
 <p><strong><?= e($dues['name']) ?> · Zahlungsjahr <?= $dues['year'] ?></strong><br>

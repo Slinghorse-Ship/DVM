@@ -8,6 +8,20 @@ $db=TestSupport::db();$cfg=TestSupport::config();
 if(($cfg['owner']??'')!=='isolated-native-ci'||($cfg['label']??'')!=='native-invoice-payment-reports'||($cfg['host']??'')!=='127.0.0.1'||($cfg['port']??0)!==13371||!preg_match('/\Akh_native_[a-f0-9]{24}\z/D',$cfg['database']??'')||$db->query('SELECT DATABASE()')->fetchColumn()!==$cfg['database']||$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN)!==[])throw new RuntimeException('Exact fresh owned invoice source database required.');
 SchemaRegistry::install($db);$n=0;$key=static fn()=>bin2hex(random_bytes(16));$check=static function(bool$ok,string$why)use(&$n):void{if(!$ok)throw new RuntimeException($why);++$n;echo 'PASS '.$why.PHP_EOL;};$deny=static function(callable$call,string$why)use($check):void{try{$call();}catch(DomainException){$check(true,$why);return;}throw new RuntimeException($why);};
 $db->exec("INSERT INTO clubs VALUES('own-list-club','Own original incoming invoices'),('own-inbox-foreign','Foreign original invoices');INSERT INTO actors(id,club_id,role,is_superuser)VALUES('own-list-admin','own-list-club','member',1),('own-list-reader','own-list-club','member',0),('own-report-general','own-list-club','member',0),('own-outgoing-electronic-finance','own-list-club','member',0),('own-list-foreign','own-inbox-foreign','member',1);INSERT INTO settings_roles(club_id,id,name,description,members_access,finance_access,settings_access,version)VALUES('own-list-club','own-inbox-reader','Original invoice reader','','none','read',0,1),('own-list-club','own-inbox-finance','Original finance editor','','none','write',0,1);INSERT INTO settings_role_assignments VALUES('own-list-reader','own-list-club','own-inbox-reader',1),('own-outgoing-electronic-finance','own-list-club','own-inbox-finance',1)");
+$names=new \Kulturhus\Verein\ActorNames($db,'own-list-admin');
+$historyActors=array_merge(array_fill(0,98,'own-list-admin'),['own-list-reader','own-list-foreign']);
+$selectCount=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$beforeNames=$selectCount();
+$expectedNames=[];
+foreach($historyActors as $id)$expectedNames[$id]=$names->label($id);
+$singleQueries=$selectCount()-$beforeNames;
+$beforeNames=$selectCount();
+$historyNames=$names->labels([...$historyActors,null,'']);
+$batchQueries=$selectCount()-$beforeNames;
+echo "100 report events, individual vs grouped name SELECTs: $singleQueries vs $batchQueries\n";
+$check($expectedNames==$historyNames&&$historyNames['own-list-foreign']==='Name nicht verfügbar'
+ &&$batchQueries<$singleQueries&&$batchQueries<10&&$names->labels([])===[],
+ 'payment history resolves repeated actors in batches without disclosing other clubs');
 $documents=new Documents($db,'own-list-admin');$finance=new Finance($db,'own-list-admin');$reports=new InvoicePaymentReports($db,'own-list-admin');$png=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');$day='2025-02-03';
 $bank=$finance->createAccount('0 Original bank <&> ä🙂','offline','1000',$day);$transactions=[];for($i=0;$i<55;$i++)$transactions[]=$finance->createTransaction(['account'=>$bank,'direction'=>'expense','amount'=>'1.00','booked_on'=>$day,'counterparty'=>'0 Original bank party '.$i,'description'=>'0 Original bank record '.str_pad((string)$i,3,'0',STR_PAD_LEFT).' <&> ä🙂'],$key());
 $make=static function(string$title)use($db,$finance,$documents,$png,$day,$key):array{$entry=$finance->createEntry(['kind'=>'expense','description'=>$title,'counterparty'=>'0 Original invoice supplier <&> ä🙂','amount'=>'12.00','document_date'=>$day,'due_date'=>$day,'category'=>'general'],$key());$doc=$documents->upload('0 Original.png',$png,['title'=>$title,'kind'=>'receipt','scope'=>'finance','document_date'=>$day,'links'=>['entry:'.$entry]],$key());$a=new InvoiceApprovals($db,'own-list-admin');$s=$a->state($entry);$a->approve($entry,$s['hash'],$s['decision_id'],$key(),true);return['entry'=>$entry,'doc'=>$doc,'title'=>$title];};

@@ -21,6 +21,15 @@ $scopeTables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$scopeBefore
 $sendHtml=(new Compose($db,$access,$root.'/media','own-csrf'))->manager('newsletter',$approvedEdition['id']);$sendDom=new DOMDocument();@$sendDom->loadHTML('<?xml encoding="utf-8"?>'.$sendHtml,LIBXML_NONET);$sendPath=new DOMXPath($sendDom);
 $check(str_contains($sendHtml,'Testmail senden')&&!str_contains($sendHtml,'Testmail vorbereiten')&&str_contains($sendHtml,'Die Testmail geht nur an die hier eingegebene Adresse.'),'test-mail action says it sends and names its single-address scope');
 $check($sendPath->query('//form[input[@name="operation" and @value="communication-schedule"]]//button[normalize-space(.)="Versand planen"]')->length===1&&str_contains($sendPath->evaluate('string(//*[@data-newsletter-send-summary])'),'1 bestätigte Empfänger')&&str_contains($sendPath->evaluate('string(//*[@data-newsletter-send-summary])'),'Veranstaltungen'),'saved newsletter shows exact confirmed eligible recipient scope before scheduling');
+$priorPost=$_POST;
+try {
+    $_POST=['operation'=>'communication-schedule','id'=>$approvedEdition['id'],'version'=>'1','scheduled_at'=>'2027-01-03T11:30','csrf'=>'own-csrf'];
+    $retry=(new Compose($db,$access,$root.'/media','own-csrf'))->manager('newsletter',$approvedEdition['id']);
+    $dom=new DOMDocument();@$dom->loadHTML('<?xml encoding="utf-8"?>'.$retry,LIBXML_NONET);
+    $path=new DOMXPath($dom);
+    $check($path->query('//form[input[@name="operation" and @value="communication-schedule"] and input[@name="version" and @value="1"]]//input[@name="scheduled_at" and @value="2027-01-03T11:30"]')->length===1,
+        'a rejected schedule preserves the submitted time and never silently upgrades a stale version');
+} finally { $_POST=$priorPost; }
 $check(ownOriginalDatabaseHash($db,$scopeTables)===$scopeBefore,'confirmed-recipient summary is read-only and does not queue a test or delivery');
 $emptyEdition=$work->save(['title'=>'Own empty combined audience','body'=>'Own empty combined audience body','audience'=>'all']);$emptyEdition=$work->approve($emptyEdition['id'],$emptyEdition['version']);$emptyBefore=ownOriginalDatabaseHash($db,$scopeTables);$emptyHtml=(new Compose($db,$access,$root.'/media','own-csrf'))->manager('newsletter',$emptyEdition['id']);$emptyDom=new DOMDocument();@$emptyDom->loadHTML('<?xml encoding="utf-8"?>'.$emptyHtml,LIBXML_NONET);$emptyPath=new DOMXPath($emptyDom);
 $check(str_contains($emptyHtml,'0 bestätigte Empfänger')&&$emptyPath->query('//form[input[@name="operation" and @value="communication-schedule"]]//button[@disabled]')->length===1,'zero-recipient audience is explicit and cannot be scheduled from this form');

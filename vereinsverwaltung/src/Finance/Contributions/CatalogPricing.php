@@ -4,6 +4,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\Transactions;
 
 /** Read-only prices from an owned assignment and the currently selected tariff. */
 final class CatalogPricing
@@ -13,7 +14,8 @@ final class CatalogPricing
     public function quote(string $assignmentId,string $day,string $mode='full',?string $priceDay=null,bool $lock=false):array
     {
         try {
-            return \Kulturhus\Verein\Infrastructure\Database\Transactions::run($this->db,fn()=>$this->calculate($assignmentId,$day,$mode,$priceDay,$lock));
+            $transaction=$lock?Transactions::run(...):Transactions::read(...);
+            return $transaction($this->db,fn()=>$this->calculate($assignmentId,$day,$mode,$priceDay,$lock));
         } catch (\PDOException $failure) {
             if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Tarifpreis wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);
             throw $failure;

@@ -12,7 +12,8 @@ const origins=Object.values(f.origins);for(const origin of origins)assert.match(
 const chatUrl=(app)=>f.origins[app]+(app==='native'?'/?view=chat&item=':'/vereinsverwaltung/?view=chat&native_item=')+f.data.thread;
 const documentUrl=f.origins.integrated+'/vereinsverwaltung/?view=documents&new_document=1';
 const multiForm=page=>page.locator('form').filter({has:page.locator('input[name="action"][value="document-upload-many"]')});
-const readForm=locator=>locator.evaluate(form=>Object.fromEntries([...form.elements].filter(e=>e.name&&!e.disabled&&e.type!=='file'&&(!['checkbox','radio'].includes(e.type)||e.checked)).map(e=>[e.name,e.value])));
+// Saving has no named submitter. Search, paging and removal buttons must not enter this request.
+const readForm=locator=>locator.evaluate(form=>Object.fromEntries([...new FormData(form)].filter(([,value])=>typeof value==='string')));
 async function enter(context,app,mode){
  const response=await context.request.get(f.origins[app]+'/own-test-enter?mode='+mode,{maxRedirects:0});check(response.status()===303,'actual '+app+' authenticated '+mode+' session starts');
  if(app==='integrated'){const header=response.headers()['set-cookie']||'',cookie=header.match(/(?:^|\n)KH_NATIVE_MANAGER=([^;\r\n]+)/);check(cookie&&/;\s*secure(?:;|$)/i.test(header),'production session keeps its secure-cookie contract');await context.addCookies([{name:'KH_NATIVE_MANAGER',value:decodeURIComponent(cookie[1]),url:f.origins[app],secure:false,httpOnly:true,sameSite:'Strict'}]);}
@@ -33,15 +34,25 @@ try{
  await context.close();
  // The JavaScript picker uploads once, then normal controller correction reuses its protected stage.
  const js=await contextFor('integrated',true),jp=await js.newPage();jp.on('pageerror',error=>errors.push(error.message));await jp.goto(documentUrl);form=multiForm(jp);check(await form.locator('input[type=file]').getAttribute('data-photo-server')!==null,'actual JS chooser keeps the original source for server normalization');await form.locator('input[type=file]').setInputFiles(raw);const marker=form.locator('input[name="live_uploads[document_files][]"]');await marker.waitFor({state:'attached'});const token=await marker.inputValue();check(/^[a-f0-9]{64}$/.test(token),'actual JS file chooser prepares a protected RAW stage');
- const values=await readForm(form);const post={...values,document_confirm:'1',title:'Own staged correction title',document_date:'2026-10-16',scope:'orga',folder:'f'.repeat(32)};for(const name of Object.keys(post))if(name.startsWith('document_group'))delete post[name];const correction=await js.request.post(documentUrl,{form:post,maxRedirects:0});const correctionHtml=await correction.text();await writeFile(f.proof+'/correction.html',correctionHtml);check(correction.status()===403&&correctionHtml.includes('Ordner nicht verfügbar.'),'normal invalid folder preserves correction rather than partially storing');check(correctionHtml.includes(token),'correction restores the same staged file token');
+ const values=await readForm(form);
+ check(!Object.hasOwn(values,'document_browse')&&values['live_uploads[document_files][]']===token,'save carries only the chosen stage and no browse action');
+ const post={...values,document_confirm:'1',title:'Own staged correction title',document_date:'2026-10-16',scope:'orga',folder:'f'.repeat(32)};for(const name of Object.keys(post))if(name.startsWith('document_group'))delete post[name];const correction=await js.request.post(documentUrl,{form:post,maxRedirects:0});const correctionHtml=await correction.text();await writeFile(f.proof+'/correction.html',correctionHtml);if(correction.status()!==403||!correctionHtml.includes('Ordner nicht verfügbar.'))console.error('Folder rejection',correction.status(),await jp.evaluate(html=>new DOMParser().parseFromString(html,'text/html').querySelector('[role=alert]')?.textContent?.trim().slice(0,200),correctionHtml));
+ check(correction.status()===403&&correctionHtml.includes('Ordner nicht verfügbar.'),'normal invalid folder preserves correction rather than partially storing');check(correctionHtml.includes(token),'correction restores the same staged file token');
  // Deliberately no file field or resend: only the original stage token is sent again.
  post.folder='';for(const name of Object.keys(post))if(name.startsWith('document_group_'))delete post[name];const saved=await js.request.post(documentUrl,{form:post,maxRedirects:0});check(saved.status()===303,'corrected form stores the prepared RAW without resending its original bytes');const location=saved.headers().location||'';id=new URL(location,f.origins.integrated).searchParams.get('doc');check(/^[a-f0-9]{32}$/.test(id),'corrected staged submission returns its stored document');documents.push({id,source_sha256:hash(await readFile(raw))});await download(js,f.origins.integrated+'/vereinsverwaltung/?document_file='+id);
  const spent=await js.request.post(documentUrl,{form:post,maxRedirects:0});check(spent.status()!==303,'consumed camera staging cannot be reused after confirmed commit');await js.close();
  // Both actual native dispatchers accept camera messages with JavaScript and without it.
  for(const app of ['native','integrated'])for(const enabled of [false,true]){
   const ctx=await contextFor(app,enabled),p=await ctx.newPage();p.on('pageerror',error=>errors.push(error.message));await p.goto(chatUrl(app));const compose=p.locator('#chat-compose');await compose.waitFor();const body='Own exact camera chat ä🙂 '+app+' '+enabled;await compose.locator('[name="body"]').fill(body);await compose.locator('input[type=file]').setInputFiles([raw,heic]);
-  await compose.locator('button').filter({hasText:'Nachricht senden'}).click();await p.waitForFunction(body=>document.body?.innerText.includes(body),body,{timeout:120000});check((await p.content()).includes(body),'actual '+app+' '+(enabled?'JS':'no-JS')+' camera message appears with exact body');
-  const link=p.locator('a.chat-file').filter({hasText:'own-camera.jpg'}).last();const href=await link.getAttribute('href');check(Boolean(href),'actual camera message offers the .jpg attachment');await download(ctx,new URL(href,f.origins[app]).href);chat.push({app,js:enabled,body});await ctx.close();
+  await compose.locator('button').filter({hasText:'Nachricht senden'}).click();
+  const message=p.locator('article[data-chat-message]').filter({has:p.locator('.chat-message-text').filter({hasText:body})});
+  try{await message.waitFor({state:'visible',timeout:60000});}
+  catch(error){
+   console.error('Camera chat',app,enabled,new URL(p.url()).pathname,await p.locator('[role=alert],.error,#chat-result').allTextContents().then(values=>values.join(' ').trim().slice(0,200)),await p.locator('.chat-message-text').count());
+   throw error;
+  }
+  check(await message.locator('.chat-message-text').textContent()===body,'actual '+app+' '+(enabled?'JS':'no-JS')+' camera message appears with exact body');
+  const link=message.locator('a.chat-file').filter({hasText:'own-camera.jpg'}).last();const href=await link.getAttribute('href');check(Boolean(href),'actual camera message offers the .jpg attachment');await download(ctx,new URL(href,f.origins[app]).href);chat.push({app,js:enabled,body});await ctx.close();
  }
  check(errors.length===0,'actual camera controls produce no JavaScript errors');check(external===0,'camera proof sends no request outside its own synthetic servers');
  await writeFile(f.result_file,JSON.stringify({checks,documents,chat,external,errors},null,2));console.log(JSON.stringify({suite:'camera-document-browser',checks,flows:6,external_actions:0}));

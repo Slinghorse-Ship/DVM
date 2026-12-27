@@ -477,7 +477,8 @@ final class Pages
         $filter = $renderers ? " AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.template_definition.renderer')),'null'),JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.template'))) IN (" . implode(',', array_fill(0, count($renderers), '?')) . ')' : '';
         [$policy,$parameters]=TemplatePolicy::readFilter($this->db,$this->access,'p',true);
         $rows = Db::run($this->db, 'SELECT p.id,p.published_revision,p.published_at,r.payload_json FROM khcms_pages p JOIN khcms_revisions r ON r.page_id=p.id AND r.revision=p.published_revision AND r.club_id=p.club_id WHERE ('.$policy.') AND ' . NewsChannels::where($channel) . $filter . ' ORDER BY p.published_at DESC,p.id COLLATE utf8mb4_bin LIMIT ' . $limit . ' OFFSET ' . $offset, [...$parameters, ...$renderers])->fetchAll(PDO::FETCH_ASSOC);
-        return array_map(fn (array $row): array => FieldPolicy::publicSource($this->db,$this->access->club(),$this->decode($row['payload_json'])) + ['id' => $row['id'], 'version' => (int) $row['published_revision'], 'published_revision' => (int) $row['published_revision'], 'published_version' => (int) $row['published_revision'], 'published_at' => $row['published_at']], $rows);
+        $project = FieldPolicy::publicBatch($this->db, $this->access->club());
+        return array_map(fn (array $row): array => $project($this->decode($row['payload_json'])) + ['id' => $row['id'], 'version' => (int) $row['published_revision'], 'published_revision' => (int) $row['published_revision'], 'published_version' => (int) $row['published_revision'], 'published_at' => $row['published_at']], $rows);
     }
 
     public function events(): Events

@@ -30,6 +30,7 @@ $server=proc_open([...TestSupport::phpCommand(),'-S','127.0.0.1:'.$port,'-t',$ro
 if(!is_resource($server))throw new RuntimeException('Own HTTP server required.');fclose($pipes[0]);
 try{
  $ready=false;for($i=0;$i<100;$i++){$s=@fsockopen('127.0.0.1',$port,$errno,$error,.1);if($s){fclose($s);$ready=true;break;}usleep(50000);}if(!$ready)throw new RuntimeException('Own HTTP server unavailable.');
+ $assetVersion='?v='.substr(hash_file('sha256',dirname(__DIR__).'/native/Web/WebsiteManifest.php'),0,12);
  $design=new WebsiteDesign($db,$admin);$version=0;$previous=null;
  foreach(array_keys(WebsiteDesign::templates())as$key){
   $state=$design->useTemplate($key,$version);$version=$state['version'];
@@ -49,8 +50,11 @@ try{
   }
   [$status,$svgHeaders,$svg]=$request('/website-icon.svg');$xml=new DOMDocument();$check($status===200&&$xml->loadXML($svg)&&$xml->getElementsByTagName('text')->item(0)->textContent==='Ä','Unicode icon is valid original SVG '.$key);
   [$status,$pageHeaders,$html]=$request('/');if($status!==200)throw new RuntimeException('Own home response '.$status);$dom=new DOMDocument();@$dom->loadHTML($html);$xp=new DOMXPath($dom);
-  $check($status===200&&$xp->query('//link[@rel="manifest"]')->item(0)?->getAttribute('href')==='/site.webmanifest','real published layout discovers its manifest '.$key);
-  $check($xp->query('//link[@rel="apple-touch-icon"]')->item(0)?->getAttribute('href')==='/website-icon-180.png'&&str_contains($pageHeaders['content-security-policy'],"manifest-src 'self'"),'actual Apple icon and allowed same-origin manifest '.$key);
+  $check($status===200&&$xp->query('//link[@rel="manifest"]')->item(0)?->getAttribute('href')==='/site.webmanifest'.$assetVersion,'real published layout discovers its manifest '.$key);
+  $check($xp->query('//link[@rel="apple-touch-icon"]')->item(0)?->getAttribute('href')==='/website-icon-180.png'.$assetVersion&&str_contains($pageHeaders['content-security-policy'],"manifest-src 'self'"),'actual Apple icon and allowed same-origin manifest '.$key);
+  [$assetStatus,$assetHeaders,$assetBody]=$request('/site.webmanifest'.$assetVersion);
+  $check($assetStatus===200 && $assetHeaders['etag']===$headers['etag'] && json_decode($assetBody,true,32,JSON_THROW_ON_ERROR)===$manifest,
+      'versioned manifest matches the actual public document '.$key);
   $check(ownOriginalDatabaseHash($db,$tables)===$before,'all earlier tables and original bytes survive readonly requests '.$key);
  }
  if(getenv('DVM_WEBSITE_MANIFEST_BROWSER')==='1'){

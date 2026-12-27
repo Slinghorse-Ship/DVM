@@ -94,6 +94,11 @@ final class Finance
             $this->actor(true);
             $this->db->beginTransaction();
         }
+        return $this->finishTransaction($fn);
+    }
+
+    private function finishTransaction(callable $fn):mixed
+    {
         try{$result=$fn();$this->db->commit();return $result;}catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
     }
     private function audit(array $a,string $action,string $id,int $version):void
@@ -117,7 +122,18 @@ final class Finance
     }
     public function account(string $id):array
     {
-        $a=$this->actor();$q=$this->db->prepare('SELECT * FROM finance_accounts WHERE club_id=? AND id=?');$q->execute([$a['club_id'],$id]);$row=$q->fetch();if(!$row)throw new DomainException('Konto nicht verfügbar.');return $row;
+        $a=$this->actor();
+        // The sidebar already fetched the original columns, including inactive
+        // accounts. Reuse them only in this actor's read-only page transaction.
+        if(Permissions::verifiedPage($this->db,$this->actorId)){
+            $page=$this->db->pageRead();
+            foreach($this->pageAccounts[$page][$a['club_id']]??[] as $row){
+                if($row['id']!==$id)continue;
+                unset($row['balance_cents'],$row['active'],$row['tax_account'],$row['version'],$row['fints_read'],$row['fints_write']);
+                return $row;
+            }
+        }
+        $q=$this->db->prepare('SELECT * FROM finance_accounts WHERE club_id=? AND id=?');$q->execute([$a['club_id'],$id]);$row=$q->fetch();if(!$row)throw new DomainException('Konto nicht verfügbar.');return $row;
     }
     private function hasTable(string $name): bool
     {
@@ -228,6 +244,35 @@ final class Finance
             $this->db->prepare('INSERT INTO finance_account_settings(club_id,account_id,active,tax_account,fints_read,fints_write,version) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE active=VALUES(active),tax_account=VALUES(tax_account),fints_read=VALUES(fints_read),fints_write=VALUES(fints_write),version=VALUES(version)')->execute([$a['club_id'],$id,(int)$active,$taxAccount,(int)$fintsRead,(int)$fintsWrite,$version+1]);$this->audit($a,'finance.account.settings',$id,$version+1);
         });
     }
+    /** Register takings have their own proof. Never auto-match them to unrelated open invoices. */
+    public function recordRegisterMovementLocked(array $data,string $key):string
+    {
+        $this->actor(true);
+        if(!$this->db->inTransaction())throw new DomainException('Kassenabschluss benötigt einen gemeinsamen Vorgang.');
+        $account=$this->requireActiveAccount(self::field($data,'account',100,true));
+        if($account['kind']!=='cash')throw new DomainException('Aktive Handkasse erforderlich.');
+        return $this->insertTransaction($data,$key);
+    }
+
+    /** Sales, fees and actual bank credits share the reviewed statement transaction. */
+    public function recordClearingLocked(array $data,string $key,?string $credit=null):string
+    {
+        $this->bankActor(true);
+        if(!$this->db->inTransaction())throw new DomainException('Abrechnung gemeinsam speichern.');
+        $account=$this->requireActiveAccount(self::field($data,'account',100,true));
+        if($account['kind']!=='offline')throw new DomainException('Verrechnungskonto erforderlich.');
+        $id=$this->insertTransaction($data,$key,null,false);
+        if($credit!==null){
+            $this->lockMovements([$credit,$id]);
+            $row=$this->transactionDetail($credit,true);
+            $sum=self::cents($data['amount']);
+            if($row['account_kind']!=='offline'||(int)$row['cents']!==$sum||$row['remaining_cents']!==$sum)
+                throw new DomainException('Nur einen vollständigen, freien Bankeingang verknüpfen.');
+            $this->insertInternalMovement($id,1,$credit,(int)$row['version'],$data['amount'],'SumUp-Auszahlung',substr(hash('sha256','payout:'.$key),0,32));
+        }
+        return $id;
+    }
+
     /** Called only inside the bank import's atomic transaction. No network or mail operation. */
     public function createBankTransactionLocked(array $data,string $key):string
     {
@@ -290,6 +335,16 @@ final class Finance
     public function createOutgoingEntryLocked(array $data,string $key):string
     {
         $this->actor(true);if(!$this->db->inTransaction())throw new DomainException('Rechnungsausgabe benötigt eine bestehende Transaktion.');return $this->createEntryLocked($data,$key);
+    }
+    /** Opening a station needs no bank balances, transactions or remote account details. */
+    public function registerAccounts():array
+    {
+        $actor=$this->bankActor(true);
+        $q=$this->db->prepare("SELECT a.id,a.name FROM finance_accounts a
+            LEFT JOIN finance_account_settings s ON s.club_id=a.club_id AND s.account_id=a.id
+            WHERE a.club_id=? AND a.kind='cash' AND COALESCE(s.active,1)=1 ORDER BY a.name,a.id");
+        $q->execute([$actor['club_id']]);
+        return $q->fetchAll(PDO::FETCH_KEY_PAIR);
     }
     public function accounts():array
     {
@@ -526,8 +581,8 @@ final class Finance
         try{
             if($own)$this->db->exec('START TRANSACTION');
             $club=$this->actor()['club_id'];
-            if(!$own && count($ids)===1 && is_string($ids[0]??null) && Permissions::verifiedPage($this->db,$this->actorId)){
-                return [$this->lockedPageEntry($club,$ids[0])];
+            if(!$own && count($ids)===1 && is_string($ids[0]??null)){
+                return [$this->lockedSingleEntry($club,$ids[0])];
             }
             $marks=implode(',',array_fill(0,count($ids),'?'));
             $args=[$club,...$ids];
@@ -537,7 +592,7 @@ final class Finance
             $q->execute($args);
             $entries=array_column($q->fetchAll(),null,'id');
             if(count($entries)!==count($ids))throw new DomainException('Beleg nicht verfügbar.');
-            $paid=$basis=[];
+            $paid=[];
             $q=$this->db->prepare('SELECT l.entry_id,l.id,l.cents,l.voided_at,returned.id AS return_id
                 FROM finance_allocations l FORCE INDEX (allocations_entry) LEFT JOIN finance_transactions returned
                     ON returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id
@@ -548,12 +603,7 @@ final class Finance
                 $id=$allocation['entry_id'];
                 $paid[$id]=($paid[$id]??0)+(int)$allocation['cents'];
             }
-            if(PaymentFunding::available($this->db)){
-                $q=$this->db->prepare('SELECT entry_id FROM finance_allocation_funding FORCE INDEX (funding_entry)
-                    WHERE club_id=? AND entry_id IN ('.$marks.') ORDER BY entry_id FOR SHARE NOWAIT');
-                $q->execute($args);
-                $basis=array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN),true);
-            }
+            $basis=PaymentFundingLedger::currentBasisEntries($this->db,$club,$ids);
             $result=[];
             foreach($ids as $key){
                 $row=$entries[$key]??throw new DomainException('Beleg nicht verfügbar.');
@@ -569,7 +619,7 @@ final class Finance
 
     /** Lock the actual rows in each query block, including released allocations.
      * A club-wide primary key scan would also lock unrelated receipts. */
-    private function lockedPageEntry(string $club,string $id):array
+    private function lockedSingleEntry(string $club,string $id):array
     {
         $funded=PaymentFunding::available($this->db)?'(SELECT COUNT(*) FROM finance_allocation_funding b FORCE INDEX (funding_entry)
             WHERE b.club_id=e.club_id AND b.entry_id=e.id FOR SHARE NOWAIT)':'0';
@@ -612,16 +662,16 @@ final class Finance
     }
     private static function entryAccountName():string
     {
-        return "(SELECT GROUP_CONCAT(DISTINCT a.name) FROM finance_allocations l
+        return "(SELECT /*+ JOIN_INDEX(l allocations_entry) */ GROUP_CONCAT(DISTINCT a.name) FROM finance_allocations l
              JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
              JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
              WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL) AS account_name";
     }
-    private function entrySelect(?string $allocated=null,string $pageJoin=''):string
+    private function entrySelect(?string $allocated=null,string $pageJoin='',string $pageColumns=''):string
     {
         $settled=self::pastSettledSql();
         $allocated??=$this->allocatedSql();
-        return "SELECT e.*,$settled past_settled,$allocated AS allocated_cents,
+        return "SELECT e.*,$pageColumns $settled past_settled,$allocated AS allocated_cents,
             ".self::entryAccountName().",
             r.reversed_on,r.reason FROM finance_entries e $pageJoin
             LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE ";
@@ -755,17 +805,77 @@ final class Finance
                 if(!hash_equals($quote['fingerprint'],$items[$i]['fingerprint']))throw new DomainException('Preisgrundlage inzwischen geändert. Abrechnung erneut prüfen.');
                 if($quote['charge'])throw new DomainException('Dieser Tarifzeitraum ist bereits abgerechnet. Vorhandenen Beleg öffnen.');
             }
-            $ids=[];
-            foreach($quotes as$i=>$quote){
-                unset($quote['charge']);$chargeId=bin2hex(random_bytes(16));$data=$quote['data'];$description=$quote['name'].' · '.$quote['period_start'].' – '.$quote['period_end'];
-                $amount=self::decimal($quote['amount_cents']);$kind=$quote['kind']==='service'?'income':$quote['kind'];
-                $position=['description'=>$description,'amount'=>$amount,'tax_rate'=>$data['tax_rate'],'sphere'=>$data['sphere'],'account'=>$data['tax_account']];
-                $entry=$this->createEntryLocked(['kind'=>$kind,'description'=>$description,'counterparty'=>$quote['contact_name'],'category'=>$kind==='contribution'?'membership':($kind==='donation'?'donations':'general'),'document_date'=>$day,'due_date'=>$due,'positions'=>[$position],'notes'=>json_encode(['catalog_assignment'=>$quote['assignment_id'],'catalog_period'=>[$quote['period_start'],$quote['period_end']],'catalog_fingerprint'=>$quote['fingerprint']],JSON_THROW_ON_ERROR)],$chargeId);
-                $this->db->prepare('INSERT INTO native_catalog_charges VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())')->execute([$a['club_id'],$chargeId,$quote['assignment_id'],$quote['period_start'],$quote['period_end'],$entry,$key,$hash,$i+1,json_encode($quote,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$a['id']]);$ids[]=$entry;
-                $this->audit($a,'finance.catalog.charged',$entry,1);
-            }
-            return $ids;
+            return $this->storeCatalogCharges($a,$quotes,$day,$due,$key,$hash);
         });
+    }
+
+    /** Only the locked, current plan authorizes this path. Never accept caller-supplied prices. */
+    public function billScheduledPeriod(string $club,string $assignment,int $version,string $day):string
+    {
+        return Infrastructure\Database\Transactions::run($this->db,
+            fn()=>$this->billScheduledPeriodLocked($club,$assignment,$version,$day));
+    }
+
+    private function billScheduledPeriodLocked(string $club,string $assignment,int $version,string $day):string
+    {
+        self::date($day);
+        if($day>CatalogBillingAutomation::today()||$day>$this->businessDay())throw new DomainException('Abrechnungsdatum prüfen.');
+        $billing=new CatalogBilling($this->db,$this->actorId);
+        $a=$billing->actor(true);
+        if($a['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+        $q=$this->db->prepare('SELECT id FROM clubs WHERE id=? FOR UPDATE');
+        $q->execute([$club]);
+        if(!$q->fetchColumn())throw new DomainException('Eigenen Verein auswählen.');
+        $q=$this->db->prepare('SELECT status,version,next_on,approved_by,source_hash,mode,due_days,interval_months,schedule_day
+            FROM native_catalog_automation WHERE club_id=? AND assignment_id=? FOR UPDATE NOWAIT');
+        $q->execute([$club,$assignment]);
+        $plan=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$plan||$plan['status']!=='active'||$plan['next_on']!==$day||(int)$plan['version']!==$version)return 'skipped';
+        if(!in_array($plan['mode'],['full','days'],true)||(int)$plan['due_days']<0||(int)$plan['due_days']>90)
+            throw new DomainException('Tarif und Zahlungsfrist prüfen.');
+        $author=$plan['approved_by']===$a['id']?$a:Permissions::actor($this->db,$plan['approved_by']);
+        if($author['club_id']!==$club||$author['finance_access']!=='write'||$author['members_access']==='none')
+            throw new DomainException('Freigabeberechtigung geändert.');
+        $quote=$billing->review([$assignment],$day,$plan['mode'],null,true)[0];
+        if(!hash_equals($plan['source_hash'],$quote['source_fingerprint']))throw new DomainException('Preisgrundlage geändert.');
+        $next=CatalogBillingAutomation::nextDate($day,(int)$plan['interval_months'],(int)$plan['schedule_day']);
+        $q=$this->db->prepare('SELECT id FROM native_catalog_automation_runs WHERE club_id=? AND assignment_id=? AND scheduled_on=? FOR SHARE NOWAIT');
+        $q->execute([$club,$assignment,$day]);
+        $status='existing';
+        if(!$q->fetchColumn()){
+            $key=bin2hex(random_bytes(16));
+            $entry=$quote['charge']['entry_id']??null;
+            if($entry===null){
+                $due=(new \DateTimeImmutable($day,new \DateTimeZone('Europe/Berlin')))->modify('+'.$plan['due_days'].' days')->format('Y-m-d');
+                self::date($due);
+                if($due<$day)throw new DomainException('Zahlungsziel prüfen.');
+                $items=[['assignment_id'=>$assignment,'fingerprint'=>$quote['fingerprint']]];
+                $hash=hash('sha256',json_encode([$items,$day,$due,$plan['mode'],null],JSON_THROW_ON_ERROR));
+                $entry=$this->storeCatalogCharges($a,[$quote],$day,$due,$key,$hash)[0];
+                $status='billed';
+            }
+            unset($quote['charge']);
+            $q=$this->db->prepare('INSERT INTO native_catalog_automation_runs VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6))');
+            $q->execute([$club,$key,$assignment,$day,$version,$status,$entry,json_encode($quote,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$a['id']]);
+        }
+        $this->db->prepare('UPDATE native_catalog_automation SET next_on=?,changed_at=UTC_TIMESTAMP(6) WHERE club_id=? AND assignment_id=?')
+            ->execute([$next,$club,$assignment]);
+        return $status;
+    }
+
+    /** Both manual and scheduled charges use the quote obtained under the same source locks. */
+    private function storeCatalogCharges(array $a,array $quotes,string $day,string $due,string $key,string $hash):array
+    {
+        $ids=[];
+        foreach($quotes as$i=>$quote){
+            unset($quote['charge']);$chargeId=bin2hex(random_bytes(16));$data=$quote['data'];$description=$quote['name'].' · '.$quote['period_start'].' – '.$quote['period_end'];
+            $amount=self::decimal($quote['amount_cents']);$kind=$quote['kind']==='service'?'income':$quote['kind'];
+            $position=['description'=>$description,'amount'=>$amount,'tax_rate'=>$data['tax_rate'],'sphere'=>$data['sphere'],'account'=>$data['tax_account']];
+            $entry=$this->createEntryLocked(['kind'=>$kind,'description'=>$description,'counterparty'=>$quote['contact_name'],'category'=>$kind==='contribution'?'membership':($kind==='donation'?'donations':'general'),'document_date'=>$day,'due_date'=>$due,'positions'=>[$position],'notes'=>json_encode(['catalog_assignment'=>$quote['assignment_id'],'catalog_period'=>[$quote['period_start'],$quote['period_end']],'catalog_fingerprint'=>$quote['fingerprint']],JSON_THROW_ON_ERROR)],$chargeId);
+            $this->db->prepare('INSERT INTO native_catalog_charges VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())')->execute([$a['club_id'],$chargeId,$quote['assignment_id'],$quote['period_start'],$quote['period_end'],$entry,$key,$hash,$i+1,json_encode($quote,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$a['id']]);$ids[]=$entry;
+            $this->audit($a,'finance.catalog.charged',$entry,1);
+        }
+        return $ids;
     }
     private function createEntryLocked(array $data,string $key,?array $admissionActor=null,?bool &$wasCreated=null):string
     {

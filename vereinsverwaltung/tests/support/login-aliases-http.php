@@ -31,6 +31,11 @@ if($app==='native') {
 // Only the verified loopback transport supplies the deployment context.
 // The real ProductionSite controller, account/session guards and actions run below.
 foreach(['VEREIN_MODE'=>'production','VEREIN_ALLOWED_HOSTS'=>'own-login-aliases.example.invalid','VEREIN_CLUB'=>$fixture['club']]as$key=>$value)putenv($key.'='.$value);
+// The account alias now opens the real manager. Bind its second connection
+// to the same disposable loopback database as the native sign-in controller.
+putenv('VEREIN_DATABASE=mysql:host=127.0.0.1;port=13371;dbname='.$config['database'].';charset=utf8mb4');
+putenv('VEREIN_DATABASE_USER='.$config['username']);
+putenv('VEREIN_DATABASE_PASSWORD='.$config['password']);
 putenv('KULTURHUS_LOCAL_DEMO');
 $_SERVER['HTTP_HOST']='own-login-aliases.example.invalid';
 $_SERVER['HTTPS']='on';

@@ -4,6 +4,8 @@ namespace Kulturhus\Native\Language;
 final class MemberCatalogueMessages
 {
     public const ENGLISH=[
+        'Beitragsjahr'=>'Membership fee year',
+        'Jahr anzeigen'=>'Show year',
         'Seite öffnen'=>'Open page',
         'Geburtsdatum'=>'Date of birth',
         'Frühere Mitgliedsnummer'=>'Previous membership number',

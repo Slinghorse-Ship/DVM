@@ -75,7 +75,14 @@ try{
     for($i=0;$i<40;$i++){if($request('/website-document/'.$id)['status']!==0)break;usleep(50000);}
     $r=$request('/website-document/'.$id);
     check($r['status']===200&&$r['body']===$a,'actual installed public controller returns exact anonymous PDF bytes');
-    foreach(['/verein/satzung/','/site/verein/satzung']as$path){$pageResponse=$request($path);check($pageResponse['status']===200&&str_contains(html_entity_decode($pageResponse['body'],ENT_QUOTES|ENT_HTML5,'UTF-8'),'Eigene Unterüberschrift')&&str_contains($pageResponse['body'],'/website-document/'.$id),'actual original statute-page route supports own structured content and PDF links '.$path);}
+    $alias=$request('/site/verein/satzung');
+    check($alias['status']===301 && ($alias['headers']['location']??null)==='/verein/satzung/' && $alias['body']==='',
+        'legacy statute URL redirects only to the local public statute page');
+    $pageResponse=$request($alias['headers']['location']);
+    check($pageResponse['status']===200
+        && str_contains(html_entity_decode($pageResponse['body'],ENT_QUOTES|ENT_HTML5,'UTF-8'),'Eigene Unterüberschrift')
+        && str_contains($pageResponse['body'],'/website-document/'.$id),
+        'canonical statute page retains structured content and the original PDF link');
     check(($r['headers']['content-type']??'')==='application/pdf'&&str_starts_with($r['headers']['content-disposition']??'','attachment;'),'actual HTTP response is an explicit PDF download');
     check(($r['headers']['cache-control']??'')==='private, no-store'&&($r['headers']['x-content-type-options']??'')==='nosniff'&&str_contains($r['headers']['content-security-policy']??'','sandbox'),'actual HTTP prevents persistent cache and inline script execution');
     $head=$request('/website-document/'.$id,'HEAD');check($head['status']===200&&$head['body']===''&&(int)$head['headers']['content-length']===strlen($a),'actual HEAD returns exact original length with no PDF body');

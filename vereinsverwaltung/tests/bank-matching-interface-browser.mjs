@@ -9,8 +9,13 @@ const go=(page,url)=>page.goto(url,{waitUntil:'domcontentloaded'});
 const bank=(origin,query={})=>origin+'/vereinsverwaltung/?'+new URLSearchParams({view:'finance',tab:'bank',...query});
 async function login(page,origin,role,locale){
  await go(page,origin+'/login');await page.locator('[name=email]').fill(fixture.accounts[role].email);await page.locator('[name=password]').fill(fixture.password);
- await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login'),page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
- await page.waitForFunction(()=>!document.querySelector('form [name=operation][value=login]')&&document.querySelector('main')&&!/^\/login\/?$/.test(location.pathname));
+ await Promise.all([
+  page.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login'),
+  page.waitForURL(u=>u.origin===origin&&!/^\/login\/?$/.test(u.pathname),{waitUntil:'domcontentloaded'}),
+  page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).press('Enter')
+ ]);
+ await page.locator('main').first().waitFor({state:'attached'});
+ check(await page.locator('form [name=operation][value=login]').count()===0,'signed in after the login navigation');
  await go(page,origin+'/account?section=language');const form=page.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),form.getByRole('button').click()]);
 }
 async function fit(page,label){
@@ -29,6 +34,9 @@ async function submit(page,action,button){
  const matches=r=>r.method()==='POST'&&new URLSearchParams(r.postData()||'').get('action')===action;
  const request=page.waitForRequest(matches),response=page.waitForResponse(r=>matches(r.request())),loaded=activeJs?Promise.resolve():page.waitForNavigation({waitUntil:'domcontentloaded'});
  await button.press('Enter');const [sent]=await Promise.all([request,response,loaded]);if(activeJs)await page.waitForFunction(value=>!document.querySelector('[data-own-matching-submit="'+value+'"]'),nonce);
+ // The old form can disappear before deferred validation and focus handlers run.
+ // Wait for the new document before entering the next amount and pressing Enter.
+ await page.waitForLoadState('load');
  return new URLSearchParams(sent.postData());
 }
 const original=page=>page.locator('[data-finance-match-form]');
@@ -39,7 +47,13 @@ async function receiptSearch(page,query,en){
  const field=page.locator('[name=match_q]:not([type=hidden])');await field.fill(query);const form=field.locator('xpath=ancestor::form[1]');await Promise.all([page.waitForURL(u=>u.searchParams.get('match_q')===query),form.getByRole('button',{name:en?'Search':'Suchen',exact:true}).click()]);
 }
 async function ownSearch(page,id,en){
- const field=page.locator('[name=own_q]:not([type=hidden])');const disclosure=field.locator('xpath=ancestor::details[1]');if(await disclosure.getAttribute('open')===null)await disclosure.locator('summary').first().click();await field.fill(id);const form=field.locator('xpath=ancestor::form[1]');await Promise.all([page.waitForURL(u=>u.searchParams.get('own_q')===id),form.getByRole('button',{name:en?'Search counterpart movements':'Gegenumsätze suchen',exact:true}).click()]);
+ const source=new URL(page.url()).searchParams.get('transaction');
+ const field=page.locator('[name=own_q]:not([type=hidden])');
+ check(await field.count()===0,'closed account search has no hidden results');
+ await page.locator('#own-movement a.bank-match-link').click();
+ await field.waitFor();
+ check(new URL(page.url()).searchParams.get('transaction')===source,'own-account picker retains this movement');
+ await field.fill(id);const form=field.locator('xpath=ancestor::form[1]');await Promise.all([page.waitForURL(u=>u.searchParams.get('own_q')===id),form.getByRole('button',{name:en?'Search counterpart movements':'Gegenumsätze suchen',exact:true}).click()]);
 }
 async function exactRetry(context,origin,query,params,source){
  const response=await context.request.post(bank(origin,query),{form:Object.fromEntries(params),maxRedirects:0});check(response.status()===303&&new URL(response.headers().location,origin).searchParams.get('transaction')===source,'exact accepted actual form rereads the same original outcome without another movement');
@@ -52,7 +66,28 @@ try{
   const context=await browser.newContext({javaScriptEnabled:profile.js,viewport:{width:390,height:1000},hasTouch:true,serviceWorkers:'block',extraHTTPHeaders:{'X-Owned-Bank-Matching-Client':String(index+1)}});await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(external++,route.abort()));
   const page=await context.newPage();activePage=page;page.on('pageerror',e=>errors.push(e.message));await login(page,origin,'admin',profile.locale);
   const scope={account:fixture.data.bank,bank_page:'2',bank_from:'2021-06-01',bank_to:'2021-06-01',bank_direction:'income',bank_amount:'100,00'};const result={allocations:[]};
-  stage=profile.tag+' receipt';await go(page,bank(origin,{...scope,transaction:data.receipt_source}));await receiptSearch(page,data.receipt_number,en);
+  stage=profile.tag+' receipt';
+  const started=performance.now();
+  await go(page,bank(origin,{...scope,transaction:data.receipt_source}));
+  await page.locator('[name=match_q]:not([type=hidden])').click({trial:true});
+  console.log(JSON.stringify({profile:profile.tag,matchSearchReadyMs:Math.round(performance.now()-started)}));
+  check(await page.locator('script[src*="photo-editor.js"],script[src*="live-uploads.js"],script[src*="native-richtext.js"]').count()===0,'matching opens without unrelated editors');
+  check(await page.locator('script[src*="settings.js"]').count()===1,'finance read-only controls remain available');
+  const currentDues=page.locator('.bank-dues-links a[href*="dues_panel=current"]');
+  check(await currentDues.count()===1 && await page.locator('[name=payer_choice],[name=past_payer]').count()===0,'ordinary receipts load no hidden member lists');
+  check((await currentDues.innerText()).includes(en?'Match a membership fee':'Mitgliedsbeitrag zuordnen'),'localized link to membership fees');
+  await currentDues.click();
+  const payer=page.locator('#bank-dues[open] [name=payer_choice]');
+  await payer.waitFor({state:'attached'});
+  check((await payer.textContent()).includes('Synthetic Payer') && new URL(page.url()).searchParams.get('bank_page')==='2','member choices open on the original filtered movement');
+  await go(page,bank(origin,{...scope,transaction:data.receipt_source}));
+  const formerDues=page.locator('.bank-dues-links a[href*="dues_panel=former"]');
+  check((await formerDues.innerText()).includes('2021'),'previous contribution year remains visible');
+  await formerDues.click();
+  await page.locator('#bank-former[open] [name=past_payer]').waitFor({state:'attached'});
+  check(await page.locator('#bank-former [name=transaction_id]').inputValue()===data.receipt_source,'former member form keeps the exact original');
+  await go(page,bank(origin,{...scope,transaction:data.receipt_source}));
+  await receiptSearch(page,data.receipt_number,en);
   let form=page.locator('form:has([name=entry_id][value="'+data.receipt+'"])[method=post]');await form.locator('[name=amount]').fill('30,007');const firstKey=await form.locator('[name=request_key]').inputValue();await submit(page,'allocate',form.getByRole('button',{name:en?'Allocate':'Zuordnen',exact:true}));
   check(await original(page).locator('[name=amount]').inputValue()==='30,007'&&await original(page).locator('[name=request_key]').inputValue()===firstKey,'actual failed receipt amount keeps its whole invalid input and original key');
   await original(page).locator('[name=amount]').fill('30,00');await page.locator('[name=match_q]:not([type=hidden])').fill('No actual matching receipt '+profile.tag);const implicit=await submit(page,'allocate',page.locator('[name=match_q]:not([type=hidden])'));check(implicit.get('match_move')==='all:search','implicit Enter in the retained search runs only whole-form browsing');

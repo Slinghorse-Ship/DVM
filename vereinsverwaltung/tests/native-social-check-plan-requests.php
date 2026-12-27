@@ -57,7 +57,10 @@ Db::run($db,"DELETE FROM native_grants WHERE actor_id='admin' AND module='social
 $deny(fn()=>$service->review('meta',$key),'current manage permission is required even for an old original');
 Db::run($db,"INSERT INTO native_grants VALUES('admin','social','manage')");
 $check($service->review('meta',$key)===$accepted,'a fresh pure lookup observes restored current authority');
-$db->beginTransaction();try{$deny(fn()=>$service->save(bin2hex(random_bytes(16)),$input('meta')),'a schedule change refuses an unrelated outer transaction');$check($db->inTransaction(),'refusing an outer transaction does not roll back the caller');}finally{$db->rollBack();}
+$db->beginTransaction();try{
+ $deny(fn()=>$service->history('meta'),'ordinary outer transaction cannot supply schedule history');
+ $deny(fn()=>$service->review('meta',bin2hex(random_bytes(16))),'ordinary outer transaction cannot supply a schedule receipt');
+ $deny(fn()=>$service->save(bin2hex(random_bytes(16)),$input('meta')),'a schedule change refuses an unrelated outer transaction');$check($db->inTransaction(),'refusing an outer transaction does not roll back the caller');}finally{$db->rollBack();}
 
 final class OwnPlanCommitPdo extends PDO
 {

@@ -409,8 +409,10 @@ final class Site
         unset($link);
         return $this->languages&&isset($this->identity['language'])?$this->languages->navigation($links,$this->identity['language']):$links;
     }
-    private function publicAddress(string $path):string
+    private function publicAddress(string $path, array $direct):string
     {
+        $link=$direct['/site/'.$path]??null;
+        if ($link!==null) return $this->routes->transport->absolute($link['path'],$link['https']);
         if($this->routes!==null){$resolved=$this->routes->resolve('/site/'.$path);if($resolved->context!==null)return $this->routes->transport->absolute($this->routes->pageLink($resolved->context,1),$resolved->context->policy->definition['https']==='https');}
         return $this->origin.'/site/'.$path;
     }
@@ -422,23 +424,27 @@ final class Site
                 '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">';
             for ($offset = 0; ; $offset += 100) {
                 $batch = $this->pages->publicList(100, $offset);
-                foreach ($batch as $p) {
-                    if ($p["noindex"] || in_array($p['slug'],['mitglied-werden','newsletter','search','suche'],true)) {
-                        continue;
-                    }
+                $visible=array_filter($batch,static fn(array $p)=>!$p['noindex'] &&
+                    !in_array($p['slug'],['mitglied-werden','newsletter','search','suche'],true));
+                $alternates=$this->languages?->sitemapAlternates($visible)??[];
+                $paths=array_column($visible,'slug');
+                foreach($alternates as $translations) array_push($paths,...$translations);
+                $direct=$this->routes?->directLinks(array_map(static fn(string $slug)=>'/site/'.$slug,$paths))??[];
+                foreach ($visible as $p) {
+                    $address=$this->publicAddress($p['slug'],$direct);
                     $lastmod = (new \DateTimeImmutable(
                         $p["published_at"],
                         new \DateTimeZone("UTC"),
                     ))->format(DATE_ATOM);
                     $xml .=
                         "<url><loc>" .
-                        Html::e($this->publicAddress($p["slug"])) .
+                        Html::e($address) .
                         "</loc><lastmod>" .
                         Html::e($lastmod) .
                         "</lastmod></url>";
-                    foreach($this->languages?->sourceContext($p)['alternates']??[]as$path){
+                    foreach($alternates[$p['id']]??[] as $path){
                         if($path===$p['slug'])continue;
-                        $xml.='<url><loc>'.Html::e($this->publicAddress($path)).'</loc></url>';
+                        $xml.='<url><loc>'.Html::e($this->publicAddress($path,$direct)).'</loc></url>';
                     }
                 }
                 if (count($batch) < 100) {

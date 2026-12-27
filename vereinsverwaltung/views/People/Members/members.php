@@ -30,8 +30,8 @@ require __DIR__.'/people-navigation.php';
 <?php endif ?>
 <form method="get" class="filter-form" data-dues-year>
  <?php foreach($base as $key=>$value)if($key!=='dues_year')echo hidden($key,(string)$value); ?>
- <label>Beitragsjahr <input type="number" inputmode="numeric" class="form-control" name="dues_year" min="2000" max="<?= $currentYear+1 ?>" value="<?= $duesYear ?>" required></label>
- <button class="btn btn-outline theme-secondary">Jahr anzeigen</button>
+ <label><?= e($memberText('Beitragsjahr')) ?> <input type="number" inputmode="numeric" class="form-control" name="dues_year" min="2000" max="<?= $currentYear+1 ?>" value="<?= $duesYear ?>" required></label>
+ <button class="btn btn-outline theme-secondary"><?= e($memberText('Jahr anzeigen')) ?></button>
  <?php if($finance->canWrite()): ?><a class="btn btn-outline theme-secondary" href="<?= e(url(['view'=>'finance','tab'=>'bank','dues_review'=>1,'dues_filter'=>$duesYear])) ?>">Zahlungseingänge <?= $duesYear ?> prüfen</a><?php endif ?>
  <small>„Ungeklärt“ bedeutet, dass der Jahresbeleg fehlt. Eine Familienzahlung gilt für alle zugehörigen Mitglieder.</small>
 </form>

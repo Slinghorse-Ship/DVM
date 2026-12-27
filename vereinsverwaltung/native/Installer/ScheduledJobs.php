@@ -43,6 +43,7 @@ final class ScheduledJobs
             ['press', 'Freigegebene Pressemitteilungen versenden', '* * * * *', 'native-delivery-worker.php', ['--press', '--send'], 'Pressepostfach und ursprüngliche Versandfreigaben erforderlich.'],
             ['billing', 'Fällige Tarifabrechnungen vorbereiten', '*/5 * * * *', 'native-delivery-worker.php', ['--catalog-billing'], 'Verantwortlichen mit aktuellen Finanzrechten für die Tarifabrechnung einrichten.'],
             ['bank', 'Bankumsätze abrufen', '*/5 * * * *', 'native-delivery-worker.php', ['--fints'], 'FinTS-Verbindung, Abruffreigabe und Verantwortlicher mit aktuellen Finanzrechten erforderlich. Bankfreigaben erfolgen weiterhin im Bankdialog.'],
+            ['sumup', 'SumUp-Verkäufe abholen', '* * * * *', 'native-sumup-worker.php', [], 'Liest nach Freigabe Verkäufe und Z-Dateien. Optionaler Abgleich bestätigter Umsätze mit vorhandenen Bankgutschriften. Löst keine Zahlungen aus.'],
             ['system', 'Fällige Systemaufgaben ausführen', '* * * * *', 'native-system-worker.php', [], 'Die gewünschten Aufgaben unter Einstellungen → Systemverwaltung aktivieren.'],
             ['status', 'Verbindungsstatus prüfen', '*/5 * * * *', 'service-status-worker.php', [], 'Automatische Prüfung unter Einstellungen → Systemstatus aktivieren.'],
         ];
@@ -50,8 +51,8 @@ final class ScheduledJobs
         foreach ($rows as [$id, $label, $schedule, $entry, $options, $requires]) {
             $script = $target . '/app/vereinsverwaltung/bin/' . $entry;
             $arguments = [$php, $script, '--config=' . $target . '/private/worker.php', ...$options];
-            // The two dedicated workers deliberately accept their exact two-argument config form.
-            if ($id === 'system' || $id === 'status') $arguments = [$php, $script, '--config', $target . '/private/worker.php'];
+            // Dedicated workers deliberately accept their exact two-argument config form.
+            if (in_array($id,['system','status','sumup'],true)) $arguments = [$php, $script, '--config', $target . '/private/worker.php'];
             $command = implode(' ', array_map(self::quote(...), $arguments));
             // cron interprets percent signs before the shell, including inside shell quotes.
             $cronCommand = str_replace('%', '\\%', $command);

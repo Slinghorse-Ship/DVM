@@ -82,6 +82,14 @@ final class Catalog
             Db::run($this->db,'INSERT INTO native_language_preferences (club_id,actor_id,locale) VALUES (?,?,?) ON DUPLICATE KEY UPDATE locale=VALUES(locale)',[$actor['club_id'],$actor['id'],$locale]);
         });
     }
+    public static function choiceLabel(array $language,string $locale):string
+    {
+        if ($language['code']==='de' && $language['label']==='Deutsch' && explode('-',$locale,2)[0]==='en') {
+            return 'German (Deutsch)';
+        }
+        return $language['label'];
+    }
+
     /** Interface packs are independent of publicly enabling another website language. */
     public function available():array
     {
@@ -135,16 +143,40 @@ final class Catalog
         }
         return ['locale'=>$locale,'messages'=>$messages];
     }
-    /** Only content controls for bounded editors; resolve the same live locale and overrides. */
-    public function contentMessages(?string $locale=null):array
+    private function contentChain(?string $locale):array
     {
         [$locale,$config]=$this->language($locale);$languages=array_column($config['languages'],null,'code');$chain=[];$next=$locale;
         while($next!==null){if(isset($chain[$next])||count($chain)>20)throw new \DomainException('Ungültiger Sprachpaketrückfall.');$chain[$next]=true;$next=$languages[$next]['fallback']??null;}
+        return [$languages,array_reverse(array_keys($chain))];
+    }
+
+    /** Resolve one action notice without building every editor label. */
+    public function contentNotice(string $source,?string $locale=null):string
+    {
+        if (!isset(ContentMessages::ENGLISH[$source])) throw new \InvalidArgumentException('Unbekannter Oberflächentext.');
+        [$languages,$chain]=$this->contentChain($locale);
+        $key=ContentMessages::key($source);
+        $value=$source;
+        foreach ($chain as $code) {
+            $value=match(explode('-',$code,2)[0]){
+                'de'=>$source,
+                'en'=>ContentMessages::ENGLISH[$source],
+                default=>$value,
+            };
+            $value=$languages[$code]['messages'][$key]??$value;
+        }
+        return $value;
+    }
+
+    /** Only content controls for bounded editors; resolve the same live locale and overrides. */
+    public function contentMessages(?string $locale=null):array
+    {
+        [$languages,$chain]=$this->contentChain($locale);
         // Editors on the same page share only the fixed labels. Resolve the
         // user's current language and each club's overrides on every call.
         static $installed=[];
         $messages=$installed['de']??=self::contentDefaults('de');
-        foreach(array_reverse(array_keys($chain))as$code){
+        foreach($chain as $code){
             $base=explode('-',$code,2)[0];
             // Installed packs contain identical keys. A built-in fallback
             // replaces all earlier labels, including any previous overrides.

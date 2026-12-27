@@ -7,6 +7,28 @@ $db=TestSupport::db();$ids=TestSupport::seed($db);$n=0;
 function ck(bool $ok,string $label):void {global $n;if(!$ok)throw new RuntimeException($label);$n++;echo "PASS $label\n";}
 function denied(callable $f,string $label):void {try{$f();}catch(DomainException){ck(true,$label);return;}throw new RuntimeException($label);}
 ck((int)$db->query('SELECT @@SESSION.sql_log_bin')->fetchColumn()===0,'isolated fixture connection does not retain synthetic data in server binary logs');
+// Database and resource scope are independent, even with identical test club IDs.
+$key='event-source:'.bin2hex(random_bytes(16));
+$peer=TestSupport::db();
+$otherSchema='kh_native_'.bin2hex(random_bytes(12));
+$db->exec('CREATE DATABASE `'.$otherSchema.'`');
+try {
+    ck(Db::acquireLock($db,$key),'first worker takes its own lock');
+    ck(!Db::acquireLock($peer,$key),'same database and operation cannot run twice');
+    ck(Db::acquireLock($peer,$key.'-other'),'independent operations can overlap');
+    Db::releaseLock($peer,$key.'-other');
+    $peer->exec('USE `'.$otherSchema.'`');
+    ck(Db::acquireLock($peer,$key),'different database with identical club and operation remains independent');
+    Db::releaseLock($peer,$key);
+    $peer=TestSupport::db();
+    ck(!Db::acquireLock($peer,$key),'other database release leaves first worker protected');
+    Db::releaseLock($db,$key);
+    ck(Db::acquireLock($peer,$key),'next worker succeeds after release');
+    Db::releaseLock($peer,$key);
+} finally {
+    $peer=null;
+    $db->exec('DROP DATABASE `'.$otherSchema.'`');
+}
 $evidenceOne=TestSupport::evidenceDirectory();$evidenceTwo=TestSupport::evidenceDirectory();
 ck($evidenceOne!==$evidenceTwo&&is_dir($evidenceOne)&&is_dir($evidenceTwo),'separate private evidence folders never replace an earlier run');
 ck((fileperms($evidenceOne)&0077)===0&&(fileperms($evidenceTwo)&0077)===0,'test evidence folders deny access to other operating-system users');

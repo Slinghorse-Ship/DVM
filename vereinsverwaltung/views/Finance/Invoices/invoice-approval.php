@@ -29,36 +29,36 @@ if(!$bookedDebit&&input($_GET,'candidate')!==''&&$r['status']==='open'&&$r['rema
  }catch(DomainException){}
 }
 ?>
-<section class="card" id="invoice-approval"><h2><?= $chosenExpense?'Beleg zur vorhandenen Zahlung':($approval['status']==='paid'?'Zahlung und Belege':e($approvalText('Rechnung prüfen'))) ?></h2>
+<section class="card" id="invoice-approval"><h2><?=e($approvalText($chosenExpense?'Beleg zur vorhandenen Zahlung':($approval['status']==='paid'?'Zahlung und Belege':'Rechnung prüfen')))?></h2>
 <?php if($bookedDebit):
 $activeClaim=isset($reimbursement)&&$reimbursement['state']!=='cancelled'?$reimbursement:null;
 $matchesClaim=!$activeClaim||($activeClaim['amount_cents']==$r['amount_cents']&&mb_strtolower(trim($activeClaim['contact_name']))===mb_strtolower(trim($bookedDebit['counterparty'])));
 ?>
 <p><strong><?= e(euro(abs((int)$bookedDebit['cents'])).' · '.$bookedDebit['counterparty']) ?></strong>
 <br><?= e(dateDe($bookedDebit['booked_on']).' · '.$bookedDebit['account_name']) ?></p>
-<?php if(input($_POST,'booked_debit')==='1'&&!empty($error)): ?><p class="error" role="alert">Zuordnung fehlgeschlagen. <?= e($error) ?></p><?php endif ?>
-<?php if(!$finance->canWrite()): ?><p>Für die Zuordnung fehlen dir die Schreibrechte.</p>
-<?php elseif(!$matchesClaim): ?><p class="notice">Der Empfänger oder Betrag passt nicht zur privaten Erstattung. <a href="#reimbursement">Erstattung prüfen</a>.</p>
-<?php elseif($activeClaim&&!$approvalService->canApprove()): ?><p>Für die Erstattung ist die Berechtigung der Kassenführung oder des Vorstands erforderlich.</p>
+<?php if(input($_POST,'booked_debit')==='1'&&!empty($error)): ?><p class="error" role="alert"><?=e($approvalText('Zuordnung fehlgeschlagen.'))?> <?= e($error) ?></p><?php endif ?>
+<?php if(!$finance->canWrite()): ?><p><?=e($approvalText('Für die Zuordnung fehlen dir die Schreibrechte.'))?></p>
+<?php elseif(!$matchesClaim): ?><p class="notice"><?=e($approvalText('Der Empfänger oder Betrag passt nicht zur privaten Erstattung.'))?> <a href="#reimbursement"><?=e($approvalText('Erstattung prüfen'))?></a>.</p>
+<?php elseif($activeClaim&&!$approvalService->canApprove()): ?><p><?=e($approvalText('Für die Erstattung ist die Berechtigung der Kassenführung oder des Vorstands erforderlich.'))?></p>
 <?php else: ?>
-<p>Schon abgebucht. Die Zuordnung verändert den Buchsaldo nicht und löst keine Zahlung aus.</p>
+<p><?=e($approvalText('Schon abgebucht. Die Zuordnung verändert den Buchsaldo nicht und löst keine Zahlung aus.'))?></p>
 <form method="post"><?= csrf().hidden('action','allocate').hidden('booked_debit','1').hidden('entry_id',$r['id']).hidden('entry_version',$r['version']).hidden('transaction_id',$bookedDebit['id']).hidden('transaction_version',$bookedDebit['version']).hidden('claim_id',$activeClaim['id']??'').hidden('claim_version',$activeClaim['version']??0).hidden('request_key',bin2hex(random_bytes(16))) ?>
-<button class="btn btn-solid theme-primary">Vorhandene Zahlung zuordnen<?= $activeClaim?' und Erstattung abschließen':'' ?></button></form>
+<button class="btn btn-solid theme-primary"><?=e($approvalText($activeClaim?'Vorhandene Zahlung zuordnen und Erstattung abschließen':'Vorhandene Zahlung zuordnen'))?></button></form>
 <?php endif ?>
-<a href="<?= e(url(bankTransactionContext($bookedDebit['id'],$_GET))) ?>">Zum Bankumsatz</a>
+<a href="<?= e(url(bankTransactionContext($bookedDebit['id'],$_GET))) ?>"><?=e($approvalText('Zum Bankumsatz'))?></a>
 <?php require __DIR__.'/expense-evidence.php'; ?>
 </section><?php return;elseif($chosenExpense): ?>
-<div class="notice"><strong>Schon abgebucht · <?= e(euro(abs((int)$chosenExpense['cents']))) ?></strong>
+<div class="notice"><strong><?=e($approvalText('Schon abgebucht'))?> · <?= e(euro(abs((int)$chosenExpense['cents']))) ?></strong>
 <p><?= e(dateDe($chosenExpense['booked_on']).' · '.$chosenExpense['counterparty'].' · '.$chosenExpense['account_name']) ?></p>
 <?php if($approval['status']!=='approved'): ?>
-<p>1. Rechnung mit der Abbuchung vergleichen und freigeben. 2. Den Beleg mit dieser Abbuchung verbinden. Es wird nichts überwiesen.</p>
+<p><?=e($approvalText('1. Rechnung mit der Abbuchung vergleichen und freigeben. 2. Den Beleg mit dieser Abbuchung verbinden. Es wird nichts überwiesen.'))?></p>
 <?php elseif($chosenExpense['remaining_cents']===$r['remaining_cents']&&$finance->canWrite()): ?>
 <form method="post"><?= csrf().hidden('action','allocate').hidden('entry_id',$r['id']).hidden('entry_version',$r['version']).hidden('transaction_id',$chosenExpense['id']).hidden('transaction_version',$chosenExpense['version']).hidden('amount',\Kulturhus\Verein\Finance::decimal((int)$r['remaining_cents'])).hidden('return_to','entry').hidden('request_key',bin2hex(random_bytes(16))) ?>
-<button class="btn btn-solid theme-primary"><?= e(euro((int)$r['remaining_cents'])) ?> diesem Beleg zuordnen</button>
-<p>Der Buchsaldo bleibt gleich.</p></form>
+<button class="btn btn-solid theme-primary"><?=e($approvalText('{amount} diesem Beleg zuordnen',['amount'=>euro((int)$r['remaining_cents'])]))?></button>
+<p><?=e($approvalText('Der Buchsaldo bleibt gleich.'))?></p></form>
 <?php elseif($finance->canWrite()): ?>
-<p>Der Betrag der Abbuchung weicht vom offenen Rechnungsbetrag ab. Ordnen Sie nur den Anteil für diese Rechnung zu.</p>
-<a class="btn btn-outline theme-secondary" data-match-selected href="<?=e(url(receiptPaymentContext($r['id'],$_GET)))?>#invoice-payment">Teilbetrag zuordnen</a>
+<p><?=e($approvalText('Der Betrag der Abbuchung weicht vom offenen Rechnungsbetrag ab. Ordnen Sie nur den Anteil für diese Rechnung zu.'))?></p>
+<a class="btn btn-outline theme-secondary" data-match-selected href="<?=e(url(receiptPaymentContext($r['id'],$_GET)))?>#invoice-payment"><?=e($approvalText('Teilbetrag zuordnen'))?></a>
 <?php endif ?>
 </div>
 <?php endif ?><p class="invoice-approval-status"><strong><?=e($approvalText($approvalStatuses[$approval['status']]))?></strong></p>

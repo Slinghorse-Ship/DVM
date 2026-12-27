@@ -27,7 +27,18 @@ try{
     await form.getByLabel('Korrekturdatum',{exact:true}).fill('2020-06-02');await form.getByLabel('Vorhandene Zahlung suchen',{exact:true}).fill(data.actual);await form.getByRole('button',{name:'Zahlungen suchen',exact:true}).click();await page.locator('[data-bank-import-candidate-search="'+data.actual+'"]').waitFor();form=page.locator('#bank-import-decision');
     check(await form.getByLabel('Korrektur begründen',{exact:true}).inputValue()===reason&&await form.getByLabel('Korrekturdatum',{exact:true}).inputValue()==='2020-06-02'&&await form.getByLabel('Korrekturart',{exact:true}).inputValue()==='duplicate','read-only correction candidate search retains whole intention');
     await form.locator('[name=choose_transaction][value="'+data.actual+'"]').click();await page.locator('[data-bank-import-selected="'+data.actual+'"]').waitFor();form=page.locator('#bank-import-decision');
-    await form.getByLabel('Korrekturseite',{exact:true}).fill('999999');await form.getByRole('button',{name:'Korrekturseite anzeigen',exact:true}).click();form=page.locator('#bank-import-decision');check(await form.locator('[name=transaction]').inputValue()===data.actual&&await form.getByLabel('Korrektur begründen',{exact:true}).inputValue()===reason,'correction history paging preserves selected actual movement and full reason');
+    const historyPage=form.getByRole('combobox',{name:'Korrekturseite',exact:true});
+    check(await historyPage.locator('option').count()===1,'only the current correction page is available');
+    // Keep the stale-page regression even though the picker prevents typing this value.
+    await historyPage.evaluate(el=>el.add(new Option('999999','999999')));
+    await historyPage.selectOption('999999');
+    const stalePage=page.waitForRequest(r=>r.method()==='POST'&&new URLSearchParams(r.postData()||'').get('corrections_page')==='999999');
+    await form.getByRole('button',{name:'Korrekturseite anzeigen',exact:true}).click();
+    await stalePage;
+    await historyPage.locator('option[value="999999"]').waitFor({state:'detached'});
+    check(await historyPage.inputValue()==='1','correction pager shows the actual page after a stale submission');
+    form=page.locator('#bank-import-decision');
+    check(await form.locator('[name=transaction]').inputValue()===data.actual&&await form.getByLabel('Korrektur begründen',{exact:true}).inputValue()===reason,'correction history paging preserves selected actual movement and full reason');
    }
    await form.getByRole('button',{name:'Geprüfte Bankkorrektur speichern',exact:true}).click();await page.getByText('Korrekturart, Begründung und ausdrückliche Bestätigung prüfen.',{exact:true}).waitFor();form=page.locator('#bank-import-decision');check(await form.getByLabel('Korrektur begründen',{exact:true}).inputValue()===reason,'unconfirmed correction preserves original whole Unicode reason');
    await form.locator('[name=correction_confirm]').check();const originalKey=await form.locator('[name=correction_key]').inputValue();await form.locator('[name=record_version]').evaluate(e=>e.value='0');await form.getByRole('button',{name:'Geprüfte Bankkorrektur speichern',exact:true}).click();await page.getByText('Der Bankstand wurde inzwischen geändert. Aktuellen Stand prüfen und anschließend gesondert bestätigen.',{exact:true}).waitFor();form=page.locator('#bank-import-decision');

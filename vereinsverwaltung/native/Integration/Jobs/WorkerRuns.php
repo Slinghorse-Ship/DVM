@@ -3,7 +3,7 @@ namespace Kulturhus\Native\Integration\Jobs;
 
 use PDO;
 use Kulturhus\Native\Integration\ManagerClub;
-use Kulturhus\Native\Shared\{Access, Db};
+use Kulturhus\Native\Shared\{Access, Db, OperationalHistory};
 
 /** Operational metadata only; recipient addresses, payloads, tokens and errors are never persisted. */
 final class WorkerRuns
@@ -39,14 +39,44 @@ final class WorkerRuns
         $summary = [];
         if ($result !== null) {
             if (isset($result['bank_sync'])) {
-                $summary['bank_sync'] = ['status' => $result['bank_sync']['status'] ?? 'needs_review', 'rows' => max(0, (int) ($result['bank_sync']['rows'] ?? 0)), 'counts' => []];
+                $state = $result['bank_sync']['status'] ?? null;
+                $summary['bank_sync'] = ['status' => in_array($state, ['disabled','busy','checked','needs_review'], true) ? $state : 'needs_review', 'rows' => max(0, (int) ($result['bank_sync']['rows'] ?? 0)), 'counts' => []];
                 foreach (['complete', 'needs_auth', 'needs_setup', 'failed', 'skipped'] as $state) if (isset($result['bank_sync']['counts'][$state])) $summary['bank_sync']['counts'][$state] = max(0, (int) $result['bank_sync']['counts'][$state]);
             }
             if(isset($result['catalog_billing']))foreach(['billed','existing','paused','skipped']as$key)$summary['catalog_billing'][$key]=min(20,max(0,(int)($result['catalog_billing'][$key]??0)));
             if(isset($result['story_automation']))foreach(['prepared','review']as$key)$summary['story_automation'][$key]=min(20,max(0,(int)($result['story_automation'][$key]??0)));
-            if(isset($result['event_publication']))$summary['event_publication']=$result['event_publication'];
+            if (isset($result['event_publication'])) {
+                foreach (['prepared','review','updated','changes_pending'] as $key) {
+                    $summary['event_publication'][$key] = max(0, (int) ($result['event_publication'][$key] ?? 0));
+                }
+                $news = $result['event_publication']['event_news'] ?? null;
+                if (in_array($news, ['idle','sent','review','existing'], true)) {
+                    $summary['event_publication']['event_news'] = $news;
+                }
+            }
+            foreach (\Kulturhus\Native\Communication\Schema::MODULES as $module) {
+                if (in_array($module, $result['suggestions_review'] ?? [], true)) {
+                    $summary['suggestions_review'][] = $module;
+                }
+            }
+            if (in_array($result['newsletter_expiry']['status'] ?? null, ['review','failed'], true)) {
+                $summary['newsletter_expiry'] = $result['newsletter_expiry']['status'];
+            }
+            foreach (['review','failed'] as $state) {
+                $count = (int) ($result['event_drafts'][$state] ?? 0);
+                if ($count > 0) $summary['event_drafts'][$state] = $count;
+            }
+            foreach (['uncertain','blocked','unavailable'] as $state) {
+                $count = (int) ($result['original_jobs']['invoice_reminders'][$state] ?? 0);
+                if ($count > 0) $summary['invoice_reminders'][$state] = $count;
+            }
+            $contributions = $result['original_jobs']['contributions']['status'] ?? null;
+            if (in_array($contributions, ['retry','failed','paused'], true)) {
+                $summary['contributions'] = $contributions;
+            }
             if(isset($result['events'])){
-                $summary['events']=['source'=>$result['events']['source']??null,'counts'=>[]];
+                $source = $result['events']['source'] ?? null;
+                $summary['events']=['source'=>in_array($source,['facebook','eventbrite','local','both'],true) ? $source : null,'counts'=>[]];
                 foreach($result['events']['results']??[]as$row){$status=$row['status']??'';if(in_array($status,['draft','published','unchanged','conflict','cancelled','cancelled-conflict','duplicate-linked','duplicate-conflict','provider-failed'],true))$summary['events']['counts'][$status]=($summary['events']['counts'][$status]??0)+1;}
             }
             if(isset($result['mail_replies'])){
@@ -71,6 +101,12 @@ final class WorkerRuns
                 $summary[$name] = max(0, (int) ($result[$name] ?? 0));
             }
             $summary["deliveries"] = count($result["deliveries"] ?? []);
+            foreach ($result['deliveries'] ?? [] as $delivery) {
+                $state = $delivery['status'] ?? null;
+                if (in_array($state, ['blocked','failed','rejected','uncertain'], true)) {
+                    $summary['delivery_issues'][$state] = ($summary['delivery_issues'][$state] ?? 0) + 1;
+                }
+            }
             foreach(['ticket_mails','account_mails','factor_mails']as$kind)if(isset($result[$kind])&&is_array($result[$kind]))foreach(['sent','blocked','uncertain','held']as$state)$summary[$kind][$state]=min(20,max(0,(int)($result[$kind][$state]??0)));
             $summary["publications"] = [];
             foreach (
@@ -106,26 +142,22 @@ final class WorkerRuns
                 : (self::needsReview($result)
                     ? "needs_review"
                     : "completed");
-        Db::run(
+        $changed = Db::run(
             $db,
             "UPDATE native_worker_runs SET status=?,summary_json=?,finished_at=UTC_TIMESTAMP() WHERE club_id=? AND id=? AND status='running'",
             [$status, json_encode($summary, JSON_THROW_ON_ERROR), $club, $id],
         );
-        $old = Db::run(
-            $db,
-            "SELECT id FROM native_worker_runs WHERE club_id=? AND finished_at IS NOT NULL ORDER BY started_at DESC,id DESC LIMIT 1000,100",
-            [$club],
-        )->fetchAll(PDO::FETCH_COLUMN);
-        foreach ($old as $oldId) {
-            Db::run(
-                $db,
-                "DELETE FROM native_worker_runs WHERE club_id=? AND id=? AND finished_at IS NOT NULL",
-                [$club, $oldId],
-            );
+        if ($changed->rowCount() === 1) {
+            OperationalHistory::workers($db, $club);
         }
     }
     private static function needsReview(array $result): bool
     {
+        if (!empty($result['suggestions_review'])) return true;
+        if (($result['newsletter_expiry']['status'] ?? '') === 'review'
+            || ($result['event_drafts']['review'] ?? 0) > 0
+            || ($result['original_jobs']['invoice_reminders']['unavailable'] ?? 0) > 0) return true;
+        if (in_array($result['original_jobs']['contributions']['status'] ?? null, ['retry','paused'], true)) return true;
         if(($result['story_automation']['review']??0)>0||($result['event_publication']['review']??0)>0)return true;
         if(($result['catalog_billing']['paused']??0)>0)return true;
         foreach($result['events']['results']??[]as$row)if(str_contains($row['status']??'','conflict')||($row['status']??'')==='provider-failed'||($row['image']??'')==='failed')return true;
@@ -175,13 +207,13 @@ final class WorkerRuns
     }
     public static function listing(PDO $db, Access $access): array
     {
-        $access->require("website", "manage");
+        $club=$access->require("website", "manage")["club_id"];
         // The standalone editorial CMS has no manager jobs or worker schema.
-        if (ManagerClub::id($db, $access->club()) === null) return [];
+        if (ManagerClub::id($db, $club) === null) return [];
         return Db::run(
             $db,
             "SELECT status,modes_json,summary_json,started_at,finished_at FROM native_worker_runs WHERE club_id=? ORDER BY started_at DESC,id DESC LIMIT 30",
-            [$access->club()],
+            [$club],
         )->fetchAll();
     }
 }

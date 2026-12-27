@@ -34,6 +34,11 @@ try {
     Db::run($db,"INSERT INTO native_grants VALUES('admin','social','publish')");
     $imagePath=$images->file($ids[0])['path'];$original=file_get_contents($imagePath);file_put_contents($imagePath,'changed');
     handoffReject(fn()=>$service->complete($instagram['id'],1,$checks),'changed actual approved image bytes prevent completion');file_put_contents($imagePath,$original);
+    $oldKeyPath=getenv('KH_NATIVE_PRIVATE_KEY_FILE');
+    $keyPath=$root.'/private.key';
+    file_put_contents($keyPath,random_bytes(32));
+    chmod($keyPath,0600);
+    putenv('KH_NATIVE_PRIVATE_KEY_FILE='.$keyPath);
     $manager=new Manager($db,$access,$media,'synthetic-csrf');
     handoffReject(fn()=>$manager->action('social',['operation'=>'story-handoff-complete','id'=>$story['id'],'handoff_id'=>$instagram['id'],'handoff_version'=>1,'csrf'=>'wrong'],[]),'handoff UI mutations require the existing CSRF guard');
     $html=$manager->main('social',$story['id']);$dom=new DOMDocument();@$dom->loadHTML($html);$xpath=new DOMXPath($dom);
@@ -58,7 +63,8 @@ try {
     $db->exec("UPDATE native_schema_versions SET version=99 WHERE module='communication'");
     handoffReject(fn()=>SchemaRegistry::install($db),'future schema versions refuse downgrade');
     echo "$n native story handoff checks passed; real images and MySQL, no provider calls.\n";
-} finally {
+ } finally {
+    if(isset($oldKeyPath))putenv('KH_NATIVE_PRIVATE_KEY_FILE'.($oldKeyPath===false?'':'='.$oldKeyPath));
     $files=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
     foreach($files as $file){if($file->isDir())rmdir($file->getPathname());else unlink($file->getPathname());}rmdir($root);
 }

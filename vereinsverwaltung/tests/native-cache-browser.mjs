@@ -33,6 +33,17 @@ try{
  await page.goto(endpoint);await page.getByLabel('Bereich',{exact:true}).selectOption('website-html');await page.getByRole('button',{name:'Anzeigen',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('[data-cache-panel] article').length===1);check(await page.locator('[data-cache-panel] article').count()===1,'actual website cache appears in the same administrative listing');await page.getByRole('button',{name:'Bereich leeren',exact:true}).click();await page.locator('[data-cache-panel]').waitFor();const reloadedOriginal=await context.request.get(f.origin+'/cache-source');check(reloadedOriginal.status()===200&&await reloadedOriginal.text()===await publicOriginal.text(),'actual clear regenerates byte-identical published HTML without source changes');
  const anonymous=await browser.newContext();const denied=await anonymous.request.get(endpoint+'&cache_json=1',{maxRedirects:0});check(denied.status()===303,'anonymous session cannot inspect cache metadata');await anonymous.close();
  for(const role of['reader','editor','member']){const own=await client(true,{width:390,height:844},role);const denied=await own.context.request.get(endpoint+'&cache_json=1');check(denied.status()===403,'actual '+role+' session cannot inspect technical cache');const mutation=await own.context.request.post(endpoint,{headers:{Accept:'application/json'},form:{action:'cache-clear',csrf}});check(mutation.status()===403,'actual '+role+' session cannot clear the cache');await own.context.close();}
- await context.close();const plain=await client(false);await plain.page.goto(endpoint);await plain.page.getByRole('button',{name:'Abgelaufene entfernen',exact:true}).click();check(plain.page.url().includes('tab=cache')&&await plain.page.locator('[data-cache-panel]').count()===1,'actual no-JavaScript maintenance returns to the same working page');await plain.context.close();
+ await context.close();
+ const plain=await client(false);
+ await plain.page.goto(endpoint);
+ const [cleanup,redirect]=await Promise.all([
+  plain.page.waitForResponse(r=>r.request().method()==='POST'&&r.request().isNavigationRequest()),
+  plain.page.waitForResponse(r=>r.request().method()==='GET'&&r.request().isNavigationRequest()),
+  plain.page.getByRole('button',{name:'Abgelaufene entfernen',exact:true}).click()
+ ]);
+ await redirect.finished();
+ await plain.page.locator('[data-cache-panel]').waitFor({state:'visible'});
+ check(cleanup.status()===303&&redirect.status()===200&&new URL(redirect.url()).searchParams.get('tab')==='cache'&&await plain.page.locator('[data-cache-panel]').count()===1,'actual no-JavaScript maintenance returns to the same working page');
+ await plain.context.close();
  check(errors.length===0,'actual cache browser has no JavaScript errors');check(external===0,'actual cache browser makes no external provider request');const result={suite:'native-cache-browser',states,checks,external_requests:external,javascript_errors:errors,live_transport:false};await writeFile(f.data.result_file,JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
 }finally{await browser.close();}

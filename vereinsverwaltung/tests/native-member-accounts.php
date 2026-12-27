@@ -258,8 +258,79 @@ $deny(
     ),
     "constrained invitation authority cannot target a different member",
 );
+// A profile being edited must not change its queued invitation to a
+// permanent review. A second member can still get an account in this run.
+$waiting = $person("Waiting Person", "waiting@example.invalid", true);
+$other = $person("Other Person", "other-worker@example.invalid");
+foreach ([$waiting, $other] as $i => $contact) {
+    Db::run($db, "UPDATE manual_member_accounts SET created_at=? WHERE club_id=? AND contact_id=?",
+        ["1999-01-0".($i+1)."T00:00:00Z", "member-test", $contact]);
+}
+$locker = TestSupport::db();
+$delivered = [];
+$sendTest = static function (array $message) use (&$delivered): void {
+    $delivered[] = $message["to"];
+};
+$locker->beginTransaction();
+try {
+    Db::run($locker, "UPDATE contacts SET name='Uncommitted' WHERE club_id=? AND id=?", ["member-test",$waiting]);
+    $busy = $accounts->run("member-test","https://manager.example.invalid",$sendTest,2);
+    $check(
+        $busy === ["ready"=>1,"sent"=>0,"blocked"=>0,"held"=>1] && !$delivered && !$db->inTransaction()
+        && ManualMemberAccounts::status($db,"member-admin",$waiting)["state"] === "prepared"
+        && ManualMemberAccounts::status($db,"member-admin",$other)["state"] === "ready",
+        "busy profile remains queued and another member can proceed",
+    );
+} finally {
+    $locker->rollBack();
+}
+$later = $person("Later Person", "later-worker@example.invalid");
+Db::run($db, "UPDATE manual_member_accounts SET created_at='1999-01-03T00:00:00Z' WHERE club_id=? AND contact_id=?",
+    ["member-test", $later]);
+$locker->beginTransaction();
+try {
+    Db::run($locker, "SELECT contact_id FROM manual_member_accounts WHERE club_id=? AND contact_id=? FOR UPDATE",
+        ["member-test",$waiting])->fetch();
+    $busy = $accounts->run("member-test","https://manager.example.invalid",$sendTest,1);
+    $check(($busy["held"]??0)===1 && !$delivered && !$db->inTransaction(),
+        "a second worker leaves the claimed request alone");
+    $check($busy["ready"]===1 && ManualMemberAccounts::status($db,"member-admin",$later)["state"]==="ready"
+        && ManualMemberAccounts::status($db,"member-admin",$waiting)["mail_status"]==="pending",
+        "a completely busy batch refills only its unused slot and never repeats the claimed request");
+} finally {
+    $locker->rollBack();
+}
+$completed = $accounts->run("member-test","https://manager.example.invalid",$sendTest,1);
+$check($completed["sent"]===1 && $delivered===["waiting@example.invalid"]
+    && ManualMemberAccounts::status($db,"member-admin",$waiting)["mail_status"]==="sent",
+    "after rollback the next worker sends the waiting invitation exactly once");
+$db->beginTransaction();
+try {
+    $deny(fn()=>$accounts->run("member-test","https://manager.example.invalid",$sendTest),
+        "worker never delivers inside a caller-owned transaction");
+} finally {
+    $db->rollBack();
+}
+
 $notify = $person("Notify Person", "notify@example.invalid", true);
 $notified = $accounts->prepare("member-test", $notify);
+// No mail transport is available. An older prepared invitation must keep its
+// place for delivery without consuming the only slot for a new account.
+$local = $person("Offline Person", "offline@example.invalid", false);
+foreach ([$notify, $local] as $i => $contact) {
+    Db::run(
+        $db,
+        "UPDATE manual_member_accounts SET created_at=? WHERE club_id=? AND contact_id=?",
+        ["2000-01-0".($i+1)."T00:00:00Z", "member-test", $contact],
+    );
+}
+$offline = $accounts->run("member-test", "https://manager.example.invalid", null, 1);
+$check(
+    $offline === ["ready"=>1,"sent"=>0,"blocked"=>0] &&
+    ManualMemberAccounts::status($db,"member-admin",$local)["state"] === "ready" &&
+    ManualMemberAccounts::status($db,"member-admin",$notify)["mail_status"] === "pending",
+    "disabled mail leaves the pending delivery intact and prepares a later account",
+);
 $messages = [];
 $result = $accounts->run(
     "member-test",

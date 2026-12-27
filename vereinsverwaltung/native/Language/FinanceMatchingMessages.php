@@ -5,6 +5,8 @@ namespace Kulturhus\Native\Language;
 final class FinanceMatchingMessages
 {
     public const ENGLISH=[
+        'Mitgliedsbeitrag zuordnen'=>'Match a membership fee',
+        'Beitrag {year} für ein ehemaliges Mitglied zuordnen'=>'Match a former member’s fee for {year}',
         'Schon im Manager eingetragen?'=>'Already recorded in the manager?',
         'Vergleichen Sie Datum, Name und Betrag. Wenn Sie eine vorhandene Zahlung zuordnen, bleibt der Kontostand gleich.'=>'Compare date, name and amount. Matching an existing payment leaves the balance unchanged.',
         'Bereits bezahlt, aber die Zahlung fehlt im Manager'=>'Already paid, but the payment is missing in the manager',

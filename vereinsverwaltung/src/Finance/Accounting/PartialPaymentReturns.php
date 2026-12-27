@@ -37,11 +37,11 @@ trait PartialPaymentReturns
     /** A decision always uses physical current counter consumption, including other accepted parts. */
     private function partialReturnMoney(string $id):array
     {
-        $a=$this->actor();$t=$this->transactionDetail($id,true);$used=0;
-        $q=$this->db->prepare('SELECT cents,voided_at FROM finance_allocations WHERE club_id=? AND transaction_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);foreach($q as$row)if($row['voided_at']===null)$used+=(int)$row['cents'];
-        $q=$this->db->prepare('SELECT cents FROM finance_internal_movements WHERE club_id=? AND (outgoing_id=? OR incoming_id=?) AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id,$id]);foreach($q as$row)$used+=(int)$row['cents'];
-        if(self::excessReturnsAvailable($this->db)){$q=$this->db->prepare('SELECT cents FROM finance_excess_returns WHERE club_id=? AND (source_id=? OR returned_id=?) AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id,$id]);foreach($q as$row)$used+=(int)$row['cents'];}
-        $returns=PaymentFundingLedger::counter($this->db,$a['club_id'],$id,true);$used+=$returns['cents'];$t['allocated_cents']=$used;$t['remaining_cents']=abs((int)$t['cents'])-$used;$t['partial_return_cents']=$returns['cents'];
+        // The locking detail already accounts for allocations, movements,
+        // excess returns and partial returns. Keep the explicit overpayment check.
+        $t=$this->reviewedMovement($id,$returned);
+        $t['remaining_cents']=abs((int)$t['cents'])-(int)$t['allocated_cents'];
+        $t['partial_return_cents']=$returned;
         if($t['remaining_cents']<0)throw new DomainException('Die vorhandene Geldbewegung ist über ihren Betrag hinaus zugeordnet. Den ursprünglichen Stand prüfen lassen.',503);return $t;
     }
 
@@ -84,12 +84,42 @@ trait PartialPaymentReturns
     {
         $page=self::cataloguePage($page);if(!is_string($search))throw new DomainException('Ursprüngliche Zahlungssuche prüfen.',422);$search=self::field(['q'=>$search],'q',150);
         return $this->bankCatalogueRead(function()use($counter,$page,$search):array{
-            $a=$this->actor(true);$money=$this->partialReturnMoney($counter);if($money['id']!==$counter||$money['reversal_of']!==null||$money['reversed_on']!==null||!BankCounterpayments::actualMovement($this->db,$this->actorId,$counter,true))throw new DomainException('Eine tatsächliche vorhandene Rückzahlung öffnen.',409);
+            $a=$this->actor(true);
+            $money=$this->partialReturnMoney($counter);
+            // This catalogue excludes both sides of any reversal. For a locked
+            // original with neither side present, actualMovement always succeeds.
+            if($money['id']!==$counter||$money['reversal_of']!==null||$money['reversed_on']!==null)
+                throw new DomainException('Eine tatsächliche vorhandene Rückzahlung öffnen.',409);
             $remaining=PaymentFunding::remainingSql($this->db,'l');$where='l.club_id=? AND l.voided_at IS NULL AND t.id<>? AND t.reversal_of IS NULL AND returned.id IS NULL AND t.booked_on<=? AND '.($money['cents']>0?"t.cents<0 AND e.kind='expense'":"t.cents>0 AND e.kind<>'expense'")." AND e.status<>'cancelled' AND reversed.entry_id IS NULL AND $remaining>0";$args=[$a['club_id'],$counter,$money['booked_on']];
             if($search!==''){$where.=' AND LOCATE(LOWER(?),LOWER(CONCAT_WS(CHAR(10),l.id,t.id,t.booked_on,t.counterparty,t.description,e.display_number,e.description,e.counterparty,account.name)))>0';$args[]=$search;}
-            $from=' FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id JOIN finance_accounts account ON account.club_id=t.club_id AND account.id=t.account_id JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id LEFT JOIN finance_transactions returned ON returned.club_id=t.club_id AND returned.reversal_of=t.id LEFT JOIN finance_reversals reversed ON reversed.club_id=e.club_id AND reversed.entry_id=e.id WHERE '.$where;
-            $q=$this->db->prepare('SELECT COUNT(*)'.$from);$q->execute($args);$total=(int)$q->fetchColumn();$size=20;$pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);
-            $q=$this->db->prepare('SELECT l.id AS allocation_id,l.transaction_id,l.entry_id,l.cents AS original_cents,'.$remaining.' AS refundable_cents,t.booked_on,t.description AS transaction_description,t.counterparty,account.name AS account_name,e.display_number,e.description AS entry_description,e.amount_cents,EXISTS(SELECT 1 FROM finance_reimbursement_claims claim WHERE claim.club_id=e.club_id AND claim.entry_id=e.id AND claim.state<>\'cancelled\') AS private_reimbursement,'.PaymentFunding::paidSql($this->db,'e').' AS paid_cents'.$from.' ORDER BY t.booked_on DESC,t.id,l.id LIMIT '.$size.' OFFSET '.(($page-1)*$size));$q->execute($args);$rows=$q->fetchAll();
+            // Count and page the same eligible IDs in one statement. The account
+            // name is needed during selection only for a text search. Read balances,
+            // reimbursement flags and descriptions for at most 20 visible rows.
+            $accountJoin=$search!==''?'JOIN finance_accounts account ON account.club_id=t.club_id AND account.id=t.account_id':'';
+            $paid=PaymentFunding::paidSql($this->db,'e');
+            $eligible="eligible AS (
+                SELECT l.club_id,l.id,COUNT(*) OVER() AS candidate_count,
+                    ROW_NUMBER() OVER(ORDER BY t.booked_on DESC,t.id,l.id) AS position_no
+                FROM finance_allocations l
+                JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
+                $accountJoin
+                JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
+                LEFT JOIN finance_transactions returned ON returned.club_id=t.club_id AND returned.reversal_of=t.id
+                LEFT JOIN finance_reversals reversed ON reversed.club_id=e.club_id AND reversed.entry_id=e.id
+                WHERE $where
+            )";
+            $details="SELECT l.id AS allocation_id,l.transaction_id,l.entry_id,l.cents AS original_cents,
+                $remaining AS refundable_cents,t.booked_on,t.description AS transaction_description,
+                t.counterparty,account.name AS account_name,e.display_number,e.description AS entry_description,
+                e.amount_cents,EXISTS(SELECT 1 FROM finance_reimbursement_claims claim
+                    WHERE claim.club_id=e.club_id AND claim.entry_id=e.id AND claim.state<>'cancelled') AS private_reimbursement,
+                $paid AS paid_cents,v.candidate_count
+            FROM visible v
+            JOIN finance_allocations l ON l.club_id=v.club_id AND l.id=v.id
+            JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id
+            JOIN finance_accounts account ON account.club_id=t.club_id AND account.id=t.account_id
+            JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id";
+            ['rows'=>$rows,'total'=>$total,'size'=>$size,'page'=>$page,'pages'=>$pages]=$this->matchingPage($eligible,$details,$args,$page);
             return compact('rows','total','size','page','pages','search');
         });
     }
@@ -107,7 +137,7 @@ trait PartialPaymentReturns
     public function partialReturnHistory(string $transaction):array
     {
         return $this->bankCatalogueRead(function()use($transaction):array{
-            $a=$this->actor();$this->transactionDetail($transaction,true);if(!PaymentFunding::available($this->db))return [];
+            $a=$this->actor();$this->reviewedMovement($transaction);if(!PaymentFunding::available($this->db))return [];
             $q=$this->db->prepare('SELECT DISTINCT refund.id,refund.created_at FROM finance_partial_returns refund LEFT JOIN finance_partial_return_items part ON part.club_id=refund.club_id AND part.return_id=refund.id WHERE refund.club_id=? AND (refund.counter_id=? OR part.source_id=?) ORDER BY refund.created_at,refund.id FOR SHARE NOWAIT');$q->execute([$a['club_id'],$transaction,$transaction]);$ids=$q->fetchAll(PDO::FETCH_COLUMN);
             return array_map(fn(string$id):array=>PartialReturnOriginals::read($this->db,$a['club_id'],$id,true),$ids);
         });
@@ -123,7 +153,16 @@ trait PartialPaymentReturns
             $preview=!$byTransaction && $this->pageOriginal($id)!==null && $this->pageOriginal($id,true)===null;
             $a=$this->actor();$rows=$this->allocations($id,$byTransaction,!$preview);
             $states=[];$ledgers=[];if(!PaymentFunding::available($this->db))return [];
-            foreach($rows as$row){if($row['voided_at']!==null||$row['reversed_on']!==null||$row['reversal_of']!==null)continue;$entry=$row['entry_id'];if(!array_key_exists($entry,$ledgers)){$ledgers[$entry]=null;if(PaymentFundingLedger::hasBasis($this->db,$a['club_id'],$entry,true)){$e=$this->currentEntry($entry);$ledgers[$entry]=PaymentFundingLedger::entry($this->db,$a['club_id'],$entry,(int)$e['amount_cents'],true);}}
+            $active=array_filter($rows,static fn(array $row):bool=>
+                $row['voided_at']===null && $row['reversed_on']===null && $row['reversal_of']===null);
+            $basis=PaymentFundingLedger::currentBasisEntries($this->db,$a['club_id'],array_column($active,'entry_id'));
+            foreach($active as $row){
+                $entry=$row['entry_id'];
+                if(!isset($basis[$entry]))continue;
+                if(!isset($ledgers[$entry])){
+                    $e=$this->currentEntry($entry);
+                    $ledgers[$entry]=PaymentFundingLedger::entry($this->db,$a['club_id'],$entry,(int)$e['amount_cents'],true);
+                }
                 $funding=$ledgers[$entry]['allocations'][$row['id']]??null;if(!$funding||!$funding['returned_items'])continue;$returns=[];foreach($funding['returned_items']as$part){$first=$ledgers[$entry]['returns'][$part['return_id']];$returns[]=['id'=>$first['id'],'counter_id'=>$first['counter_id'],'counter_account_id'=>$first['review']['counter']['account_id'],'cents'=>(int)$part['cents'],'native_debit'=>isset($first['request']['native_debit'])||NativeDebitReturnHistory::financialBound($this->db,$a['club_id'],$first['id'],true)];}$states[$row['id']]=['original_cents'=>(int)$row['cents'],'returned_cents'=>(int)$row['cents']-$funding['remaining_cents'],'paid_cents'=>$funding['remaining_cents'],'returns'=>$returns,'execution'=>false,'protected'=>true];
             }
             if($rows&&TransferSettlementOriginals::available($this->db)){$ids=array_column($rows,'id');$q=$this->db->prepare('SELECT part.allocation_id FROM finance_transfer_settlement_items part JOIN finance_transfer_settlements settlement ON settlement.club_id=part.club_id AND settlement.id=part.settlement_id WHERE part.club_id=? AND part.allocation_id IN ('.implode(',',array_fill(0,count($ids),'?')).') AND part.released_at IS NULL AND settlement.voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],...$ids]);$claimed=$q->fetchAll(PDO::FETCH_COLUMN);foreach($rows as$row)if(in_array($row['id'],$claimed,true)){$states[$row['id']]??=['original_cents'=>(int)$row['cents'],'returned_cents'=>0,'paid_cents'=>(int)$row['cents'],'returns'=>[],'protected'=>true];$states[$row['id']]['execution']=true;}}

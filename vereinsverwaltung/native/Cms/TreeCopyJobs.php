@@ -91,7 +91,7 @@ final class TreeCopyJobs
                 Db::atomic($this->db,function()use($job,$limit):void{
                     $this->assertModel($job);
                     $translations=$this->translations();
-                    $items=Db::run($this->db,'SELECT * FROM khcms_tree_copy_items WHERE job_id=? AND club_id=? AND item_index>=? ORDER BY item_index LIMIT '.$limit,[$job['id'],$this->access->club(),$job['next_index']])->fetchAll(PDO::FETCH_ASSOC);
+                    $items=$this->sourceBatch($job,$job['next_index'],$limit);
                     TemplatePolicy::assertAllReadable($this->db,$this->access,array_column($items,'source_id'));
                     foreach($items as $item){
                         $this->assertSource($item,$job['basis'],$translations);
@@ -126,7 +126,7 @@ final class TreeCopyJobs
                     $translations=$this->translations();
                     // All inserted rows stay invisible to other sessions until the final checkpoint commits.
                     for($offset=0;$offset<$job['total'];$offset+=25){
-                        foreach($this->items($job['id'],$offset)as $item){
+                        foreach($this->sourceBatch($job,$offset,25)as $item){
                             $this->assertSource($item,$job['basis'],$translations);
                             if(!is_string($item['prepared_json']))throw new Conflict('Kopiervorbereitung ist unvollständig.');
                             $payload=$this->prepare($item);
@@ -208,10 +208,29 @@ final class TreeCopyJobs
             if(Db::run($this->db,$sql.' LIMIT 1',$parameters)->fetchColumn())throw new Conflict('Eine Zieladresse ist bereits vergeben oder für ein Original reserviert. Andere Wurzeladresse wählen.');
         }
     }
+    /** Under the club lock, reload original versions both during preparation and at completion.
+     * Keep missing/trashed originals in the result so they cannot silently disappear from the job.
+     * The separate items() read for removal must still hash only the stored job data. */
+    private function sourceBatch(array $job,int $offset,int $limit):array
+    {
+        $items=Db::run($this->db,'SELECT i.*,p.version AS current_version
+            FROM khcms_tree_copy_items i
+            LEFT JOIN khcms_pages p ON p.club_id=i.club_id AND p.id=i.source_id AND '.PageTrash::activeSql().'
+            WHERE i.job_id=? AND i.club_id=? AND i.item_index>=?
+            ORDER BY i.item_index LIMIT '.$limit,
+            [$job['id'],$this->access->club(),$offset])->fetchAll(PDO::FETCH_ASSOC);
+        if(count($items)!==min($limit,$job['total']-$offset)){
+            throw new Conflict('Kopiervorbereitung ist unvollständig.');
+        }
+        foreach($items as $index=>$item){
+            if((int)$item['item_index']!==$offset+$index)throw new Conflict('Kopiervorbereitung ist unvollständig.');
+        }
+        return $items;
+    }
+
     private function assertSource(array $item,string $basis,?\Kulturhus\Native\Language\Translations $translations):void
     {
-        $current=Db::run($this->db,'SELECT p.version FROM khcms_pages p WHERE p.id=? AND p.club_id=? AND '.PageTrash::activeSql(),[$item['source_id'],$this->access->club()])->fetchColumn();
-        if($current===false||(int)$current!==(int)$item['source_version'])throw new Conflict('Eine Originalseite wurde inzwischen geändert. Kopierauftrag abbrechen und den aktuellen Teilbaum neu vorbereiten.');
+        if($item['current_version']===null||(int)$item['current_version']!==(int)$item['source_version'])throw new Conflict('Eine Originalseite wurde inzwischen geändert. Kopierauftrag abbrechen und den aktuellen Teilbaum neu vorbereiten.');
         $source=json_decode($item['source_json'],true,512,JSON_THROW_ON_ERROR);if(!empty($source['field_definitions']))FieldPolicy::assertCopy($this->db,$this->access,$source);
         if(!hash_equals($item['language_hash'],$translations?->sourceFingerprint($item['source_id'],$basis)??hash('sha256','[]')))throw new Conflict('Eine Übersetzung wurde inzwischen geändert. Kopierauftrag abbrechen und den aktuellen Teilbaum neu vorbereiten.');
     }

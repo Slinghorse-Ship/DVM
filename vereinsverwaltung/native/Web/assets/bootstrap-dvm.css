@@ -331,6 +331,7 @@ body:not(.public-site) label:has(> input.check) > span {
 
 #worker-history{container-type:inline-size;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .worker-history-filter select{font-size:1rem}
+.worker-hint{margin-block-start:.4rem;max-inline-size:36ch;white-space:normal;line-height:1.45}
 .worker-status{display:inline-flex;max-width:100%;padding:.3rem .55rem;border-radius:.4rem;font-weight:600;background:#edf2ff;color:#284b87}
 .worker-status-completed{background:#eef6ef;color:#205135}.worker-status-needs_review{background:#fff0c2;color:#694c00}.worker-status-failed{background:#fff0f0;color:#8e1e25}
 

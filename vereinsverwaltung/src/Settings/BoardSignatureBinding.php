@@ -26,10 +26,12 @@ trait BoardSignatureBinding
  }
  /** An existing image must have been introduced after the current office assignment. */
  private function signatureProof(array $asset,array $signer):array{
-  $club=Permissions::actor($this->db,$this->actor)['club_id'];$origin=null;
-  foreach($this->query("SELECT version,payload,actor_id FROM settings_revisions WHERE club_id=? AND section='paper' ORDER BY version".$this->currentLock(),[$club])->fetchAll() as $revision){
-   if((json_decode($revision['payload'],true)['signature']??'')===$asset['id']){$origin=$revision;break;}
-  }
+  $club=Permissions::actor($this->db,$this->actor)['club_id'];
+  // Only the first use proves the upload. Later edits can carry the same signature forward.
+  $origin=$this->query("SELECT version,actor_id FROM settings_revisions
+   WHERE club_id=? AND section='paper'
+    AND CAST(JSON_EXTRACT(IF(JSON_VALID(payload),payload,NULL),'$.signature') AS BINARY)=CAST(JSON_QUOTE(?) AS BINARY)
+   ORDER BY version ASC LIMIT 1".$this->currentLock(),[$club,$asset['id']])->fetch();
   $uploads=$origin?$this->query("SELECT sequence FROM audit_events WHERE club_id=? AND actor_id=? AND object_id='paper' AND object_version=? AND action IN('settings.signature.updated','settings.updated')".$this->currentLock(),[$club,$origin['actor_id'],$origin['version']])->fetchAll():[];
   $assigned=(int)$this->query("SELECT sequence FROM audit_events WHERE club_id=? AND object_id=? AND object_version=? AND action IN('admission.board.permission','admission.board.office-confirmed') ORDER BY sequence DESC LIMIT 1".$this->currentLock(),[$club,$signer['actor_id'],$signer['board_version']])->fetchColumn();
   $identity=(int)$this->query("SELECT sequence FROM audit_events WHERE club_id=? AND object_id=? AND action='identity.assigned' ORDER BY sequence DESC LIMIT 1".$this->currentLock(),[$club,$signer['actor_id']])->fetchColumn();

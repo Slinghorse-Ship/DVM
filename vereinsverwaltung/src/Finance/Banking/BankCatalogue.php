@@ -28,7 +28,7 @@ trait BankCatalogue
             JOIN fints_sync_runs r ON r.club_id=m.club_id AND r.mapping_id=m.id
             WHERE m.club_id=? AND m.provider='fints' AND m.environment='PRODUCTION' AND COALESCE(s.active,1)=1
             AND COALESCE(s.fints_read,1)=1 AND COALESCE(p.enabled,1)=1 AND r.state='needs_auth'
-            AND r.id=(SELECT l.id FROM fints_sync_runs l WHERE l.club_id=m.club_id AND l.mapping_id=m.id ORDER BY l.started_at DESC,l.id DESC LIMIT 1)";
+            AND r.id=(".FintsScheduledSync::LATEST_RUN_ID_SQL.")";
     }
 
     public static function activeApprovals(array $rows):array
@@ -138,22 +138,30 @@ trait BankCatalogue
 
     private function bankCatalogueRead(callable $read):array
     {
-        $own=!$this->db->inTransaction();
         $club=$this->actor()['club_id'];
-        if($own){
-            $this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-            // Application beginTransaction() takes the global writer lock. This catalogue only reads.
-            if($this->db instanceof MySqlDatabaseConnection)$this->db->exec('START TRANSACTION');
-            else $this->db->beginTransaction();
-        }
-        try{
-            if($own&&$this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');
+        if($this->db->inTransaction()){
+            // A caller-owned transaction may itself change permissions. Do not retain
+            // any new principal or change its isolation, lifetime or write capability.
             $result=Database::withTableCache($this->db,$read);
-            if($own)$this->db->commit();
-            if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');
-            return $result;
+        }else{
+            $snapshot=function()use($club,$read){
+                if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');
+                return Database::withTableCache($this->db,$read);
+            };
+            $this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            if($this->db instanceof MySqlDatabaseConnection){
+                $result=Permissions::lockedRead($this->db,$this->actorId,$snapshot);
+            }else{
+                // Plain PDO adapters own their BEGIN hooks. Preserve the identity
+                // check immediately after their actual transaction boundary.
+                $this->db->beginTransaction();
+                try{$result=$snapshot();$this->db->commit();}
+                catch(\Throwable $error){if($this->db->inTransaction())$this->db->rollBack();throw $error;}
+            }
         }
-        catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();throw $failure;}
+        // Confirm the current grant again outside our read snapshot.
+        if($this->actor()['club_id']!==$club)throw new DomainException('Vereinszugang geändert.');
+        return $result;
     }
 
     /** Facets share the search/account/date scope, independently of the chosen status. */
@@ -169,7 +177,7 @@ trait BankCatalogue
         if($filter['from']!==''&&$filter['to']!==''&&$filter['from']>$filter['to'])throw new DomainException('Von-Datum liegt nach Bis-Datum.');
         $amount=$filter['amount']===''?null:self::cents($filter['amount']);
         return $this->bankCatalogueRead(function()use($filter,$page,$size,$amount){
-            $a=$this->actor();$where=['t.club_id=?'];$args=[$a['club_id']];
+            $a=$this->actor();BankEvidence::primeCatalogue($this->db);$where=['t.club_id=?'];$args=[$a['club_id']];
             foreach(['account'=>'=','exclude_account'=>'<>'] as $key=>$operator)if($filter[$key]!==''){$this->account($filter[$key]);$where[]='t.account_id'.$operator.'?';$args[]=$filter[$key];}
             if($filter['direction']!=='')$where[]=$filter['direction']==='income'?'t.cents>0':'t.cents<0';
             foreach(['from'=>'>=','to'=>'<='] as $key=>$operator)if($filter[$key]!==''){$where[]='t.booked_on'.$operator.'?';$args[]=$filter[$key];}
@@ -252,16 +260,54 @@ trait BankCatalogue
         return $this->transactionsPage(['available'=>true,'direction'=>$t['cents']<0?'income':'expense','exclude_account'=>$t['account_id'],'q'=>$search,'account'=>$account],$page,20);
     }
 
+    /**
+     * Both searches rank only narrow keys before loading their details.
+     * The total and the visible rows belong to one SQL statement, including
+     * when another session changes the last page. An empty set has page 1.
+     * Both SQL fragments are internal, with filters supplied as parameters.
+     */
+    private function matchingPage(string $eligible,string $details,array $args,int $page):array
+    {
+        $size=20;
+        $offset=($page-1)*$size;
+        $q=$this->db->prepare("WITH $eligible, visible AS (
+            SELECT * FROM eligible
+            WHERE position_no>LEAST($offset,((candidate_count-1) DIV $size)*$size)
+            ORDER BY position_no LIMIT $size
+        ) $details ORDER BY v.position_no");
+        $q->execute($args);
+        $total=0;$rows=[];
+        foreach($q as $row){
+            $total=(int)$row['candidate_count'];
+            unset($row['candidate_count']);
+            $rows[]=$row;
+        }
+        $pages=max(1,(int)ceil($total/$size));
+        $page=min($page,$pages);
+        return compact('rows','total','page','pages','size');
+    }
+
     public function paymentCandidatesPage(string $source,mixed $page=1,mixed $search=''):array
     {
         $page=self::cataloguePage($page);if(!is_string($search))throw new DomainException('Belegsuche prüfen.');
         return $this->bankCatalogueRead(function()use($source,$page,$search){
             $t=$this->transactionDetail($source);$filter=['status'=>'open','direction'=>$t['cents']<0?'expense':'income','q'=>$search];
-            [$where,$args]=$this->entryWhere($filter);$where.=' AND r.entry_id IS NULL AND e.amount_cents>'.$this->allocatedSql();
-            $joins=' FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE '.$where;
-            $q=$this->db->prepare('SELECT COUNT(*)'.$joins);$q->execute($args);$total=(int)$q->fetchColumn();$size=20;$pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);
-            $q=$this->db->prepare($this->entrySelect().$where.' ORDER BY (e.amount_cents-'.$this->allocatedSql().'=?) DESC,e.document_date DESC,e.number DESC,e.id DESC LIMIT '.$size.' OFFSET '.(($page-1)*$size));$q->execute([...$args,$t['remaining_cents']]);$rows=array_map($this->paymentState(...),$q->fetchAll());
-            return compact('rows','total','page','pages','size','filter');
+            [$where,$args]=$this->entryWhere($filter);
+            $allocated=$this->allocatedSql();
+            $eligible="balances AS (
+                SELECT e.club_id,e.id,e.document_date,e.number,e.amount_cents,$allocated AS allocated_cents
+                FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
+                WHERE $where AND r.entry_id IS NULL
+            ), eligible AS (
+                SELECT /*+ NO_MERGE(balances) */ club_id,id,allocated_cents,COUNT(*) OVER() AS candidate_count,
+                    ROW_NUMBER() OVER(ORDER BY (amount_cents-allocated_cents=?) DESC,document_date DESC,number DESC,id DESC) AS position_no
+                FROM balances WHERE amount_cents>allocated_cents
+            )";
+            $join='JOIN visible v ON v.club_id=e.club_id AND v.id=e.id';
+            $details=$this->entrySelect('v.allocated_cents',$join,'v.candidate_count,').'e.club_id=?';
+            $result=$this->matchingPage($eligible,$details,[...$args,$t['remaining_cents'],$t['club_id']],$page);
+            $result['rows']=array_map($this->paymentState(...),$result['rows']);
+            return $result+['filter'=>$filter];
         });
     }
 }

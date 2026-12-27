@@ -28,11 +28,11 @@ if(($argv[1]??'')==='--responses'){
 SchemaRegistry::install($db);
 // Maintenance may be repeated after an interrupted deployment. Requests never run DDL.
 $indexShape=static fn()=>$db->query("SELECT TABLE_NAME,INDEX_NAME,COLUMN_NAME,SUB_PART FROM information_schema.statistics
-    WHERE table_schema=DATABASE() AND INDEX_NAME IN ('entries_club_day_number','transactions_club_day','audit_club_object_sequence','dues_club_year_entry','deliveries_club_year_day','history_club_document_sequence','files_club_digest','acquisitions_club_digest')
+    WHERE table_schema=DATABASE() AND INDEX_NAME IN ('contacts_legacy_member','entries_club_day_number','transactions_club_day','audit_club_object_sequence','dues_club_year_entry','deliveries_club_year_day','history_club_document_sequence','files_club_digest','acquisitions_club_digest')
     ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX")->fetchAll();
 $firstShape=$indexShape();
 Database::migrate($db);
-if(count($firstShape)!==25||$firstShape!==$indexShape())throw new RuntimeException('Unexpected reporting access paths');
+if(count($firstShape)!==27||$firstShape!==$indexShape())throw new RuntimeException('Unexpected reporting access paths');
 
 $db->exec("INSERT INTO clubs VALUES('a','Sample'),('b','Other');
     INSERT INTO actors(id,club_id,role,is_superuser) VALUES('admin-a','a','members',1),('admin-b','b','members',1),('finance-a','a','treasurer',0);
@@ -374,4 +374,48 @@ $check($finance->entry($accepted)['number']===WORKERS+2,'rollback releases both 
 $db->exec("UPDATE finance_entries SET number=72 WHERE club_id='c' AND id='$accepted'");
 $next=$finance->createEntry($invoice,bin2hex(random_bytes(16)));
 $check($finance->entry($next)['number']===73,'existing numbers above the sequence survive a data import');
+// An open original holds shared locks for the complete display transaction.
+$reader=new \Kulturhus\Verein\Finance($editor,'admin-a');
+$key=static fn()=>bin2hex(random_bytes(16));
+$makeMovement=static fn(string $account,string $title)=>$financeA->createTransaction([
+    'account'=>$account,'direction'=>'expense','amount'=>'19.00','booked_on'=>'2025-03-02','description'=>$title
+],$key());
+$bank=$financeA->createAccount('Concurrent bank','offline','50','2025-01-01');
+$cash=$financeA->createAccount('Counted cash','cash','100','2025-01-01');
+$seen=$makeMovement($bank,'Viewing');
+$other=$makeMovement($bank,'Allocating');
+$cashMovement=$makeMovement($cash,'Cash allocation');
+$cashReceipt=$financeA->createEntry($invoice,$key());
+$otherReceipt=$financeA->createEntry($invoice,$key());
+$matchKey=$key();
+$editor->beginPageRead(lockedMovement:true);
+try{
+    $reader->originalMovement($seen);
+    $reader->originalMovement($cashMovement);
+    $allocation=$financeA->allocate($other,1,$otherReceipt,1,'12.00',$matchKey);
+    $check($editor->inTransaction()&&!$clubA->inTransaction()&&$financeA->entry($otherReceipt)['payment_state']==='paid',
+        'another bank movement on the same account can be allocated while a colleague reads');
+    $check($financeA->allocate($other,1,$otherReceipt,1,'12.00',$matchKey)===$allocation && count($financeA->allocations($other,true))===1,
+        'a repeated matching request after commit cannot double the payment');
+    try{
+        $financeA->allocate($seen,1,$cashReceipt,1,'12.00',$key());
+        throw new RuntimeException('Contended movement was changed');
+    }catch(DomainException $busy){
+        $check($busy->getCode()===409 && !$clubA->inTransaction() && $financeA->allocations($seen,true)===[],
+            'the same original remains protected and gives an actionable conflict after rollback');
+    }
+}finally{$editor->rollBack();}
+$editor->exec('START TRANSACTION');
+try{
+    $lock=$editor->prepare('SELECT id FROM finance_accounts WHERE club_id=? AND id=? FOR SHARE NOWAIT');
+    $lock->execute(['a',$cash]);
+    $deny(fn()=>$financeA->allocate($cashMovement,1,$cashReceipt,1,'12.00',$key()),
+        'cash still requires the exclusive account lock');
+    $lock=$editor->prepare('SELECT id FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE NOWAIT');
+    $lock->execute(['a',$bank]);
+    $deny(fn()=>$financeA->allocate($seen,1,$cashReceipt,1,'12.00',$key()),
+        'an exclusive bank account change still blocks the allocation');
+}finally{$editor->rollBack();}
+$financeA->allocate($cashMovement,1,$cashReceipt,1,'12.00',$key());
+$check(count($financeA->allocations($cashReceipt))===1,'cash can be matched after the account lock is released');
 echo json_encode(['suite'=>'native-manager-concurrency','checks'=>$checks,'external_actions'=>0]),PHP_EOL;

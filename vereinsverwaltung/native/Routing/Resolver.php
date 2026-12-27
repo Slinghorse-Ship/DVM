@@ -1,7 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Native\Routing;
 
-use Kulturhus\Native\Cms\{Pages,PathHistory};
+use Kulturhus\Native\Cms\{NewsChannels,Pages,PathHistory,TemplatePolicy};
 use Kulturhus\Native\Language\{PublicResolver,Settings};
 use Kulturhus\Native\Shared\{Access,Db};
 use PDO;
@@ -14,6 +14,7 @@ final class Resolver
     private TemplatePolicies $policies;
     private array $tables=[];
     private bool $tablesLoaded=false;
+    private ?Resolution $pageResolution=null;
     public function __construct(private PDO $db,private Access $access,public readonly Transport $transport)
     {
         $this->pages=new Pages($db,$access);$this->languages=new PublicResolver($db,$access);$this->policies=new TemplatePolicies($db,$access);
@@ -36,16 +37,97 @@ final class Resolver
         return $this->transport->slash($this->transport->base($slug),$policy);
     }
 
+    /**
+     * Resolve only exact, current public links in one render. No shared cache.
+     * Language fallbacks, history, reservations, parameters and pagers use dispatch().
+     * @return array<string,array{path:string,https:bool}>
+     */
+    public function directLinks(array $values):array
+    {
+        if (!$values || $this->transport->demo) return [];
+        $club = $this->access->require('website','read')['club_id'];
+        $config = (new Settings($this->db,$this->access))->state()['config'];
+        $locales = array_column($config['languages'],null,'code');
+        $groups = [];
+        foreach ($values as $value) {
+            if (strlen($value)>203 || !preg_match('~\A/site/([a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)*)\z~D',$value,$m)) continue;
+            $parts = explode('/',$m[1],2);
+            if (self::systemPath($parts)) continue;
+            $locale = '';
+            $slug = $m[1];
+            if (isset($parts[1],$locales[$parts[0]])) {
+                if (!$locales[$parts[0]]['enabled'] || $parts[0]===$config['source']) continue;
+                [$locale,$slug]=$parts;
+            }
+            if (strlen($slug)<=180) $groups[$locale][$slug]=$value;
+        }
+        if (!$groups) return [];
+        [$filter,$params] = TemplatePolicy::readFilter($this->db,$this->access,'p',true);
+        $links = [];
+        $policies = [];
+        foreach ($groups as $locale=>$wanted) {
+            // A translation must own its current route and match the current source revision.
+            $field = $locale==='' ? 'p.published_slug' : 'route.slug';
+            $join = $locale==='' ? '' : "
+                JOIN native_language_routes route ON route.club_id=p.club_id AND route.page_id=p.id AND route.locale=?
+                JOIN native_language_pages l ON l.club_id=p.club_id AND l.page_id=p.id AND l.locale=route.locale
+                JOIN native_language_revisions t ON t.club_id=l.club_id AND t.page_id=l.page_id AND t.locale=l.locale
+                    AND t.revision=l.published_revision AND t.source_revision=p.published_revision
+                    AND JSON_UNQUOTE(JSON_EXTRACT(t.payload_json,'$.slug')) COLLATE utf8mb4_bin=route.slug
+                LEFT JOIN khcms_archives a ON a.club_id=p.club_id AND a.page_id=p.id
+                LEFT JOIN khcms_trash x ON x.club_id=p.club_id AND x.page_id=p.id";
+            $where = $locale==='' ? '' : ' AND a.page_id IS NULL AND x.page_id IS NULL';
+            foreach (array_chunk(array_keys($wanted),100) as $slugs) {
+                $marks = implode(',',array_fill(0,count($slugs),'?'));
+                $args = $locale==='' ? [] : [$locale];
+                $rows = Db::run($this->db,"SELECT $field AS slug,
+                        JSON_UNQUOTE(JSON_EXTRACT(r.payload_json,'$.template')) AS template
+                    FROM khcms_pages p JOIN khcms_revisions r
+                      ON r.club_id=p.club_id AND r.page_id=p.id AND r.revision=p.published_revision
+                    $join WHERE p.club_id=? AND $field IN ($marks) $where AND ($filter) AND ".NewsChannels::where('website'),
+                    [...$args,$club,...$slugs,...$params])->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($rows as $row) {
+                    $slug = $row['slug'];
+                    if (!isset($wanted[$slug])) continue;
+                    $policy = $policies[$row['template']] ??= $this->policy($row);
+                    $value = $wanted[$slug];
+                    if ($policy->definition['segments']!==[] || $policy->match([],new RequestPath($value),'page')===null) continue;
+                    $links[$value] = [
+                        'path'=>$this->transport->slash($this->transport->base(substr($value,6)),$policy),
+                        'https'=>$policy->definition['https']==='https',
+                    ];
+                }
+            }
+        }
+        return $links;
+    }
+
     public function resolve(string|RequestPath $request):Resolution
     {
-        return $this->dispatch(is_string($request)?new RequestPath($request):$request,true);
+        $result=$this->dispatch(is_string($request)?new RequestPath($request):$request,true);
+        // Keep only one exact, successfully rendered route. No redirects, aliases
+        // requiring a rewrite, or misses. A new resolve always checks the database.
+        if ($result->kind==='page' && $this->access instanceof \Kulturhus\Native\Integration\WebsitePageAccess
+            && $this->access->repeatable($this->db)) {
+            $this->pageResolution=$result;
+        }
+        return $result;
     }
     private function dispatch(RequestPath $request,bool $canonicalize):Resolution
     {
         $this->access->require('website','read');
+        // During rendering, canonical links and freshness checks often ask about
+        // the identical request. Its owners cannot change inside this snapshot.
+        $original=$this->pageResolution?->context?->request;
+        if (!$canonicalize && $original!==null && $original->path===$request->path
+            && $original->query===$request->query
+            && $this->access instanceof \Kulturhus\Native\Integration\WebsitePageAccess
+            && $this->access->repeatable($this->db)) {
+            return $this->pageResolution;
+        }
         $parts=$request->parts;$mounted=($parts[0]??null)==='site';if($mounted)array_shift($parts);
         if(!$mounted&&self::systemPath($parts))return Resolution::unclaimed();
-        // Only table availability is request-scoped; rights, owners, configuration and generation stay fresh.
+        // Other routes still resolve current reservations and published owners independently.
         if(!$this->tablesLoaded){$this->tables=array_fill_keys(Db::run($this->db,'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchAll(PDO::FETCH_COLUMN),true);$this->tablesLoaded=true;}
         $configuration=(new Settings($this->db,$this->access))->state()['config'];$generation=$this->pages->generation();
         if(!$parts){$current=$this->current('start');return $current===null?Resolution::missing():$this->result($current,[],$request,$generation,false,$canonicalize);}
@@ -150,9 +232,36 @@ final class Resolver
         if($locale!==null)foreach($prefixes as$prefix)if(str_starts_with($prefix,$locale.'/'))$lookup[]=substr($prefix,strlen($locale)+1);
         $lookup=array_values(array_unique(array_filter($lookup,static fn(string $path):bool=>strlen($path)<=197)));$markers=implode(',',array_fill(0,count($lookup),'?'));$club=$this->access->club();$found=[];
         $add=static function(string $path,string $type)use(&$found,$wanted,$locale):void{foreach([$path,...($locale===null?[]:[$locale.'/'.$path])]as$candidate)if(isset($wanted[$candidate]))$found[$candidate][$type]=true;};
-        foreach(['khcms_pages'=>['slug','published_slug'],'khcms_path_history'=>['slug'],'khcms_events'=>['slug'],'khcms_purged_paths'=>['slug']]as$table=>$columns)foreach($columns as$column){if(!isset($this->tables[$table]))continue;$rows=Db::run($this->db,'SELECT `'.$column.'` FROM `'.$table.'` WHERE club_id=? AND `'.$column.'` COLLATE utf8mb4_bin IN ('.$markers.')',[$club,...$lookup])->fetchAll(PDO::FETCH_COLUMN);foreach($rows as$path)$add($path,match($table){'khcms_path_history'=>'history','khcms_purged_paths'=>'tombstone',default=>'owner'});}
-        if(isset($this->tables['native_language_routes']))foreach(Db::run($this->db,"SELECT CONCAT(locale,'/',slug) FROM native_language_routes WHERE club_id=? AND CONCAT(locale,'/',slug) COLLATE utf8mb4_bin IN (".implode(',',array_fill(0,count($prefixes),'?')).')',[$club,...$prefixes])->fetchAll(PDO::FETCH_COLUMN)as$path)$found[$path]['language']=true;
-        if(isset($this->tables['native_language_pages']))foreach(Db::run($this->db,"SELECT CONCAT(locale,'/',JSON_UNQUOTE(JSON_EXTRACT(draft_json,'$.slug'))) FROM native_language_pages WHERE club_id=? AND CONCAT(locale,'/',JSON_UNQUOTE(JSON_EXTRACT(draft_json,'$.slug'))) COLLATE utf8mb4_bin IN (".implode(',',array_fill(0,count($prefixes),'?')).')',[$club,...$prefixes])->fetchAll(PDO::FETCH_COLUMN)as$path)$found[$path]['language']=true;
+        // A single round trip for all reservations. Keep every owner's role when
+        // the same path occurs in multiple tables. No payloads or IDs are read.
+        $queries=[];$args=[];
+        if ($lookup) {
+            foreach (['khcms_pages'=>['slug','published_slug'],'khcms_path_history'=>['slug'],
+                'khcms_events'=>['slug'],'khcms_purged_paths'=>['slug']] as $table=>$columns) {
+                if (!isset($this->tables[$table])) continue;
+                $type=match($table){'khcms_path_history'=>'history','khcms_purged_paths'=>'tombstone',default=>'owner'};
+                foreach ($columns as $column) {
+                    $queries[]="SELECT `$column` COLLATE utf8mb4_bin AS path,'$type' AS kind FROM `$table`
+                        WHERE club_id=? AND `$column` COLLATE utf8mb4_bin IN ($markers)";
+                    array_push($args,$club,...$lookup);
+                }
+            }
+        }
+        $marks=implode(',',array_fill(0,count($prefixes),'?'));
+        foreach (['native_language_routes'=>'slug',
+            'native_language_pages'=>"JSON_UNQUOTE(JSON_EXTRACT(draft_json,'$.slug'))"] as $table=>$field) {
+            if (!isset($this->tables[$table])) continue;
+            $path="CONCAT(locale,'/',$field) COLLATE utf8mb4_bin";
+            $queries[]="SELECT $path AS path,'language' AS kind FROM `$table` WHERE club_id=? AND $path IN ($marks)";
+            array_push($args,$club,...$prefixes);
+        }
+        if ($queries) {
+            $rows=Db::run($this->db,implode(' UNION ALL ',$queries),$args);
+            foreach ($rows as $row) {
+                if ($row['kind']==='language') $found[$row['path']]['language']=true;
+                else $add($row['path'],$row['kind']);
+            }
+        }
         return$found;
     }
 }

@@ -61,12 +61,74 @@ final class MemberWorkbook
         $e=static fn(string$s):string=>htmlspecialchars($s,ENT_XML1|ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');$last=chr(64+count($widths));$out='<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:'.$last.count($rows).'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="'.($guide?3:1).'" topLeftCell="A'.($guide?4:2).'" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="48"/><cols>';
         foreach($widths as$i=>$width)$out.='<col min="'.($i+1).'" max="'.($i+1).'" width="'.$width.'" customWidth="1"/>';$out.='</cols><sheetData>';foreach($rows as$i=>$row){$out.='<row r="'.($i+1).'" ht="'.($guide?($i===0?34:62):54).'" customHeight="1">';foreach($row as$j=>$value)$out.='<c r="'.chr(65+$j).($i+1).'" s="'.(($guide?in_array($i,[0,2],true):$i===0)?1:0).'" t="inlineStr"><is><t xml:space="preserve">'.$e($value).'</t></is></c>';$out.='</row>';}$out.='</sheetData>';if($guide){$merges=[1,2,count($rows)-2,count($rows)-1,count($rows)];$out.='<mergeCells count="'.count($merges).'">';foreach($merges as$row)$out.='<mergeCell ref="A'.$row.':D'.$row.'"/>';$out.='</mergeCells>';}$out.='<pageMargins left="0.3" right="0.3" top="0.5" bottom="0.5" header="0.2" footer="0.2"/><pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/></worksheet>';return$out;
     }
-    public static function records(PDO$db,string$actor,string$scope,string$search):array
+    private static function exportClub(PDO $db,string $actor):string
     {
-        $registry=new Registry($db,$actor);if(!$registry->canWrite())throw new DomainException('Mitglieder-Schreibrecht erforderlich.');if(!in_array($scope,['current','members','former'],true)||!mb_check_encoding($search,'UTF-8')||mb_strlen($search)>150||preg_match('/[\x00-\x1f\x7f]/',$search))throw new DomainException('Mitgliederauswahl für Excel vollständig prüfen.');
-        $filters=['list'=>$scope==='current'?'current':'members','status'=>$scope==='former'?'ehemalig':'','kind'=>'person','q'=>$search];$first=$registry->contactPage($filters,1,100);if($first['total']>self::MAX_PEOPLE)throw new DomainException('Mehr als 999 Personen. Suche eingrenzen und getrennte Excel-Dateien erstellen.');$people=$first['rows'];for($page=2;$page<=$first['pages'];++$page)$people=[...$people,...$registry->contactPage($filters,$page,100)['rows']];$records=[];
-        $rates=[];try{$rates=ContributionRates::all($db,Permissions::actor($db,$actor)['club_id']);}catch(DomainException){}
-        foreach($people as$c){$history=$registry->memberships($c['id']);$m=$history?end($history):null;if(!$m||$m['member_number']!==$c['member_number'])throw new DomainException('Mitgliedschaft seit der Auswahl geändert. Excel-Auswahl erneut prüfen.');$family=$registry->family($c['id']);$payer=$family!==null&&$family['payer_contact_id']===$c['id'];$fee=$family!==null&&!$payer?0:($rates[$family!==null?'family':'single']['amount_cents']??null);$records[]=['name'=>$c['name'],'number'=>$m['member_number'],'legacy'=>$c['legacy_member_number']??'','email'=>$c['email']??'','address'=>$c['address']??'','phone'=>$c['phone']??'','birthday'=>$c['birthday']??'','start'=>($m['starts_precision']??'day')==='year'?substr($m['starts_on'],0,4):$m['starts_on'],'end'=>$m['ends_on']??'','status'=>$m['status'],'iban'=>'','holder'=>'','bic'=>'','annual_fee'=>$fee===null?'':Finance::decimal($fee),'family_key'=>$family===null?'':'ID:'.$family['id'],'family_name'=>$family['name']??'','family_payer'=>$family===null?'':($payer?'ja':'nein'),'_contact_id'=>$c['id']];}
-        if(!$registry->canWrite())throw new DomainException('Mitglieder-Schreibrecht erforderlich.');return$records;
+        $a=Permissions::actor($db,$actor);
+        if($a['members_access']!=='write')throw new DomainException('Mitglieder-Schreibrecht erforderlich.');
+        return $a['club_id'];
+    }
+
+    /** Read one row per person. Apply search and status only after choosing
+     * the latest membership, including a departure or a later re-entry. */
+    public static function records(PDO $db,string $actor,string $scope,string $search):array
+    {
+        $club=self::exportClub($db,$actor);
+        if(!in_array($scope,['current','members','former'],true)||!mb_check_encoding($search,'UTF-8')
+            ||mb_strlen($search)>150||preg_match('/[\x00-\x1f\x7f]/',$search))
+            throw new DomainException('Mitgliederauswahl für Excel vollständig prüfen.');
+        $search=Registry::filters(['q'=>$search])['q'];
+        $filter=match($scope){
+            'current'=>" AND m.status IN ('aktiv','passiv','mitglied')",
+            'former'=>" AND m.status='ehemalig'",
+            default=>" AND m.status<>'kontakt'",
+        };
+        $args=[$club];
+        if($search!==''){
+            // Discard unrelated contacts before materializing their latest
+            // period. A number from a previous period only makes a candidate:
+            // the final predicate still requires the latest number or a profile hit.
+            $profile='INSTR(LOWER(c.name),LOWER(?))>0 OR INSTR(LOWER(c.email),LOWER(?))>0
+                OR INSTR(LOWER(c.legacy_member_number),LOWER(?))>0';
+            $filter.=" AND ($profile OR c.id IN (
+                SELECT h.contact_id FROM memberships h WHERE h.club_id=? AND INSTR(h.member_number,?)>0
+            )) AND ($profile OR INSTR(m.member_number,?)>0)";
+            array_push($args,$search,$search,$search,$club,$search,$search,$search,$search,$search);
+        }
+        $limit=self::MAX_PEOPLE+1;
+        $sql="SELECT c.id,c.name,c.legacy_member_number,c.email,c.address,c.phone,c.birthday,
+                m.member_number,m.starts_precision,m.starts_on,m.ends_on,m.status,
+                f.id family_id,f.name family_name,f.payer_contact_id
+            FROM contacts c
+            JOIN LATERAL (
+                SELECT period.member_number,period.starts_precision,period.starts_on,period.ends_on,period.status
+                FROM memberships period FORCE INDEX (membership_contact)
+                WHERE period.club_id=c.club_id AND period.contact_id=c.id
+                ORDER BY period.starts_on DESC,period.id DESC LIMIT 1
+            ) m ON TRUE
+            LEFT JOIN member_family_people p ON p.club_id=c.club_id AND p.contact_id=c.id
+            LEFT JOIN member_families f ON f.club_id=p.club_id AND f.id=p.family_id
+            WHERE c.club_id=? AND c.archived_at IS NULL AND c.kind='person' $filter
+            ORDER BY c.name,c.id LIMIT $limit";
+        $rates=[];
+        try{$rates=ContributionRates::all($db,$club);}catch(DomainException){}
+        $records=[];
+        foreach(\Kulturhus\Native\Shared\Db::stream($db,$sql,$args)as$c){
+            if(count($records)>=self::MAX_PEOPLE)
+                throw new DomainException('Mehr als 999 Personen. Suche eingrenzen und getrennte Excel-Dateien erstellen.');
+            $family=$c['family_id']!==null;
+            $payer=$family&&$c['payer_contact_id']===$c['id'];
+            $fee=$family&&!$payer?0:($rates[$family?'family':'single']['amount_cents']??null);
+            $records[]=[
+                'name'=>$c['name'],'number'=>$c['member_number'],'legacy'=>$c['legacy_member_number']??'',
+                'email'=>$c['email']??'','address'=>$c['address']??'','phone'=>$c['phone']??'','birthday'=>$c['birthday']??'',
+                'start'=>$c['starts_precision']==='year'?substr($c['starts_on'],0,4):$c['starts_on'],
+                'end'=>$c['ends_on']??'','status'=>$c['status'],'iban'=>'','holder'=>'','bic'=>'',
+                'annual_fee'=>$fee===null?'':Finance::decimal($fee),
+                'family_key'=>$family?'ID:'.$c['family_id']:'','family_name'=>$c['family_name']??'',
+                'family_payer'=>$family?($payer?'ja':'nein'):'','_contact_id'=>$c['id'],
+            ];
+        }
+        if(self::exportClub($db,$actor)!==$club)throw new DomainException('Vereinszugang seit der Auswahl geändert.');
+        return $records;
     }
 }

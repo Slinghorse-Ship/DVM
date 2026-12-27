@@ -1,9 +1,9 @@
 <?php declare(strict_types=1);
 require_once __DIR__.'/free-list-interface-browser-fixture.php';
 $cases=[];foreach(['front-nojs','front-js','direct-nojs','direct-js'] as $i=>$case){
-    $index=[0,3,4,5][$i];$auto=1000+$i;$db->prepare('UPDATE finance_transactions SET description=? WHERE club_id=? AND id=?')->execute(['CAT-'.sprintf('%05d',$auto),'catalogue-own','bank-'.sprintf('%04d',$auto)]);
+    $index=[0,3,4,5][$i];$auto=1000+$i;$db->prepare('UPDATE finance_transactions SET description=? WHERE club_id=? AND id=?')->execute(['CAT-'.sprintf('%05d',$auto),'catalogue-own',catalogueBank($auto)]);
     $source=$f->createTransaction(['account'=>$bank,'booked_on'=>'2021-06-01','direction'=>'expense','amount'=>'2.50','description'=>'Tatsächlicher eigener Übertrag '.$case],$key());
-    $cases[$case]=['source'=>'bank-'.sprintf('%04d',$index),'receipt'=>'receipt-'.$index,'reference'=>'CAT-'.sprintf('%05d',$index),'auto_source'=>'bank-'.sprintf('%04d',$auto),'auto_receipt'=>'receipt-'.$auto,'reverse_source'=>'bank-'.sprintf('%04d',6+$i),'reverse_receipt'=>'receipt-'.(6+$i),'outgoing'=>$source,'counter'=>'counter-'.sprintf('%04d',$i)];
+    $cases[$case]=['source'=>catalogueBank($index),'receipt'=>catalogueReceipt($index),'reference'=>'CAT-'.sprintf('%05d',$index),'auto_source'=>catalogueBank($auto),'auto_receipt'=>catalogueReceipt($auto),'reverse_source'=>catalogueBank(6+$i),'reverse_receipt'=>catalogueReceipt(6+$i),'outgoing'=>$source,'counter'=>catalogueCounter($i)];
 }
 $fixture=ownFreeListInterfaceBrowser($db,['bank'=>$bank,'second'=>$second,'cases'=>$cases]);
 try{

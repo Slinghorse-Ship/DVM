@@ -15,7 +15,7 @@ final class OwnContributionDeliverySnapshotPDO extends PDO
     }
     public function prepare(string $query,array $options=[]):PDOStatement|false
     {
-        if($this->insideMessage!==null&&str_contains($query,'JOIN finance_entries'))foreach(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,8)as$call)if(($call['class']??null)==='Kulturhus\\Verein\\ContributionMail'&&($call['function']??null)==='build'){$hook=$this->insideMessage;$this->insideMessage=null;$hook();break;}
+        if($this->insideMessage!==null&&str_contains($query,"section='texts_contributions'"))foreach(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,8)as$call)if(($call['class']??null)==='Kulturhus\\Verein\\ContributionMail'&&($call['function']??null)==='compose'){$hook=$this->insideMessage;$this->insideMessage=null;$hook();break;}
         return parent::prepare($query,$options);
     }
 }
@@ -45,6 +45,41 @@ function ownContributionDeliveryPaymentSnapshot(PDO $db,callable $check,array $f
             $check($blocked===($mode==='inside-message'),'the atomic source and message snapshot excludes a real interleaving finance writer only while preparing: '.$mode);$proofs[]=$after;
         }
         $db->beginTransaction();try{$db->exec("UPDATE clubs SET name='Own earlier caller pending save' WHERE id='own-contribution-native'");$before=ownOriginalDatabaseHash($db,$f['tables']);$calls=0;($f['deny'])(fn()=>(new ContributionReminders($db,$f['actor']))->dispatch('https://own-contribution.example.invalid',static function()use(&$calls):bool{++$calls;return true;}),503,'a caller transaction cannot perform external delivery before its durable job claim');$check($db->inTransaction()&&$calls===0&&ownOriginalDatabaseHash($db,$f['tables'])===$before,'rejected caller transaction retains all earlier work and invokes no delivery callback');}finally{if($db->inTransaction())$db->rollBack();}
+        // Race a reconciliation lock and a new release with a real worker.
+        // This is a separate synthetic connection and a callback, never SMTP.
+        $club=$f['club'];$actor=$f['actor'];$today=ContributionRunInput::today();
+        $worker=new ContributionReminders($db,$actor);
+        for($index=1;$index<=3;++$index){
+            $payer='own-acknowledgement-'.$index;($f['payer'])($payer);
+            $entry=$f['finance']->createAnnualContribution($payer,2026,'','2026-01-01');
+            (new ContributionInvoices($db,$actor))->issue($entry);
+        }
+        $run=$worker->run($today,true);
+        $jobs=Db::run($db,"SELECT * FROM contribution_deliveries WHERE club_id=? AND actor_id=? AND status='pending'
+            ORDER BY scheduled_for,created_at,id",[$club,$actor])->fetchAll();
+        $check($run['queued']===3&&count($jobs)===3,'three independent pending reminders for the acknowledgement race');
+        $approval="INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) VALUES(?,?,?,?,1,?)";
+        foreach($jobs as $job)Db::run($db,$approval,[$club,$actor,'contribution.mail.approved',$job['id'],$today]);
+        $other=new PDO($dsn,$config['username'],$config['password'],$options);$calls=[];
+        $capture=static function($to)use(&$calls,$other,$jobs,$approval,$actor,$club,$today):bool{
+            $calls[]=$to;
+            if(count($calls)===1){
+                Db::run($other,$approval,[$club,$actor,'contribution.mail.release',$jobs[1]['id'],$today]);
+                $other->beginTransaction();
+                Db::run($other,'SELECT * FROM contribution_deliveries WHERE club_id=? AND id=? FOR UPDATE',[$club,$jobs[0]['id']])->fetch();
+            }
+            return true;
+        };
+        $url='https://own-contribution.example.invalid';
+        try{
+            $sent=$worker->dispatch($url,$capture,$today);
+            $states=Db::run($db,"SELECT id,status FROM contribution_deliveries WHERE club_id=? AND actor_id=?",[$club,$actor])->fetchAll(PDO::FETCH_KEY_PAIR);
+            $check($sent===1&&$calls===[$jobs[0]['recipient_email'],$jobs[2]['recipient_email']]
+                &&$states[$jobs[0]['id']]==='sending'&&$states[$jobs[1]['id']]==='pending'&&$states[$jobs[2]['id']]==='sent',
+                'a blocked acknowledgement never retries the transport, a changed release waits and the next free job finishes');
+        }finally{if($other->inTransaction())$other->rollBack();}
+        $check($worker->dispatch($url,$capture,$today)===1&&$worker->dispatch($url,$capture,$today)===0
+            &&count($calls)===3&&$calls[2]===$jobs[1]['recipient_email'],'only the newly released job is sent next, with no replay of the unknown outcome');
     }finally{$db->exec('SET SESSION innodb_lock_wait_timeout='.$timeout);foreach($env as$v=>$value)putenv($value===false?$v:$v.'='.$value);}
     return $proofs;
 }

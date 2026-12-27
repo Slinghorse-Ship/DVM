@@ -70,7 +70,10 @@ if (search) {
   document.querySelector('[data-menu-search-status]').textContent = query ? (count ? count + ' ' + uiText('passende Funktionen') : uiText('Keine passende Funktion. Kürzeren Suchbegriff versuchen oder Suche löschen.')) : '';
  });
 }
-document.querySelector('main > section.error[role="alert"]')?.focus();
+// A slow page can finish mounting while the user is already editing.
+if (!document.activeElement || document.activeElement === document.body) {
+ document.querySelector('main > section.error[role="alert"]')?.focus();
+}
 // These actions finish with a redirect. Keep downloads and preview forms reusable.
 const redirectActions=new Set(['save','join','save-event','create-entry','create-transaction','create-goods','allocate','record-payment','mailing-save','chat-create']);
 for(const form of document.querySelectorAll('form'))if(redirectActions.has(form.querySelector('[name="action"]')?.value)){

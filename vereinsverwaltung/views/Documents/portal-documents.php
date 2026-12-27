@@ -11,7 +11,7 @@ $pdQuery=['view'=>'portal','tab'=>'documents']+$pdState['query'];$pdTitles=['inv
 ?>
 <link rel="stylesheet" href="document-workflows.css?v=2"><link rel="stylesheet" href="personal-documents.css?v=1">
 <section class="content dwf-workspace personal-document-workspace" data-personal-documents>
-<header class="dwf-heading"><div><h1><?= e($pdI('Meine Belege')) ?></h1><p><?= e($pdI('Eigene Rechnungen, persönliche Freigaben und Gutscheine')) ?></p></div></header>
+<header class="dwf-heading"><div><h1><?= e($pdI('Meine Belege')) ?></h1><a class="button secondary" href="<?=e(url(['view'=>'portal','tab'=>'documents','treasury'=>'1']))?>">Kassenberichte &amp; Prüfaufträge</a><p><?= e($pdI('Eigene Rechnungen, persönliche Freigaben und Gutscheine')) ?></p></div></header>
 <?php if((new \Kulturhus\Verein\VolunteerForm($db,(string)$_SESSION['actor']))->canUse()):?><p><a class="btn btn-outline theme-secondary dwf-button" href="?view=portal&amp;tab=safety&amp;volunteer=1&amp;volunteer_kind=general"><?= e($pdI('Mitgliedschaft & Mitarbeit bestätigen')) ?></a></p><?php endif ?>
 <nav class="dwf-tabs" aria-label="<?= e($pdI('Persönliche Belegbereiche')) ?>"><?php foreach($pdTitles as$pdSection=>$pdTitle):?><a href="#personal-<?= e($pdSection) ?>"><?= e($pdI($pdTitle)) ?></a><?php endforeach ?></nav>
 <?php if($pdState['profile_error']!==''):?><p class="dwf-alert" role="status"><?= e($pdI($pdState['profile_error'])) ?></p><?php endif ?>

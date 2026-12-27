@@ -120,6 +120,36 @@ def plan(root=ROOT):
     return sorted(steps, key=lambda step: PHASES.index(step.phase))
 
 
+def isolate_invoice_validators(environment, temporary):
+    """Share verified programs and rules, but never a validation lock between test attempts."""
+    runtime = Path(environment.get('DVM_LOCAL_RUNTIME', '/workspace/.setup'))
+    for validator, paths in [('kosit', ('java', 'jar', 'repository', 'scenarios')),
+                             ('hybrid', ('java', 'jar', 'python', 'packages'))]:
+        variable = 'VEREIN_' + validator.upper() + '_RUNTIME'
+        # Explicit runtime overrides belong to the operator.
+        if environment.get(variable):
+            continue
+        source = runtime / 'invoice-private/runtime-config' / (validator + '.json')
+        if not source.is_file():
+            continue
+        source = source.resolve()
+        config = json.loads(source.read_text())
+        if not isinstance(config.get('workdir'), str) or not config['workdir']:
+            raise ValueError('Missing validator workdir: ' + validator)
+        for key in paths:
+            if not isinstance(config.get(key), str) or not config[key]:
+                raise ValueError('Missing validator path: ' + validator + '/' + key)
+            config[key] = str(source.parent / config[key])
+        work = temporary / (validator + '-work')
+        work.mkdir(mode=0o700)
+        config['workdir'] = str(work)
+        target = temporary / (validator + '.json')
+        with target.open('x') as stream:
+            os.chmod(target, 0o600)
+            json.dump(config, stream)
+        environment[variable] = str(target)
+
+
 def full_environment(root, step, temporary, system_temporary=None):
     environment = os.environ.copy()
     source = (root / 'tools/ci/local-native.sh').read_text()
@@ -139,6 +169,8 @@ def full_environment(root, step, temporary, system_temporary=None):
                         'DVM_LOCAL_ACCEPTANCE_TMP': str(temporary),
                         'DVM_BROWSER_ARTIFACT_DIR': str(temporary / 'browser-artifacts')})
     environment.update(step.environment)
+    if system_temporary is not None and step.native_suite:
+        isolate_invoice_validators(environment, system_temporary)
     if step.environment.get('DVM_INSTALLER_BROWSER') == '1':
         runtime = Path(environment.get('DVM_LOCAL_RUNTIME', '/workspace/.setup'))
         environment['DVM_PLAYWRIGHT_MODULE'] = environment.get('PLAYWRIGHT_MODULE', str(runtime / 'browser/node_modules/playwright/index.mjs'))

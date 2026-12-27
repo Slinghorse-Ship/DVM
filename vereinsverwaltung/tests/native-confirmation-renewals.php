@@ -838,7 +838,7 @@ check($selects()-$start < 30 && count(array_unique($queued))===498,
     "queue authorization and suppression checks stay bounded across five pages");
 check($otherRenewals->queue("", $summary["hash"], $request, true)===$queued,
     "multi-page replay returns the original job ids in order");
-$stored = Db::run($db, "SELECT j.id,j.ciphertext,r.subscriber_id
+$stored = Db::run($db, "SELECT j.id,j.ciphertext,j.recipient_key,r.subscriber_id
     FROM native_delivery_jobs j
     JOIN native_newsletter_renewals r ON r.club_id=j.club_id AND r.job_id=j.id
     JOIN native_newsletter_renewal_events e ON e.club_id=r.club_id AND e.job_id=r.job_id AND e.subscriber_id=r.subscriber_id
@@ -849,6 +849,7 @@ foreach ($stored as $job) {
     $payload = $box->open("job:" . $tenant . ":" . $job["id"], $job["ciphertext"]);
     $number = (int)$job["subscriber_id"];
     if ($payload["subscriber"] !== $job["subscriber_id"] || $payload["to"] !== "bulk$number@example.invalid"
+        || $job["recipient_key"]!==Kulturhus\Native\Delivery\NewsletterRecipients::key($box,$tenant,$job["subscriber_id"])
         || in_array($number, [1,2,3,501], true)) {
         throw new RuntimeException("Unexpected bulk recipient");
     }

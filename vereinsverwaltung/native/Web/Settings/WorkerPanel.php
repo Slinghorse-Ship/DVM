@@ -20,10 +20,15 @@ final class WorkerPanel
     {
         $catalogue=RunCatalogue::page($db,$access,$_GET);$rows=$catalogue['rows'];
         $h =
-            '<section id="worker-history" aria-labelledby="worker-heading"><h2 id="worker-heading">Hintergrundaufgaben</h2><p>Eigene Hintergrundläufe. Versandresultate stehen im jeweiligen Fachbereich.</p>';
+            '<section id="worker-history" aria-labelledby="worker-heading"><h2 id="worker-heading">Hintergrundaufgaben</h2><p>Hier sehen Sie die letzten Aufgaben Ihres Vereins. „Prüfen“ zeigt auch ältere Hinweise. Vergleichen Sie diese mit neueren Läufen.</p>';
         if (!$catalogue['all_total']) {
             return $h .
                 "<p>Noch kein Hintergrundlauf aufgezeichnet.</p></section>";
+        }
+        if ($catalogue['state'] !== 'all') {
+            $h .= '<div class="worker-history-pages"><a class="btn btn-outline theme-secondary" data-nav href="/?view=settings&amp;worker_state=all#worker-heading">Alle Läufe anzeigen</a></div>';
+        } elseif ($catalogue['review_total']) {
+            $h .= '<div class="worker-history-pages"><a class="btn btn-outline theme-secondary" data-nav href="/?view=settings&amp;worker_state=review#worker-heading">Nur mit Prüfhinweis ('.Html::e($catalogue['review_total']).')</a></div>';
         }
         $h.='<form method="get" action="/?view=settings#worker-heading" class="worker-history-filter">'.Html::hidden('view','settings').Html::select('worker_state','Läufe anzeigen',RunCatalogue::STATES,$catalogue['state']).'<button class="btn btn-outline theme-secondary">Anzeigen</button></form><p data-worker-count>'.Html::e($catalogue['total']).($catalogue['total']===1?' Lauf · Seite ':' Läufe · Seite ').Html::e($catalogue['page']).' von '.Html::e($catalogue['pages']).'</p>';
         if(!$rows)return $h.'<p>Keine passenden Hintergrundläufe.</p></section>';
@@ -60,27 +65,13 @@ final class WorkerPanel
                     $labels[] = $label;
                 }
             }
-            $status = match ($row["status"]) {
-                "completed" => "Abgeschlossen",
-                "failed" => "Fehlgeschlagen – prüfen",
-                "needs_review"
-                    => "Abgeschlossen – Veröffentlichungen oder Zustellungen prüfen",
-                default => "Läuft",
+            $hint = WorkerGuidance::forRun($row);
+            $badge = match ($row['status']) {
+                'completed' => 'Abgeschlossen',
+                'failed' => 'Fehlgeschlagen',
+                'needs_review' => 'Prüfen',
+                default => $row['stale'] ? 'Prüfen' : 'Läuft',
             };
-            if (
-                ($modes["social-check"] ?? false) &&
-                $row["status"] === "needs_review"
-            ) {
-                $status =
-                    "Abgeschlossen – Social-Verbindung oder Anbieterpause prüfen";
-            }
-            if (
-                $row["status"] === "running" &&
-                strtotime($row["started_at"] . " UTC") < time() - 900
-            ) {
-                $status = "Länger laufend oder unterbrochen – prüfen";
-            }
-            $badge=match($row['status']){'completed'=>'Abgeschlossen','failed'=>'Fehlgeschlagen','needs_review'=>'Prüfen',default=>$status==='Läuft'?'Läuft':'Prüfen'};
             $tone=$badge==='Prüfen'?'needs_review':$row['status'];
             $h .=
                 '<tr data-worker-run="'.Html::e($row['id']).'"><td data-label="Beginn (Ortszeit)">' .
@@ -89,9 +80,9 @@ final class WorkerPanel
                 Html::e(
                     $labels ? implode(", ", $labels) : "Planung ohne Versand",
                 ) .
-                '</td><td data-label="Status" aria-label="'.Html::e($status).'"><span class="worker-status worker-status-'.Html::e($tone).'">' .
+                '</td><td data-label="Status"><span class="worker-status worker-status-'.Html::e($tone).'">' .
                 Html::e($badge) .
-                '</span>' .
+                '</span>' . ($hint === '' ? '' : '<div class="worker-hint">'.Html::e($hint).'</div>') .
                 '</td><td data-label="Abschluss (Ortszeit)">' .
                 self::localTime($row["finished_at"]) .
                 "</td></tr>";

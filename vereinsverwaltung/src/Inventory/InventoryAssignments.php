@@ -1,16 +1,70 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
 use DomainException;
+use Kulturhus\Verein\Inventory\IndividualIssue;
 
 trait InventoryAssignments
 {
     /** Called inside the serialized create transaction; archived numbers remain reserved. */
-    private function nextIndividualCode(string $club): string
+    private function nextIndividualCode(string $club, ?int &$next = null): string
     {
-        $next=1;
-        foreach($this->query("SELECT code FROM inventory_items WHERE club_id=? AND code LIKE 'INV-%'",[$club])->fetchAll() as $row)if(preg_match('/^INV-(\d{1,9})$/iD',$row['code'],$match))$next=max($next,(int)$match[1]+1);
-        if($next>999999999)throw new DomainException('Der automatische Inventarnummernbereich ist ausgeschöpft.');
-        return 'INV-'.str_pad((string)$next,6,'0',STR_PAD_LEFT);
+        if ($next === null) {
+            $highest = $this->query("SELECT MAX(CAST(SUBSTRING(code,5) AS UNSIGNED))
+                FROM inventory_items WHERE club_id=? AND code LIKE 'INV-%' AND REGEXP_LIKE(code,?, 'c')",
+                [$club, '^[Ii][Nn][Vv]-[0-9]{1,9}\z'])->fetchColumn();
+            $next = (int) $highest + 1;
+        }
+        if ($next > 999999999) throw new DomainException('Der automatische Inventarnummernbereich ist ausgeschöpft.');
+        return 'INV-'.str_pad((string) $next++, 6, '0', STR_PAD_LEFT);
+    }
+
+    /** Preview up to 50 pieces. The actual write still validates each item under the club lock. */
+    public function reviewIndividualLocations(array $rows): array
+    {
+        $club = $this->actor(true)['club_id'];
+        if (!$rows || count($rows)>50) throw new DomainException('Bitte 1 bis 50 Einzelstücke erfassen.', 422);
+        $input = [];
+        foreach ($rows as $row) {
+            $input[] = [$row['location'], trim($row['code']), trim($row['serial_number'])];
+        }
+        // Use the same collation as the stored numbers, including for duplicates in this form.
+        $sql = "WITH pieces AS (
+            SELECT j.*, MIN(pos) OVER (PARTITION BY code) AS first_code,
+                   MIN(pos) OVER (PARTITION BY serial) AS first_serial
+            FROM JSON_TABLE(?, '$[*]' COLUMNS(
+                pos FOR ORDINALITY,
+                place VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[0]',
+                code VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[1]',
+                serial VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[2]'
+            )) j
+        ), used_serials AS (
+            SELECT DISTINCT serial_number FROM inventory_items
+            WHERE club_id=? AND tracking_mode='individual' AND serial_number<>''
+              AND serial_number IN (SELECT serial FROM pieces WHERE serial<>'')
+        )
+        SELECT p.pos,p.first_code,p.first_serial,p.code,p.serial,l.id,l.name,l.active,
+               i.id AS used_code,s.serial_number AS used_serial
+        FROM pieces p
+        LEFT JOIN inventory_locations l ON l.club_id=? AND l.id=p.place
+        LEFT JOIN inventory_items i ON i.club_id=? AND i.code=p.code AND p.code<>''
+        LEFT JOIN used_serials s ON s.serial_number=p.serial
+        ORDER BY p.pos";
+        $places = [];
+        foreach ($this->query($sql,[json_encode($input, JSON_THROW_ON_ERROR),$club,$club,$club]) as $r) {
+            $n = (int) $r['pos'];
+            if ($r['id'] === null) throw new IndividualIssue('Einzelstück {number} – Lagerort nicht verfügbar. Bitte neu auswählen.', $n, 404);
+            if (!$r['active']) throw new IndividualIssue('Einzelstück {number} – bitte einen aktiven Lagerort auswählen.', $n, 422);
+            if ($r['used_code'] !== null) throw new IndividualIssue('Einzelstück {number} – diese Inventarnummer ist bereits vergeben.', $n, 422);
+            if ($r['used_serial'] !== null) throw new IndividualIssue('Einzelstück {number} – diese Seriennummer ist schon vergeben.', $n, 422);
+            if ($r['code']!=='' && (int)$r['first_code']!==$n) {
+                throw new IndividualIssue('Einzelstücke {first} und {number} haben dieselbe Inventarnummer. Bitte eine der beiden Angaben ändern.', $n, 422, (int)$r['first_code']);
+            }
+            if ($r['serial']!=='' && (int)$r['first_serial']!==$n) {
+                throw new IndividualIssue('Einzelstücke {first} und {number} haben dieselbe Seriennummer. Bitte eine der beiden Angaben ändern.', $n, 422, (int)$r['first_serial']);
+            }
+            $places[] = ['id'=>$r['id'],'name'=>$r['name'],'active'=>$r['active']];
+        }
+        return $places;
     }
     private function archiveBlocker(array $item,array $stocks): string
     {
@@ -62,11 +116,16 @@ trait InventoryAssignments
     {
         if(count($rows)<1||count($rows)>50)throw new DomainException('Bitte 1 bis 50 Einzelstücke erfassen.');
         return $this->change('individual-create',$requestKey,'',[$common,$rows],function($a,$group)use($common,$rows){
+            $next = null;
             foreach(array_values($rows) as $index=>$row){
                 try{
                     if(!is_array($row))throw new DomainException('Ungültige Eingabe.');
                     $data=array_replace($common,$row);$location=self::text($data['location']??'',80);
-                    if(self::text($data['code']??'',60)==='')$data['code']=$this->nextIndividualCode($a['club_id']);
+                    $manual = self::text($data['code']??'',60);
+                    if ($manual === '') $data['code'] = $this->nextIndividualCode($a['club_id'], $next);
+                    elseif ($next !== null && preg_match('/^INV-([0-9]{1,9})$/iD', $manual, $match)) {
+                        $next = max($next, (int) $match[1]+1);
+                    }
                     if($location==='')throw new DomainException('Bitte den tatsächlichen Lagerort auswählen.');
                     self::active($this->row('inventory_locations',$a['club_id'],$location));
                     $data['home_location']??=$location;

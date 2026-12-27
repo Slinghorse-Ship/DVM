@@ -7,3 +7,22 @@
 .pos-payment-choices{display:grid;gap:.75rem;min-width:0}.pos-payment-choices>details{border:1px solid #cad5e7;border-radius:.7rem;padding:.8rem;background:#fff;color:#172438}.pos-payment-choices>details>summary{font-weight:650;cursor:pointer;min-height:44px;display:flex;align-items:center}.pos-payment-choices form{display:grid;gap:.7rem}.pos-payment-choices input,.pos-payment-choices select{max-width:100%;min-width:0}.pos-change{display:block;font-size:1.3rem;font-weight:700;padding:.5rem 0}
 
 .pos-shifts a{max-width:100%;min-width:0;overflow-wrap:anywhere;white-space:normal}
+
+.pos-actions{display:flex;flex-wrap:wrap;gap:.6rem;margin-block:1rem}
+.pos-actions a,.pos-row{display:flex;min-height:48px;align-items:center;padding:.65rem .85rem;overflow-wrap:anywhere;border-radius:.55rem}
+.pos-actions a{background:#154c43;color:#fff;flex:1 1 10rem;justify-content:center;text-align:center;font-weight:700}
+.pos-row{border-bottom:1px solid #b6c8c4}
+.pos-admitted,.pos-duplicate,.pos-pending{padding:1rem;font-weight:700;border-radius:.6rem}
+.pos-admitted{background:#dbf8e5;color:#06482d}
+.pos-duplicate{background:#ffe5e5;color:#821414}
+.pos-pending{border-left:6px solid #b66400}
+.pos-actions a:focus-visible,.pos-row:focus-visible{outline:3px solid #da8600;outline-offset:2px}
+.desk-choice{display:flex;align-items:flex-start;gap:.8rem;border:1px solid #becad6;border-radius:.65rem;padding:1rem;cursor:pointer}
+.desk-choice:has(:checked){background:#e8f7f1;border-color:#1b6453}
+.pos-panel input:is([type=checkbox],[type=radio]){width:1.2rem;height:1.2rem;min-height:0;vertical-align:middle;flex-shrink:0}
+.desk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.8rem;padding:.7rem 0;border-bottom:1px solid #ced8dd}
+.desk-grid>*{min-width:0}
+.desk-result{font-size:1.12rem;font-weight:700;color:#125045}
+.pos-panel [data-modes]{margin-block:1.2rem}.pos-panel summary{cursor:pointer;overflow-wrap:anywhere;padding-block:.85rem}
+.desk-sheet p:nth-of-type(n+4){border-bottom:1px solid #8997ac;padding-block:.7rem}
+@media print{.pos-actions{display:none!important}.desk-sheet p{margin-block:0;font-size:12pt}.desk-sheet{box-shadow:none}}

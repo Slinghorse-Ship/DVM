@@ -10,7 +10,7 @@ try{
   $q=$db->prepare('SELECT sc.kind FROM catalog_assignments ca JOIN settings_catalog sc ON sc.club_id=ca.club_id AND sc.id=ca.catalog_id WHERE ca.club_id=? AND ca.id=?');$q->execute([$autoActor['club_id'],$id]);if(($q->fetchColumn()==='service')!==($tab==='services'))throw new DomainException('Tarif im passenden Katalog auswählen.');
   if(!$failed&&!isset($_GET['auto_review'])&&$plan){$first=max($plan['next_on'],\Kulturhus\Verein\CatalogBillingAutomation::today());$mode=$plan['mode'];$due=(string)$plan['due_days'];}
   if(isset($_GET['auto_review'])||$failed||!$plan){$quote=$auto->review($id,$first,$mode);if($failed)$stale=!hash_equals(input($_POST,'auto_fingerprint'),$quote['fingerprint'])||(int)input($_POST,'auto_version')!==(int)($plan['version']??0);}
- }else $page=(new \Kulturhus\Verein\CatalogAssignments($db,(string)$_SESSION['actor']))->page($tab,$_GET);
+ }else $page=(new \Kulturhus\Verein\CatalogAssignments($db,(string)$_SESSION['actor']))->automationPage($tab,$_GET);
 }catch(DomainException $e){$autoError=$e->getMessage();}
 $version=$failed?(int)input($_POST,'auto_version'):(int)($plan['version']??0);
 ?>
@@ -19,7 +19,7 @@ $version=$failed?(int)input($_POST,'auto_version'):(int)($plan['version']??0);
 <?php if($autoError): ?><p role="alert"><?= e($autoError) ?></p><?php endif ?>
 <?php if($page): ?>
 <form method="get" class="settings-search"><?= hidden('view','settings').hidden('tab',$tab).hidden('automation',1) ?><label>Kontakt oder Tarif<input class="form-control" name="pricing_q" value="<?= e($page['q']) ?>" maxlength="150"></label><button class="btn btn-outline theme-secondary">Suchen</button></form>
-<div class="catalog-assignment-list"><?php foreach($page['rows']as$row):$ownPlan=$auto->get($row['id']);$linked=\Kulturhus\Verein\ContributionRates::linked($db,$autoActor['club_id'],$row['catalog_id']);$once=$row['catalog_interval']==='once'; ?><article class="catalog-assignment"><div><strong><?= e($row['name']) ?></strong><span><?= e($row['catalog_name']) ?></span><small><?= $ownPlan?($ownPlan['status']==='active'?'Aktiv · '.e(dateDe($ownPlan['next_on'])):'Pausiert'):($linked?'Jahresbeitragslauf':($once?'Einmaliger Tarif':'Ausgeschaltet')) ?></small></div><?php if(!$linked&&!$once&&($row['active']||$ownPlan)): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($route+['auto_assignment'=>$row['id']])) ?>">Automatik öffnen</a><?php endif ?></article><?php endforeach ?></div>
+<div class="catalog-assignment-list"><?php foreach($page['rows']as$row):$ownPlan=$row['plan'];$linked=$row['linked'];$once=$row['catalog_interval']==='once'; ?><article class="catalog-assignment"><div><strong><?= e($row['name']) ?></strong><span><?= e($row['catalog_name']) ?></span><small><?= $ownPlan?($ownPlan['status']==='active'?'Aktiv · '.e(dateDe($ownPlan['next_on'])):'Pausiert'):($linked?'Jahresbeitragslauf':($once?'Einmaliger Tarif':'Ausgeschaltet')) ?></small></div><?php if(!$linked&&!$once&&($row['active']||$ownPlan)): ?><a class="btn btn-outline theme-secondary" href="<?= e(url($route+['auto_assignment'=>$row['id']])) ?>">Automatik öffnen</a><?php endif ?></article><?php endforeach ?></div>
 <span><?= $page['total'] ?> Zuweisungen · Seite <?= $page['page'] ?> von <?= $page['pages'] ?></span>
 <?php if($page['pages']>1): ?><form method="get" class="settings-actions"><?= hidden('view','settings').hidden('tab',$tab).hidden('automation',1).hidden('pricing_q',$page['q']) ?><?= managerPageButtons($page,'pricing_page','Zuweisungsseite') ?></form><?php endif ?>
 <?php endif ?>

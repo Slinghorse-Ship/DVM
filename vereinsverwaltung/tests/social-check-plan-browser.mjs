@@ -8,7 +8,8 @@ const check=(ok,label)=>{if(!ok)throw new Error(label);checks++;};
 const url=(app,extra={})=>f.origin+(app==='manager'?'/vereinsverwaltung/':'/')+'?'+new URLSearchParams({view:'social',section:'sync',...extra});
 const fields=page=>page.locator('[data-check-plan-form]').evaluate(form=>Object.fromEntries(new FormData(form)));
 const postResponse=page=>{const pending=page.waitForResponse(r=>r.request().method()==='POST');pending.catch(()=>{});return pending;};
-const waitText=(page,text)=>page.waitForFunction(text=>document.body?.textContent?.includes(text)===true,text,{polling:100});
+// Poll the rendered panel across POST navigations, including browsers with scripts disabled.
+const waitText=(page,text)=>page.locator('.social-check-editor').getByText(text,{exact:true}).first().waitFor({state:'visible'});
 try{
  for(const app of ['root','manager'])for(const locale of ['de','en'])for(const js of [true,false]){
   profiles++;const dialogs=[];const profile=app+':'+locale+':'+(js?'js':'nojs');const t=(de,en)=>locale==='en'?en:de;console.log('Actual check-plan browser',profile);
@@ -26,9 +27,13 @@ try{
   check(await composer.locator('[name=reply_text]').inputValue()===unsent&&await composer.locator('[name=human_key]').inputValue()===humanKey,'opening the actual schedule editor preserves the unsent literal human reply and its intention');
   check(await plan.locator('.social-check-editor h2').textContent()===t('Automatische Abrufzeiten','Automatic sync times'),'actual sync heading follows the personal language');
   if(app==='manager'){
-   const beforeHelp=await fields(plan);const helpPromise=plan.waitForEvent('popup');await plan.locator('[data-task-help-entry]').tap();const help=await helpPromise;await help.waitForLoadState('load');
-   check(await help.locator('[data-task-help-article]').getAttribute('data-task-help-article')==='social-conversations'&&(await help.locator('[data-task-help-article]').textContent()).includes(t('Optionen → Abrufzeiten','Options → Sync schedule'))&&(await help.locator('[data-task-help-article]').textContent()).includes(t('Zeiten speichern','Save schedule')),'actual schedule context reaches the current separate conversation help in the personal language');
-   check(JSON.stringify(await fields(plan))===JSON.stringify(beforeHelp),'opening actual schedule help retains every original form value and key');await help.close();
+   const beforeHelp=await fields(plan);const help=plan.locator(js?'dialog[data-manager-panel="help"]':'[data-nojs-help]');
+   const summary=help.locator(':scope>summary');
+   await (js?plan.locator('[data-task-help-entry]'):summary).tap();
+   await help.locator('[data-task-help-article]').waitFor();
+   check(await help.locator('[data-task-help-article]').getAttribute('data-task-help-article')==='social-conversations'&&(await help.locator('[data-task-help-article]').textContent()).includes(t('Optionen → Abrufzeiten','Options → Sync schedule'))&&(await help.locator('[data-task-help-article]').textContent()).includes(t('Zeiten speichern','Save schedule')),'actual schedule context reaches the current conversation help in the personal language');
+   check(JSON.stringify(await fields(plan))===JSON.stringify(beforeHelp),'opening actual schedule help retains every original form value and key');await (js?help.locator('header button').first():summary).tap();
+   if(js)await help.waitFor({state:'detached'});
   }
   for(const channel of ['meta','stadtlandfunk']){
    const channelNavigation=plan.waitForURL(u=>u.searchParams.get('check_channel')===channel,{waitUntil:'load'});channelNavigation.catch(()=>{});await plan.locator('.check-plan-channels a[href*="check_channel='+channel+'"]').tap();await channelNavigation;const form=plan.locator('[data-check-plan-form]');await form.waitFor();check(new URL(plan.url()).pathname===(app==='manager'?'/vereinsverwaltung/':'/')&&await form.locator('[name="plan[channel]"]').inputValue()===channel,'an actual channel tap stays in its current controller and selects the real channel');

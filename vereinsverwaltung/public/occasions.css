@@ -29,3 +29,6 @@
 [data-occasions] dialog>form{display:flex;flex-direction:column;height:100%;min-height:0}
 [data-occasions] dialog .sheet-content{flex:1 1 auto;min-height:0;overflow:auto}
 [data-occasions] dialog :is(header,footer){flex:0 0 auto}
+.occasion-rejected{overflow-wrap:anywhere;margin-block:1rem}
+.occasion-rejected summary{min-height:44px;cursor:pointer;font-weight:600}
+.occasion-rejected dd{margin-inline:0;white-space:pre-wrap}

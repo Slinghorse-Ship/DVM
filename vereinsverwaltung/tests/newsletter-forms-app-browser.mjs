@@ -91,6 +91,7 @@ try {
         await ready(page);
         return result;
       };
+      await page.waitForTimeout(2050); // Public signup requires at least two seconds.
       await submit();
       check(
         (await page.locator('[role="alert"]').innerText()).includes(

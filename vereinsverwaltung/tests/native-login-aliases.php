@@ -63,6 +63,19 @@ $http=static function(string$origin,string$path,array&$cookies,string$method='GE
 $doc=static function(string$html):DOMXPath { $dom=new DOMDocument();@$dom->loadHTML('<?xml encoding="UTF-8">'.$html);return new DOMXPath($dom); };
 $hasForm=static fn(array$response,string$operation):bool=>$doc($response['body'])->query('//form[input[@name="operation"][@value="'.$operation.'"]]')->length===1;
 $alias=static function(array$response,string$target,string$label)use($check):void { $check($response['status']===302&&($response['headers']['location']??null)===$target&&($response['headers']['cache-control']??null)==='no-store'&&$response['body']==='',$label.' is a fixed empty temporary NoStore redirect'); };
+$securityPage=static function(string $app,string $origin,array &$cookies)use($http,$check):array {
+    $response=$http($origin,'/account?section=security',$cookies);
+    if ($app==='native') return $response;
+    $path='/vereinsverwaltung/?view=settings&tab=account&account_native=1&section=security';
+    $check($response['status']===303 && ($response['headers']['location']??null)===$path
+        && ($response['headers']['cache-control']??null)==='no-store','personal security alias keeps its section in the manager');
+    $response=$http($origin,$path,$cookies);
+    if ($response['status']===303) {
+        $check(($response['headers']['location']??null)==='/login/','the integrated login gate redirects only to the local sign-in');
+        return $http($origin,'/login/',$cookies);
+    }
+    return $response;
+};
 try {
     foreach($fixture['origins']as$app=>$origin) {
         $port=parse_url($origin,PHP_URL_PORT);$log=fopen($root.'/'.$app.'.log','wb');$process=proc_open([...TestSupport::phpCommand(),'-S','127.0.0.1:'.$port,'-t',$root.'/web',__DIR__.'/support/login-aliases-http.php'],[0=>['pipe','r'],1=>$log,2=>$log],$pipes);
@@ -72,7 +85,7 @@ try {
         $cookies=[];
         foreach(['forgot'=>'/forgot','security'=>'/account?section=security']as$mode=>$target)foreach(['GET','HEAD']as$method)foreach(['/login','/login/']as$path)$alias($http($origin,$path.'?'.$mode.'=1',$cookies,$method),$target,$app.' '.$method.' '.$path.' '.$mode);
         $forgot=$http($origin,'/forgot',$cookies);$check($forgot['status']===200&&($forgot['headers']['cache-control']??null)==='no-store'&&$hasForm($forgot,'request-reset'),$app.' forgotten-password alias has an actual canonical NoStore reset-request form');
-        $security=$http($origin,'/account?section=security',$cookies);$check($security['status']===200&&$hasForm($security,'login')&&!str_contains($security['body'],'id="account-security"')&&!str_contains($security['body'],$email),$app.' anonymous security destination retains the real personal login gate');
+        $security=$securityPage($app,$origin,$cookies);$check($security['status']===200&&$hasForm($security,'login')&&!str_contains($security['body'],'id="account-security"')&&!str_contains($security['body'],$email),$app.' anonymous security destination retains the real personal login gate');
         if($app==='integrated')$check((bool)preg_match('/Set-Cookie:\s*KH_NATIVE_MANAGER=[^\r\n]+;\s*secure(?:;|$)/i',implode("\n",$forgot['raw_headers'])),'actual production account retains Secure cookies before the loopback-only test jar adapter');
         foreach(['forgot=0','forgot=01','forgot[]=1','forgot[key]=1','security[]=1','forgot=1&security=1','forgot=1&security=0','forgot[]=1&security=1']as$query) {
             $response=$http($origin,'/login/?'.$query,$cookies);$check($response['status']===200&&!isset($response['headers']['location'])&&$hasForm($response,'login'),$app.' malformed or ambiguous selector leaves the ordinary login form: '.$query);
@@ -96,8 +109,8 @@ try {
         $signed=$http($origin,'/login/?forgot=1',$cookies,'POST',['operation'=>'login','csrf'=>$csrf,'email'=>$email,'password'=>$password]);
         $check($signed['status']===303&&($signed['headers']['location']??'')===($app==='native'?'/?view=website':'/vereinsverwaltung/?view=portal'),$app.' CSRF-valid ordinary login POST retains its own destination instead of interpreting forgot mode');
         $alias($http($origin,'/login/?security=1',$cookies),'/account?section=security',$app.' authenticated personal security alias');
-        $security=$http($origin,'/account?section=security',$cookies);$xpath=$doc($security['body']);
-        $check($security['status']===200&&($security['headers']['cache-control']??null)==='no-store'&&$xpath->query('//details[@id="account-security"][@open]')->length===1&&str_contains($security['body'],$email),$app.' security alias opens exactly the real personal original NoStore security panel');
+        $security=$securityPage($app,$origin,$cookies);$xpath=$doc($security['body']);
+        $check($security['status']===200&&($security['headers']['cache-control']??null)===($app==='integrated'?'private, no-store':'no-store')&&$xpath->query('//details[@id="account-security"][@open]')->length===1&&str_contains($security['body'],$email),$app.' security alias opens exactly the real personal original NoStore security panel');
         $csrf=$xpath->evaluate('string(//input[@name="csrf"]/@value)');
         $alias($http($origin,'/login/?forgot=1',$cookies),'/forgot',$app.' authenticated forgotten-password entry');
         $ownForgot=$http($origin,'/forgot',$cookies);
@@ -110,7 +123,7 @@ try {
         $check(count($active)===1,$app.' selected alias flow owns exactly one newly authenticated live session');
         Db::run($db,'UPDATE native_auth_sessions SET revoked_at=UNIX_TIMESTAMP() WHERE token_hash=?',[$active[0]]);
         $alias($http($origin,'/login/?security=1',$cookies),'/account?section=security',$app.' previously revoked session security alias');
-        $closed=$http($origin,'/account?section=security',$cookies);
+        $closed=$securityPage($app,$origin,$cookies);
         $check($closed['status']===200&&$hasForm($closed,'login')&&!str_contains($closed['body'],'id="account-security"')&&!str_contains($closed['body'],$email),$app.' canonical destination observes current database revocation and never reopens private security');
         $check(ownOriginalDatabaseHash($db,$tables,$protectedFilter)===$protected,$app.' real personal login and targeted revocation preserve every other original table, credential, factor and grant');
         $check(Db::run($db,'SELECT * FROM native_auth_sessions WHERE account_id<>? ORDER BY token_hash',[$account['id']])->fetchAll()===$priorSessions,$app.' every other original session remains byte exact');

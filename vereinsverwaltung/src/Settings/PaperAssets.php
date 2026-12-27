@@ -18,13 +18,26 @@ final class PaperAssets
     }
     public static function load(PDO $db,string $club,string $id,bool $signature=false):array
     {
+        return self::checked($db,$club,$id,$signature,true);
+    }
+
+    /** Verify the actual bytes in MySQL when a report only needs the original digest. */
+    public static function logoDigest(PDO $db,string $club,string $id):string
+    {
+        return self::checked($db,$club,$id,false,false)['sha256'];
+    }
+
+    private static function checked(PDO $db,string $club,string $id,bool $signature,bool $withBytes):array
+    {
         try{
-        if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Gültiges Briefpapierbild auswählen.',422);
-        $row=Db::run($db,'SELECT mime,bytes,sha256 FROM settings_assets WHERE club_id=? AND id=?'.($db->inTransaction()?' FOR SHARE NOWAIT':''),[$club,$id])->fetch();
-        if(!$row)throw new DomainException('Bild nicht verfügbar.',404);
-        if(!$signature&&self::signature($db,$club,$id))throw new DomainException('Eine private Vorstands-Unterschrift darf nicht als Vereinslogo verwendet werden.',403);
-        if(!is_string($row['bytes'])||!hash_equals($row['sha256'],hash('sha256',$row['bytes'])))throw new DomainException('Briefpapierbild stimmt nicht mit seiner ursprünglichen Prüfsumme überein.',503);
-        return $row;
+            if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Gültiges Briefpapierbild auswählen.',422);
+            $fields=$withBytes?'mime,bytes,sha256':'sha256,SHA2(bytes,256) AS actual_digest';
+            $row=Db::run($db,"SELECT $fields FROM settings_assets WHERE club_id=? AND id=?".($db->inTransaction()?' FOR SHARE NOWAIT':''),[$club,$id])->fetch();
+            if(!$row)throw new DomainException('Bild nicht verfügbar.',404);
+            if(!$signature&&self::signature($db,$club,$id))throw new DomainException('Eine private Vorstands-Unterschrift darf nicht als Vereinslogo verwendet werden.',403);
+            $actual=$withBytes?(is_string($row['bytes'])?hash('sha256',$row['bytes']):null):$row['actual_digest'];
+            if(!is_string($actual)||!hash_equals($row['sha256'],$actual))throw new DomainException('Briefpapierbild stimmt nicht mit seiner ursprünglichen Prüfsumme überein.',503);
+            return $row;
         }catch(\PDOException$failure){
             if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Briefpapier wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);
             throw$failure;

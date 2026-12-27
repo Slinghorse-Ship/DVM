@@ -131,12 +131,13 @@ try {
         .first()
         .isVisible(),
     );
-    assert.equal(
-      await dialog
-        .locator(".studio-property-group")
-        .first()
-        .evaluate((e) => e.open),
-      false,
+    // The synthetic text layout opens the position controls immediately.
+    assert.deepEqual(
+      await dialog.locator(".studio-property-group[open]").evaluateAll(
+        groups => groups.map(group => group.dataset.propertyGroup),
+      ),
+      ["Position und Größe"],
+      "the default text layer exposes exactly its positioning tools",
     );
     layoutChecks++;
     await page.keyboard.press("End");

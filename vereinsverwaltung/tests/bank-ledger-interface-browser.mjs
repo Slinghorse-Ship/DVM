@@ -9,10 +9,52 @@ const go=(page,url)=>page.goto(url,{waitUntil:'domcontentloaded'});
 const url=(origin,query={})=>origin+'/vereinsverwaltung/?'+new URLSearchParams({view:'finance',tab:'bank',...query});
 async function login(page,origin,role,locale){
  await go(page,origin+'/login');await page.locator('[name=email]').fill(fixture.accounts[role].email);await page.locator('[name=password]').fill(fixture.password);
- await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login'),page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
- await page.waitForFunction(()=>!document.querySelector('form [name=operation][value=login]')&&document.querySelector('main')&&!/^\/login\/?$/.test(location.pathname));
+ await Promise.all([
+  page.waitForResponse(r=>r.request().method()==='POST'&&new URLSearchParams(r.request().postData()||'').get('operation')==='login'),
+  page.waitForURL(u=>u.origin===origin&&!/^\/login\/?$/.test(u.pathname),{waitUntil:'domcontentloaded'}),
+  page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).press('Enter')
+ ]);
+ await page.locator('main').first().waitFor({state:'attached'});
+ check(await page.locator('form [name=operation][value=login]').count()===0,'signed in after the login navigation');
  await go(page,origin+'/account?section=language');const form=page.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),form.getByRole('button').click()]);
  return page.locator('form:has([name=operation][value=select-language]) [name=csrf]').inputValue();
+}
+async function checkBankAssets(page,profile){
+ const postponed=['photo-import.js','photo-editor.js','photo-library.js','live-uploads.js','document-upload-groups.js','native-richtext.js','tickets.js','social-chat.js','tariff-native.js'];
+ const files=await page.evaluate(()=>Array.from(document.querySelectorAll('script[src],link[rel=stylesheet]'),n=>new URL(n.src||n.href).pathname.split('/').pop()));
+ check(postponed.every(file=>!files.includes(file)),'editor and upload scripts absent on fresh bank page');
+ check(['settings.js','bank-journal.js','documents.css','bank-workflows.css','manager-navigation.js'].every(file=>files.includes(file)),'read restrictions, journal, document styles and navigation still available');
+ if(!profile.js)return;
+ const journal=page.url();
+ const upload=page.locator('.doc-panel a[href*="new_document="]').first();
+ await upload.waitFor({state:'attached',timeout:5000});
+ const address=await upload.evaluate(link=>link.href);
+ const marker=await page.evaluate(()=>{
+  window.bankAssetErrors=[];
+  window.bankSheets=Array.from(document.querySelectorAll('head link[rel=stylesheet]'));
+  document.addEventListener('manager:module-error',e=>window.bankAssetErrors.push(e.detail.module));
+  return window.bankAssetDocument=crypto.randomUUID();
+ });
+ check(await page.evaluate(target=>window.KulturhusNavigation.navigate(target),address),'navigate from bank account to its document upload');
+ await page.locator('input[data-photo-server][name="document_files[]"]').waitFor({state:'attached',timeout:5000});
+ const commonStyles=()=>page.evaluate(()=>{
+  const current=Array.from(document.querySelectorAll('head link[rel=stylesheet]'));
+  const common=window.bankSheets.filter(link=>current.some(next=>next.href===link.href));
+  // The journal-only sheet is deliberately removed on the upload page.
+  window.bankSheets=common;
+  return common.length>10&&common.every((link,i)=>link.isConnected&&link.sheet
+    &&(!i||current.indexOf(link)>current.indexOf(common[i-1])));
+ });
+ check(await commonStyles(),'adding earlier editor styles preserves existing head styles and order');
+ check(await page.evaluate(id=>window.bankAssetDocument===id&&!!window.KulturhusDocumentGroups
+  &&document.querySelector('.doc-form [name=title]')?.closest('label')?.hidden
+  &&document.querySelector('link[href*="live-uploads.css"]')?.sheet!=null,marker),'deferred document upload tools mount in the existing browser document');
+ check(await page.evaluate(target=>window.KulturhusNavigation.navigate(target),journal),'navigate back to paged bank journal');
+ await page.locator('[data-bank-journal-submit]').click({trial:true});
+ check(await commonStyles(),'returning to the journal reuses all common head styles');
+ check(await page.evaluate(id=>window.bankAssetDocument===id&&!window.bankAssetErrors.length
+  &&!document.querySelector('link[href*="live-uploads.css"]')
+  &&document.querySelectorAll('script[src*="live-uploads.js"]').length===1,marker),'return without stale styles, duplicate scripts or module errors');
 }
 async function fit(page,label,scope){
  for(const width of [320,390,820])for(const size of [16,32]){
@@ -62,7 +104,14 @@ try{
   const context=await browser.newContext({javaScriptEnabled:profile.js,viewport:{width:390,height:1000},hasTouch:true,serviceWorkers:'block',extraHTTPHeaders:{'X-Owned-Bank-Ledger-Client':String(index+1)}});
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(external++,route.abort()));
   const page=await context.newPage();activePage=page;page.on('pageerror',e=>errors.push(e.message));await login(page,origin,'admin',profile.locale);
+  const started=performance.now();
   await go(page,url(origin,{account:fixture.data.bank,bank_page:'2'}));await page.locator('[data-bank-journal-paged]').waitFor();
+  await page.locator('[data-bank-journal-submit]').click({trial:true});
+  console.log(JSON.stringify({profile:profile.tag,bankFilterReadyMs:Math.round(performance.now()-started)}));
+  const balance=await page.locator('.account-list-item.active strong').last().textContent();
+  check(balance.includes('124.849,28 €'),'paged journal retains opening balance and all 82 movements, including off-page rows');
+  check(await page.locator('[data-fints-schedule]').count()===1,'paged journal retains bank retrieval controls');
+  await checkBankAssets(page,profile);
   check(await page.getByRole('heading',{name:en?'Bank & cash':'Bank & Kasse',exact:true}).count()===1,'actual workspace heading follows personal language');
   check(await page.locator('[data-bank-journal-row]').count()===40,'real complete ledger remains bounded');
   check((await page.locator('[data-bank-allocation-help]').innerText()).includes(en?'Invoice payment status':'kein Rechnungsstatus'),'allocation meaning follows personal language');
@@ -103,7 +152,10 @@ try{
   await post(page,close,'close-cashbook',{confirm:true});check(await page.locator('#cash-close').getAttribute('open')!==null&&await page.locator('[name=counted]').inputValue()==='99,97'&&await page.locator('[name=through]').inputValue()==='2021-06-01','actual refused cash closing reopens with exact counted amount and date');
   check((await page.locator('[role=alert]').first().innerText()).includes(en?'does not match':'stimmt nicht'),'actual count mismatch is translated');await fit(page,'cash closing correction','#cash-close');
   await page.locator('[name=counted]').fill('100,00');await post(page,page.locator('form:has([name=action][value=close-cashbook])'),'close-cashbook',{confirm:true});
-  check((await page.locator('body').innerText()).includes(en?'Cash period closed.':'Kassenzeitraum abgeschlossen.'),'actual corrected closing has a translated success notice');
+  // The POST may replace the old form before the new status is rendered.
+  const closed=page.locator('.notice[role=status]').filter({hasText:en?'Cash period closed.':'Kassenzeitraum abgeschlossen.'});
+  await closed.waitFor({state:'visible'});
+  check(await closed.count()===1,'actual corrected closing has one visible translated success notice');
   accepted[profile.tag]={account,name,transaction,key,description};await context.close();
   for(const [role,offset] of [['reader',20],['foreign',40]]){
    const restricted=await browser.newContext({javaScriptEnabled:profile.js,extraHTTPHeaders:{'X-Owned-Bank-Ledger-Client':String(index+offset)}});await restricted.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(external++,route.abort()));const restrictedPage=await restricted.newPage();restrictedPage.on('pageerror',e=>errors.push(e.message));await login(restrictedPage,origin,role,profile.locale);

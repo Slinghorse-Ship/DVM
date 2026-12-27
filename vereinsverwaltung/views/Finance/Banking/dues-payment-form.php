@@ -11,7 +11,7 @@ if(!isset($duesScriptLoaded)): $duesScriptLoaded=true; ?><script src="dues-payme
 $ordered=array_intersect_key(array_replace($hint['names'],$choices),$choices);
 ?>
 <?php if($choices): ?>
-<details class="card" <?= ($reviewList?empty($pastSelected):empty($alternativeDues)&&$hint['text'])?'open':'' ?>>
+<details class="card" <?=isset($duesPanel)?'id="bank-dues"':''?> <?= ($reviewList?empty($pastSelected):empty($alternativeDues)&&($hint['text']||($duesPanel??'')==='current'))?'open':'' ?>>
 <summary><strong><?= !empty($alternativeDues)?'Andere Person, anderes Jahr oder Teilbetrag':'Mitgliedsbeitrag zuordnen' ?></strong></summary>
 <form method="post" data-dues-payment="<?= (int)$t['remaining_cents'] ?>" data-hint-year="<?= e($hintYear) ?>" <?= $reviewList?'action="'.e(url(['view'=>'finance','tab'=>'bank','transaction'=>$t['id'],'dues_return'=>'1','dues_page'=>$review['page']]+array_diff_key($base,['dues_review'=>1]))).'"':'' ?>>
 <?= csrf().hidden('action','assign-annual-payment').hidden('transaction_id',$t['id']).hidden('transaction_version',$t['version']).hidden('request_key',bin2hex(random_bytes(16))) ?>
@@ -32,5 +32,5 @@ $ordered=array_intersect_key(array_replace($hint['names'],$choices),$choices);
 <label><input type="checkbox" name="confirm_dues" value="1" required> Person, Tarif, Jahr und Betrag für diesen Mitgliedsbeitrag ohne Gegenleistung stimmen.</label>
 <button class="btn btn-solid theme-primary">Beitrag zuordnen</button>
 </form></details>
-<?php else: ?><p class="notice" role="status">Für diesen Beitrag ist keine zahlende Person verfügbar. Prüfe die Mitgliederliste und vorhandene Jahresbelege.</p>
+<?php else: ?><p class="notice" role="status" <?=isset($duesPanel)?'id="bank-dues"':''?>>Für diesen Beitrag ist keine zahlende Person verfügbar. Prüfe die Mitgliederliste und vorhandene Jahresbelege.</p>
 <?php endif;require __DIR__.'/past-dues.php'; ?>

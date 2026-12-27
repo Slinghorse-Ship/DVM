@@ -102,6 +102,7 @@ trait DocumentDeletion
             foreach($mail as $ref){
                 $args=[$club,$ref['mailbox_key'],$ref['message_uid']];
                 if($this->q('SELECT 1 FROM invoice_mail_original_links WHERE club_id=? AND mailbox_key=? AND message_uid=? LIMIT 1',$args)->fetchColumn())continue;
+                if(Database::tableExists($this->db,'pos_mail_reports')&&$this->q('SELECT 1 FROM pos_mail_reports WHERE club_id=? AND mailbox_key=? AND message_uid=? LIMIT 1',$args)->fetchColumn())continue;
                 $this->q('DELETE FROM invoice_mail_only WHERE club_id=? AND mailbox_key=? AND message_uid=?',$args);
                 $this->q('DELETE FROM invoice_mail_events WHERE club_id=? AND mailbox_key=? AND message_uid=?',$args);
                 $this->q('DELETE FROM invoice_mail_originals WHERE club_id=? AND mailbox_key=? AND message_uid=?',$args);

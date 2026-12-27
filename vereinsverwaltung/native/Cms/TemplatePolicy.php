@@ -41,7 +41,7 @@ final class TemplatePolicy
     private static ?\WeakMap $pageStates=null;
     private static function state(PDO $db,string $club):array
     {
-        $page=$db instanceof \Kulturhus\Verein\MySqlDatabaseConnection ? $db->pageRead() : null;
+        $page=\Kulturhus\Native\Integration\WebsitePageAccess::snapshot($db);
         if ($page && isset(self::$pageStates[$page][$club])) return self::$pageStates[$page][$club];
         $state=Db::run($db,'SELECT access_rules,family_rules FROM khcms_template_policy_state WHERE club_id=?',[$club])->fetch()?:['access_rules'=>0,'family_rules'=>0];
         if ($page) {
@@ -197,7 +197,7 @@ final class TemplatePolicy
             if($access===null)throw new InvalidArgumentException('Vereinszugang für die Vorlagendarstellung angeben.');
             $club=$access->require('website','read')['club_id'];
             $page=$access instanceof \Kulturhus\Native\Integration\WebsitePageAccess
-                && $db instanceof \Kulturhus\Verein\MySqlDatabaseConnection ? $db->pageRead() : null;
+                ? \Kulturhus\Native\Integration\WebsitePageAccess::snapshot($db) : null;
             $key=$payload['template'];
             if($page && isset(self::$pagePresentation[$page][$club][$key])){
                 $definition=self::$pagePresentation[$page][$club][$key];

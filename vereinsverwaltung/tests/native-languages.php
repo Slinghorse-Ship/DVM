@@ -97,6 +97,10 @@ $editorText[$templateKey]='Local modification';
 languageCheck($catalog->contentMessages()[$templateKey]==='Templates', 'caller cannot mutate reused content labels');
 $changed=$settings->state()['config'];$changed['languages'][1]['messages']=['save'=>'Save safely <test>', $templateKey=>'Our reviewed templates'];$settings->save($changed,1);languageCheck($catalog->text('save')==='Save safely <test>','versioned administrator-reviewed message pack override');
 languageCheck($catalog->contentMessages()[$templateKey]==='Our reviewed templates', 'current content override replaces the loaded default');
+foreach([null,'en-gb','de','en'] as $locale){
+    languageCheck($catalog->contentNotice('Vorlagen',$locale)===$catalog->contentMessages($locale)[$templateKey],
+        'individual notices match installed languages, regional defaults and reviewed overrides');
+}
 languageCheck($catalog->contentMessages('en-gb')[$templateKey]==='Templates', 'regional English pack still has its own source labels');
 languageCheck((new Catalog($db,new Access($db,'outsider')))->contentMessages('en')[$templateKey]==='Templates',
     'other club keeps its English defaults after a template override');
@@ -142,6 +146,13 @@ $pageCount=(int)$db->query('SELECT COUNT(*) FROM khcms_pages')->fetchColumn();$t
 languageCheck($finished['status']==='paused'&&(int)$db->query('SELECT COUNT(*) FROM khcms_pages')->fetchColumn()===$pageCount&&$pages->get($id)['version']===$currentSource['version'],'resumable copy refuses language-only source change with no partial target pages or source version mutation');
 $context=$resolver->sourceContext($pages->publicPage('ueber-uns'));languageCheck($context['locale']==='de'&&$context['canonical_path']==='ueber-uns'&&$context['alternates']['en']==='en/our-club','source document exposes current explicit language alternates without requiring a fake de prefix');
 languageCheck($resolver->contextBySourceSlug('ueber-uns')===$context&&$resolver->sourceContext(['id'=>$id,'published_revision'=>$sourceRevision])===null,'source context rejects stale publication snapshots and accepts current exact slug lookup');
+$currentPublic=$pages->publicPage('ueber-uns');
+$paths=$resolver->sitemapAlternates([$currentPublic]);
+languageCheck(in_array('en/our-club',$paths[$id]??[],true)&&!in_array('en/changed-after-job',$paths[$id]??[],true),'batch links include only current published translations');
+languageCheck($resolver->sitemapAlternates([['id'=>$id,'published_revision'=>$sourceRevision]])===[],'batch links reject stale source versions');
+$linkResolver=new \Kulturhus\Native\Routing\Resolver($db,$access,new \Kulturhus\Native\Routing\Transport('https://example.invalid'));
+$addresses=$linkResolver->directLinks(['/site/ueber-uns','/site/en/our-club','/site/en/changed-after-job','/site/ueber-uns?page=2']);
+languageCheck(count($addresses)===2&&$addresses['/site/ueber-uns']['path']==='/ueber-uns/'&&$addresses['/site/en/our-club']['path']==='/en/our-club/','exact public addresses exclude drafts and leave pagers to full dispatch');
 $settings->saveRights('editor','en',['edit'],2);$configuration=TestSupport::config();$race=new NativeLanguageRacePDO('mysql:host=127.0.0.1;port=13371;dbname='.$configuration['database'].';charset=utf8mb4',$configuration['username'],$configuration['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
 $race->beforeTransaction=static fn()=>$settings->saveRights('editor','en',[],3);$raceTranslations=new Translations($race,new Access($race,'editor'));$raceBefore=$translations->sourceFingerprint($id);
 languageDeny(fn()=>$raceTranslations->save($id,'en',['slug'=>'race','fields'=>['title'=>'Revoked before transaction']],$source['published_revision'],15),'language permission revoked between preflight and transaction is rechecked before writing');

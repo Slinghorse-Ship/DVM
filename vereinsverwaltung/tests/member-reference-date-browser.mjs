@@ -23,7 +23,7 @@ try{
    check(await page.getByLabel('Mitgliedschaft am Stichtag').evaluate(el=>el.getBoundingClientRect().height>=43.9),'date control has a touch-sized target '+js+' '+width+' '+zoom);
   }
   await page.evaluate(()=>document.documentElement.style.fontSize='100%');await page.setViewportSize({width:390,height:950});
-  await page.getByRole('link',{name:'Nächste Seite',exact:true}).click();await page.waitForURL(url=>url.searchParams.get('page')==='2');await page.waitForFunction(()=>document.querySelector('.pagination')?.textContent.includes('Seite 2'));
+  await page.locator('.pagination').getByRole('link',{name:'Weiter →',exact:true}).click();await page.waitForURL(url=>url.searchParams.get('page')==='2');await page.waitForFunction(()=>document.querySelector('.pagination')?.textContent.includes('Seite 2'));
   check(new URL(page.url()).searchParams.get('as_of')==='2021-07-01'&&await page.getByLabel('Mitgliedschaft am Stichtag').inputValue()==='2021-07-01','real pagination retains the same date '+js);
   await page.locator('.search-form [name=q]').fill('Own A exact active');
   await page.locator('.search-form button').click();await page.waitForURL(url=>url.searchParams.get('q')==='Own A exact active');await page.waitForFunction(()=>document.querySelectorAll('.contact-table tbody tr').length===1);

@@ -120,6 +120,13 @@ try {
         if(!str_contains($protected,'/Encrypt') || DocumentPreview::protectedDonation($protected)!==$protected){
             throw new RuntimeException('Packaged PDF protection is missing or changes protected copies.');
         }
+        $report=DocumentPreview::pdf(['treasury'=>[
+            'year'=>2026,'name'=>'Synthetischer Verein','member'=>true,'approved'=>true,'edition'=>1,
+            'tables'=>[['title'=>'Kassenbestand','columns'=>['Kasse','Betrag'],'values'=>[['Barkasse','100,00 €']],'notes'=>[]]]
+        ]]);
+        if(!str_starts_with($report,'%PDF-')||!str_contains($report,'Kassenbericht 2026')||!str_contains($report,'%%EOF')){
+            throw new RuntimeException('Packaged treasury report is incomplete.');
+        }
         echo $pdf;
         PHP);
     $pdfProcess = proc_open([...TestSupport::phpCommand(), $pdfProbe], [0=>['pipe','r'],1=>['pipe','w'],2=>['file',$root.'/private/pdf-check.err','w']], $pdfPipes);
@@ -127,7 +134,7 @@ try {
     fclose($pdfPipes[0]);
     $pdfBytes = stream_get_contents($pdfPipes[1]); fclose($pdfPipes[1]);
     $pdfExit = proc_close($pdfProcess);
-    webCheck($pdfExit === 0 && str_starts_with($pdfBytes, '%PDF-') && strlen($pdfBytes) > 10000, 'physical upload protects a complete multi-page application PDF and retains its own renderer');
+    webCheck($pdfExit === 0 && str_starts_with($pdfBytes, '%PDF-') && strlen($pdfBytes) > 10000, 'physical upload renders the treasury report and protects a complete multi-page application PDF');
     webCheck(
         $bundle["files"] > 100 &&
             !is_dir($root . "/app/processwire") &&
