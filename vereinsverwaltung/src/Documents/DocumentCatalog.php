@@ -18,6 +18,10 @@ final class DocumentCatalog
     }
     public static function folder(PDO $db,string $club,array $parts,string $scope): string
     {
+        return self::resolveFolder($db,$club,$parts,$scope,null);
+    }
+    private static function resolveFolder(PDO $db,string $club,array $parts,string $scope,?string $newEntry): string
+    {
         $parent=null;$prefix=$scope;$path=[];
         foreach($parts as $name){
             $prefix.='/'.$name;
@@ -25,8 +29,17 @@ final class DocumentCatalog
         }
         if(!$path)throw new DomainException('Ordnerpfad fehlt.');
         $marks=implode(',',array_fill(0,count($path),'?'));
-        $known=self::query($db,"SELECT system_key,id FROM document_folders WHERE club_id=? AND system_key IN ($marks)",
-            [$club,...array_keys($path)])->fetchAll(PDO::FETCH_KEY_PAIR);
+        $sql="SELECT system_key,id FROM document_folders WHERE club_id=? AND system_key IN ($marks)";
+        $args=[$club,...array_keys($path)];
+        if($newEntry!==null){
+            // Auto paths start with auto:. A pre-existing source always wins,
+            // without creating a second folder or changing its inherited access.
+            $sql.=" UNION ALL SELECT 'source',folder_id FROM document_sources
+                    WHERE club_id=? AND source_type='entry' AND source_id=?";
+            array_push($args,$club,$newEntry);
+        }
+        $known=self::query($db,$sql,$args)->fetchAll(PDO::FETCH_KEY_PAIR);
+        if(isset($known['source']))return $known['source'];
         foreach($path as $key=>$name){
             if(isset($known[$key])){$parent=$known[$key];continue;}
             $same=self::query($db,'SELECT id FROM document_folders WHERE club_id=? AND parent_id <=> ? AND name=? AND scope=?',
@@ -100,6 +113,13 @@ final class DocumentCatalog
         }
     }
 
+    /** Only for the entry just inserted by Finance in its current transaction. */
+    public static function registerCreatedEntry(PDO $db,string $club,string $id,string $kind,string $description,string $date,int $number,string $display):void
+    {
+        if(!$db->inTransaction())throw new \LogicException('New entry registration needs a transaction.');
+        $row=['document_date'=>$date,'number'=>$number,'display_number'=>$display,'kind'=>$kind,'description'=>$description];
+        self::storeSource($db,$club,'entry',$id,$row,null,$id);
+    }
     public static function register(PDO $db,string $club,string $type,string $id): ?array
     {
         if($type==='entry'){
@@ -113,6 +133,10 @@ final class DocumentCatalog
         }
         if(!$r||($type==='contact'&&!empty($r['archived_at']))){self::query($db,'UPDATE document_sources SET available=0 WHERE club_id=? AND source_type=? AND source_id=?',[$club,$type,$id]);return null;}
         if($type!=='entry')$old=self::query($db,'SELECT * FROM document_sources WHERE club_id=? AND source_type=? AND source_id=?',[$club,$type,$id])->fetch();
+        return self::storeSource($db,$club,$type,$id,$r,$old,null);
+    }
+    private static function storeSource(PDO $db,string $club,string $type,string $id,array $r,array|false|null $old,?string $newEntry):array
+    {
         $today=date('Y-m-d');$short=str_starts_with($id,'website:')?'web-'.substr($id,8):substr($id,0,8);
         switch($type){
             case 'entry':$date=$r['document_date'];$number=$r['display_number']?:sprintf('KH-%05d',$r['number']);$label=$number.' · '.$r['description'];$scope='finance';$parts=$r['kind']==='donation'?['Spenden',substr($date,0,4),'Geldspenden',$number]:['Finanzen',substr($date,0,4),['expense'=>'Ausgaben','income'=>'Einnahmen','contribution'=>'Beiträge'][$r['kind']],$number];break;
@@ -124,7 +148,7 @@ final class DocumentCatalog
             case 'appointment':$date=substr($r['starts_at'],0,10);$label=$r['title'];$scope='orga';$parts=['Orga','Termine',substr($date,0,4),self::segment($label).' · '.$short];break;
             case 'application':$date=substr($r['submitted_at'],0,10);$label='Mitgliedsantrag · '.$short;$scope='members';$parts=['Mitglieder','Anträge',substr($date,0,4),$short];break;
         }
-        $folder=$old['folder_id']??self::folder($db,$club,$parts,$scope);
+        $folder=$old['folder_id']??self::resolveFolder($db,$club,$parts,$scope,$newEntry);
         if($type==='contact'&&$old){$parent=self::folder($db,$club,[$parts[0]],$scope);self::query($db,'UPDATE document_folders SET parent_id=?,name=? WHERE club_id=? AND id=?',[$parent,self::segment($parts[1]),$club,$folder]);}
         if($type==='application'&&in_array('admission_only',Database::columns($db,'document_folders'),true)){
             $cursor=$folder;

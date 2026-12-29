@@ -12,9 +12,15 @@ try{
   const page=await context.newPage();await page.goto(fixture.origin+'/own-test-enter?role=admin');await page.goto(base+'?view=calendar&new_event=1');
   const form=()=>page.locator('#event-form');const start=js?'2029-01-01':'2029-04-02';const until=js?'2029-03-05':'2029-06-04';const skip=js?'2029-01-15':'2029-04-16';
   await form().locator('[name=title]').fill('Own browser series '+js);await form().locator('[name=start]').fill(start+'T18:00');await form().locator('[name=end]').fill(start+'T20:00');await form().locator('[name=description]').fill('Own full recurring agreement ä🙂');
-  await form().locator('[name="attendees[]"][value="'+fixture.data.person+'"]').check();await form().locator('[data-series-rule] summary').click();await form().locator('[name=series_frequency]').selectOption('weekly');await form().locator('[name=series_until]').fill(until);await form().locator('[name=series_skip]').fill(skip);
+  const people=form().locator('[data-meeting-individual]');
+  await people.locator('summary').filter({hasText:'Einzelne Personen auswählen'}).click();
+  const attendee=people.locator('[name="attendees[]"][value="'+fixture.data.person+'"]');
+  await attendee.check();
+  check(await attendee.isChecked(),'chosen attendee is selected in the opened picker '+js);
+  await form().locator('[data-series-rule] summary').click();await form().locator('[name=series_frequency]').selectOption('weekly');await form().locator('[name=series_until]').fill(until);await form().locator('[name=series_skip]').fill(skip);
   const key=await form().locator('[name=series_key]').inputValue();
   await Promise.all([page.waitForNavigation(),form().getByRole('button',{name:'Serientermine prüfen',exact:true}).click()]);await form().locator('[data-series-preview]').waitFor();
+  check(await attendee.isChecked(),'series preview retains the chosen attendee '+js);
   check((await form().locator('[data-series-preview]').innerText()).includes('9 Termine'),'real read-only preview includes the exact chosen recurrence exception '+js);
   check(await form().locator('[name=series_key]').inputValue()===key&&await form().locator('[name=description]').inputValue()==='Own full recurring agreement ä🙂','preview preserves the original full description and durable human key '+js);
   for(const width of [320,390,820])for(const scale of [100,200]){

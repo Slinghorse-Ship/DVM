@@ -111,7 +111,64 @@ foreach([['201.00','vollständig zuordnen'],['200.00','Gezählter Bestand']] as 
 }
 $selects=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
 $start=$selects();
+$closureReads=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$beforeClose=$closureReads();
 $f->closeCashbook($batch,'2021-08-01','201.00');
+$closingSelects=$closureReads()-$beforeClose;
+$check($closingSelects>0&&$closingSelects<=27,'two batches of cash assignments use at most 27 selects with original proofs');
 $check($selects()-$start<60,'closing 201 same-day transactions uses fewer than 60 SELECT statements');
 $check((int)$db->query("SELECT balance_cents FROM cash_closures WHERE club_id='cashbook-own'")->fetchColumn()===20100,'batch close includes the last same-day transaction exactly once');
+foreach([1,3,6] as $visiblePage){
+    $start=$selects();
+    $visible=$f->cashbookPage($batch,'2021-08-01','2021-08-01',$visiblePage);
+    $check($selects()-$start<=12,'cashbook page '.$visiblePage.' loads balances and originals in the same bounded query budget');
+    $offset=($visiblePage-1)*40;
+    $last=min($offset+40,201);
+    $check($visible['page_opening']===$offset*100 && $visible['page_closing']===$last*100
+        && array_column($visible['rows'],'balance')===range(($offset+1)*100,$last*100,100)
+        && $visible['rows'][0]['receipts']===[['id'=>sprintf('%032d',$offset+1),'number'=>'B'.($offset+1)]],
+        'same-day page '.$visiblePage.' preserves every running balance and the first linked receipt');
+}
+// A historical closure is evidence. An imported snapshot can disagree with the original ledger.
+$onClose=$f->cashbookPage($batch,'2021-08-01','2021-08-01');
+$nextDay=$f->cashbookPage($batch,'2021-08-02','2021-08-02');
+$check($onClose['opening']===0&&$onClose['closing']===20100&&$nextDay['opening']===20100
+    &&$nextDay['rows']===[]&&$nextDay['closures']===$onClose['closures'],'cash close day is counted once and carries forward with its original evidence');
+$exportBefore=$f->exportCashbook($batch,'2021-08-03','2021-08-03');
+$db->beginTransaction();
+try{
+    $db->prepare("INSERT INTO cash_closures(id,club_id,account_id,closed_through,balance_cents)
+        VALUES('legacy-count','cashbook-own',?,'2021-08-02',54321)")->execute([$batch]);
+    $afterImport=$f->cashbookPage($batch,'2021-08-03','2021-08-03');
+    $complete=$f->cashbook($batch,'2021-08-03','2021-08-03');
+    $check($afterImport['opening']===20100&&$afterImport['closing']===20100
+        &&$afterImport['page_opening']===20100&&$afterImport['page_closing']===20100
+        &&$complete['opening']===20100&&$complete['closing']===20100,'unverified imported count cannot replace the original carry');
+    $check($afterImport['closures']===$complete['closures']&&count($complete['closures'])===2
+        &&$complete['closures'][0]['id']==='legacy-count'&&(int)$complete['closures'][0]['balance_cents']===54321
+        &&$complete['closures'][1]===$nextDay['closures'][0],'both closure records stay intact despite differing count');
+    $check($exportBefore===$f->exportCashbook($batch,'2021-08-03','2021-08-03')&&$db->inTransaction(),
+        'imported closure leaves complete CSV and caller transaction intact');
+}finally{$db->rollBack();}
+// A standalone export must see the same originals as the caller-owned locking read.
+$bytes=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Bytes_sent'")->fetchColumn(1);
+$beforeBytes=$bytes();
+$fullBatch=$f->cashbook($batch,'2021-08-01','2021-08-01');
+$fullBytes=$bytes()-$beforeBytes;
+$beforeBytes=$bytes();
+$emptyBatch=$f->cashbook($batch,'2021-08-02','2021-08-02');
+$emptyBytes=$bytes()-$beforeBytes;
+$check($emptyBytes>0&&$fullBytes-$emptyBytes>201*64,'empty period carries cents without transferring the prior 201 originals');
+$db->beginTransaction();
+try{
+    $check($emptyBatch===$f->cashbook($batch,'2021-08-02','2021-08-02')
+        &&$fullBatch===$f->cashbook($batch,'2021-08-01','2021-08-01'),
+        'standalone complete and empty periods agree with the entire locking read');
+    foreach([['2021-06-01','2021-06-01'],['2021-06-02','2021-06-02']] as [$d1,$d2]){
+        $lockingCsv[$d1]=$f->exportCashbook($cash,$d1,$d2);
+    }
+}finally{$db->rollBack();}
+foreach($lockingCsv as $day=>$bytesCsv){
+    $check($f->exportCashbook($cash,$day,$day)===$bytesCsv,'one-day export retains carry, original links and entire CSV for '.$day);
+}
 echo json_encode(['suite'=>'native-cashbook-interface','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

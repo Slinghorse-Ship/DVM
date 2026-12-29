@@ -14,7 +14,22 @@ async function fit(p,label){
 }
 async function filled(p,js,text){if(js)await form(p).locator('[data-richtext-surface]').fill(text);else await form(p).locator('textarea[name=body_html]:visible').fill('<p>'+text+'</p>');}
 async function step(p,selector){await Promise.all([p.waitForNavigation({waitUntil:'load'}),form(p).locator(selector).click()]);await form(p).waitFor();}
-async function save(p,locale,expected){await form(p).getByRole('button',{name:locale==='en'?'Save draft':'Entwurf speichern',exact:true}).first().click();await p.waitForFunction(expected=>[...document.forms].find(n=>n.elements.namedItem('operation')?.value==='communication-save')?.elements.namedItem('version')?.value===String(expected),expected);}
+async function openStoryDetails(p,id){
+ const details=p.locator('[data-story-editor-details]');
+ const summary=details.locator(':scope > summary');
+ await summary.waitFor({state:'visible'});
+ if(!await details.evaluate(node=>node.open))await summary.click();
+ await form(p).locator('[name=title]').waitFor({state:'visible'});
+ check(await details.evaluate(node=>node.open)&&await form(p).locator('[name=id]').inputValue()===id,'visible story details belong to the saved draft');
+}
+const saveButton=(p,locale,newStory=false)=>{
+ const name=newStory?(locale==='en'?'Create story':'Story anlegen'):(locale==='en'?'Save draft':'Entwurf speichern');
+ return form(p).getByRole('button',{name,exact:true});
+};
+async function save(p,locale,expected,js,kind){
+ await saveButton(p,locale,!js&&kind==='story'&&expected===1).click();
+ if(!js)await p.waitForLoadState('load');
+ await p.waitForFunction(expected=>[...document.forms].find(n=>n.elements.namedItem('operation')?.value==='communication-save')?.elements.namedItem('version')?.value===String(expected),expected);}
 try{
 const smoke=process.env.DVM_SOCIAL_SAVE_SMOKE==='1';
 for(const mode of smoke?['integrated']:['native','integrated'])for(const locale of smoke?['en']:['de','en'])for(const js of smoke?[true]:[true,false]){
@@ -35,16 +50,16 @@ for(const mode of smoke?['integrated']:['native','integrated'])for(const locale 
   if(!smoke&&kind==='post'){
    await form(p).locator('[name=title]').fill('0 Own deliberate social storage failure');
    const failure=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).origin===f.origin);
-   if(js)await form(p).getByRole('button',{name:locale==='en'?'Save draft':'Entwurf speichern',exact:true}).first().click();
-   else await Promise.all([p.waitForNavigation({waitUntil:'load'}),form(p).getByRole('button',{name:locale==='en'?'Save draft':'Entwurf speichern',exact:true}).first().click()]);
+   if(js)await saveButton(p,locale).click();
+   else await Promise.all([p.waitForNavigation({waitUntil:'load'}),saveButton(p,locale).click()]);
    const response=await failure;await p.getByText(locale==='en'?'Saving was not confirmed. Your input is retained. Check the saved version or retry saving the unchanged input.':'Speicherung nicht bestätigt. Deine Angaben bleiben erhalten. Gespeicherten Stand prüfen oder unverändert erneut speichern.',{exact:true}).first().waitFor();
    check(response.status()===500&&await form(p).locator('[name=save_request_key]').inputValue()===key&&await form(p).locator('[name=title]').inputValue()==='0 Own deliberate social storage failure'&&await form(p).locator('[name=summary]').inputValue()==='0 Own exact image caption','actual SQL failure retains the whole editable form with localized recovery guidance');await form(p).locator('[name=title]').fill(title);
   }
   if(!smoke){
    await form(p).locator('[name=title]').fill('');await form(p).evaluate(node=>node.noValidate=true);
    const response=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).origin===f.origin);
-   if(js){await form(p).getByRole('button',{name:locale==='en'?'Save draft':'Entwurf speichern',exact:true}).first().click();await response;await p.getByText(locale==='en'?'A required field is missing.':'Ein Pflichtfeld fehlt.',{exact:true}).first().waitFor();}
-   else{await Promise.all([p.waitForNavigation({waitUntil:'load'}),form(p).getByRole('button',{name:locale==='en'?'Save draft':'Entwurf speichern',exact:true}).first().click()]);await response;await p.getByText(locale==='en'?'A required field is missing.':'Ein Pflichtfeld fehlt.',{exact:true}).first().waitFor();}
+   if(js){await saveButton(p,locale).click();await response;await p.getByText(locale==='en'?'A required field is missing.':'Ein Pflichtfeld fehlt.',{exact:true}).first().waitFor();}
+   else{await Promise.all([response,p.waitForNavigation({waitUntil:'load'}),saveButton(p,locale,kind==='story').click()]);await p.getByText(locale==='en'?'A required field is missing.':'Ein Pflichtfeld fehlt.',{exact:true}).first().waitFor();}
    check(await form(p).locator('[name=save_request_key]').inputValue()===key&&await form(p).locator('[name=title]').inputValue()===''&&await form(p).locator('[name=summary]').inputValue()==='0 Own exact image caption','actual rejected save retains key and complete input for correction');await form(p).locator('[name=title]').fill(title);
   }
   const fields=await form(p).evaluate(n=>[...new FormData(n)].filter(([,v])=>typeof v==='string'));
@@ -52,14 +67,16 @@ for(const mode of smoke?['integrated']:['native','integrated'])for(const locale 
   if(js){
    let committed=0,resolve;const finished=new Promise(done=>resolve=done);let deadline;
    await p.route('**/*',async route=>{if(route.request().method()==='POST'&&route.request().postData()?.includes('communication-save')){const response=await route.fetch({timeout:60000,maxRedirects:0});committed=response.status();await response.dispose();await route.abort('failed');resolve();}else await route.continue();});
-   await form(p).getByRole('button',{name:locale==='en'?'Save draft':'Entwurf speichern',exact:true}).first().tap();try{await Promise.race([finished,new Promise((_,reject)=>deadline=setTimeout(()=>reject(new Error('Actual accepted save deadline exceeded')),65000))]);}finally{clearTimeout(deadline);}
+   await saveButton(p,locale).tap();try{await Promise.race([finished,new Promise((_,reject)=>deadline=setTimeout(()=>reject(new Error('Actual accepted save deadline exceeded')),65000))]);}finally{clearTimeout(deadline);}
    const status=mode==='integrated'?form(p).locator('[data-save-status]'):p.locator('#notice');await status.waitFor({state:'visible'});await p.waitForFunction(({mode,word})=>{const node=mode==='integrated'?document.querySelector('[data-save-status]'):document.querySelector('#notice');return node?.textContent.includes(word);},{mode,word:locale==='en'?'Your input is retained':'Deine Angaben bleiben erhalten'});
    check(committed===200&&await form(p).locator('[name=title]').inputValue()===title&&await form(p).locator('[name=save_request_key]').inputValue()===key,'actual committed save with lost HTTP retains original text and key');await p.unroute('**/*');
   }
-  await save(p,locale,1);const id=await form(p).locator('[name=id]').inputValue();check(/^[a-f0-9]{32}$/.test(id)&&await form(p).locator('[name=title]').inputValue()===title,'first original saved once after conscious create/retry');
+  await save(p,locale,1,js,kind);const id=await form(p).locator('[name=id]').inputValue();check(/^[a-f0-9]{32}$/.test(id)&&await form(p).locator('[name=title]').inputValue()===title,'first original saved once after conscious create/retry');
   const replay=await context.request.post(url(mode),{data:new URLSearchParams(fields).toString(),headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json',Origin:f.origin},maxRedirects:0});check(replay.status()===200,'actual original HTTP input replays without new save');
   await p.reload();check(await current(p).inputValue()==='1','repeated original request creates no second revision');
-  const editKey=await form(p).locator('[name=save_request_key]').inputValue();check(editKey!==key,'next conscious edit receives a new key');await form(p).locator('[name=title]').fill(title+' later');await save(p,locale,2);
+  if(kind==='story')await openStoryDetails(p,id);
+  const editKey=await form(p).locator('[name=save_request_key]').inputValue();check(editKey!==key,'next conscious edit receives a new key');await form(p).locator('[name=title]').fill(title+' later');await save(p,locale,2,js,kind);
+  if(kind==='story')await openStoryDetails(p,id);
   await form(p).locator('[name=save_request_key]').evaluate((node,key)=>node.value=key,key);await form(p).locator('[name=title]').fill('0 Own unsaved text remains');
   let lookup=p;if(js){await form(p).getByRole('button',{name:locale==='en'?'Check saved version':'Gespeicherten Stand prüfen',exact:true}).click();await form(p).locator('[data-save-original]').waitFor({state:'visible'});}
   else{const opened=p.waitForEvent('popup');await form(p).getByRole('button',{name:locale==='en'?'Check saved version':'Gespeicherten Stand prüfen',exact:true}).click();lookup=await opened;await lookup.waitForLoadState('load');await lookup.locator('[data-save-original]').waitFor();}

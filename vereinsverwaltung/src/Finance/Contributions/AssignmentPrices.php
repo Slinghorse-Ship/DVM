@@ -8,10 +8,12 @@ use Kulturhus\Verein\Infrastructure\Database\Transactions;
 final class AssignmentPrices
 {
     public function __construct(private PDO $db,private string $actorId){}
-    private function actor(bool $write=false):array
+    private function actor(bool $write=false,bool $forQuote=false):array
     {
         $a=Permissions::actor($this->db,$this->actorId);
-        if(!in_array($a['finance_access'],$write?['write']:['read','write'],true)||$a['members_access']==='none')throw new DomainException('Finanz- und Mitgliederberechtigung für persönliche Tarifpreise erforderlich.');
+        if(!in_array($a['finance_access'],$write?['write']:['read','write'],true)||$a['members_access']==='none')throw new DomainException($forQuote
+            ?'Finanz- und Mitgliederleserechte für den persönlichen Tarifpreis erforderlich.'
+            :'Finanz- und Mitgliederberechtigung für persönliche Tarifpreise erforderlich.');
         return $a;
     }
     private function currentRead(callable $operation,bool $lock=false):mixed
@@ -25,28 +27,59 @@ final class AssignmentPrices
             throw $failure;
         }
     }
-    public function context(string $id,bool $lock=false):array
+    public function context(string $id,bool $lock=false,bool $withPrice=false):array
     {
         if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Eigene Tarifzuweisung auswählen.',422);
-        return $this->currentRead(function()use($id,$lock):array{
-            $a=$this->actor();$suffix=$lock?' FOR UPDATE NOWAIT':' FOR SHARE NOWAIT';
-            $q=$this->db->prepare('SELECT * FROM catalog_assignments WHERE club_id=? AND id=?'.$suffix);$q->execute([$a['club_id'],$id]);$assignment=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$assignment)throw new DomainException('Eigene Tarifzuweisung auswählen.',404);
-            $q=$this->db->prepare('SELECT * FROM settings_catalog WHERE club_id=? AND id=?'.$suffix);$q->execute([$a['club_id'],$assignment['catalog_id']]);$catalog=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$catalog)throw new DomainException('Eigenen Tarif auswählen.',404);
+        return $this->currentRead(function()use($id,$lock,$withPrice):array{
+            $a=$this->actor(forQuote:$withPrice);
+            $suffix=$lock?' FOR UPDATE NOWAIT':' FOR SHARE NOWAIT';
+            // Include an optional personal price only for quotes on upgraded installations.
+            // The joined records all use the same lock mode. Keep the original field
+            // order because it is part of the approved price snapshot.
+            $includePrice=$withPrice&&Database::tableExists($this->db,'native_assignment_prices');
+            $priceFields=$includePrice?',p.club_id,p.assignment_id,p.version,p.mode,p.value_units,p.changed_by,p.changed_at':'';
+            $priceJoin=$includePrice?' LEFT JOIN native_assignment_prices p ON p.club_id=a.club_id AND p.assignment_id=a.id':'';
+            $q=$this->db->prepare('SELECT a.club_id,a.id,a.catalog_id,a.contact_id,a.starts_on,a.ends_on,a.version,
+                t.club_id,t.id,t.kind,t.payload,t.version,t.active,
+                c.id,c.kind,c.name,c.email,c.birthday,c.version,
+                EXISTS(SELECT 1 FROM membership_contribution_rates r
+                    WHERE r.club_id=a.club_id AND r.catalog_id=a.catalog_id FOR SHARE NOWAIT)'.$priceFields.'
+                FROM catalog_assignments a
+                LEFT JOIN settings_catalog t ON t.club_id=a.club_id AND t.id=a.catalog_id
+                LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id AND c.archived_at IS NULL'.$priceJoin.'
+                WHERE a.club_id=? AND a.id=?'.$suffix);
+            $q->execute([$a['club_id'],$id]);
+            $row=$q->fetch(PDO::FETCH_NUM);
+            if(!$row)throw new DomainException('Eigene Tarifzuweisung auswählen.',404);
+            $assignment=array_combine(['club_id','id','catalog_id','contact_id','starts_on','ends_on','version'],array_slice($row,0,7));
+            $catalog=array_combine(['club_id','id','kind','payload','version','active'],array_slice($row,7,6));
+            $contact=array_combine(['id','kind','name','email','birthday','version'],array_slice($row,13,6));
+            if($catalog['id']===null)throw new DomainException('Eigenen Tarif auswählen.',404);
             $catalog['data']=json_decode($catalog['payload'],true,512,JSON_THROW_ON_ERROR);
-            $q=$this->db->prepare('SELECT id,kind,name,email,birthday,version FROM contacts WHERE club_id=? AND id=? AND archived_at IS NULL'.$suffix);$q->execute([$a['club_id'],$assignment['contact_id']]);$contact=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$contact)throw new DomainException('Aktiven eigenen Kontakt auswählen.',404);
-            $q=$this->db->prepare('SELECT catalog_id FROM membership_contribution_rates WHERE club_id=? AND catalog_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$catalog['id']]);$linked=$q->fetchColumn()!==false;
-            return compact('assignment','catalog','contact','linked');
+            if($contact['id']===null)throw new DomainException('Aktiven eigenen Kontakt auswählen.',404);
+            $linked=(bool)$row[19];
+            $context=compact('assignment','catalog','contact','linked');
+            if($withPrice){
+                $context['price']=$includePrice&&$row[20]!==null
+                    ?array_combine(['club_id','assignment_id','version','mode','value_units','changed_by','changed_at'],array_slice($row,20,7))
+                    :null;
+            }
+            return $context;
         },$lock);
+    }
+    private function priceRow(string $club,string $id,bool $lock):?array
+    {
+        if(!Database::tableExists($this->db,'native_assignment_prices'))return null;
+        $q=$this->db->prepare('SELECT * FROM native_assignment_prices WHERE club_id=? AND assignment_id=?'.($lock?' FOR UPDATE NOWAIT':' FOR SHARE NOWAIT'));
+        $q->execute([$club,$id]);
+        return $q->fetch(PDO::FETCH_ASSOC)?:null;
     }
     /** Current ordinary reads remain compatible with an older installation and never perform DDL. */
     public function get(string $id,bool $lock=false):?array
     {
         return $this->currentRead(function()use($id,$lock):?array{
-            $a=$this->actor();if(!Database::tableExists($this->db,'native_assignment_prices'))return null;
-            $q=$this->db->prepare('SELECT * FROM native_assignment_prices WHERE club_id=? AND assignment_id=?'.($lock?' FOR UPDATE NOWAIT':' FOR SHARE NOWAIT'));$q->execute([$a['club_id'],$id]);$row=$q->fetch(PDO::FETCH_ASSOC)?:null;
+            $a=$this->actor();
+            $row=$this->priceRow($a['club_id'],$id,$lock);
             if($row){
                 $q=$this->db->prepare('SELECT contact_id FROM catalog_assignments WHERE club_id=? AND id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);$contact=$q->fetchColumn();
                 if(!$contact)throw new DomainException('Eigene Tarifzuweisung auswählen.',404);

@@ -15,7 +15,26 @@ $outgoing=new OutgoingInvoices($db,(string)$_SESSION['actor']);$invoiceId=input(
 if(input($_POST,'action')==='outgoing-save'){$data['domestic_confirmed']=($_POST['domestic_confirmed']??'')==='1';foreach($_POST as $key=>$value)if(is_string($value))$data[$key]=$value;$postedRows=[];if(is_array($_POST['positions']??null))foreach(array_slice($_POST['positions'],0,50) as $row)if(is_array($row))$postedRows[]=array_replace(['description'=>'','quantity'=>'1','unit'=>'C62','unit_gross'=>'0','tax_rate'=>'0','sphere'=>'','account'=>''],array_filter($row,'is_string'));if($postedRows)$data['positions']=$postedRows;}
 $invoiceContext=($oiNative?\Kulturhus\Verein\OutgoingInvoiceCatalogue::nativeContext($_GET):\Kulturhus\Verein\OutgoingInvoiceCatalogue::controls($_GET));$invoiceContextFields='';foreach($invoiceContext as$key=>$value)$invoiceContextFields.=hidden($key,$value);$invoiceVersion=input($_POST,'invoice')===$invoiceId&&in_array(input($_POST,'action'),['outgoing-save','outgoing-review','outgoing-issue','outgoing-mail','outgoing-correct','outgoing-pdf','outgoing-xml'],true)?input($_POST,'version'):(string)($invoice['version']??0);$invoiceKinds=['invoice'=>'Rechnung','cancellation'=>'Storno','credit'=>'Gutschrift'];
 $labels=['draft'=>$oit('Entwurf'),'reviewed'=>$oit('Geprüft · bereit zur Ausgabe'),'issued'=>$oit('Ausgegeben'),'cancelled'=>$oit('Storniert')];
-$invoiceKinds=array_map($oit,$invoiceKinds);$oiCurrentPayment=null;if($oiNative&&$invoice)$oiCurrentPayment=(new \Kulturhus\Verein\Finance\Invoices\OutgoingInvoicePaymentState($db,(string)$_SESSION['actor']))->read($invoiceId,(int)$invoice['version']);
+$invoiceKinds=array_map($oit,$invoiceKinds);
+$oiCurrentPayment=null;
+if($oiNative&&$invoice){
+ try{
+  $oiCurrentPayment=(new \Kulturhus\Verein\Finance\Invoices\OutgoingInvoicePaymentState($db,(string)$_SESSION['actor']))->read($invoiceId,(int)$invoice['version']);
+ }catch(DomainException $failure){
+  // A busy payment read must not hide the owner's pending mail recovery after a failed approval.
+  if($failure->getCode()!==503||!($outgoingmailAcceptStarted??false)||!($outgoingmailDraft['pending']??false)||$invoice['state']!=='issued')throw $failure;
+  $oiMailViewer=$outgoingmailRequests->assertAccess(true);
+  if($oiMailViewer['club_id']!==$invoice['club_id'])throw $failure;
+  $outgoingmailDraft=\Kulturhus\Verein\Finance\Invoices\OutgoingMailDraft::get($_SESSION,$oiMailViewer,$invoiceId,$outgoingmailDraft['id']);
+  http_response_code(503);
+  $oiPaymentFacts=['state'=>'unavailable','allocated_cents'=>null,'remaining_cents'=>null];
+  $oiPaymentId=$invoiceId;$oiPaymentKind=$invoice['kind'];
+  require __DIR__.'/../Invoices/outgoing-invoice-payment.php';
+  $outgoingmailState['context']=null;
+  require __DIR__.'/../Invoices/outgoing-mail-native.php';
+  return;
+ }
+}
 ?>
 <link rel="stylesheet" href="invoice-catalogue.css?v=1"><link rel="stylesheet" href="finance-workflows.css?v=1"><script src="finance-outgoing.js?v=1" defer></script>
 <section class="card fw-workflow" data-outgoinginvoice-heading><div class="section-heading"><div><h2><?=e($oit('Ausgangsrechnungen'))?></h2><p><?=e($oit('1. Angaben erfassen → 2. PDF prüfen → 3. Rechnung ausgeben → 4. Versand beauftragen'))?></p></div><?php if($writing): ?><a class="btn btn-solid theme-primary button" href="<?= e(url(['view'=>'finance','tab'=>'outgoing','new_invoice'=>1]+$invoiceContext)) ?>"><?=e($oit('Neue Rechnung'))?></a><?php endif ?></div>

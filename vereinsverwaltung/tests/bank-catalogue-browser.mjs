@@ -1,3 +1,4 @@
+import {submitManagerLogin} from './support/submit-manager-login.mjs';
 import fs from 'node:fs';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
 const f=JSON.parse(fs.readFileSync(process.argv[2]));
@@ -7,7 +8,7 @@ const check=(v,label)=>{if(!v)throw Error(label);checks++;};
 const url=(origin,query)=>origin+'/vereinsverwaltung/?'+new URLSearchParams({view:'finance',tab:'bank',...query});
 async function go(page,target){const r=await page.goto(target,{waitUntil:'domcontentloaded'});if(r.status()!==200)console.error(JSON.stringify({target,status:r.status(),alerts:await page.locator('.error,[role=alert]').allTextContents(),body:(await page.locator('body').innerText()).slice(-1500)}));check(r.status()===200,'real authenticated catalogue response');}
 async function login(page,origin,role='admin'){
- await go(page,origin+'/login');await page.locator('[name=email]').fill(f.accounts[role].email);await page.locator('[name=password]').fill(f.password);await page.getByRole('button',{name:'Anmelden und Vereinsmanager öffnen',exact:true}).click();
+ await go(page,origin+'/login');await page.locator('[name=email]').fill(f.accounts[role].email);await page.locator('[name=password]').fill(f.password);await submitManagerLogin(page,page.getByRole('button',{name:'Anmelden und Vereinsmanager öffnen',exact:true}),origin,role,30000);
 }
 async function layout(page,label){
  for(const width of [320,390,820])for(const size of [16,32]){

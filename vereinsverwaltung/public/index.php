@@ -417,7 +417,7 @@ require __DIR__.'/../src/Web/dashboard-controller.php';
 if(($_POST['action']??null)==='settle-cash')require __DIR__.'/../src/Finance/Banking/cash-settlement-controller.php';
 if(in_array($_POST['action']??null,['statement-preview','statement-commit'],true))require __DIR__.'/../src/Finance/Banking/statement-history-controller.php';
 $simpleSettingsSection=($nativeManagerEnabled??false)&&isset($nativeAccess)?\Kulturhus\Verein\Settings\SimpleEditor::section($_GET):null;
-$simpleSettingsRoute=$simpleSettingsSection!==null&&in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','HEAD','POST'],true)&&(!isset($_POST['action'])||in_array($_POST['action'],['settings-save','settings-registration'],true));
+$simpleSettingsRoute=$simpleSettingsSection!==null&&!\Kulturhus\Verein\Settings\SimpleEditor::needsTextDraft($simpleSettingsSection,$_POST)&&in_array($_SERVER['REQUEST_METHOD']??'GET',['GET','HEAD','POST'],true)&&(!isset($_POST['action'])||in_array($_POST['action'],['settings-save','settings-registration'],true));
 $generalNativeRoute=$preferenceNativeRoute=$invoicebankNativeRoute=$taxsettingsNativeRoute=$papersettingsNativeRoute=$textsettingsNativeRoute=$numberingNativeRoute=false;
 $generalHandled=$preferenceHandled=$invoicebankHandled=$taxsettingsHandled=$papersettingsHandled=$textsettingsHandled=$numberingHandled=false;
 require __DIR__.'/../src/Web/role-controller.php';
@@ -1224,6 +1224,7 @@ try{
   }
  }
 }catch(DomainException $ex){
+ if(input($_POST,'action')==='treasury-change')http_response_code(in_array($ex->getCode(),[403,409],true)?$ex->getCode():422);
  if((($simpleSettingsRoute??false)||in_array($_POST['action']??null,['account-native','appearance-save'],true))&&http_response_code()<400){
      http_response_code($ex instanceof \Kulturhus\Native\Appearance\Conflict?409:(in_array($ex->getCode(),[403,404,409,422,503],true)?$ex->getCode():422));
  }

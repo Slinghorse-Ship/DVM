@@ -62,7 +62,9 @@ use Kulturhus\Verein\Finance;
 <textarea name="<?=$key?>" rows="4" maxlength="1600"><?=$value($key,$input['texts'][$key]??'')?></textarea></label><?php endforeach ?></div>
 </section>
 <section class="tr-panel"><h2>Wer prüft die Kasse?</h2>
-<p>Wähle die von eurem Verein bestimmten Prüfer. Sie sehen diesen Bericht im Vereinsportal unter Meine Belege → Kassenberichte &amp; Prüfaufträge. Die Originalbelege und Auszüge für die Prüfung separat bereitstellen. Es wird keine E-Mail versendet.</p>
+<p>Nur lesend im Vereinsportal unter Meine Belege. Ohne Zeitangaben ab Freigabe für sieben Tage. Ortszeit Berlin.</p>
+<label>Beginn<input type="datetime-local" name="audit_from" value="<?=$value('audit_from',$input['audit_from']??'')?>"></label>
+<label>Ende (ohne Angabe sieben Tage nach Beginn)<input type="datetime-local" name="audit_until" value="<?=$value('audit_until',$input['audit_until']??'')?>"></label>
 <?php if(!$page['people']):?><p class="tr-warn">Keine unabhängigen Mitglieder mit aktivem Zugang gefunden. Bitte Mitgliedschaft und Zugang prüfen.</p><?php endif ?>
 <div class="tr-grid">
 <?php foreach(['first','second']as$i=>$key):?>
@@ -77,17 +79,21 @@ use Kulturhus\Verein\Finance;
 <button name="decision" value="submit">Zur Prüfung geben</button></div></section></form>
 <?php elseif($state==='review'&&$portal): ?>
 <section class="tr-panel"><h2>Meine Kassenprüfung</h2>
-<?php if(isset($data['checks'][$page['me']])): ?><p>Du hast diesen Stand bereits bestätigt.</p>
-<?php else: ?><?=$start?>
-<p>Gleiche die Zahlen mit Originalbelegen, Kontoauszügen und Zählprotokollen ab. Falls etwas fehlt, gib den Bericht mit einer Rückfrage zurück.</p>
-<label>Prüfvermerk oder Rückfrage<textarea rows="4" name="note" maxlength="700"><?=e(input($post,'note'))?></textarea></label>
-<label class="tr-check"><input type="checkbox" value="1" name="confirm" required>Ich gebe diese Entscheidung persönlich unter meinem angemeldeten Namen ab.</label>
-<div class="tr-actions"><button class="tr-alt" name="decision" value="return">Zur Klärung zurückgeben</button><button name="decision" value="check">Geprüft und ohne Einwand bestätigen</button></div></form>
-<?php endif ?></section>
+<p>Nur lesen bis <?=e(date('d.m.Y H:i',$data['until']))?> Uhr. Bitte den schriftlichen Bericht der Finanzverwaltung übergeben.</p>
+<?php require __DIR__.'/evidence-list.php' ?>
+</section>
 <?php elseif(!$portal&&in_array($state,['review','approved'],true)): ?>
 <section class="tr-panel">
 <?php if($state==='review'):?><h2>Stand der Prüfung</h2>
-<?php foreach($data['people']as$id=>$p):?><p><?=e($p['name'])?> · <?=isset($data['checks'][$id])?'bestätigt':'noch offen'?></p><?php endforeach ?>
+<p><?=e(date('d.m.Y H:i',$data['from']??0))?> bis <?=e(date('d.m.Y H:i',$data['until']??0))?></p>
+<?php foreach($data['people']as$id=>$p): $check=$data['checks'][$id]??null; ?>
+<h3><?=e($p['name'])?></h3>
+<?php if($check): ?><p><?=e($check['note'])?> · erfasst durch <?=e($check['recorded_by']??$id)?> am <?=e($check['at'])?></p>
+<?php elseif($write): ?><?=$start?><input type="hidden" name="examiner" value="<?=e($id)?>">
+<label>Schriftlicher Prüfbericht<textarea name="note" required maxlength="700"></textarea></label>
+<label><input name="confirm" type="checkbox" value="1" required>Der schriftliche Bericht liegt vor. Der Lesezugang dieser Person endet.</label>
+<button name="decision" value="record">Prüfbericht erfassen</button></form>
+<?php endif; endforeach ?>
 <?php if($write&&!$page['signer']):?><p>Freigeben kann der bestätigte Kassenwart mit Finanz-Schreibrecht oder die zentrale Vereinsverwaltung.</p><?php endif ?>
 <?php if($page['signer']&&!$page['changed']&&count($data['checks'])===count($data['people'])): ?>
 <?=$start?><label class="tr-check"><input type="checkbox" name="confirm" value="1" required>Ich, <?=e($page['signer']['name'])?>, bestätige diesen Bericht persönlich als <?=e($page['signer']['office'])?>. Name, Zeitpunkt und geprüfter Stand werden gespeichert. Dies ist eine einfache elektronische Bestätigung.</label>

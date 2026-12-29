@@ -6,7 +6,7 @@ const origin='http://127.0.0.1:39101',path='/vereinsverwaltung/';
 const scripts=['manager-lifecycle.js','manager-navigation.js'];
 const files=[...scripts,...Array.from('abcdefg',id=>id+'.css')];
 const config={
-  views:['finance'],protocol:'test',identity:'test',
+  views:['finance','calendar','gema'],protocol:'test',identity:'test',
   assets:Object.fromEntries(files.map(name=>[name,{kind:name.endsWith('css')?'style':'script',url:name}]))
 };
 function html(order){
@@ -81,6 +81,48 @@ try{
   }finally{clearTimeout(timer);release();}
   assert.equal(await navigate('gabcde'),true);
   await check('gabcde');
+  for(const [view,event,inside,expected] of [
+    ['calendar','one',true,'fetch'],['calendar','other',true,'document'],
+    ['finance','one',true,'document'],['calendar','one',false,'document']
+  ]){
+    await page.goto(origin+path+'?view=calendar');
+    await page.evaluate(({view,event,inside})=>{
+      const list=document.createElement('aside'),link=document.createElement('a');
+      if(inside)list.dataset.calendarUpcoming='';
+      link.dataset.calendarUpcomingEvent='one';
+      link.href='?view='+view+'&event='+event;
+      link.textContent='Termin öffnen';
+      list.append(link);document.querySelector('main').append(list);
+    },{view,event,inside});
+    const [request]=await Promise.all([
+      page.waitForRequest(r=>new URL(r.url()).searchParams.has('event')),
+      page.getByRole('link',{name:'Termin öffnen'}).click()
+    ]);
+    assert.equal(request.resourceType(),expected);
+    await page.waitForURL(u=>u.searchParams.get('event')===event);
+    await page.locator('[data-calendar-upcoming-event]').waitFor({state:'detached'});
+  }
+  for(const [view,event,inside,expected] of [
+    ['gema','one',true,'fetch'],['gema','other',true,'document'],
+    ['finance','one',true,'document'],['gema','one',false,'document']
+  ]){
+    await page.goto(origin+path+'?view=gema');
+    await page.evaluate(({view,event,inside})=>{
+      const list=document.createElement('aside'),link=document.createElement('a');
+      if(inside)list.dataset.gemaOverview='';
+      link.dataset.gemaEvent='one';
+      link.href='?view='+view+'&event='+event;
+      link.textContent='Termin öffnen';
+      list.append(link);document.querySelector('main').append(list);
+    },{view,event,inside});
+    const [request]=await Promise.all([
+      page.waitForRequest(r=>new URL(r.url()).searchParams.has('event')),
+      page.getByRole('link',{name:'Termin öffnen'}).click()
+    ]);
+    assert.equal(request.resourceType(),expected);
+    await page.waitForURL(u=>u.searchParams.get('event')===event);
+    await page.locator('[data-gema-event]').waitFor({state:'detached'});
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS manager stylesheet reuse, cascade, interrupted navigation and retry');
 }finally{release();await browser.close();}

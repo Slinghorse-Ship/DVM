@@ -15,13 +15,31 @@ async function saveSlash(page,form,slash){
  const before=Number(await form.locator('input[name="version"]').inputValue());await form.locator('select[name="url_slash"]').selectOption(slash);
  const posted=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).origin===new URL(page.url()).origin);
  await form.getByRole('button',{name:'Vorlagenänderung speichern',exact:true}).click();const response=await posted;check([200,303].includes(response.status()),'actual template save response succeeds');
- await page.waitForFunction(version=>[...document.querySelectorAll('form[data-model-form]')].some(form=>form.querySelector('input[name="key"]')?.value==='routing_browser'&&form.querySelector('input[name="version"]')?.value===String(version)),before+1);
+ // A document POST may still be redirecting when its response is observed.
+ await templateForm(page).locator('input[name="version"][value="'+(before+1)+'"]').waitFor({state:'attached'});
+ check(await templateForm(page).locator('input[name="version"]').inputValue()===String(before+1),'the selected template advances by exactly one version');
  check(await templateForm(page).locator('select[name="url_slash"]').inputValue()===slash,'fresh server form confirms stored slash rule');
 }
-async function openRules(form){const outer=form.locator('xpath=..');if(!await outer.evaluate(node=>node.open))await outer.locator(':scope > summary').click();const rules=form.locator('.template-url-settings');if(!await rules.evaluate(node=>node.open))await rules.locator(':scope > summary').click();}
+async function openTemplate(page,editor){
+ check((await page.goto(editor)).status()===200,'actual model catalogue opens');
+ const catalogue=page.locator('.model-catalogue');
+ await catalogue.getByRole('link',{name:'Vorlagen',exact:true}).click();
+ const search=catalogue.locator('.model-catalogue-search');
+ await search.locator('input[name=model_kind][value=template]').waitFor({state:'attached'});
+ await search.locator('[name=model_q]').fill(f.data.template);
+ await search.getByRole('button',{name:'Suchen',exact:true}).click();
+ await page.waitForURL(u=>u.searchParams.get('model_q')===f.data.template);
+ const item=catalogue.locator('a.model-catalogue-item').filter({hasText:'Eigene Adressregeln'});
+ await item.click();
+ const form=templateForm(page);
+ await form.waitFor();
+ check(await form.count()===1&&await form.locator('[name=operation]').inputValue()==='model-template','only the selected routing template opens for editing');
+ return form;
+}
+async function openRules(form){const rules=form.locator('.template-url-settings');if(!await rules.evaluate(node=>node.open))await rules.locator(':scope > summary').click();}
 try{
  if(process.env.DVM_ROUTING_MATRIX_ONLY!=='1')for(const js of [true,false]){
-  const c=await context(js),page=await c.newPage();for(const editEndpoint of [endpoint,f.data.native_origin+'/?view=model']){const native=editEndpoint!==endpoint;check((await page.goto(editEndpoint)).status()===200,'actual model editor opens');let form=templateForm(page);await openRules(form);await saveSlash(page,form,'always');
+  const c=await context(js),page=await c.newPage();for(const editEndpoint of [endpoint,f.data.native_origin+'/?view=model']){const native=editEndpoint!==endpoint;let form=await openTemplate(page,editEndpoint);await openRules(form);await saveSlash(page,form,'always');
   const test=await c.request.get((native?f.data.native_origin:f.origin)+(native?'/site':'')+'/routing/category',{maxRedirects:0});check(test.status()===308&&test.headers().location===(native?'/site':'')+'/routing/category/','saved current template immediately changes actual public slash redirect');
   form=templateForm(page);await openRules(form);await saveSlash(page,form,'never');
   const payload=await templateForm(page).evaluate(node=>Object.fromEntries(new FormData(node)));
@@ -31,7 +49,7 @@ try{
   for(const origin of origins){const prefix=origin===f.origin?'':'/site';
    await page.goto(origin+prefix+'/aktuelles/category/page/2');check(await page.locator('article.news-card').count()===1,'actual news second path page contains one original');check((await page.locator('main').getAttribute('data-url-context')).includes('category'),'actual markup carries finite parameter context');check(new URL(await page.locator('link[rel="canonical"]').getAttribute('href')).pathname===prefix+'/aktuelles/category/page/2','actual canonical preserves suffix and pager');
    await page.getByRole('link',{name:'← Neuere Beiträge',exact:true}).click();check(await page.locator('article.news-card').count()===12,'actual configured news pager reaches first twelve originals');check(new URL(page.url()).pathname===prefix+'/aktuelles/category','actual news pager keeps configured category and first-page canonical');
-   await page.goto(origin+prefix+'/veranstaltungen/2050/seite/2/');check(await page.locator('article.event-row').count()===1,'real programme applies path year and pager');check(!(await page.locator('body').innerText()).includes('ANDERES-JAHR'),'year segment genuinely filters unrelated year');await page.getByRole('navigation',{name:'Weitere Veranstaltungen'}).getByRole('link',{name:'Seite 1',exact:true}).click();check(await page.locator('article.event-row').count()===20,'real programme pager reaches twenty originals');check(new URL(page.url()).pathname===prefix+'/veranstaltungen/2050/','programme pager retains year and slash policy');
+   await page.goto(origin+prefix+'/veranstaltungen/2050/seite/2/');check(await page.locator('article.event-row').count()===1,'real programme applies path year and pager');check(!(await page.locator('body').innerText()).includes('ANDERES-JAHR'),'year segment genuinely filters unrelated year');await page.getByRole('navigation',{name:'Weitere Veranstaltungen'}).getByRole('link',{name:'Seite 1',exact:true}).click();await page.waitForURL(u=>u.pathname===prefix+'/veranstaltungen/2050/',{waitUntil:'domcontentloaded'});await page.locator('article.event-row').nth(19).waitFor({state:'attached'});check(await page.locator('article.event-row').count()===20,'real programme pager reaches twenty originals');check(new URL(page.url()).pathname===prefix+'/veranstaltungen/2050/','programme pager retains year and slash policy');
    await page.goto(origin+prefix+'/galerie/category/page/2');check(await page.locator('.public-album').count()===1,'actual gallery second page uses the same configured path contract');const galleryForm=page.locator('form[data-public-gallery-page]').first();await galleryForm.locator('select[name="page"]').selectOption('1');await galleryForm.getByRole('button',{name:'Anzeigen'}).click();check(await page.locator('.public-album').count()===6,'actual gallery GET form works with JS='+js);check(new URL(page.url()).pathname===prefix+'/galerie/category','gallery form retains parameters and canonicalizes query pager');
    await page.goto(origin+prefix+'/en/stories/category/page/2');check(await page.locator('article.news-card').count()===1&&await page.locator('html').getAttribute('lang')==='en','actual translated basis uses real path pagination');check(new URL(await page.locator('link[rel="canonical"]').getAttribute('href')).pathname===prefix+'/en/stories/category/page/2','translated canonical preserves declared suffix');
    for(const [path,status] of [['/routing/private',404],['/routing/exact',200],['/routing/exact/more',404],['/fr/routing/category',404],['/routing?page[]=2',400],['/routing/category/page/0',404]]){const response=await c.request.get(origin+prefix+path,{maxRedirects:0});check(response.status()===status,'actual router original precedence '+prefix+path);check(!(await response.text()).includes('GEHEIMES-ORIGINAL'),'actual error does not expose private original');}
@@ -43,7 +61,7 @@ try{
  }
  if(process.env.DVM_ROUTING_ACTIONS_ONLY!=='1')for(const js of [true,false])for(const [width,height]of[[320,720],[390,844],[768,1024],[1280,800]])for(const font of [16,32]){
   const c=await context(js,{width,height}),page=await c.newPage();
-  for(const view of ['rules','segment','native-rules','native-segment','news','programme','native-news','native-programme']){const native=view.startsWith('native-'),mode=view.replace('native-','');if(mode==='rules'||mode==='segment'){await page.goto(native?f.data.native_origin+'/?view=model':endpoint);const form=templateForm(page);await form.locator('xpath=..').locator(':scope > summary').click();await form.locator('.template-url-settings > summary').click();if(mode==='segment')await form.locator('.template-url-settings > details').first().locator(':scope > summary').click();}else await page.goto((native?f.data.native_origin+'/site':f.origin)+(mode==='news'?'/aktuelles/category/page/2':'/veranstaltungen/2050/seite/2/'));
+  for(const view of ['rules','segment','native-rules','native-segment','news','programme','native-news','native-programme']){const native=view.startsWith('native-'),mode=view.replace('native-','');if(mode==='rules'||mode==='segment'){const form=await openTemplate(page,native?f.data.native_origin+'/?view=model':endpoint);await openRules(form);if(mode==='segment')await form.locator('.template-url-settings > details').first().locator(':scope > summary').click();}else await page.goto((native?f.data.native_origin+'/site':f.origin)+(mode==='news'?'/aktuelles/category/page/2':'/veranstaltungen/2050/seite/2/'));
    await page.evaluate(size=>document.documentElement.style.fontSize=size+'px',font);const layout=await page.evaluate(()=>({fits:document.documentElement.scrollWidth<=innerWidth+1,targets:[...document.querySelectorAll('.template-url-settings summary,.template-url-settings label.check,.template-url-settings select,.template-url-settings input:not([type=hidden]):not([type=checkbox]),.template-url-settings textarea,.news-pagination a,.program-filters a')].filter(n=>n.getBoundingClientRect().width>0).map(n=>({h:n.getBoundingClientRect().height,w:n.getBoundingClientRect().width,label:n.textContent.slice(0,40)}))}));if(!layout.fits)await page.screenshot({path:artifacts+'/overflow-'+view+'-'+width+'-'+font+'-'+js+'.png',fullPage:true});check(layout.fits,'real '+view+' fits '+[width,font,js]);for(const target of layout.targets)check(target.h>=43&&target.w>=43,'real touch target '+target.label);states++;
   }await c.close();console.log('PASS routing responsive states '+states);
  }

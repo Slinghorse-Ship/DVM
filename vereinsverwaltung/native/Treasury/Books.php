@@ -46,7 +46,14 @@ final class Books
         }
         return Db::run($this->db,"SELECT a.id,c.name,c.id contact,
             EXISTS(SELECT 1 FROM admission_board b JOIN actors p ON p.club_id=b.club_id AND p.id=b.actor_id
-                WHERE b.club_id=a.club_id AND p.contact_id=a.contact_id AND b.enabled=1) board
+                WHERE b.club_id=a.club_id AND p.contact_id=a.contact_id AND b.enabled=1)
+            OR EXISTS(SELECT 1 FROM actors p
+                LEFT JOIN settings_role_assignments x ON x.actor_id=p.id AND x.club_id=p.club_id
+                LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=x.club_id
+                LEFT JOIN actor_capabilities f ON f.actor_id=p.id AND f.capability='local_finance'
+                WHERE p.club_id=a.club_id AND p.contact_id=a.contact_id AND p.active=1 AND p.role<>'editor'
+                AND (p.is_superuser=1 OR r.finance_access='write' OR
+                    (r.finance_access IS NULL AND (p.role='treasurer' OR f.actor_id IS NOT NULL)))) board
             FROM actors a JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id
             WHERE a.club_id=? AND a.active=1 AND a.role<>'editor' AND c.archived_at IS NULL
             AND EXISTS(SELECT 1 FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id
@@ -125,22 +132,31 @@ final class Books
 
     public function years():array
     {
-        $this->access();
-        return $this->visibleYears();
+        return $this->visibleYears($this->access());
     }
 
-    private function visibleYears():array
+    private function visibleYears(array $actor):array
     {
         if(!$this->portal)return Db::run($this->db,'SELECT period,state FROM treasury_years WHERE club_id=? ORDER BY period DESC',
             [$this->club])->fetchAll(PDO::FETCH_KEY_PAIR);
-        return Db::run($this->db,"SELECT period,IF(state='review','Prüfauftrag','Für Mitglieder') FROM treasury_years
+        $years=[];
+        $rows=Db::run($this->db,"SELECT period,state,IF(state='review',draft,NULL) draft FROM treasury_years
             WHERE club_id=? AND (published IS NOT NULL OR (state='review' AND JSON_CONTAINS(draft,JSON_QUOTE(?),'$.input.auditors')))
-            ORDER BY period DESC",[$this->club,$this->actor])->fetchAll(PDO::FETCH_KEY_PAIR);
+            ORDER BY period DESC",[$this->club,$this->actor]);
+        foreach($rows as$row){
+            if($row['state']==='review'){
+                try{$this->reviewer(json_decode($row['draft'],true,32,JSON_THROW_ON_ERROR),$actor['portal_member']);}
+                catch(DomainException){continue;}
+            }
+            $years[$row['period']]=$row['state']==='review'?'Prüfauftrag':'Für Mitglieder';
+        }
+        return $years;
     }
 
     private function reviewer(array $data,?array $p):array
     {
-        if(!$p||$p['board']||($data['people'][$this->actor]['contact']??null)!==$p['contact'])
+        if(time()<($data['from']??PHP_INT_MAX)||time()>=($data['until']??0)||isset($data['checks'][$this->actor])
+            ||!$p||$p['board']||($data['people'][$this->actor]['contact']??null)!==$p['contact'])
             throw new DomainException('Dieser Prüfauftrag ist nicht mehr verfügbar.',403);
         return ['name'=>$p['name'],'actor'=>$this->actor];
     }
@@ -150,7 +166,7 @@ final class Books
     {
         return Db::read($this->db,function()use($year){
             $actor=$this->access();
-            $years=$this->visibleYears();
+            $years=$this->visibleYears($actor);
             if($this->portal&&!$years)return null;
             $year??=$this->portal?(int)array_key_first($years):(int)Finance::today()-1;
             $page=$this->snapshot($year,$actor,false);
@@ -268,22 +284,37 @@ final class Books
         $q->execute();
     }
 
+    private static function instant(array $post,string $key,int $default):int
+    {
+        $raw=Report::text($post,$key,16);
+        if($raw==='')return $default;
+        $date=\DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$raw,new \DateTimeZone('Europe/Berlin'));
+        if(!$date||$date->format('Y-m-d\TH:i')!==$raw)throw new DomainException('Datum und Uhrzeit prüfen.');
+        return $date->getTimestamp();
+    }
+
+    public function evidence(int $year,?string $file=null,?string $receiptPage=null):array
+    {
+        return Db::read($this->db,function()use($year,$file,$receiptPage){
+            if(!$this->portal||$this->snapshot($year,$this->access(),true)['state']!=='review')
+                throw new DomainException('Kein Prüfauftrag.',403);
+            $records=new Evidence($this->db,$this->club,$year);
+            return $file===null?$records->listing($receiptPage):$records->download($file);
+        });
+    }
+
     public function change(int $year,array $post):void
     {
         $op=Report::text($post,'decision',25);
-        if(!in_array($op,$this->portal?['check','return']:['save','submit','reopen','approve','publish','hide'],true))
+        if($this->portal||!in_array($op,['record','save','submit','reopen','approve','publish','hide'],true))
             throw new DomainException('Unzulässige Aktion.',403);
         if(!in_array($op,['save','hide'],true)&&($post['confirm']??null)!=='1')
             throw new DomainException('Bitte die Erklärung neben dem Häkchen bestätigen.');
         $version=filter_var($post['version']??null,FILTER_VALIDATE_INT);
         if($version===false||$version<0)throw new DomainException('Bericht neu öffnen.');
         $prepared=$op==='approve'?$this->prepareEdition($year,$version):null;
-        // Only source-dependent transitions coordinate with finance writers. The
-        // other commands operate on an existing, version-locked annual record.
-        // A portal check must see a membership or board change committed
-        // while waiting for the year's row, even on REPEATABLE READ servers.
         $write=match($op){
-            'check','return'=>Transactions::rowLocked(...),
+            'record'=>Transactions::rowLocked(...),
             'reopen','hide'=>Transactions::preference(...),
             default=>Db::atomic(...),
         };
@@ -292,16 +323,15 @@ final class Books
             $row=$this->row($year,true);
             if((int)$row['version']!==$version)throw new DomainException('Zwischenzeitlich geändert. Bericht neu öffnen.',409);
             $state=$row['state'];$data=$row['data'];$published=$row['published'];
-            if($this->portal){
-                if($state!=='review'||isset($data['checks'][$this->actor]))throw new DomainException('Prüfung bereits abgeschlossen.');
-                // Recheck after waiting for the annual report lock.
-                $person=$this->reviewer($data,$this->members($this->club,[$this->actor])[0]??null);
+            if($op==='record'){
+                $id=Report::text($post,'examiner',128);
                 $note=Report::text($post,'note',700);
-                if($op==='return'&&$note==='')throw new DomainException('Bitte kurz erklären, was geklärt werden soll.');
-                $check=$person+['at'=>gmdate('c'),'note'=>$note,'digest'=>$data['basis']];
-                if($op==='return'){
-                    $state='draft';$data['feedback']=$check;$data['checks']=[];
-                }else $data['checks'][$this->actor]=$check;
+                $person=$this->candidates($a,[$id])[$id]??null;
+                if($state!=='review'||!$person||$note===''||isset($data['checks'][$id])
+                    ||($data['people'][$id]['contact']??null)!==$person['contact'])
+                    throw new DomainException('Prüfperson und schriftlichen Bericht prüfen.');
+                $data['checks'][$id]=['actor'=>$id,'name'=>$person['name'],'recorded_by'=>$this->actor,
+                    'at'=>gmdate('c'),'note'=>$note,'digest'=>$data['basis']];
             }elseif($op==='reopen'){
                 if($state==='draft')throw new DomainException('Schon im Entwurf.');
                 $state='draft';$published=null;
@@ -326,6 +356,10 @@ final class Books
                     $data=compact('source','input','people')+['checks'=>[],'author'=>$this->actor];
                     if($op==='submit'){
                         if($issues=Report::issues($source,$input))throw new DomainException(implode(' ',$issues));
+                        $from=self::instant($post,'audit_from',time());
+                        $until=self::instant($post,'audit_until',$from+7*86400);
+                        if($until<=$from||$until<=time())throw new DomainException('Prüfzeitraum prüfen.');
+                        $data+=compact('from','until');
                         $state='review';
                         $data['basis']=Report::hash($data);
                     }

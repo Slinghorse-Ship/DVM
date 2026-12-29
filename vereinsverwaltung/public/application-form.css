@@ -14,3 +14,14 @@ html:has(.application-form-state :is([role="alert"],.application-received)) { sc
 .kh-membership-form{min-inline-size:0;max-inline-size:100%}.kh-membership-form :is(legend,label,.check,summary){min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere;box-sizing:border-box}.kh-membership-form .check{min-block-size:44px}.kh-membership-form .check>span{min-inline-size:0;overflow-wrap:anywhere}.kh-membership-form input:not([type=checkbox]),.kh-membership-form select,.kh-membership-form textarea{max-inline-size:100%;min-block-size:44px}
 .membership-page{min-inline-size:0;overflow-wrap:anywhere}.membership-page :is(h1,h2,h3,p,.member-fee>* ){min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere;white-space:normal}
 .membership-page .member-jump{white-space:normal;max-inline-size:100%;box-sizing:border-box;overflow-wrap:anywhere}
+
+/* Keep the form track within its container even with enlarged controls. */
+.kh-membership-form { grid-template-columns: minmax(0, 1fr); }
+.kh-membership-form button { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; box-sizing: border-box; }
+@media (max-width: 390px) {
+  .membership-page .kh-membership-form fieldset,
+  .kh-membership-form .application-family-info,
+  .kh-membership-form button { padding-inline: .5rem; }
+}
+/* Keep the next control stationary while moving through the application. */
+html:has(.kh-membership-form:focus-within) { scroll-behavior: auto; }

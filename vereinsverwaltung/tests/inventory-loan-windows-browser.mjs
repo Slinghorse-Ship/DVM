@@ -10,7 +10,11 @@ try{
   const context=await browser.newContext({viewport:{width:390,height:1000},hasTouch:true,javaScriptEnabled:js,acceptDownloads:true,serviceWorkers:'block'});
   await context.route('**/*',r=>new URL(r.request().url()).origin===fixture.origin?r.continue():r.abort());
   const page=await context.newPage();await page.goto(fixture.origin+'/own-test-enter?role=admin');await page.goto(base+'?view=inventory&tab=loans');
-  await page.getByRole('link',{name:'+ Zeitfenster planen',exact:true}).click();await page.locator('[data-iv-loan-form] [name="data[window_start]"]').waitFor();
+  const modes=page.locator('#inventory-loan-catalogue details.iv-loan-mode');
+  await modes.locator('summary').filter({hasText:/^\+ Ausleihe planen$/}).click();
+  check(await modes.getByRole('link',{name:'Ab sofort reservieren',exact:true}).isVisible(),'immediate reservation is a separate option '+js);
+  await modes.getByRole('link',{name:'Für einen Zeitraum planen',exact:true}).click();
+  await page.locator('[data-iv-loan-form] [name="data[window_start]"]').waitFor();
   const creationUrl=page.url();const form=()=>page.locator('[data-iv-loan-form]');const key=await form().locator('[name=request_key]').inputValue();const date=js?'2028-09-01':'2028-09-02';
   const contact=form().locator('[name="data[contact]"]');
   if(await contact.isVisible())await contact.selectOption(fixture.data.person);else{await form().getByRole('combobox',{name:'Mitglied / Kontakt *',exact:true}).fill('Own timed borrower');await page.getByRole('option',{name:'Own timed borrower · Kontakt',exact:true}).tap();}
@@ -47,7 +51,11 @@ try{
   check(await page.locator('[data-loan-window-shortage]').innerText().then(text=>text.includes('1 verfügbar · 2 geplant')),'actual original plan exposes a changed physical shortage '+js);
   await context.close();
  }
- const context=await browser.newContext({viewport:{width:390,height:950},javaScriptEnabled:false});await context.route('**/*',r=>new URL(r.request().url()).origin===fixture.origin?r.continue():r.abort());const page=await context.newPage();await page.goto(fixture.origin+'/own-test-enter?role=reader');await page.goto(base+'?view=inventory&tab=loans&new_loan=1&timed=1');
- check(await page.locator('[data-iv-loan-form]').count()===0&&await page.getByRole('link',{name:'+ Zeitfenster planen',exact:true}).count()===0,'current read-only loan role sees plans without write controls');await context.close();
+ const context=await browser.newContext({viewport:{width:390,height:950},javaScriptEnabled:false});await context.route('**/*',r=>new URL(r.request().url()).origin===fixture.origin?r.continue():r.abort());const page=await context.newPage();await page.goto(fixture.origin+'/own-test-enter?role=reader');await page.goto(base+'?view=inventory&tab=loans');
+ const catalogue=page.locator('#inventory-loan-catalogue');
+ check(await catalogue.locator('[data-inventory-loan]').first().isVisible()&&await catalogue.locator('details.iv-loan-mode, a[href*="new_loan="]').count()===0,'reader sees actual loans but neither reservation option');
+ const denied=await page.goto(base+'?view=inventory&tab=loans&new_loan=1&timed=1');
+ check((await page.locator('body').innerText()).includes('Aktuelles Ausleih-Bearbeitungsrecht für diese Anlage erforderlich.'),'direct planning URL explains missing loan write access '+denied.status());
+ check(await page.locator('[data-iv-loan-form], details.iv-loan-mode, [data-loan-window-preview], [name="data[window_start]"]').count()===0&&await page.getByRole('link',{name:'+ Zeitfenster planen',exact:true}).count()===0,'current read-only loan role sees plans without write controls');await context.close();
  console.log(JSON.stringify({suite:'inventory-loan-windows-browser',checks,views,external_actions:0}));
 }finally{await browser.close();}

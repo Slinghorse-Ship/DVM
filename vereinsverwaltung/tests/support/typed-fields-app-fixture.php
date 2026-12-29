@@ -64,6 +64,8 @@ if(PHP_SAPI==='cli-server'){
         else{session_save_path($f['runtime'].'/sessions');session_name('KHNATIVE'.substr(hash('sha256',$cfg['database']),0,12));session_start(['use_strict_mode'=>1,'cookie_httponly'=>1,'cookie_samesite'=>'Strict','cookie_path'=>'/']);$_SESSION['auth_token']=$account['token'];$_SESSION['native_actor']=\Kulturhus\Native\Integration\ManagerBridge::actorKey($account['actor'],$f['club']);$_SESSION['native_csrf']=bin2hex(random_bytes(32));$dest='/?view=website';}header('Location: '.$dest,true,303);exit;
     }
     if($app==='native'){require dirname(__DIR__,2).'/native/Web/router.php';exit;}
+    // The embedded preview uses the same versioned public styles as the installed website.
+    if(\Kulturhus\Native\Integration\PublicSite::staticAsset($path,$_SERVER['REQUEST_METHOD']))exit;
     if(str_starts_with($path,'/vereinsverwaltung/')){$relative=substr($path,strlen('/vereinsverwaltung/'));if($relative===''||$relative==='index.php'){require dirname(__DIR__,2).'/public/index.php';exit;}if(\Kulturhus\Native\Integration\Assets::serve($relative))exit;$public=realpath(dirname(__DIR__,2).'/public');$asset=realpath($public.'/'.$relative);$types=['css'=>'text/css','js'=>'text/javascript','mjs'=>'text/javascript','svg'=>'image/svg+xml','png'=>'image/png','woff2'=>'font/woff2','woff'=>'font/woff'];$ext=strtolower(pathinfo($relative,PATHINFO_EXTENSION));if(!$asset||!str_starts_with($asset,$public.'/')||!isset($types[$ext])){http_response_code(404);exit;}header('Content-Type: '.$types[$ext]);readfile($asset);exit;}
     http_response_code(404);
 }

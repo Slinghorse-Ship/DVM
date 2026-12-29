@@ -21,7 +21,24 @@ async function choosePage(page,source,action){return await send(page,editor(page
 async function sourceSearch(page,source,value){const input=editor(page).locator('[name=check_query_'+source+']');await openParents(input);await input.fill(value);return await choosePage(page,source,'search');}
 async function nextSource(page,source){return await choosePage(page,source,'next');}
 async function upload(page,js,name){const input=editor(page).locator('[name=check_file]');await openParents(input);await input.setInputFiles({name,mimeType:'application/pdf',buffer:Buffer.from(f.data.upload_base64,'base64')});if(js)await editor(page).locator('input[name="live_uploads[check_file][]"]').waitFor({state:'attached'});}
-async function pager(page,label,param){const nav=page.getByRole('navigation',{name:label,exact:true}).first(),link=nav.getByRole('link',{name:/^(Nächste Seite|Next page)$/,exact:true}),target=new URL(await link.getAttribute('href'),page.url());await Promise.all([page.waitForURL(u=>u.searchParams.get(param)===target.searchParams.get(param)),link.click()]);await page.locator('input[name="'+param+'"][value="'+target.searchParams.get(param)+'"]').first().waitFor({state:'attached'});}
+async function pager(page,label,param){
+ const creations=param==='check_receipts_page';
+ const nav=page.getByRole('navigation',{name:label,exact:true}).first();
+ const rows=page.locator(creations?'[data-check-creation-list] li a':'[data-check-original-row] a.check-row-title');
+ const ids=()=>rows.evaluateAll((links,key)=>links.map(a=>new URL(a.href).searchParams.get(key)),creations?'check_receipt':'check');
+ const first=await ids();
+ check(first.length===25&&first.every(Boolean)&&new Set(first).size===25,'first page has 25 distinct original links '+label);
+ const link=nav.getByRole('link',{name:/^(Nächste Seite|Next page)$/});
+ const target=new URL(await link.getAttribute('href'),page.url());
+ check(target.searchParams.get(param)==='2','next link points to page two '+label);
+ await Promise.all([page.waitForURL(u=>u.searchParams.get(param)==='2'),link.click()]);
+ const previous=nav.getByRole('link',{name:/^(Vorherige Seite|Previous page)$/});
+ await previous.waitFor();
+ check(new URL(await previous.getAttribute('href'),page.url()).searchParams.get(param)==='1','previous link returns to first page '+label);
+ check(/(?:Seite 2 von|page 2 of) [0-9]+/i.test(await nav.getByRole('status').innerText()),'visible navigation reports page two '+label);
+ const second=await ids();
+ check(second.length>0&&second.length<=25&&second.every(id=>id&&!first.includes(id))&&new Set(second).size===second.length,'second page has disjoint original links '+label);
+}
 async function recordCreation(page,origin,label,withFile,caseIndex,js){
  await page.goto(url(origin,{new_check:'1'}));check(await editor(page).count()===1&&await editor(page).locator('[name=version]').inputValue()==='0','fresh native creation has its own complete reviewed zero version '+label);const key=await editor(page).locator('[name=request_key]').inputValue(),title=withFile?(caseIndex===0?'🙂'.repeat(300):'Own saved file policy '+caseIndex+' <em data-own-check-title>0</em> ä🙂'):'Own saved fileless policy '+caseIndex+' <em data-own-check-title>0</em> ä🙂',notes=withFile&&caseIndex===0?'🙂'.repeat(5000):'Own exact accepted notes 0 ä🙂';
  await editor(page).locator('[name=title]').fill(withFile?'🙂'.repeat(301):title);const note=editor(page).locator('[name=notes]');await openParents(note);await note.fill(notes);if(withFile)await upload(page,js,'Own reviewed policy '+caseIndex+'.pdf');

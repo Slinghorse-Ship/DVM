@@ -18,7 +18,13 @@ try{
 for(const [app,origin]of[['main',f.origin],['native',f.native_origin]]){
     const reader=await context(origin,true,'reader');const rejected=await reader.request.get(origin+endpoint,{maxRedirects:0});if(rejected.status()!==403)await writeFile(artifacts+'/system-'+app+'-reader-failure.html',await rejected.text(),{mode:0o600});check(rejected.status()===403,'actual '+app+' ordinary reader cannot enter system settings: '+rejected.status()+' '+(rejected.headers().location||''));const readerAccount=await reader.request.get(origin+'/account');check(readerAccount.status()===200&&!(await readerAccount.text()).includes('tab=system'),'actual '+app+' personal account omits an unavailable administrative destination');await reader.close();
     for(const js of[true,false]){
-        const c=await context(origin,js),p=await c.newPage(),before=await counts(c,origin);await p.goto(origin+'/account',{waitUntil:'domcontentloaded'});await p.getByRole('link',{name:'Systemverwaltung',exact:true}).click();await p.locator('[data-native-system]').waitFor({timeout:60000});check(await p.locator('[data-system-task]').count()===3,'actual '+app+' personal account link opens only the finite native task catalog');
+        const c=await context(origin,js),p=await c.newPage(),before=await counts(c,origin);await p.goto(origin+'/account',{waitUntil:'domcontentloaded'});
+        const setup=p.locator('details.account-panel').filter({has:p.getByText('Technische Einrichtung',{exact:true})});
+        const summary=setup.locator(':scope > summary');
+        check(await summary.isVisible(),'actual '+app+' technical setup is discoverable from the account');
+        if(!await setup.evaluate(panel=>panel.open))await summary.click();
+        await setup.getByRole('link',{name:'Systemverwaltung',exact:true}).click();
+        await p.locator('[data-native-system]').waitFor({timeout:60000});check(await p.locator('[data-system-task]').count()===3,'actual '+app+' personal account link opens only the finite native task catalog');
         for(const [width,height]of[[390,844],[820,1180],[1440,1000]]){await p.setViewportSize({width,height});for(const font of[16,32]){
             await p.evaluate(size=>document.documentElement.style.fontSize=size+'px',font);await fits(p,'actual '+app+' task page fits '+[js,width,font]);check(await p.locator('.system-admin button:visible,.system-admin a:visible,.system-admin select:visible,.system-admin .system-choice:visible').evaluateAll(els=>els.every(el=>el.getBoundingClientRect().height>=43)),'actual '+app+' task targets support touch');states++;if(js&&width===390&&font===16)await p.screenshot({path:artifacts+'/system-'+app+'-phone.png',fullPage:true});
         }}await p.setViewportSize({width:390,height:844});await p.evaluate(()=>document.documentElement.style.fontSize='16px');

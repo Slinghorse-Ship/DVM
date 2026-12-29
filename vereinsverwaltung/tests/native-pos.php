@@ -65,5 +65,6 @@ $wallet=$finance->createAccount('PayPal','offline','0','2026-01-01');$ppAccount=
 reject(fn()=>(new PayPalAccount($db,'cashier',$pp,array_replace($paypal,['mode'=>'sandbox'])))->remote(),'PayPal sandbox cannot enter live finance');$badpp=new PayPal($paypal,fn($m,$path)=>['status'=>200,'body'=>$path==='/v1/oauth2/token'?['access_token'=>'fake']:['account_number'=>'OTHER','page'=>1,'total_pages'=>1,'total_items'=>1,'transaction_details'=>$details]]);reject(fn()=>$badpp->reporting('2026-10-01','2026-10-08'),'reporting rejects another wallet');
 $web->action(['csrf'=>str_repeat('a',64),'operation'=>'product','label'=>'Synthetischer Artikel mit Kommapreis','price'=>'3,50','color'=>'#2854b7','sphere'=>'wirtschaftlich','version'=>'0']);check((int)Db::run($db,'SELECT price_cents FROM pos_products WHERE club_id=? AND label=?',['pos-club','Synthetischer Artikel mit Kommapreis'])->fetchColumn()===350,'German comma amounts also save article prices as exact cents through the real form adapter');
 require __DIR__.'/support/pos-workflows.php';
+require __DIR__.'/support/pos-large-close.php';
 require __DIR__.'/support/pos-import.php';
 echo "$n POS/payment/PayPal bank checks passed; synthetic database and injected API responses only.\n";

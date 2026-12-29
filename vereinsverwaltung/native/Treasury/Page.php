@@ -21,8 +21,7 @@ final class Page
         return match($op){
             'save'=>'Entwurf gespeichert. Du kannst später weiterarbeiten.',
             'submit'=>'Im Vereinsportal zur Prüfung bereitgestellt. Die gewählten Personen bitte informieren.',
-            'check'=>'Prüfung mit deinem Zugang bestätigt.',
-            'return'=>'Mit deiner Rückfrage zur Bearbeitung zurückgegeben.',
+            'record'=>'Schriftlicher Prüfbericht erfasst.',
             'reopen'=>'Neue Bearbeitung geöffnet. Bisherige Freigaben bleiben im internen Archiv.',
             'approve'=>'Elektronisch bestätigt und als PDF archiviert. Die Mitgliederfassung kannst du jetzt prüfen und veröffentlichen.',
             'publish'=>'Mitgliederfassung unter Meine Belege veröffentlicht.',
@@ -38,6 +37,14 @@ final class Page
             $books=new Books($db,(string)$_SESSION['actor'],$portal);
             $year=self::year($query);
             $type=input($query,'treasury_file');
+            if($type==='proof'){
+                $proof=$books->evidence($year,input($query,'proof'));
+                header('Content-Type: application/octet-stream');
+                header('X-Content-Type-Options: nosniff');
+                header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode(basename($proof['name'])));
+                echo $proof['bytes'];
+                exit;
+            }
             if($type==='show'){
                 $data=$books->presentation($year);
                 $slides=Printout::sections($data);

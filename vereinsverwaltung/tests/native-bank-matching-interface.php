@@ -19,7 +19,15 @@ $read=FinanceMatchDraft::read($session,$db,'catalogue-admin',$route,$nonce);$che
 $deny(fn()=>FinanceMatchDraft::read($session,$db,'catalogue-reader',$route,$nonce),'another own finance reader cannot inherit a personal pending selection');
 $deny(fn()=>FinanceMatchDraft::read($session,$db,'catalogue-foreign',$route,$nonce),'foreign actor cannot inherit a personal pending selection');
 $deny(fn()=>FinanceMatchDraft::read($session,$db,'catalogue-admin',['kind'=>'transaction','id'=>$in],$nonce),'another actual movement cannot silently inherit this source-bound selection');
-$f->allocate($out,1,$fee,1,'3',$key());$before=ownOriginalDatabaseHash($db,$tables);
+$allocationKey=$key();
+$selectCount=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$startReads=$selectCount();
+$allocationId=$f->allocate($out,1,$fee,1,'3',$allocationKey);
+$allocationReads=$selectCount()-$startReads;
+$check($allocationReads>0&&$allocationReads<=28,'one allocation uses at most 28 selects including current rights and funding');
+$before=ownOriginalDatabaseHash($db,$tables);
+$check($f->allocate($out,1,$fee,1,'3',$allocationKey)===$allocationId&&ownOriginalDatabaseHash($db,$tables)===$before,
+    'retry after lost allocation response returns the original id without a second financial change');
 $deny(fn()=>$f->linkInternalMovement($out,1,$in,1,'100,00',$reason,$request),'actual independent fee assignment makes the original withdrawal version stale');
 $check(ownOriginalDatabaseHash($db,$tables)===$before&&FinanceMatchDraft::read($session,$db,'catalogue-admin',$route,$nonce)['body']===$post,'stale source refusal preserves every business row and the original submitted versions and whole personal input');
 $review=FinanceMatchReview::read($db,'catalogue-admin',$post,$route);

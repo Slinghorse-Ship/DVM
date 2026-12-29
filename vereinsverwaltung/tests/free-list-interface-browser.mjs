@@ -13,6 +13,9 @@ async function language(page,origin,locale){
  await page.goto(origin+'/account?section=language#account-language');const form=page.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([page.waitForNavigation(),form.getByRole('button').click()]);await page.waitForFunction(code=>document.documentElement.lang===code,locale);
 }
 async function sizes(page,label,field){
+ // The CSV preview form can be visible before its linked stylesheet has loaded.
+ await page.waitForLoadState('load');
+ await page.evaluate(async()=>{await document.fonts.ready;});
  for(const width of[320,390,820])for(const scale of[100,200]){
   await page.setViewportSize({width,height:1000});await page.evaluate(n=>document.documentElement.style.fontSize=n+'%',scale);views++;
   const fits=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);

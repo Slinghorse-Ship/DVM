@@ -4,7 +4,69 @@ use Kulturhus\Verein\{Numbering,Settings,SettingsSchema};
 use Kulturhus\Native\TestSupport;
 use Kulturhus\Verein\Settings\{GeneralRequests,NumberingInput,NumberingRules};
 $nnSettings=new Settings($db,'own-list-admin');$nnData=SettingsSchema::defaults('numbers');$nnSettings->save('numbers',$nnData,0);$nnConfig=TestSupport::config();
+$readerBefore=ownOriginalDatabaseHash($db,$tables);
+$readerStatus=null;
+try{(new Settings($db,'own-list-reader'))->save('numbers',$nnData,1);}
+catch(DomainException $failure){$readerStatus=$failure->getCode();}
+$check($readerStatus===403&&ownOriginalDatabaseHash($db,$tables)===$readerBefore,'current valid numbering settings cannot be saved by a finance reader and preserve all rows');
 $nnCaller=new PDO('mysql:host=127.0.0.1;port=13371;dbname='.$nnConfig['database'].';charset=utf8mb4',$nnConfig['username'],$nnConfig['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+// A missing rule and its standard display number must both be current locking reads.
+(static function(PDO $db,PDO $other,callable $check,array $rules):void{
+    $club='own-receipt-probe';
+    $db->exec("INSERT INTO clubs VALUES('own-receipt-probe','Receipt probe')");
+    $allocate=static fn(string $id,int $number)=>Numbering::allocate($db,$club,'invoice','2026-01-01',$id,$number);
+    $count=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $db->beginTransaction();
+    try{
+        $db->exec("INSERT INTO assigned_numbers VALUES('foreign-list-club','receipt','KH-123456','foreign-probe')");
+        $before=$count();
+        $value=$allocate('initial',123456);
+        $check($value==='KH-123456'&&$count()-$before===1,'one fresh rule and reservation read for a six-digit standard number scoped to the club');
+        $duplicate=false;
+        try{Numbering::allocate($db,$club,'expense','2026-01-01','duplicate',123456);}
+        catch(DomainException $e){$duplicate=str_contains($e->getMessage(),'bereits vergeben');}
+        $check($duplicate,'invoice and expense retain the same protected receipt namespace');
+    }finally{$db->rollBack();}
+    $db->beginTransaction();
+    try{$check($allocate('retry',123456)==='KH-123456','rolled-back number can be reserved again');}
+    finally{$db->rollBack();}
+
+    $other->beginTransaction();
+    try{
+        $other->exec("INSERT INTO assigned_numbers VALUES('own-receipt-probe','receipt','KH-00072','busy')");
+        $db->beginTransaction();
+        $busy=false;
+        try{$allocate('would-wait',72);}
+        catch(PDOException $e){if(($e->errorInfo[1]??null)!==3572)throw $e;$busy=true;}
+        $check($busy,'uncommitted receipt reservation remains a NOWAIT conflict');
+    }finally{if($db->inTransaction())$db->rollBack();$other->rollBack();}
+
+    $rules['invoice']['prefix']='PROBE-';
+    $rules['invoice']['next']=97;
+    $insert=$other->prepare("INSERT INTO club_settings(club_id,section,payload,version,updated_at) VALUES(?,'numbers',?,1,'2026-01-01')");
+    $other->beginTransaction();
+    try{
+        $insert->execute([$club,json_encode($rules,JSON_THROW_ON_ERROR)]);
+        $db->beginTransaction();$busy=false;
+        try{$allocate('blocked',73);}catch(DomainException $e){if($e->getCode()!==503)throw $e;$busy=true;}
+        $check($busy,'uncommitted numbering rule retains the busy settings error');
+    }finally{if($db->inTransaction())$db->rollBack();$other->rollBack();}
+
+    $db->beginTransaction();
+    try{
+        $db->query("SELECT * FROM club_settings WHERE club_id='own-receipt-probe'")->fetchAll();
+        $insert->execute([$club,json_encode($rules,JSON_THROW_ON_ERROR)]);
+        $other->beginTransaction();
+        $other->exec("INSERT INTO assigned_numbers VALUES('own-receipt-probe','receipt','KH-00073','irrelevant')");
+        foreach([97,98] as $counter){
+            $expected=Numbering::format($rules['invoice'],$counter,'2026-01-01');
+            $check($allocate('rule-'.$counter,73)===$expected,'current custom rule ignores locked unused standard number at '.$counter);
+        }
+    }finally{if($other->inTransaction())$other->rollBack();$db->rollBack();}
+    $check(!(int)$db->query("SELECT COUNT(*) FROM assigned_numbers WHERE club_id='own-receipt-probe'")->fetchColumn()
+        &&!(int)$db->query("SELECT COUNT(*) FROM number_counters WHERE club_id='own-receipt-probe'")->fetchColumn(),
+        'late rollback leaves neither reservations nor a custom sequence');
+})($db,$nnCaller,$check,$nnData);
 $nnCaller->beginTransaction();$nnCaller->query('SELECT * FROM club_settings')->fetchAll();$nnCaller->query('SELECT * FROM number_counters')->fetchAll();
 $db->beginTransaction();$nnAssigned=Numbering::allocate($db,'own-list-club','invoice','2026-10-20','own-first-number-original');$db->commit();$nnCurrent=$nnSettings->section('numbers');$nnEarlier=(new Settings($nnCaller,'own-list-admin'))->section('numbers');
 $check($nnCurrent['data']['invoice']['next']===2&&$nnEarlier['data']['invoice']['next']===2,'current numbering settings read the actually committed next counter behind an earlier caller snapshot');

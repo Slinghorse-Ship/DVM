@@ -145,3 +145,5 @@ dialog.tax-picker .tax-result>span{min-width:0;white-space:normal;overflow-wrap:
 
 /* Authored correspondence and lossless recovery packets preserve line breaks. */
 .mailing-original-text{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;min-width:0}
+
+.event-draft-workspace .event-source-confirm input[type=checkbox]{min-width:24px;min-height:24px}

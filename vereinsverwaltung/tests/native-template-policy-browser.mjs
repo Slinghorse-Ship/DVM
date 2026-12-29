@@ -5,6 +5,13 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
 let checks=0,states=0,posts=0,external=0,active;const errors=[];
 const check=(ok,label)=>{assert.ok(ok,label);checks++;};
+// Resolve the new form after both document navigation and in-place updates.
+async function savedVersion(form,previous){
+ const old=Number(previous);
+ assert.ok(Number.isSafeInteger(old));
+ await form.locator('input[name="version"]:not([value="'+old+'"])').waitFor({state:'attached'});
+ check(Number(await form.locator('[name=version]').inputValue())>old,'saved form version advances');
+}
 const base=app=>f.origins[app]+(app==='integrated'?'/vereinsverwaltung/':'/');
 const pageURL=(app,id)=>base(app)+'?view=website&'+(app==='integrated'?'tab=pages&native_item=':'item=')+id;
 const modelURL=app=>base(app)+(app==='integrated'?'?view=website&tab=technical':'?view=model');
@@ -44,19 +51,19 @@ try{
   await contexts.locator(n('enabled')).check();await contexts.locator(n('label_mode')).selectOption('custom');await contexts.locator(n('label')).fill('Kurzer Originaltitel');await contexts.locator(n('required')).selectOption('0');await contexts.locator(n('min_mode')).selectOption('custom');await contexts.locator(n('min')).fill('3');await contexts.locator(n('max_mode')).selectOption('custom');await contexts.locator(n('max')).fill('5');await contexts.locator(n('display')).selectOption('visible');
   const csrf=await model.locator('[name=csrf]').inputValue(),version=await model.locator('[name=version]').inputValue();
   const bad=await c.request.post(modelURL(app),{headers:{Accept:'application/json'},form:wire(app,{operation:'model-template',csrf:'wrong',version,key:flow.template,label:'Rejected original',renderer:'standard'})});check(await rejected(bad),app+' actual model POST rejects invalid CSRF');
-  await model.getByRole('button',{name:'Vorlagenänderung speichern',exact:true}).click();await p.waitForFunction(({key,version})=>Number([...document.querySelectorAll('form')].find(n=>n.querySelector('input[name=key]')?.value===key)?.querySelector('[name=version]')?.value)>Number(version),{key:flow.template,version});check(await model.locator('[name=policy_theme]').inputValue()==='natur'&&await model.locator('[name=policy_enabled]').isChecked(),app+' real model POST persists chosen template rules');
+  await model.getByRole('button',{name:'Vorlagenänderung speichern',exact:true}).click();await savedVersion(model,version);check(await model.locator('[name=policy_theme]').inputValue()==='natur'&&await model.locator('[name=policy_enabled]').isChecked(),app+' real model POST persists chosen template rules');
   const changed=await c.request.get(f.origins.integrated+'/site/'+flow.slug);const changedText=await changed.text();check(changed.status()===200&&changedText.includes('design-natur')&&changedText.includes('Own published original exact bytes'),app+' template theme changes live without rewriting published content '+JSON.stringify({status:changed.status(),theme:/design-natur/.test(changedText),original:changedText.includes('Own published original exact bytes')}));
   await p.goto(pageURL(app,flow.id),{waitUntil:'networkidle'});
   const form=()=>p.locator('form').filter({has:p.locator('input[name=operation][value=page-save]')});
   check(await form().getByLabel('Kurzer Originaltitel',{exact:true}).count()===1,app+' contextual label reaches actual page form');await form().locator('[name="custom_fields[policy_browser_field]"]').fill('abc');
-  const save=async()=>{const previous=Number(await form().locator('[name=version]').inputValue());await form().getByRole('button',{name:'Entwurf speichern',exact:true}).click();await p.waitForFunction(v=>Number(document.querySelector('input[name=operation][value="page-save"]')?.form.querySelector('[name=version]')?.value)>v,previous);};
+  const save=async()=>{const previous=Number(await form().locator('[name=version]').inputValue());await form().getByRole('button',{name:'Entwurf speichern',exact:true}).click();await savedVersion(form(),previous);};
   const policy=()=>form().locator('.page-policy-panel');await policy().locator('summary').click();await layout(p,policy(),app+' '+mode+' page rules');await policy().locator('[name=page_policy_public]').selectOption('0');
   await save();check(await form().locator('[name="custom_fields[policy_browser_field]"]').inputValue()==='abc',app+' actual contextual typed save');
   await publicFiles(c,flow,404,app+' live per-page public revocation');
   const edit=await context(app,js,'editor'),ep=await edit.newPage();active=ep;await ep.goto(pageURL(app,flow.id),{waitUntil:'networkidle'});check(await ep.locator('.page-policy-panel').count()===0,app+' ordinary editor has no unusable administration controls');
   const ef=ep.locator('form').filter({has:ep.locator('input[name=operation][value=page-save]')}),ecsrf=await ef.locator('[name=csrf]').inputValue(),ev=await ef.locator('[name=version]').inputValue();
   const forged=await edit.request.post(pageURL(app,flow.id),{headers:{Accept:'application/json'},form:wire(app,{operation:'page-save',csrf:ecsrf,id:flow.id,version:ev,page_policy_present:'1',page_policy_public:'1'})});check(await rejected(forged),app+' real controller rejects forged editor policy form');
-  await ef.getByRole('button',{name:'Entwurf speichern',exact:true}).click();await ep.waitForFunction(v=>Number(document.querySelector('input[name=operation][value="page-save"]')?.form.querySelector('[name=version]')?.value)>Number(v),ev);await publicFiles(edit,flow,404,app+' older editor form preserves original explicit policy');await edit.close();active=p;
+  await ef.getByRole('button',{name:'Entwurf speichern',exact:true}).click();await savedVersion(ef,ev);await publicFiles(edit,flow,404,app+' older editor form preserves original explicit policy');await edit.close();active=p;
   await p.goto(pageURL(app,flow.id),{waitUntil:'networkidle'});await policy().locator('summary').click();await policy().locator('[name=page_policy_public]').selectOption('inherit');await policy().locator('[name=page_policy_read]').selectOption('manage');await save();
   const denied=await context(app,js,'editor'),dp=await denied.newPage();active=dp;await dp.goto(pageURL(app,flow.id),{waitUntil:'networkidle'});check(await dp.locator('input[name=operation][value=page-save]').count()===0&&!(await dp.locator('body').innerText()).includes('Own policy original '+app+' '+mode),app+' known direct ID reveals neither edit form nor protected original title');await denied.close();active=p;
   await publicFiles(c,flow,404,app+' strict read rule also keeps public content private');

@@ -10,7 +10,7 @@ use Kulturhus\Verein\Infrastructure\Database\Transactions;
 final class CatalogBillingAutomation
 {
     public function __construct(private PDO $db,private string $actorId){}
-    private function actor():array
+    public function actor():array
     {
         $a=(new CatalogBilling($this->db,$this->actorId))->actor(true);
         if(!Database::tableExists($this->db,'native_catalog_automation'))throw new DomainException('Tarifautomatik benötigt das aktuelle installierte Paket.');
@@ -82,60 +82,17 @@ final class CatalogBillingAutomation
         if(!in_array($months,[1,3,6,12],true)||$scheduleDay<1||$scheduleDay>31)throw new DomainException('Abrechnungsrhythmus prüfen.');
         $start=self::date($day)->modify('first day of this month')->modify('+'.$months.' months');return$start->setDate((int)$start->format('Y'),(int)$start->format('n'),min($scheduleDay,(int)$start->format('t')))->format('Y-m-d');
     }
-    /** Classify only failures from the work itself, after the outer transaction ended. */
-    private function attempt(string $club,callable $work,bool $allowReview=false):string
+    public function run(?string $today=null,int $limit=20):array
     {
-        $workFailure=null;
-        try{
-            return Transactions::run($this->db,function()use($club,$work,&$workFailure):string{
-                try{
-                    // Serialize the shared receipt counter. NOWAIT here would skip unrelated plans
-                    // just because another worker is finishing a different period in the same club.
-                    $this->lockClub($club);
-                    $actor=$this->actor();
-                    if($actor['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
-                    return Database::withTableCache($this->db,fn()=>$work($actor));
-                }catch(DomainException|\PDOException $failure){
-                    $workFailure=$failure;
-                    throw $failure;
-                }
-            });
-        }catch(DomainException|\PDOException $failure){
-            // Never interpret BEGIN, COMMIT or rollback failures as a safe retry or a review.
-            if($failure!==$workFailure||$this->db->inTransaction())throw $failure;
-            // AssignmentPrices and CatalogBilling wrap NOWAIT/timeout errors for the UI.
-            for($cause=$failure;$cause!==null;$cause=$cause->getPrevious()){
-                if($cause instanceof \PDOException){
-                    if(in_array((int)($cause->errorInfo[1]??0),[1205,1213,3572],true))return 'skipped';
-                    throw $failure;
-                }
-            }
-            if(!$allowReview)throw $failure;
-            return 'review';
-        }
+        return (new Finance($this->db,$this->actorId))->runScheduledPeriods($today,$limit);
     }
 
-    /** One due period per plan per bounded invocation; missed periods remain explicit. */
-    public function run(?string $today=null,int $limit=20):array
+    /** Selection grants no authority to bill. Check again after locking the club. */
+    public function duePeriods(?string $today=null,int $limit=20):array
     {
         if($this->db->inTransaction())throw new DomainException('Tariflauf benötigt eine eigene Transaktion.');
         $a=$this->actor();$today??=self::today();self::date($today);if($today>self::today()||$limit<1||$limit>20)throw new DomainException('Lokales Laufdatum und Limit prüfen.');
-        $q=$this->db->prepare("SELECT assignment_id,version,next_on FROM native_catalog_automation WHERE club_id=? AND status='active' AND next_on<=? ORDER BY next_on,assignment_id LIMIT ".$limit);$q->execute([$a['club_id'],$today]);$candidates=$q->fetchAll(PDO::FETCH_ASSOC);$out=['billed'=>0,'existing'=>0,'paused'=>0,'skipped'=>0];
-        foreach($candidates as$candidate){
-            $status=$this->attempt($a['club_id'],function(array $a)use($candidate):string{
-                return (new Finance($this->db,$this->actorId))->billScheduledPeriod(
-                    $a['club_id'],$candidate['assignment_id'],(int)$candidate['version'],$candidate['next_on']
-                );
-            },allowReview:true);
-            if($status==='review'){
-                $status=$this->attempt($a['club_id'],function(array $a)use($candidate):string{
-                    $q=$this->db->prepare("UPDATE native_catalog_automation SET status='paused',reason='review',version=version+1,changed_at=UTC_TIMESTAMP(6) WHERE club_id=? AND assignment_id=? AND version=? AND next_on=? AND status='active'");
-                    $q->execute([$a['club_id'],$candidate['assignment_id'],$candidate['version'],$candidate['next_on']]);
-                    return $q->rowCount()?'paused':'skipped';
-                });
-            }
-            ++$out[$status];
-        }
-        return$out;
+        $q=$this->db->prepare("SELECT assignment_id,version,next_on FROM native_catalog_automation WHERE club_id=? AND status='active' AND next_on<=? ORDER BY next_on,assignment_id LIMIT ".$limit);$q->execute([$a['club_id'],$today]);$candidates=$q->fetchAll(PDO::FETCH_ASSOC);
+        return [$a['club_id'],$candidates];
     }
 }

@@ -2,6 +2,16 @@
   margin: 1.5rem 0;
   padding: 1.5rem;
 }
+.studio-story-preview > a {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+.studio-story-preview > a > img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
 .canvas-editor .studio-fieldset {
   min-inline-size: 0;
   width: 100%;
@@ -618,9 +628,16 @@
   display: none !important;
 }
 .studio-dialog .canvas-editor > header,
-.studio-dialog .canvas-editor > details,
+.studio-dialog .canvas-editor > details:not(.studio-edit-layers),
+.studio-dialog .canvas-editor > .studio-story-preview,
+.studio-dialog .studio-edit-layers > summary,
 .studio-dialog .studio-open {
   display: none;
+}
+/* The story editor lives inside its expanded layers section. */
+.studio-dialog .canvas-editor > .studio-edit-layers {
+  min-width: 0;
+  min-height: 0;
 }
 .studio-dialog [data-canvas-form] {
   height: 100%;

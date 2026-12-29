@@ -29,7 +29,7 @@ final class WebsiteNotice implements Plugin
             if($config['text']==='')return;$response=$event->result();
             if(($response['status']??200)!==200||!str_contains(strtolower($response['headers']['Content-Type']??'text/html; charset=utf-8'),'text/html')||!preg_match('~</body\s*>~i',$response['body']))return;
             $text=htmlspecialchars($config['text'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-            if($config['path']!=='')$text='<a class="btn btn-outline theme-primary py-3 text-wrap" href="'.htmlspecialchars($config['path'],ENT_QUOTES,'UTF-8').'">'.$text.'</a>';
+            if($config['path']!=='')$text='<a class="btn btn-outline theme-primary py-3 text-wrap kh-notice-link" href="'.htmlspecialchars($config['path'],ENT_QUOTES,'UTF-8').'">'.$text.'</a>';
             $notice='<aside class="container py-3 border-top" aria-label="Hinweis">'.$text.'</aside>';
             $response['body']=preg_replace_callback('~</body\s*>~i',static fn(array $match):string=>$notice.'</body>',$response['body'],1);$event->setResult($response);
         });

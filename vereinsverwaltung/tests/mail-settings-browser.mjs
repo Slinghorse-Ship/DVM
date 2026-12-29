@@ -15,6 +15,23 @@ async function submit(p,form,intent){const [r]=await Promise.all([p.waitForRespo
 const field=(form,path)=>form.locator('[data-mailsettings-field="'+path+'"]');
 async function original(p,origin,scope,key){const response=await p.request.get(url(origin,scope,{mailsettings_original:key}));check(response.status()===200&&response.headers()['cache-control'].includes('no-store')&&response.headers()['x-content-type-options']==='nosniff','mailbox first JSON is private and literal');const json=await response.text();check(secrets.every(secret=>!json.includes(secret)),'mailbox original never includes a password');return {scope,key,json,sha256:crypto.createHash('sha256').update(json).digest('hex'),body:JSON.parse(json)};}
 async function downloaded(p,bytes,label){const [download]=await Promise.all([p.waitForEvent('download'),p.locator('[data-mailsettings-download]').click()]);const path=await download.path();check(path!==null&&fs.readFileSync(path).equals(Buffer.from(bytes,'utf8')),'actual browser downloads the exact first mailbox original file '+label);}
+async function checkInboxTargets(p,label){
+ const panel=p.locator('[data-mailsettings-native] #mailbox-settings'),summary=panel.locator(':scope > summary');
+ const viewport=p.viewportSize(),wasOpen=await panel.evaluate(el=>el.open);
+ await p.setViewportSize({width:320,height:900});
+ if(!wasOpen)await summary.click();
+ for(const name of ['enabled','clear_password']){
+  const box=panel.locator('input[type=checkbox][name="mailbox['+name+']"]');
+  const bounds=await box.boundingBox(),initial=await box.isChecked();
+  check(bounds&&bounds.width>=44&&bounds.height>=44&&bounds.x>=0&&bounds.x+bounds.width<=320,'open mailbox target fits at 44 pixels or more '+name+' '+label);
+  await box.tap({position:{x:4,y:4}});
+  check(await box.isChecked()!==initial,'mailbox tap near the edge toggles '+name+' '+label);
+  await box.tap();
+  check(await box.isChecked()===initial,'mailbox tap restores initial state '+name+' '+label);
+ }
+ if(!wasOpen)await summary.click();
+ await p.setViewportSize(viewport);
+}
 async function fit(p,label){const root=p.locator('[data-mailsettings-native]'),nodes=await root.evaluateHandle(el=>[el,...el.querySelectorAll('*')].map(el=>({el,size:parseFloat(getComputedStyle(el).fontSize),original:el.style.fontSize}))),base=await root.evaluate(el=>parseFloat(getComputedStyle(el).fontSize));for(const width of[320,820])for(const scale of[100,200]){await p.setViewportSize({width,height:900});await p.evaluate(([rows,scale])=>{for(const row of rows)row.el.style.fontSize=row.size*scale/100+'px';},[nodes,scale]);views++;check(Math.abs(await root.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))-base*scale/100)<.1,'mailbox text doubles '+label+' '+width+' '+scale);const size=await root.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,left:el.getBoundingClientRect().left,right:el.getBoundingClientRect().right}));check(size.left>=-1&&size.right<=width+1&&size.scroll<=size.width+1,'mailbox enlarged text stays inside viewport '+label+' '+width+' '+scale);const small=await root.evaluate(el=>[...el.querySelectorAll('a,summary,input:not([type=hidden]),select:not([aria-hidden=true]),button')].map(node=>({node,b:node.getBoundingClientRect()})).filter(r=>r.b.width>0&&r.b.height>0&&(r.b.width<43.9||r.b.height<43.9)).map(r=>({tag:r.node.tagName,name:r.node.getAttribute('name'),width:r.b.width,height:r.b.height})));if(small.length)console.log('OWN MAIL SMALL TARGETS '+JSON.stringify(small));check(!small.length,'mailbox controls keep forty-four-pixel targets '+label+' '+width+' '+scale);}await p.evaluate(rows=>{for(const row of rows)row.el.style.fontSize=row.original;},nodes);await nodes.dispose();await p.setViewportSize({width:390,height:1000});}
 async function heldOwnMail(mode,operation){
  const code=String.raw`ini_set('zend.exception_ignore_args','1');$f=json_decode(fgets(STDIN),true,64,JSON_THROW_ON_ERROR);require $f['app'].'/native/bootstrap.php';require $f['app'].'/src/bootstrap.php';$cfg=\Kulturhus\Native\TestSupport::config();if(($cfg['owner']??'')!=='isolated-native-ci'||($cfg['label']??'')!=='native-mail-settings-interface'||!in_array($f['mode'],['lock','corrupt','key'],true))throw new RuntimeException('Owned mail fault fixture required.');
@@ -39,6 +56,7 @@ try{
   const caseIndex=index++;if(process.env.DVM_MAIL_SETTINGS_CASE!==undefined&&Number(process.env.DVM_MAIL_SETTINGS_CASE)!==caseIndex)continue;
   const origin=f.origins[app],c=await context(origin,js),label=app+' '+locale+' '+js,t=(de,en)=>locale==='en'?en:de;let p=await c.newPage();
   await login(p,origin,'admin');await language(p,origin,locale);let r=await go(p,url(origin,'mail_channels',{mailsettings_new:'1'}));if(r.status()!==200||await p.getByRole('heading',{name:t('Postfächer & Versand','Mailboxes & delivery'),exact:true}).count()!==1)console.log('OWN MAIL ENTRY '+JSON.stringify({status:r.status(),headings:await p.locator('h1,h2').allTextContents(),alerts:await p.locator('[role=alert]').allTextContents()}));check(r.status()===200&&await p.getByRole('heading',{name:t('Postfächer & Versand','Mailboxes & delivery'),exact:true}).count()===1,'actual complete mail settings opens in selected language '+label);
+  await checkInboxTargets(p,label);
   if(caseIndex===0&&process.env.DVM_MAIL_SETTINGS_CAPTURE==='1')await captureOwnedGuide(p);
   let form=p.locator('[data-mailsettings-form]');check(await form.locator('[data-mailsettings-password]').count()===3&&await form.locator('[data-mailsettings-field^="routes."]').count()===10,'current route offers all three SMTP mailboxes and ten actual delivery purposes '+label);
   await field(form,'channels.board.name').focus();await p.keyboard.press('Tab');check(await field(form,'channels.board.reply').evaluate(node=>node===document.activeElement&&parseFloat(getComputedStyle(node).outlineWidth)>=2),'actual mailbox keyboard Tab reaches the next address with a visible focus outline '+label);await p.keyboard.press('Shift+Tab');check(await field(form,'channels.board.name').evaluate(node=>node===document.activeElement),'actual mailbox reverse keyboard navigation returns to the complete display-name field '+label);
@@ -73,7 +91,16 @@ try{
    await go(p,url(origin,'mail_channels'));form=p.locator('[data-mailsettings-form]');check(await field(form,'channels.board.name').inputValue()==='🙂'.repeat(255),'reopening independently locked mailbox draft preserves its entire desired Unicode value '+label);await submit(p,form,'discard');
   }
   const again=await original(p,origin,'mail_channels',key);check(again.json===first.json&&noPlainSession(),'later independent mailbox confirmation preserves exact first original and private credential encryption '+label);
-  r=await go(p,url(origin,'invoice_mailbox',{mailsettings_history_q:'🙂'.repeat(151),mailsettings_history_page:'999999'}));check(r.status()===422&&await p.locator('[name=mailsettings_history_q]').inputValue()==='🙂'.repeat(151)&&await p.locator('[name=mailsettings_history_page]').inputValue()==='999999'&&await p.locator('[data-mailsettings-editor]').count()===0,'whole invalid mailbox history search chooses no replacement page or editor '+label);
+  // History pages use GET links. Reject both an invalid query and an unavailable page without falling back to the first results.
+  for(const [query,message] of [
+   ['🙂'.repeat(151),t('Postfachsuche mit höchstens 150 Zeichen eingeben.','Enter a mailbox search of at most 150 characters.')],
+   ['',t('Verfügbare Postfachseite auswählen.','Choose an available mailbox page.')]
+  ]){
+   r=await go(p,url(origin,'invoice_mailbox',{mailsettings_history_q:query,mailsettings_history_page:'999999'}));
+   const search=p.locator('[name=mailsettings_history_q]'),history=p.locator('section.card').filter({has:search});
+   check(r.status()===422&&new URL(p.url()).searchParams.get('mailsettings_history_page')==='999999'&&await search.inputValue()===query&&await p.locator('[data-mailsettings-error=history] [role=alert]').filter({hasText:message}).count()===1,'mailbox history retains rejected '+(query?'query':'page')+' and reports its cause '+label);
+   check(await history.count()===1&&await history.locator('li,.manager-pager').count()===0&&await p.locator('[data-mailsettings-editor],[data-mailsettings-receipt]').count()===0,'invalid mailbox history '+(query?'query':'page')+' opens no substitute results or editor '+label);
+  }
   await go(p,url(origin,'invoice_mailbox',{mailsettings_new:'1'}));form=p.locator('[data-mailsettings-form]');await field(form,'smtp_name').fill('Own discarded whole name '+caseIndex);r=await submit(p,form,'discard');check(r.status()===303&&await p.locator('[data-mailsettings-editor]').count()===0,'explicit mailbox draft discard closes without creating a new draft '+label);
   for(const oldScope of['invoice_mailbox','mail_channels']){
    await go(p,url(origin,oldScope,{mailsettings_new:'1'}));form=p.locator('[data-mailsettings-form]');const token=await form.locator('[name=csrf]').inputValue(),legacySecret='Own legacy cached replacement '+crypto.randomBytes(18).toString('hex');secrets.push(legacySecret);const oldData=structuredClone(current[oldScope].data);

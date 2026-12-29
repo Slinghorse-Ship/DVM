@@ -21,7 +21,9 @@ final class Settings
         if($section==='account')return $a;
         if($write&&!MenuRights::allows($a,MenuRights::setting($section),true))throw new DomainException('Keine Berechtigung für diese Einstellung.',403);
         if($section==='mail'&&$write&&empty($a['is_superuser']))throw new DomainException('Nur der Superuser darf Mailabsender und Postfachangaben ändern.');
-        if($finance){if(!in_array($a['finance_access'],$write?['write']:['read','write'],true))throw new DomainException('Finanzberechtigung für diese Einstellungen erforderlich.');}
+        if($finance){
+            if(!in_array($a['finance_access'],$write?['write']:['read','write'],true))throw new DomainException('Finanzberechtigung für diese Einstellungen erforderlich.',$write && $section==='numbers'?403:0);
+        }
         elseif(!$a['settings_access'])throw new DomainException('Keine Berechtigung für die Vereinseinstellungen.');
         return $a;
     }

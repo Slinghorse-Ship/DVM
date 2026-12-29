@@ -94,4 +94,113 @@ if(getenv('DVM_BANK_IMPORT_REVIEW_BROWSER')==='1'){
   $check((int)$db->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn()===count($originalIds)+count($cases),'only explicitly confirmed additional actual browser payments create money movements');
  }finally{foreach($fixture['servers'] as [$server,$log]){proc_terminate($server);proc_close($server);fclose($log);}}
 }
+// Cover repeated identical movements without a reference and repeated bank IDs on both sides of a block boundary.
+$batchIdentity=$rows[0];
+$batchIdentity['remittance_information']=['Batch identity test'];
+$referenced=$batchIdentity;
+$referenced['entry_reference']='Batch reference';
+$referenced['status']='PDNG';
+$batchRows=array_merge(array_fill(0,248,$batchIdentity),[$referenced,$referenced,$referenced,$batchIdentity]);
+$counts=static fn():array=>array_map('intval',$db->query('SELECT (SELECT COUNT(*) FROM bank_import_records),
+    (SELECT COUNT(*) FROM bank_import_observations),(SELECT COUNT(*) FROM finance_transactions)')->fetch(PDO::FETCH_NUM));
+$start=$counts();
+$selects=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$beforeBatch=$selects();
+$fetch($batchRows);
+$reads=$selects()-$beforeBatch;
+$check($reads>0&&$reads<=32,'new bank identities use bounded reads across two blocks');
+$beforeRepeat=$selects();
+$fetch($batchRows);
+$reads=$selects()-$beforeRepeat;
+$check($reads>0&&$reads<=272,'repeat-only blocks do not add an existence pass');
+$check($counts()===[$start[0]+250,$start[1]+504,$start[2]],
+    'repeated bank references preserve all observations and the original payment count');
+$linked=$service->reviewDetail($record);
+foreach([true,false] as $newFirst){
+    $fresh=$rows[0];
+    $fresh['remittance_information']=[$newFirst?'New first':'Existing first'];
+    $items=$newFirst?[$fresh,$rows[0]]:[$rows[0],$fresh];
+    $start=$counts();
+    $fetch($items);
+    $fetch($items);
+    $afterRepeat=$service->reviewDetail($record);
+    $check($counts()===[$start[0]+1,$start[1]+4,$start[2]]&&$afterRepeat['transaction']===$linked['transaction']
+        &&$afterRepeat['decisions']===$linked['decisions'],'mixed import and replay retain the original payment and decision');
+}
+// Real automatic BOOK path, separate from pending rows and unreferenced originals.
+$bookable=[];
+for($i=0;$i<12;++$i){
+    $movement=$rows[0];
+    $movement['entry_reference']='Booked sample '.$i;
+    $movement['transaction_amount']['amount']=(10000+$i).'.00';
+    $movement['remittance_information']=[$movement['entry_reference']];
+    $bookable[]=$movement;
+}
+$start=$counts();
+$indexReads=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Handler_read_next'")->fetchColumn(1);
+$indexStart=$indexReads();
+$startReads=$selects();
+$bookedRun=$fetch($bookable);
+$reads=$selects()-$startReads;
+$check($reads>0&&$reads<=600,'twelve automatic bookings including source links use at most 600 selects');
+$check($reads<=450,'current account checks keep twelve bookings within 450 selects');
+$check($reads<=320,'twelve fresh bank movements reuse their own locked account within 320 selects');
+$check($indexReads()-$indexStart<25000,'bank source lookups stay below 25000 sequential index reads');
+$links=$db->prepare("SELECT s.transaction_id,t.account_id,t.cents FROM bank_import_observations o
+    JOIN bank_transaction_sources s ON s.club_id=o.club_id AND s.record_id=o.record_id AND s.kind='imported'
+    JOIN finance_transactions t ON t.club_id=s.club_id AND t.id=s.transaction_id
+    WHERE o.club_id=? AND o.run_id=? ORDER BY o.ordinal");
+$links->execute(['own-list-club',$bookedRun['id']]);
+$firstLinks=$links->fetchAll();
+$check(count($firstLinks)===12&&count(array_unique(array_column($firstLinks,'transaction_id')))===12,
+    'twelve distinct automatic movements have twelve original source assignments');
+foreach($firstLinks as $i=>$link)$check($link['account_id']===$bank&&(int)$link['cents']===(10000+$i)*100,
+    'the original account and exact signed amount match the corresponding bank observation');
+$repeatedRun=$fetch($bookable);
+$links->execute(['own-list-club',$repeatedRun['id']]);
+$check($links->fetchAll()===$firstLinks&&$counts()===[$start[0]+12,$start[1]+24,$start[2]+12],
+    'reimporting twelve booked movements retains all observations without a second posting');
+// Exercise the import writer itself with two real transactions on the same account.
+$bankData=['account'=>$bank,'booked_on'=>'2020-06-01','direction'=>'income','amount'=>'11111.00',
+    'counterparty'=>'Synthetic party','description'=>'Synthetic concurrent import'];
+$moneyBefore=$counts();
+$db->beginTransaction();
+try{
+    $db->prepare("INSERT INTO finance_account_settings(club_id,account_id,active)
+        VALUES('own-list-club',?,0) ON DUPLICATE KEY UPDATE active=0")->execute([$bank]);
+    try{
+        $f->createBankTransactionLocked($bankData,$key());
+        throw new RuntimeException('Inactive bank account accepted');
+    }catch(DomainException $failure){
+        $check(str_contains($failure->getMessage(),'deaktiviert'),'current inactive flag prevents imported money');
+    }
+    $second->beginTransaction();
+    try{
+        (new Finance($second,'own-list-admin'))->createBankTransactionLocked($bankData,$key());
+        throw new RuntimeException('A concurrent bank writer ignored the settings lock');
+    }catch(PDOException $failure){
+        $check((int)($failure->errorInfo[1]??0)===3572,'parallel booking refuses a locked account without waiting');
+    }finally{$second->rollBack();}
+}finally{$db->rollBack();}
+$check($moneyBefore===$counts(),'disabled or contested account leaves original money and observations unchanged');
+$db->beginTransaction();
+try{
+    $deny(fn()=>(new Finance($db,'own-list-reader'))->createBankTransactionLocked($bankData,$key()),
+        'import writer requires current finance write permission');
+    $deny(fn()=>(new Finance($db,'own-list-foreign'))->createBankTransactionLocked($bankData,$key()),
+        'a foreign writer cannot book a known account id');
+    $request=$key();
+    $movement=$f->createBankTransactionLocked($bankData,$request);
+    $check($f->createBankTransactionLocked($bankData,$request)===$movement,
+        'identical import request retains its original movement');
+    $deny(fn()=>$f->createBankTransactionLocked(array_replace($bankData,['amount'=>'11112.00']),$request),
+        'conflicting amount cannot reuse a locked movement key');
+    $db->prepare("INSERT INTO finance_account_settings(club_id,account_id,active)
+        VALUES('own-list-club',?,0) ON DUPLICATE KEY UPDATE active=0")->execute([$bank]);
+    $deny(fn()=>$f->createBankTransactionLocked($bankData,$request),
+        'current deactivation takes precedence over an identical bank replay');
+    $deny(fn()=>$f->createBankTransactionLocked($bankData,$key()),
+        'a second movement cannot inherit the first active account check');
+}finally{$db->rollBack();}
+$check($moneyBefore===$counts(),'rolling back the caller removes the complete test booking');
 echo json_encode(['suite'=>'native-bank-import-review','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

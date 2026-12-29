@@ -86,6 +86,13 @@ try{
 [$batch,$timing]=measureCatalog($db,'worker-12',1,fn()=>$auto->run());
 checkCatalog($batch['billed']===12&&$auto->run()['billed']===0,'twelve local receipts exactly once');
 checkCatalog($timing['Com_select']<=500,'one locked price calculation per due assignment');
+checkCatalog($timing['Com_select']<=350,'schema checks are batched within each independent billing attempt');
+checkCatalog($timing['Com_select']<=315,'locked assignment, catalogue and active contact read together without reloading the price actor');
+checkCatalog($timing['Com_select']<=290,'one initial price authorization and linked-rate check within the locked context');
+checkCatalog($timing['Com_select']<=278,'new receipts register their document source without a separate entry read');
+checkCatalog($timing['Com_select']<=254,'one club lock and one initial worker authorization per attempt');
+checkCatalog($timing['Com_select']<=242,'read optional assignment prices with the locked tariff context');
+checkCatalog($timing['Com_select']<=230,'check fresh charge IDs once under the receipt counter lock');
 checkCatalog((int)$db->query("SELECT COUNT(*) FROM native_catalog_charges c JOIN finance_entries e
     ON c.club_id=e.club_id AND c.entry_id=e.id JOIN native_catalog_automation_runs r
     ON r.club_id=c.club_id AND r.assignment_id=c.assignment_id AND r.entry_id=e.id

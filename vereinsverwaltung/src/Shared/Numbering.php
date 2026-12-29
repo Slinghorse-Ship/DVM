@@ -49,9 +49,13 @@ final class Numbering
     public static function allocate(PDO $db,string $club,string $kind,string $date,string $object,int $fallback=0):string
     {
         if(!$db->inTransaction()||!in_array($kind,['invoice','expense','member'],true))throw new DomainException('Nummernvergabe benötigt einen eigenen laufenden Fachvorgang.');
-        $payload=self::lockedRules($db,$club);
         $namespace=$kind==='member'?'member':'receipt';
-        if(!$payload&&$fallback>0)$value=sprintf('KH-%05d',$fallback);
+        $standard=$fallback>0?sprintf('KH-%05d',$fallback):null;
+        $exists=null;
+        if($namespace==='receipt'&&$standard!==null)
+            [$payload,$exists]=self::receiptRules($db,$club,$standard);
+        else $payload=self::lockedRules($db,$club);
+        if(!$payload&&$standard!==null)$value=$standard;
         else{
             $rules=$payload?json_decode($payload,true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults('numbers');
             $db->prepare('INSERT INTO number_counters(club_id,kind,next_number)VALUES(?,?,?)ON DUPLICATE KEY UPDATE next_number=next_number')->execute([$club,$kind,(int)$rules[$kind]['next']]);
@@ -59,10 +63,37 @@ final class Numbering
             $value=self::format($rules[$kind],$n,$date);
             $db->prepare('INSERT INTO number_counters VALUES(?,?,?) ON DUPLICATE KEY UPDATE next_number=VALUES(next_number)')->execute([$club,$kind,$n+1]);
         }
-        $q=$db->prepare('SELECT 1 FROM assigned_numbers WHERE club_id=? AND namespace=? AND value=? FOR SHARE NOWAIT');$q->execute([$club,$namespace,$value]);$exists=$q->fetchColumn();
+        if($exists===null){
+            $q=$db->prepare('SELECT 1 FROM assigned_numbers WHERE club_id=? AND namespace=? AND value=? FOR SHARE NOWAIT');$q->execute([$club,$namespace,$value]);$exists=$q->fetchColumn();
+        }
         if($namespace==='member'){$q=$db->prepare('SELECT 1 FROM memberships WHERE club_id=? AND member_number=? FOR SHARE NOWAIT');$q->execute([$club,$value]);$exists=$exists||$q->fetchColumn();}
         if($exists)throw new DomainException('Nummer '.$value.' ist bereits vergeben. Bitte den nächsten Wert im Nummernkreis erhöhen.');
         $db->prepare('INSERT INTO assigned_numbers VALUES(?,?,?,?)')->execute([$club,$namespace,$value,$object]);return $value;
+    }
+
+    /** Read the current rules for each receipt. Only the standard number is
+     * known before custom formatting. Its probe needs its own locking clause.
+     * @return array{?string,?bool} Null occupancy requires the ordinary check. */
+    private static function receiptRules(PDO $db,string $club,string $standard):array
+    {
+        try{
+            // Gate the lookup key itself: MySQL can pre-evaluate a scalar in a CASE branch.
+            $q=$db->prepare("SELECT s.payload,
+                    (SELECT 1 FROM assigned_numbers a
+                     WHERE a.club_id=c.id AND a.namespace='receipt'
+                        AND a.value=IF(s.payload IS NULL,?,NULL) FOR SHARE NOWAIT) AS occupied
+                FROM clubs c LEFT JOIN club_settings s ON s.club_id=c.id AND s.section='numbers'
+                WHERE c.id=? FOR SHARE NOWAIT");
+            $q->execute([$standard,$club]);
+            $row=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$row)throw new DomainException('Eigenen aktiven Verein auswählen.',403);
+        }catch(\PDOException $failure){
+            // Distinguish busy settings (503) from a busy reservation (abort).
+            // Never proceed with allocation after a failed locking read.
+            if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))self::lockedRules($db,$club);
+            throw $failure;
+        }
+        return [$row['payload'],$row['payload']===null?(bool)$row['occupied']:null];
     }
 
     private static function lockedRules(PDO $db,string $club):?string

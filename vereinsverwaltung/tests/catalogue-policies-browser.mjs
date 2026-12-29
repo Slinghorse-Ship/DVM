@@ -23,14 +23,18 @@ try{
   check(await movement.count()===1,`${mode}/${js} actual permitted neighboring move is available`);
   const before=await movement.locator('input[name=order_version]').inputValue();
   const postDocumentIdentity=mode+'-'+js+'-before-order';await page.evaluate(value=>window.__cataloguePostDocumentIdentity=value,postDocumentIdentity);
-  const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().startsWith(f.origin));await movement.locator('button').click();const posted=await response;
+  // Observe document replacement before clicking. A 303 precedes the redirected document.
+  const documentCommit=()=>page.waitForEvent('framenavigated',frame=>frame===page.mainFrame());
+  const savedDocument=mode==='native'&&js?null:documentCommit();
+  const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().startsWith(f.origin));const [posted]=await Promise.all([response,movement.locator('button').click(),savedDocument]);
+  if(savedDocument)await page.waitForLoadState('load');
   const request=posted.request();const requestHeaders=await request.allHeaders();const submitted=new URLSearchParams(request.postData()||'');submitted.delete('csrf');
   console.log(JSON.stringify({event:'actual-order-post',mode,js,status:posted.status(),navigation:request.isNavigationRequest(),accept:requestHeaders.accept,origin:requestHeaders.origin,fetch_site:requestHeaders['sec-fetch-site'],content_type:requestHeaders['content-type'],submitted:requestHeaders['content-type']?.startsWith('application/x-www-form-urlencoded')?Object.fromEntries(submitted):{multipart:true},rendered_order_version:before}));
   if(![200,303].includes(posted.status()))console.log(JSON.stringify({event:'unexpected-order-response',status:posted.status(),response_headers:posted.headers(),body_head:(await posted.text()).slice(0,2500)}));
   const jsonSubmission=mode==='native'&&js;
   check(posted.status()===(jsonSubmission?200:303),`${mode}/${js} real ${jsonSubmission?'JSON':'document'} movement succeeds`);
   check(jsonSubmission?posted.request().headers().accept?.includes('application/json')&&!posted.request().isNavigationRequest():posted.request().isNavigationRequest(),`${mode}/${js} genuine ${jsonSubmission?'JSON SPA':'full document'} submission path`);
-  await page.waitForFunction(before=>{const value=document.querySelector('input[name=operation][value=album-order]')?.form?.querySelector('input[name=order_version]')?.value;return value&&value!==before;},before);
+  await page.waitForFunction(before=>{const value=document.querySelector('input[name=operation][value=album-order]')?.form?.querySelector('input[name=order_version]')?.value;return value===String(Number(before)+1);},before);
   if(!jsonSubmission){await page.waitForFunction(value=>window.__cataloguePostDocumentIdentity!==value,postDocumentIdentity);await page.waitForLoadState('load');}
   check(await page.evaluate(()=>window.__cataloguePostDocumentIdentity)===(jsonSubmission?postDocumentIdentity:undefined),`${mode}/${js} confirmed save ${jsonSubmission?'retains':'replaces'} its original document`);
   if(mode==='integrated'&&js){
@@ -53,7 +57,9 @@ try{
    await page.goto(f.origin+f.gallery);if(mode==='integrated'&&js)await page.waitForFunction(()=>Boolean(window.KulturhusNavigation&&document.querySelector('.native-manager-embedded [data-native-status]')));
    const identity=mode+'-'+js+'-'+role;await page.evaluate(value=>window.__catalogueDocumentIdentity=value,identity);
    const next=page.locator('.album-list-pager').first().locator('a[href]').filter({hasText:'Weiter'});check(await next.count()===1,`${mode}/${js}/${role} first actual pager offers exactly one last-page link`);
-   const pending=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().startsWith(f.origin)&&new URL(r.url()).searchParams.get('album_list_page')==='2');await next.click();const reached=await pending,headers=await reached.request().allHeaders();
+   const pending=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().startsWith(f.origin)&&new URL(r.url()).searchParams.get('album_list_page')==='2');const [reached]=await Promise.all([pending,js?null:documentCommit(),next.click()]);
+   if(!js)await page.waitForLoadState('load');
+   const headers=await reached.request().allHeaders();
    check(reached.status()===200,`${mode}/${js}/${role} offered last-page GET succeeds`);
    check(js?!reached.request().isNavigationRequest()&&(mode==='native'?headers.accept?.includes('application/json'):headers['x-kulturhus-navigation']==='1'):reached.request().isNavigationRequest(),`${mode}/${js}/${role} offered GET uses actual ${js?'SPA':'document'} navigation`);
    await page.waitForFunction(()=>document.querySelectorAll('[data-album-row]').length===1);check(await page.evaluate(()=>window.__catalogueDocumentIdentity)===(js?identity:undefined),`${mode}/${js}/${role} ${js?'retains':'replaces'} the original document while reaching its complete last page`);
@@ -62,4 +68,4 @@ try{
  }
  check(external===0,'no external requests');check(failedAssets.length===0,'all actual assets load: '+JSON.stringify(failedAssets));check(errors.length===0,'no JavaScript errors: '+JSON.stringify(errors));
  console.log(JSON.stringify({suite:'catalogue-policies-browser',diagnostic,feature_acceptance:diagnostic===null,checks,views,posts,external_requests:external,errors}));
-}catch(error){let state=null;try{state=await Promise.race([activePage?.evaluate(()=>({url:location.href,ready:document.readyState,dirty:window.KulturhusNavigation?.isDirty(),native_status:document.querySelector('.native-manager-embedded [data-native-status]')?.textContent})),new Promise(resolve=>setTimeout(()=>resolve({unavailable:true}),2000))]);}catch{}console.log(JSON.stringify({event:'catalogue-browser-failure',checks,views,posts,external,errors,failedAssets,flow:activeFlow,state,message:error.message}));throw error;}finally{await browser.close();}
+}catch(error){let state=null;try{state=await Promise.race([activePage?.evaluate(()=>({url:location.href,ready:document.readyState,orderVersion:document.querySelector('input[name=operation][value=album-order]')?.form?.querySelector('input[name=order_version]')?.value,albumRows:document.querySelectorAll('[data-album-row]').length,alerts:[...document.querySelectorAll('[role=alert]')].map(node=>node.textContent.trim().slice(0,160)),dirty:window.KulturhusNavigation?.isDirty(),native_status:document.querySelector('.native-manager-embedded [data-native-status]')?.textContent})),new Promise(resolve=>setTimeout(()=>resolve({unavailable:true}),2000))]);}catch{}console.log(JSON.stringify({event:'catalogue-browser-failure',checks,views,posts,external,errors,failedAssets,flow:activeFlow,state,message:error.message}));throw error;}finally{await browser.close();}

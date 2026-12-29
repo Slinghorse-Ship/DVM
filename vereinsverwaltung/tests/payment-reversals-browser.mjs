@@ -1,10 +1,35 @@
+import {waitForLoginLayout} from './support/login-layout.mjs';
 import fs from 'node:fs';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
 const f=JSON.parse(fs.readFileSync(process.argv[2]));const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,headless:true});let checks=0,views=0,posts=0;const completed=[];
 const check=(ok,label)=>{if(!ok)throw Error(label);checks++;};
 async function go(page,url){const r=await page.goto(url,{waitUntil:'domcontentloaded'});check(r.status()===200,'actual authenticated refund page');}
 async function layout(page,label){for(const width of [320,390,820])for(const size of [16,32]){await page.setViewportSize({width,height:1000});await page.evaluate(s=>document.documentElement.style.fontSize=s+'px',size);await page.evaluate(()=>document.fonts.ready);const probe=page.locator('.payment-reversal-workspace .muted').first();if(await probe.count())check(Math.abs(await probe.evaluate(e=>parseFloat(getComputedStyle(e).fontSize))-size*.875)<.1,label+' actual enlarged guidance');await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth+1,null,{timeout:3000});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label+' fits '+width+'/'+size);const buttons=await page.locator('.payment-reversal-workspace .btn').evaluateAll(es=>es.filter(e=>e.getClientRects().length).map(e=>({h:e.getBoundingClientRect().height,w:e.getBoundingClientRect().width})));check(buttons.every(b=>b.h>=43.9&&b.w>=43.9),label+' actual touch targets '+width+'/'+size);views++;}await page.evaluate(()=>document.documentElement.style.fontSize='16px');await page.setViewportSize({width:390,height:1000});}
-async function login(page,origin,context,role,locale){await go(page,origin+'/login');await page.locator('[name=email]').fill(f.accounts[role].email);await page.locator('[name=password]').fill(f.password);await Promise.all([page.waitForURL(u=>u.origin===origin&&u.pathname==='/vereinsverwaltung/',{waitUntil:'domcontentloaded'}),page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);await go(page,origin+'/account?section=language');const form=page.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),form.getByRole('button').click()]);return page.locator('form:has([name=operation][value=select-language]) [name=csrf]').inputValue();}
+async function login(page,origin,context,role,locale){
+ await go(page,origin+'/login');
+ await page.locator('[name=email]').fill(f.accounts[role].email);
+ await page.locator('[name=password]').fill(f.password);
+ const button=page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/});
+ const deadline=performance.now()+20000;
+ const remaining=()=>Math.max(1,deadline-performance.now());
+ const statuses=[];
+ const observe=r=>{if(r.request().isNavigationRequest())statuses.push([r.request().method(),r.status()]);};
+ page.on('response',observe);
+ let stage='layout';
+ try{
+  await page.waitForLoadState('load',{timeout:remaining()});
+  await waitForLoginLayout(button,Math.min(2000,remaining()));
+  // One real click. A racing URL timeout used to hide click failures.
+  stage='click';
+  await button.click({timeout:remaining()});
+  stage='destination';
+  await page.waitForURL(u=>u.origin===origin&&u.pathname==='/vereinsverwaltung/',{waitUntil:'domcontentloaded',timeout:remaining()});
+  if(statuses.filter(([method])=>method==='POST').length!==1)throw Error('Expected exactly one login POST');
+ }catch(error){
+  console.error(JSON.stringify({role,locale,stage,statuses}));
+  throw error;
+ }finally{page.off('response',observe);}
+ await go(page,origin+'/account?section=language');const form=page.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),form.getByRole('button').click()]);return page.locator('form:has([name=operation][value=select-language]) [name=csrf]').inputValue();}
 async function proof(context,origin){const response=await context.request.get(origin+'/owned-payment-reversal-proof');check(response.status()===200,'actual owned whole-business readback endpoint');return response.json();}
 async function rejectedOriginals(context,page,origin,form,scope,t){const original=await form.evaluate(n=>Object.fromEntries(new FormData(n)));original.reverse_commit='1';const before=await proof(context,origin),ua=await page.evaluate(()=>navigator.userAgent);for(const kind of['counter','version','date','route','unicode']){const body={...original};if(kind==='counter'){delete body.counter_id;body['counter_id[whole]']='Own complete unsupported originally selected counter';body.new_counter_confirm='1';}if(kind==='version'){delete body.version;body['version[whole]']='Own complete unsupported source version';}if(kind==='date')body.reversed_on='Own complete invalid original date';if(kind==='route')body.id=f.data.cases[Object.keys(f.data.cases).find(k=>f.data.cases[k].existing.entry!==scope.entry)].existing.entry;if(kind==='unicode')body.reason='🙂'.repeat(501);const response=await context.request.post(page.url(),{headers:{Origin:origin,'User-Agent':ua},form:body});posts++;const html=await response.text();check(response.status()>399&&response.status()<500&&!html.includes(t('Gegenbuchung am')+' 03.06.2020'),'malformed actual HTTP '+kind+' refuses financial acceptance');const shown=await page.evaluate(html=>{const d=new DOMParser().parseFromString(html,'text/html');return{raw:d.querySelector('[data-reversal-original-values]')?.value||'',date:d.querySelector('[name=reversed_on]')?.value,type:d.querySelector('[name=reversed_on]')?.type,reason:d.querySelector('textarea[name=reason]')?.value,disabled:d.querySelector('[data-payment-reversal] fieldset')?.disabled};},html);if(kind==='counter')check(shown.disabled&&shown.raw.includes('Own complete unsupported originally selected counter'),'unsupported actual selected counter remains whole with disabled mutation controls');if(kind==='version')check(shown.disabled&&shown.raw.includes('Own complete unsupported source version'),'unsupported source version remains whole');if(kind==='date')check(shown.date===body.reversed_on&&shown.type==='text','actual rejected date stays editable without a substituted date');if(kind==='route')check(shown.disabled&&shown.raw.includes(body.id),'different original target stays explicit and requires reopening');if(kind==='unicode')check(shown.reason===body.reason,'actual oversized Unicode reason is retained entirely for correction');}const after=await proof(context,origin);check(JSON.stringify(after)===JSON.stringify(before),'all malformed actual HTTP submissions preserve every complete business row definition money source and authority');check(await form.locator('[name=id]').inputValue()===original.id&&await form.locator('[name=reason]').inputValue()===original.reason,'the actual original browser form remains intact after rejected parallel requests');}
 try{
@@ -45,4 +70,4 @@ try{
 
  }
  console.log(JSON.stringify({suite:'payment-reversals-browser',checks,views,profiles:completed,actual_rejected_posts:posts,external_actions:0}));
-}catch(error){for(const c of browser.contexts())for(const page of c.pages()){await page.screenshot({path:'/workspace/kulturhus-payment-reversals-failure.png',fullPage:false}).catch(()=>{});console.error(JSON.stringify({url:page.url(),headings:await page.locator('h1,h2,h3').allTextContents(),alerts:await page.locator('[role=alert],.error').allTextContents(),body:(await page.locator('body').innerText()).slice(-1800)}));}throw error;}finally{await browser.close();}
+}catch(error){for(const c of browser.contexts())for(const page of c.pages()){await page.screenshot({path:(process.env.DVM_BROWSER_ARTIFACT_DIR||process.cwd())+'/kulturhus-payment-reversals-failure.png',fullPage:false}).catch(()=>{});console.error(JSON.stringify({url:page.url(),headings:await page.locator('h1,h2,h3').allTextContents(),alerts:await page.locator('[role=alert],.error').allTextContents(),body:(await page.locator('body').innerText()).slice(-1800)}));}throw error;}finally{await browser.close();}

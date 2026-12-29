@@ -95,23 +95,48 @@ trait BankCatalogue
     }
 
     /** Display projection only; closing and CSV retain the complete original cashbook contract. */
+    private static function validateCashbookPeriod(string $from,string $to,string $opened):void
+    {
+        self::date($from);
+        self::date($to);
+        if($from<$opened||$to<$opened)throw new DomainException('Kassenzeitraum prüfen: Beginn frühestens bei Kontoeröffnung.');
+        if($from>$to)throw new DomainException('Von-Datum liegt nach Bis-Datum.');
+    }
+
     public function cashbookPage(string $id,string $from,string $to,mixed $page=1):array
     {
         $page=self::cataloguePage($page);
         return $this->bankCatalogueRead(function()use($id,$from,$to,$page){
             $account=$this->account($id);if($account['kind']!=='cash')throw new DomainException('Dieses Konto ist keine Barkasse.');
-            self::date($from);self::date($to);if($from>$to||$from<$account['opened_on'])throw new DomainException('Kassenzeitraum prüfen: Beginn frühestens bei Kontoeröffnung.');
+            self::validateCashbookPeriod($from,$to,$account['opened_on']);
             $a=$this->actor();
             $q=$this->db->prepare('SELECT COALESCE(SUM(CASE WHEN booked_on<? THEN cents ELSE 0 END),0) AS prior,COALESCE(SUM(CASE WHEN booked_on>=? THEN GREATEST(cents,0) ELSE 0 END),0) AS income,COALESCE(SUM(CASE WHEN booked_on>=? THEN GREATEST(-cents,0) ELSE 0 END),0) AS expense,COUNT(CASE WHEN booked_on>=? THEN 1 END) AS total FROM finance_transactions WHERE club_id=? AND account_id=? AND booked_on<=?');
             $q->execute([$from,$from,$from,$from,$a['club_id'],$id,$to]);$totals=$q->fetch();
             $opening=(int)$account['opening_cents']+(int)$totals['prior'];$income=(int)$totals['income'];$expense=(int)$totals['expense'];$closing=$opening+$income-$expense;
             $total=(int)$totals['total'];$size=40;$pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);$rows=[];
             if($total){
-                // Only IDs, cents and running balances cross the complete period; whole originals load for this page.
-                $q=$this->db->prepare('SELECT id,cents,SUM(cents) OVER (ORDER BY booked_on,(cents<0),id ROWS UNBOUNDED PRECEDING) AS running_cents FROM finance_transactions WHERE club_id=? AND account_id=? AND booked_on BETWEEN ? AND ? ORDER BY booked_on,(cents<0),id LIMIT '.$size.' OFFSET '.(($page-1)*$size));
-                $q->execute([$a['club_id'],$id,$from,$to]);$positions=$q->fetchAll();$ids=array_column($positions,'id');$marks=implode(',',array_fill(0,count($ids),'?'));
-                $q=$this->db->prepare('SELECT t.id,t.id AS transaction_id,t.booked_on AS day,t.counterparty,t.description,t.cents,t.reversal_of IS NOT NULL AS reversal,r.booked_on AS reversed_on,'.$this->transactionAllocatedSql().' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents FROM finance_transactions t LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE t.club_id=? AND t.account_id=? AND t.id IN ('.$marks.')');
-                $q->execute([$a['club_id'],$id,...$ids]);$byId=[];foreach($q as $row){$row['remaining_cents']=($row['reversal']||$row['reversed_on'])?0:abs((int)$row['cents'])-(int)$row['allocated_cents'];$row['receipts']=[];$byId[$row['id']]=$row;}
+                // The opening balance already includes all earlier days. Page one
+                // needs no running sum across the rest of the period.
+                $running=$page===1?'0':'SUM(cents) OVER (ORDER BY booked_on,(cents<0),id ROWS UNBOUNDED PRECEDING)';
+                $positions="SELECT id,$running AS running_cents FROM finance_transactions
+                    WHERE club_id=? AND account_id=? AND booked_on BETWEEN ? AND ?
+                    ORDER BY booked_on,(cents<0),id LIMIT $size OFFSET ".(($page-1)*$size);
+                // Limit the narrow projection before loading the original text and allocations.
+                $q=$this->db->prepare('SELECT t.id,t.id AS transaction_id,t.booked_on AS day,t.counterparty,t.description,t.cents,t.reversal_of IS NOT NULL AS reversal,r.booked_on AS reversed_on,'.$this->transactionAllocatedSql().' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents,p.running_cents
+                    FROM ('.$positions.') p JOIN finance_transactions t ON t.club_id=? AND t.account_id=? AND t.id=p.id
+                    LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id
+                    ORDER BY t.booked_on,(t.cents<0),t.id');
+                $q->execute([$a['club_id'],$id,$from,$to,$a['club_id'],$id]);
+                $byId=[];$balance=$opening;
+                foreach($q as $row){
+                    $balance=$page===1?$balance+(int)$row['cents']:$opening+(int)$row['running_cents'];
+                    unset($row['running_cents']);
+                    $row['remaining_cents']=($row['reversal']||$row['reversed_on'])?0:abs((int)$row['cents'])-(int)$row['allocated_cents'];
+                    $row['receipts']=[];$row['balance']=$balance;
+                    $byId[$row['id']]=$row;
+                }
+                $ids=array_keys($byId);
+                $marks=implode(',',array_fill(0,count($ids),'?'));
                 // Typed original receipt identities; never parse, translate or truncate GROUP_CONCAT output.
                 $links=PaymentFunding::movementRows($this->db);
                 $q=$this->db->prepare("WITH selected_payments AS (
@@ -122,7 +147,7 @@ trait BankCatalogue
                     FROM links l JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
                     ORDER BY l.movement_id,e.display_number,e.id");
                 $q->execute([$a['club_id'],$id,...$ids]);foreach($q as $receipt)$byId[$receipt['transaction_id']]['receipts'][]=['id'=>$receipt['id'],'number'=>$receipt['display_number']];
-                foreach($positions as $position){$row=$byId[$position['id']];$row['balance']=$opening+(int)$position['running_cents'];$rows[]=$row;}
+                $rows=array_values($byId);
             }
             $pageOpening=$rows?$rows[0]['balance']-(int)$rows[0]['cents']:$opening;$pageClosing=$rows?$rows[array_key_last($rows)]['balance']:$opening;
             $q=$this->db->prepare('SELECT * FROM cash_closures WHERE club_id=? AND account_id=? ORDER BY closed_through DESC');$q->execute([$a['club_id'],$id]);$closures=$q->fetchAll();

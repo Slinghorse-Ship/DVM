@@ -217,7 +217,14 @@ trait PaymentMatching
     private function insertTransaction(array $data,string $key,?string $reversalOf=null,bool $notify=true):string
     {
         $a=$this->actor();self::requestKey($key);
-        $accountId=self::field($data,'account',100,true);$this->lockMovementAccount($accountId);$account=$this->account($accountId);$date=self::field($data,'booked_on',10,true);self::date($date);
+        $accountId=self::field($data,'account',100,true);$this->lockMovementAccount($accountId);$account=$this->account($accountId);
+        return $this->storeLockedTransaction($a,$account,$data,$key,$reversalOf,$notify,activeBankAccount:false);
+    }
+
+    /** Only the bank writer has already locked and checked the active setting before replay. */
+    private function storeLockedTransaction(array $a,array $account,array $data,string $key,?string $reversalOf,bool $notify,bool $activeBankAccount):string
+    {
+        $date=self::field($data,'booked_on',10,true);self::date($date);
         $direction=self::field($data,'direction',10,true);$amount=self::cents(self::field($data,'amount',30,true));
         $description=self::field($data,'description',500,true);$counterparty=self::field($data,'counterparty',200);
         if(!$amount||!in_array($direction,['income','expense'],true))throw new DomainException('Positiven Betrag und Zahlungsrichtung prüfen.');
@@ -225,7 +232,13 @@ trait PaymentMatching
         $fingerprint=hash('sha256',json_encode([$account['id'],$date,$cents,$description,$counterparty,$reversalOf],JSON_THROW_ON_ERROR));
         $q=$this->db->prepare('SELECT id,fingerprint FROM finance_transactions WHERE club_id=? AND request_key=?');$q->execute([$a['club_id'],$key]);
         if($old=$q->fetch()){if(!hash_equals($old['fingerprint'],$fingerprint))throw new DomainException('Dieses Formular wurde bereits mit anderen Daten gespeichert. Bitte neu öffnen.');return $old['id'];}
-        if($reversalOf===null)$this->requireActiveAccount($account['id']);
+        if($activeBankAccount){
+            // Refresh the writer and its current role before the financial mutation.
+            $a=$this->actor(true);
+            if($a['club_id']!==$account['club_id'])throw new DomainException('Vereinszugang geändert.',403);
+        }elseif($reversalOf===null){
+            $this->requireActiveAccount($account['id']);
+        }
         if($date<$account['opened_on'])throw new DomainException('Dieses Konto wird ab '.date('d.m.Y',strtotime($account['opened_on'])).' geführt. Frühere Zahlungen am Altbeleg bestätigen oder zuerst den Kontoauszug ergänzen.');
         if($date>$this->businessDay())throw new DomainException('Das Zahlungsdatum darf nicht in der Zukunft liegen.');
         if($account['kind']==='cash'){$this->assertUnclosed($account['id'],$date);$this->assertCashBalance($account,$date,$cents);}
@@ -236,7 +249,10 @@ trait PaymentMatching
     public function allocate(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key):string
     {
         try{
-            $id=$this->transaction(fn()=>$this->insertAllocation($transactionId,$transactionVersion,$entryId,$entryVersion,$amount,$key,standalone:true));
+            // Optional funding tables are checked repeatedly while locking and refreshing the same receipt.
+            // Share only table existence for this command. All balances and authorizations remain live reads.
+            $id=$this->transaction(fn()=>Database::withTableCache($this->db,fn()=>
+                $this->insertAllocation($transactionId,$transactionVersion,$entryId,$entryVersion,$amount,$key,standalone:true)));
         }catch(\PDOException $busy){
             if($this->db->inTransaction() || !in_array((int)($busy->errorInfo[1]??0),[1205,1213,3572],true))throw $busy;
             throw new DomainException('Umsatz oder Beleg wird gerade bearbeitet. Bitte erneut prüfen.',409,$busy);
@@ -441,6 +457,7 @@ trait PaymentMatching
         // and composite operations still need exclusive account coordination.
         $account=$this->lockMovementRow($a['club_id'],$transactionId);
         if(!$standalone)$this->lockMovementAccount($account);
+        else BankEvidence::primeCatalogue($this->db);
         $t=$this->transactionDetail($transactionId,true);
         if($standalone&&$t['account_kind']==='cash')$this->lockMovementAccount($account);
         $e=$this->currentEntry($entryId);

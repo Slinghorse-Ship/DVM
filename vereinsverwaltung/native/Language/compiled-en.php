@@ -16567,6 +16567,8 @@ return [
 'bank_ledger_4ed7c38b87b6c5fdafcebabe'=>'Check the movement filters.',
 'bank_ledger_2c192ce2cbb5c9db14831b93'=>'Check the payment direction or allocation status.',
 'bank_ledger_01c08021ace545d5b189460b'=>'The start date is after the end date.',
+'bank_ledger_e961fd09506261d0cde26f52'=>'This cashbook opened on {date}. Use this date or a later one in both fields.',
+'bank_ledger_95e967ca3f139d92131d903e'=>'Swap dates and show entries',
 'bank_ledger_50d26ea0476987e9e521fb69'=>'Reopen the movement page and check its selection.',
 'bank_ledger_570dcb6fa1b47e1b29d88fe5'=>'Bank account created. You can now set up the online connection.',
 'bank_ledger_734da7b27125d28cb9f2ed9b'=>'Account created in the club records.',

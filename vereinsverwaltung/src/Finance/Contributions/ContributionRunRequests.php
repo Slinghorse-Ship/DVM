@@ -6,7 +6,7 @@ use DateTimeZone;
 use DomainException;
 use PDO;
 use Kulturhus\Native\Shared\Db;
-use Kulturhus\Verein\{Permissions,Finance,ContributionReminders,ContributionInvoices};
+use Kulturhus\Verein\{Database,PaymentFunding,Permissions,Finance,ContributionReminders,ContributionInvoices};
 use Kulturhus\Verein\Infrastructure\Database\{PreparedQueries,Transactions};
 
 /** A deliberate scheduling decision; no transport, payment or inferred delivery. */
@@ -132,7 +132,18 @@ final class ContributionRunRequests
             if($old){if($old['section']!==self::SECTION||$old['actor_id']!==$actor['id']||$old['input_json']!==$json||!hash_equals($old['input_sha256'],$inputHash))throw new DomainException('Diese Beitragslaufkennung gehört zu anderen ursprünglichen Angaben.',409);$first=$this->decode($old);if(!hash_equals($first['review']['hash'],$reviewHash))throw new DomainException('Diese Beitragslaufkennung gehört zu einer anderen ursprünglichen Prüfung.',409);return $first;}
             $this->actor(true);$review=$this->prepare($input);if(!hash_equals($review['hash'],$reviewHash))throw new DomainException('Beiträge, Zahlung oder Versandgrundlage geändert. Ganzen Beitragslauf erneut prüfen.',409);
             $day=$review['normalized']['day'];$year=(int)substr($day,0,4);$previous=Db::run($this->db,'SELECT id FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll(PDO::FETCH_COLUMN);
-            $run=(new ContributionReminders($this->db,$this->actorId))->run($day,true,null,ContributionRunInput::today());$after=Db::run($this->db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll();$previous=array_fill_keys($previous,true);
+            $execute=fn()=>(new ContributionReminders($this->db,$this->actorId))->run($day,true,null,ContributionRunInput::today());
+            // Only share table metadata within this manual approval. On legacy or partial
+            // installations retain the original checks and per-recipient error handling.
+            $run=null;
+            if(count($review['plan']['annual_candidates'])>1){
+                $run=Database::withTableCache($this->db,fn()=>
+                    Database::tableCount($this->db,PaymentFunding::TABLES)===count(PaymentFunding::TABLES)
+                        ?$execute():null
+                );
+            }
+            $run??=$execute();
+            $after=Db::run($this->db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll();$previous=array_fill_keys($previous,true);
             $deliveries=array_values(array_filter($after,static fn(array$row):bool=>!isset($previous[$row['id']])));
             $entries=[];
             foreach(array_chunk(array_column($review['plan']['annual_candidates'],'contact_id'),250) as $ids){

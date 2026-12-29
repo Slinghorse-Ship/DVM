@@ -23,6 +23,9 @@ async function client(role,width=390,js=true){
 const url=(mode,extra={})=>'https://hse.example/'+(mode==='native'?'vereinsverwaltung/':'direct/')+'?'+new URLSearchParams({view:'documents',tab:'inspections',inspection_status:'all',...extra});
 const taskIds={};
 async function fit(page,label){
+ // A visible detail can precede the manager styles after a full navigation.
+ await page.waitForLoadState('load');
+ await page.evaluate(async()=>{await document.fonts.ready;});
  const ok=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);
  if(!ok){await page.screenshot({path:'/tmp/hse-inspections-overflow.png',fullPage:true});throw new Error('Actual inspection viewport overflow '+label);}
  check(ok,'actual inspection fits viewport '+label);

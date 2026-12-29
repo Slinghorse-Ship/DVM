@@ -21,7 +21,21 @@ function dailyContributionReminders(PDO $db,Finance $finance,string $account,str
         [$origin,$hash,$account,$actor,gmdate('c')]);
     Db::run($db,"INSERT INTO fints_sync_runs(club_id,id,mapping_id,window_key,state,started_at,finished_at)
         VALUES(?,'daily-read','daily-sync','fixture','complete',?,?)",[$origin,gmdate('c',time()-60),gmdate('c')]);
+    $manual=$policy->state();
+    $check($manual['available']&&!$manual['automatic']&&!$manual['active'],
+        'a working bank connection alone gives no automatic delivery approval');
     $policy->save(true,0);
+    $readCount=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $start=$readCount();
+    $version=$policy->activeVersion($origin);
+    $reads=$readCount()-$start;
+    $check($version===1&&$reads>0&&$reads<=5,'current automatic grant with bank and actor uses at most five selects');
+    $db->beginTransaction();
+    try{
+        Db::run($db,"DELETE FROM club_settings WHERE club_id=? AND section='bank'",[$origin]);
+        $check($policy->activeVersion($origin)===null,'a missing invoice account disables the saved grant immediately');
+    }finally{$db->rollBack();}
+    $check($policy->activeVersion($origin)===1,'the restored account is rechecked on the next decision');
     $orders=[];
     foreach(['busy','free','other','paid'] as $name){
         $id='daily-'.$name;

@@ -4,7 +4,7 @@ function ownCataloguePolicyHttp(PDO $db,array $fixture,array $modes,array $data,
 {
     $root=$fixture['root'];$config=\Kulturhus\Native\TestSupport::config();$inputs=[];
     $public=realpath(dirname(__DIR__,2).'/public');$publicAssets=[];
-    foreach([...array_keys(Kulturhus\Verein\ManagerPageAssets::manifest()),'dvm-icon.svg','push-manifest.webmanifest','navigation-no-script.css'] as $name){$asset=realpath($public.'/'.$name);if($asset&&is_file($asset)&&str_starts_with($asset,$public.'/'))$publicAssets[$name]=hash_file('sha256',$asset);}
+    foreach([...array_keys(Kulturhus\Verein\ManagerPageAssets::manifest()),'dvm-icon.svg','push-manifest.webmanifest','navigation-no-script.css','manager-help-no-script.css'] as $name){$asset=realpath($public.'/'.$name);if($asset&&is_file($asset)&&str_starts_with($asset,$public.'/'))$publicAssets[$name]=hash_file('sha256',$asset);}
     $http=static function(string $origin,string $jar,string $path,?array $post=null,bool $json=false,?string $requestOrigin=null,string $fetchSite='',array $uploadFiles=[]):array{
         $headers=[];$curl=curl_init($origin.$path);$requestHeaders=['Origin: '.($requestOrigin??$origin)];if($fetchSite!=='')$requestHeaders[]='Sec-Fetch-Site: '.$fetchSite;if($json)$requestHeaders[]='Accept: application/json';
         curl_setopt_array($curl,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>20,CURLOPT_COOKIEFILE=>$jar,CURLOPT_COOKIEJAR=>$jar,CURLOPT_HTTPHEADER=>$requestHeaders,CURLOPT_HEADERFUNCTION=>static function($h,string $line)use(&$headers):int{$headers[]=trim($line);return strlen($line);}]);

@@ -13,7 +13,20 @@ final class BankImport
  public function __construct(private PDO $db,private string $actor){}
  private function access():array{return Permissions::finance($this->db,$this->actor,true);}
  private function q(string $sql,array $args=[]):\PDOStatement{return DocumentCatalog::query($this->db,$sql,$args);}
- private function tx(callable $work):mixed{$this->db->beginTransaction();try{$this->assertWritableSchema(true);$v=$work();$this->db->commit();return $v;}catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}}
+ private function tx(callable $work,bool $batchImport=false):mixed{
+  $this->db->beginTransaction();
+  try{
+   $this->assertWritableSchema(true);
+   // Only table existence is shared, after the schema check and within one import.
+   // Keep bank evidence, candidate matches, authorizations and balances current.
+   $v=$batchImport?Database::withTableCache($this->db,$work):$work();
+   $this->db->commit();
+   return $v;
+  }catch(\Throwable $e){
+   if($this->db->inTransaction())$this->db->rollBack();
+   throw $e;
+  }
+ }
  private function assertWritableSchema(bool $current=false):void{$version=(int)$this->q('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1'.($current?' FOR SHARE NOWAIT':''))->fetchColumn();if($version!==Database::SCHEMA_VERSION)throw new DomainException('Bankänderungen benötigen den ausdrücklich gewarteten aktuellen Paketstand. Gespeicherte Originale bleiben lesbar.',503);}
  public static function date(string $value):string{$d=\DateTimeImmutable::createFromFormat('!Y-m-d',$value);if(!$d||$d->format('Y-m-d')!==$value)throw new DomainException('Gültiges Bankdatum eingeben.');return $value;}
  private static function text(mixed $v,int $max):string{if(!is_string($v)||!mb_check_encoding($v,'UTF-8')||mb_strlen($v,'UTF-8')>$max||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$v))throw new DomainException('Unvollständige oder zu lange Bankangabe.');return trim($v);}
@@ -118,8 +131,26 @@ final class BankImport
    // An older repeatable-read view must never hide a just-recorded actual refund.
    $this->db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
    $newIds=$this->tx(function()use($all,$map,$a,$run,$conflicts,&$newIds){if($this->access()['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.',403);$this->q('SELECT id FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE NOWAIT',[$a['club_id'],$map['account_id']]);$f=new Finance($this->db,$this->actor);$account=$f->requireActiveAccount($map['account_id']);$new=0;$review=0;$ids=[];$occurrences=[];
-    foreach($all as $ordinal=>$item){$v=$item['value'];$base=$v['reference']!==''?'ref:'.hash('sha256',$v['reference']):'missing:'.$v['content_hash'];$identity=$base;if($v['reference']==='')$identity.=':'.($occurrences[$base]=($occurrences[$base]??0)+1);
-     $old=$this->q('SELECT * FROM bank_import_records WHERE club_id=? AND mapping_id=? AND identity=?',[$a['club_id'],$map['id'],$identity])->fetch();$now=(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP');
+    // Imports on the same mapping serialize on the account. Probe the first row normally.
+    // A repeat-only block follows the original path, with fresh reads for review decisions.
+    $absent=[];
+    foreach($all as $ordinal=>$item){
+     $v=$item['value'];$identity=self::importIdentity($v,$occurrences);
+     $old=isset($absent[$identity])?false:$this->q('SELECT * FROM bank_import_records WHERE club_id=? AND mapping_id=? AND identity=?',[$a['club_id'],$map['id'],$identity])->fetch();
+     if($ordinal%250===0){
+      $absent=[];
+      if(!$old&&isset($all[$ordinal+1])){
+       $lookahead=$occurrences;
+       foreach(array_slice($all,$ordinal+1,249) as $next)$absent[self::importIdentity($next['value'],$lookahead)]=true;
+       unset($lookahead);
+       $marks=implode(',',array_fill(0,count($absent),'?'));
+       $known=$this->q("SELECT identity FROM bank_import_records WHERE club_id=? AND mapping_id=? AND identity IN ($marks)",[$a['club_id'],$map['id'],...array_keys($absent)]);
+       while(($knownId=$known->fetchColumn())!==false)unset($absent[$knownId]);
+      }
+     }
+     // Later observations with the same identity must see this write.
+     unset($absent[$identity]);
+     $now=(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP');
      if(!$old){$id=bin2hex(random_bytes(16));$this->q("INSERT INTO bank_import_records(club_id,id,mapping_id,identity,reference,bank_status,booked_on,currency,cents,counterparty,description,content_hash,state,reason,first_seen,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'review','new',?,?)",[$a['club_id'],$id,$map['id'],$identity,$v['reference'],$v['bank_status'],$v['booked_on'],$v['currency'],$v['cents'],$v['counterparty'],$v['description'],$v['content_hash'],$now,$now]);$old=$v+['id'=>$id,'state'=>'review','version'=>1,'reason'=>'new'];++$new;}
      else{$id=$old['id'];$this->q('UPDATE bank_import_records SET last_seen=? WHERE club_id=? AND id=?',[$now,$a['club_id'],$id]);
       if(!hash_equals($old['content_hash'],$v['content_hash'])&&!($old['state']==='ignored'&&$old['reason']==='ack:'.($conflicts[$v['reference']]??$v['content_hash']))){
@@ -150,7 +181,7 @@ final class BankImport
     }
     $review=(int)$this->q("SELECT COUNT(DISTINCT r.id) FROM bank_import_records r JOIN bank_import_observations o ON o.club_id=r.club_id AND o.record_id=r.id WHERE o.club_id=? AND o.run_id=? AND r.state IN('review','conflict')",[$a['club_id'],$run])->fetchColumn();
     $this->q("UPDATE bank_import_runs SET state='complete',finished_at=?,rows_count=?,new_count=?,review_count=? WHERE club_id=? AND id=?",[(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP'),count($all),$new,$review,$a['club_id'],$run]);$this->audit($a,'bank.import.completed',$run);$newIds=$ids;return $ids;
-   });
+   },batchImport:true);
   }catch(\Throwable $e){
    // A thrown COMMIT acknowledgement is not evidence of a rollback. Read the
    // durable outcome before changing a run or asserting that nothing was booked.
@@ -166,6 +197,11 @@ final class BankImport
   foreach(array_chunk($newIds,200) as $ids)DonationPreparation::afterTransactions($this->db,$this->actor,$ids);
   if($this->access()['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.',403);
   return $this->q('SELECT * FROM bank_import_runs WHERE club_id=? AND id=?',[$a['club_id'],$run])->fetch();
+ }
+ private static function importIdentity(array $value,array &$occurrences):string{
+  if($value['reference']!=='')return 'ref:'.hash('sha256',$value['reference']);
+  $base='missing:'.$value['content_hash'];
+  return $base.':'.($occurrences[$base]=($occurrences[$base]??0)+1);
  }
  private function book(Finance $f,array $map,array $v):string{return $f->createBankTransactionLocked(['account'=>$map['account_id'],'booked_on'=>$v['booked_on'],'direction'=>$v['cents']<0?'expense':'income','amount'=>Finance::decimal(abs((int)$v['cents'])),'counterparty'=>$v['counterparty'],'description'=>$v['description']],substr(hash('sha256','bank:'.$map['club_id'].':'.$v['id']),0,32));}
  private function link(array $a,string $record,string $tx,string $kind):void{$this->q('INSERT INTO bank_transaction_sources VALUES(?,?,?,?,?,?)',[$a['club_id'],$record,$tx,$kind,$a['id'],(new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP')]);$this->q("UPDATE bank_import_records SET state='imported',reason='',version=version+1 WHERE club_id=? AND id=?",[$a['club_id'],$record]);$this->audit($a,'bank.transaction.'.$kind,$record);}

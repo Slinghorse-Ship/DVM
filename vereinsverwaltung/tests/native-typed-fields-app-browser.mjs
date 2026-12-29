@@ -43,7 +43,10 @@ try{
   const csrf=await form().locator('input[name=csrf]').inputValue();
   const bad=await c.request.post(url(app,flow.id),{headers:{Accept:'application/json'},form:{...(app==='integrated'?{action:'native-module'}:{}),operation:'page-save',csrf:'wrong',id:flow.id,version:String(flow.version)}});check(bad.status()>=400&&bad.status()<500,app+' actual page save refuses invalid CSRF');
   await form().getByRole('button',{name:'Entwurf speichern',exact:true}).click();
-  await page.waitForFunction(({key})=>document.querySelectorAll('[data-typed-collection][data-model-field="'+key+'"] > [data-collection-items] > [data-collection-item]').length===3,{key:key('members')});
+  // Resolve against the new form after a full no-script navigation as well as an inline update.
+  const savedRows=rows(collection('members'));
+  await savedRows.nth(2).waitFor({state:'attached'});
+  check(await savedRows.count()===3,app+' '+mode+' exactly two stored contacts and one blank row');
   const stored=rows(collection('members')).nth(1);await stored.locator(':scope > summary').click();
   check(await stored.locator('input[name$="['+key('name')+']"]').inputValue()===guest,app+' '+mode+' real POST persists new original value');
   check((await stored.locator('input[name$="[id]"]').inputValue()).length===32&&await stored.locator('input[name$="[version]"]').inputValue()==='1',app+' '+mode+' real POST returns server identity/counter');

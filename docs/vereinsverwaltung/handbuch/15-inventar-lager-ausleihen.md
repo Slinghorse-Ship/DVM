@@ -235,7 +235,7 @@ Bei „Zurzeit kein ausleihbarer Bestand“ ist nichts passend Verfügbares vorh
 
 ### Dieselben Gegenstände in getrennten Zeitfenstern planen
 
-Menüweg: Organisation → Inventar & Ausleihe → Ausleihen → **+ Zeitfenster planen**. Nach dem Paketupgrade steht diese Alternative für Ausleih-Schreibrechte zur Verfügung. Sie plant genaue Uhrzeiten und bindet noch keinen physischen Lagerbestand. Die bisherige **+ Ausleihe** reserviert weiterhin sofort und unbefristet bis Ausgabe beziehungsweise Stornierung.
+Öffne **Organisation → Inventar & Ausleihe → Ausleihen → + Ausleihe planen**. Wähle **Für einen Zeitraum planen**, wenn du die Gegenstände nur für bestimmte Stunden benötigst. Die Menge wird für diesen Zeitraum zugesagt. Mit **Ab sofort reservieren** hältst du die Menge sofort bis zur Ausgabe oder Stornierung zurück. Für beide Optionen brauchst du Schreibrechte für Ausleihen. Die Zeitplanung ist nach dem Paketupgrade verfügbar.
 
 1. Wähle den Entleiher, Zweck und vollständige Einheiten/Sätze an ihren Ausgangsorten. Gib **Beginn des Zeitfensters** und **Ende des Zeitfensters** ein; alle Eingaben gelten für Europe/Berlin.
 2. Mit **Verfügbarkeit prüfen** prüfst du die aktuelle Menge im gesamten Intervall, ohne zu speichern. Gleiche Gegenstände können beispielsweise 09:00–10:00 und anschließend 10:00–11:00 geplant werden. Überlappende Zusagen dürfen die gleichzeitig verfügbare Menge nicht überschreiten. Für Einheiten ohne genauen Rückgabezeitpunkt wird keine Rückgabe erfunden.

@@ -87,15 +87,26 @@ final class TreasuryReviewRace extends PDOStatement
     };
     $race->exec("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     $race->setAttribute(PDO::ATTR_STATEMENT_CLASS,[TreasuryReviewRace::class,[$change]]);
-    $competing=new Books($race,'auditor',true);
-    $no(fn()=>$competing->change(2024,$action('check',1)),'concurrent membership end prevents confirmation');
+    $competing=new Books($race,'cash-admin');
+    $record=static fn($v,$who='auditor')=>$action('record',$v)+['examiner'=>$who,'note'=>'Schriftlicher Bericht'];
+    $no(fn()=>$competing->change(2024,$record(1)),'concurrent membership end prevents confirmation');
     $check($change->fired&&!$race->inTransaction()&&(int)$db->query("SELECT version FROM treasury_years WHERE club_id='cash-club' AND period=2024")->fetchColumn()===1,
         'interrupted review leaves the version untouched and releases the annual lock');
     $db->exec("UPDATE memberships SET status='aktiv',ends_on=NULL WHERE club_id='cash-club' AND id='check'");
-    $auditor->change(2024,$action('check',1));
+    foreach(['check','return','submit','record','save','approve','publish','hide','reopen']as$op)
+        $no(fn()=>$auditor->change(2024,$action($op,1)+$record(1)),'read only '.$op);
+    $db->exec("INSERT INTO actors(id,club_id,role,is_superuser,contact_id) VALUES('twin','cash-club','treasurer',0,'audit')");
+    $no(fn()=>$auditor->page(2024),'second login with financial write');
+    $check(!isset($office->page(2025)['people']['auditor']),'excluded from selection');
+    $db->exec("UPDATE actors SET role='member' WHERE id='twin'; INSERT INTO admission_board VALUES ('cash-club','twin','Schriftwart',1,1)");
+    $no(fn()=>$auditor->evidence(2024),'second board login revokes evidence immediately');
+    $db->exec("DELETE FROM admission_board WHERE actor_id='twin'; DELETE FROM actors WHERE id='twin'");
+    $office->change(2024,$record(1));
+    $no(fn()=>$auditor->preview(2024,2),'completed access ends');
+    $check($office->page(2024)['data']['checks']['auditor']['recorded_by']==='cash-admin','recorder retained');
     $no(fn()=>$office->change(2024,$action('approve',2)),'one confirmation cannot release a two-person review');
     $no(fn()=>$member->change(2024,$action('check',1)),'concurrent second review requires current version');
-    $member->change(2024,$action('check',2));
+    $office->change(2024,$record(2,'cash-member'));
     $db->exec("INSERT INTO admission_board VALUES ('cash-club','cash-member','Schriftwart',1,1)");
     $no(fn()=>$office->change(2024,$action('approve',3)),'second examiner joining the board prevents release');
     $db->exec("DELETE FROM admission_board WHERE club_id='cash-club' AND actor_id='cash-member'");
@@ -122,10 +133,159 @@ final class TreasuryReviewRace extends PDOStatement
     $check(str_starts_with($auditor->preview(2025,1),'%PDF-'),'examiner can download a marked draft');
     $no(fn()=>$member->preview(2025,1),'unassigned member cannot retrieve draft');
     $no(fn()=>$office->change(2025,$action('approve',1)),'no release without examiner');
-    $auditor->change(2025,$action('return',1)+['note'=>'Bitte prüfen']);
-    $check($office->page(2025)['data']['feedback']['note']==='Bitte prüfen','returned year preserves feedback');
+    $window=$auditor->page(2025)['data'];
+    $check($window['until']-$window['from']===604800,'seven days by default');
+    $db->exec("INSERT INTO document_folders (club_id,id,name,scope) VALUES
+        ('cash-club','papers','Finanzbelege','finance'),('own-report-foreign','papers','Finanzbelege','finance')");
+    foreach(['previous'=>'2024','following'=>'2026','loose'=>'2025','outside'=>'2024','foreign'=>'2025']as$id=>$year){
+        $club=$id==='foreign'?'own-report-foreign':'cash-club';
+        $db->prepare("INSERT INTO documents(club_id,id,folder_id,title,kind,document_date,scopes,origin,created_at)
+            VALUES (?,?,'papers',?,'receipt',?,JSON_ARRAY('finance'),'upload',NOW())")->execute([$club,$id,$id,$year.'-02-01']);
+        $db->prepare("INSERT INTO document_files VALUES(?,?,1,'Bon.pdf','application/pdf','Test',SHA2('Test',256),NOW(),NULL,'{}')")->execute([$club,$id]);
+    }
+    $db->prepare("INSERT INTO document_links VALUES ('cash-club','previous','entry',?),('cash-club','following','entry',?)")->execute([$entry,$entry]);
+    $db->exec("INSERT INTO document_files VALUES ('cash-club','loose',2,'Test.pdf','application/pdf','defekt',SHA2('Test',256),NOW(),NULL,'{}');
+        INSERT INTO pos_sales VALUES('cash-club','bon','shift','paid','{}',500,500,0,'request','hash','cash-admin',1,'2025-02-01',JSON_OBJECT('created_at','2025-02-01T10:00:00+00:00','issued_vouchers','SYNTHETIC-CODE','tax',JSON_ARRAY()));
+        INSERT INTO pos_closings VALUES('cash-club','shift','cash-admin',500,500,0,'',NULL,'{}','2025-02-01')");
+    foreach(['previous','following','loose']as$id)
+        $check($auditor->evidence(2025,$id.':1')['bytes']==='Test','verified proof '.$id);
+    foreach(['loose:2','foreign:1','outside:1']as$file)
+        $no(fn()=>$auditor->evidence(2025,$file),'deny proof '.$file);
+    $proofs=$auditor->evidence(2025);
+    $check(!str_contains(Report::json($proofs['sales']),'SYNTHETIC-CODE'),'gift codes stay private');
+    $check(count($proofs['sales'])===1&&count($proofs['closings'])===1,'POS receipts and shift report');
+    // The cash desk stores receipt timestamps as gmdate(DATE_ATOM), closing times as UTC DATETIME.
+    $db->beginTransaction();
+    try{
+        $addSale=$db->prepare("INSERT INTO pos_sales VALUES(?,?,?,'paid','{}',500,500,0,?,'hash','cash-admin',1,?,
+            JSON_OBJECT('created_at',?,'tax',JSON_ARRAY()))");
+        foreach([
+            ['midnight-start','first','2024-12-31 22:45:00','2024-12-31T23:00:00+00:00'],
+            ['prior-sale','first','2024-12-31 22:45:00','2024-12-31T22:59:59+00:00'],
+            ['last-second','next','2025-12-31 22:30:00','2025-12-31T22:59:59+00:00'],
+            ['midnight-end','next','2025-12-31 22:30:00','2025-12-31T23:00:00+00:00'],
+            ['summer','open','2025-06-30 20:30:00','2025-06-30T22:30:00+00:00'],
+            ['legacy','first','2025-03-01','2024-12-31 22:00:00'],
+            ['missing','first','2025-03-01',null],
+            ['invalid','open','2025-03-01','2025-02-30T12:00:00Z'],
+            ['offset','next','2025-03-01','2026-01-01T01:00:00+02:00'],
+        ]as[$id,$station,$cart,$paid])$addSale->execute(['cash-club',$id,$station,$id,$cart,$paid]);
+        $addSale->execute(['own-report-foreign','outside-club','first','outside-club','2025-02-01','2025-02-01T12:00:00+00:00']);
+        $db->exec("INSERT INTO pos_closings VALUES
+            ('cash-club','first','cash-admin',1000,1000,0,'',NULL,'{}','2024-12-31 23:30:00'),
+            ('cash-club','next','cash-admin',1000,1000,0,'',NULL,'{}','2025-12-31 23:30:00'),
+            ('own-report-foreign','first','cash-admin',500,500,0,'',NULL,'{}','2025-02-01')");
+        $yearAudit=$auditor->evidence(2025);
+        $paid=array_column($yearAudit['sales'],'paid_at','id');
+        $check(array_keys($paid)===['midnight-start','bon','summer','last-second'],'Berlin payment year is half open and club scoped');
+        $check($paid['midnight-start']==='2025-01-01 00:00:00 CET'&&$paid['summer']==='2025-07-01 00:30:00 CEST','Berlin winter and summer time');
+        $check(array_keys($yearAudit['closings'])===['first','shift']&&$yearAudit['closings']['first']['closed_at']==='2025-01-01 00:30:00 CET','closing after local midnight belongs to January');
+        $check(array_column($yearAudit['linkedSales'],'id')===['legacy','prior-sale','missing']&&array_keys($yearAudit['linkedClosings'])===['next'],'linked evidence crosses years once without exposing the next sale');
+        $check($yearAudit['linkedSales'][2]['paid_at']===null,'missing payment time never falls back to cart date');
+        foreach(['adjustment','transfer']as$type){
+            $movement=$proofs['payments'][0]['id'];
+            $db->prepare("INSERT INTO pos_closings VALUES ('cash-club',?,'cash-admin',500,500,0,'',?,JSON_OBJECT('transfer',?),'2026-02-01')")
+                ->execute([$type,$type==='adjustment'?$movement:null,$type==='transfer'?$movement:null]);
+        }
+        $linked=$auditor->evidence(2025)['linkedClosings'];
+        $check(array_keys($linked)===['next','adjustment','transfer'],'closing linked through either movement');
+        // Historical reports unrelated to the year must stay in the database.
+        $db->exec("INSERT INTO pos_closings WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<100)
+            SELECT 'cash-club',CONCAT('old-',i),'cash-admin',0,0,0,'',NULL,
+                JSON_OBJECT('groups',JSON_ARRAY(REPEAT('x',8192)),'transfer',CONCAT('old-payment-',i)),'2022-01-01' FROM seq");
+        $start=$stats();
+        $filtered=$auditor->evidence(2025);
+        $end=$stats();
+        $check($filtered['closings']===$yearAudit['closings']&&$filtered['linkedClosings']===$linked
+            &&$end['Bytes_sent']-$start['Bytes_sent']<200000,'exclude unrelated historical closing reports before transfer');
+        // An identical receipt ID in another club must never supply page details.
+        $db->exec("INSERT INTO pos_sales WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<300)
+            SELECT 'cash-club',CONCAT('bulk-',i),'first','paid','{}',500,500,0,CONCAT('bulk-',i),'hash','cash-admin',1,'2025-01-01',
+            JSON_OBJECT('created_at','2025-01-01T12:00:00Z','tax',JSON_ARRAY(JSON_OBJECT('label',CONCAT('Artikel ',i),
+                'gross',500,'tax',80,'ticket_code',REPEAT('private',150)))) FROM seq;
+            INSERT INTO pos_sales VALUES ('own-report-foreign','bulk-1','first','paid','{}',900,900,0,'bulk-1','hash','cash-admin',1,
+                '2025-01-01',JSON_OBJECT('created_at','2025-01-01T12:00:00Z','tax',JSON_ARRAY(JSON_OBJECT('label','Fremd'))))");
+        $before=$stats();
+        $complete=$auditor->evidence(2025);
+        $after=$stats();
+        $expected=array_merge($complete['sales'],$complete['linkedSales']);
+        $seen=[];
+        foreach(['1','2','3','4']as$number){
+            $start=$stats();
+            $slice=$auditor->evidence(2025,null,$number)['receipts'];
+            $end=$stats();
+            $check($end['Com_select']-$start['Com_select']<=$after['Com_select']-$before['Com_select']+1
+                &&$end['Bytes_sent']-$start['Bytes_sent']<($after['Bytes_sent']-$before['Bytes_sent'])*0.7,
+                'bounded receipt detail query and transfer on page '.$number);
+            array_push($seen,...$slice->visible['sales'],...$slice->visible['linkedSales']);
+        }
+        $check(count($seen)===307&&$seen===$expected,'paged audit preserves every original and linked receipt in order');
+        $check($seen[1]['lines']==[['tax'=>80,'gross'=>500,'label'=>'Artikel 1']],'same-club financial fields only');
+    }finally{$db->rollBack();}
+    // Exercise the real open-shift refund. Pin only synthetic fixture times.
+    $event=$key();
+    $db->prepare("INSERT INTO event_voucher_events(club_id,id,source_id,title,starts_at,location)
+        VALUES('cash-club',?,'cash-year','Test','2024-12-31T20:00:00Z','Saal')")->execute([$event]);
+    $register=new \Kulturhus\Native\Pos\Register($db,'cash-admin');
+    $product=$register->saveProduct(['label'=>'Test','price'=>'3.00','color'=>'#225544','sphere'=>'wirtschaftlich']);
+    $open=$register->open($event,$cash,0);
+    $cart=$register->cart($open,[['id'=>$product,'quantity'=>1]],0,$key());
+    $register->tender($cart['id'],$cart['version'],300,'',0,300);
+    $saleId=$cart['id'];
+    $db->prepare("UPDATE pos_sales SET created_at='2024-12-31 22:40:00',
+        receipt_json=JSON_SET(receipt_json,'$.created_at','2024-12-31T22:50:00+00:00')
+        WHERE club_id='cash-club' AND id=?")->execute([$saleId]);
+    $receipt=$register->receipt($saleId);
+    $check($register->refund($saleId,'Jahreswechsel')['state']==='confirmed','January refund confirmed in open shift');
+    $no(fn()=>$register->refund($saleId,'Wiederholung'),'refund cannot be repeated');
+    $db->prepare("UPDATE audit_events SET happened_at='2024-12-31T23:10:00+00:00'
+        WHERE club_id='cash-club' AND action='pos.refund.confirmed' AND object_id=?")->execute([$saleId]);
+    $january=$auditor->evidence(2025);
+    $check($register->receipt($saleId)===$receipt&&$january['payments']===$proofs['payments']
+        &&$january['sales']===$proofs['sales'],'original receipt unchanged and no second payment or sale in January');
+    $check(array_column($january['linkedSales'],'id')===[$saleId]
+        &&$january['linkedSales'][0]['paid_at']==='2024-12-31 23:50:00 CET'
+        &&$january['linkedSales'][0]['refunded_at']==='2025-01-01 00:10:00 CET','January audit links December receipt once by confirmation date');
+    $check(count($proofs['files'][$entry])===2,'linked documents for the payment');
+    $db->beginTransaction();
+    try{
+        $addEvent=$db->prepare("INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at)
+            VALUES(?,'cash-admin','pos.refund.confirmed',?,1,?)");
+        $db->prepare("INSERT INTO pos_refunds VALUES('own-report-foreign',?,'confirmed','Test','foreign',NULL,'2025-01-01')")->execute([$saleId]);
+        $addEvent->execute(['own-report-foreign',$saleId,'2025-07-01T12:00:00Z']);
+        $addEvent->execute(['cash-club',$saleId,'2025-02-30T12:00:00Z']);
+        $addEvent->execute(['cash-club',$saleId,'2026-01-01T00:00:00+01:00']);
+        $check($auditor->evidence(2025)['linkedSales']===$january['linkedSales'],'ignore foreign, malformed and next-year confirmations');
+        $addEvent->execute(['cash-club',$saleId,'2026-01-01T00:05:00+02:00']);
+        $addEvent->execute(['cash-club',$saleId,'2025-01-01T25:00:00Z']);
+        $linked=$auditor->evidence(2025)['linkedSales'];
+        $check(array_column($linked,'id')===[$saleId]&&$linked[0]['refunded_at']==='2025-12-31 23:05:00 CET'
+            &&!isset($linked[0]['refund_times']),'last valid confirmation in audit order links once across UTC offsets');
+        $db->exec("INSERT INTO pos_sales WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<1000)
+            SELECT 'cash-club',CONCAT('old-refund-',i),'prior','refunded','{}',300,300,0,CONCAT('old-refund-',i),'hash','cash-admin',1,
+                '2021-02-01',JSON_OBJECT('created_at','2021-02-01T00:00:00Z') FROM seq;
+            INSERT INTO pos_refunds SELECT club_id,id,'confirmed','Test','cash-admin',NULL,'2021-02-01' FROM pos_sales
+                WHERE club_id='cash-club' AND id LIKE 'old-refund-%';
+            INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at)
+                SELECT club_id,'cash-admin','pos.refund.confirmed',id,1,'2021-02-01T10:00:00Z' FROM pos_sales
+                WHERE club_id='cash-club' AND id LIKE 'old-refund-%'");
+        $start=$stats();
+        $filtered=$auditor->evidence(2025);
+        $end=$stats();
+        $check($filtered['linkedSales']===$linked&&$filtered['sales']===$january['sales']
+            &&$end['Bytes_sent']-$start['Bytes_sent']<80000,'historical refunds stay out of the year transfer');
+        foreach(['from'=>time()+60,'until'=>time()]as$field=>$instant){
+            $db->prepare("UPDATE treasury_years SET draft=JSON_SET(draft,'$.$field',CAST(? AS SIGNED)) WHERE club_id='cash-club' AND period=2025")->execute([$instant]);
+            $no(fn()=>$auditor->evidence(2025,'previous:1'),'direct link blocked at '.$field);
+            $no(fn()=>$auditor->preview(2025,1),'draft blocked at '.$field);
+            $db->prepare("UPDATE treasury_years SET draft=? WHERE club_id='cash-club' AND period=2025")->execute([Report::json($window)]);
+        }
+    }finally{$db->rollBack();}
+    $audit=$auditor->evidence(2025);
+    $check(count($audit['payments'])>=4&&count($audit['entries'])>=3,'audit payments and open entries');
+    $office->change(2025,$action('reopen',1));
     $office->change(2025,$action('submit',2)+$fields);
-    $auditor->change(2025,$action('check',3));
+    $office->change(2025,$record(3));
     $office->change(2025,$action('approve',4));
     $pdf=$office->pdf(2025,5,false);
     $check(str_starts_with($pdf,'%PDF-')&&strlen($pdf)>10000,'signed edition retains real PDF');
@@ -144,7 +304,7 @@ final class TreasuryReviewRace extends PDOStatement
     $office->change(2025,$action('reopen',7));
     $check($office->pdf(2025,5,false)===$pdf,'correction does not rewrite a signed original');
     $office->change(2025,$action('submit',8)+$fields);
-    $auditor->change(2025,$action('check',9));
+    $office->change(2025,$record(9));
     $f->createTransaction(['account'=>$bank,'booked_on'=>'2025-07-01','direction'=>'income','amount'=>'14','description'=>'Nachtrag'],$key());
     $no(fn()=>$office->change(2025,$action('approve',10)),'late payment changes the source and blocks approval');
     $check($office->page(2025)['changed']&&$office->pdf(2025,5,false)===$pdf,'stale review visibly flagged and prior archive immutable');

@@ -10,15 +10,24 @@ final class ContributionMailPolicy
 {
     private const SECTION='contribution_delivery';
     public function __construct(private PDO $db,private string $actor){}
-    private function setting(string $club):array
+    /** Read both inputs for this decision in one statement, even when one section is missing. */
+    private function settings(string $club):array
     {
-        $row=DocumentCatalog::query($this->db,'SELECT payload,version FROM club_settings WHERE club_id=? AND section=?',[$club,self::SECTION])->fetch();
-        return ['version'=>(int)($row['version']??0),'data'=>$row?json_decode($row['payload'],true,16,JSON_THROW_ON_ERROR):[]];
+        $rows=DocumentCatalog::query($this->db,"SELECT section='bank' AS is_bank,payload,version
+            FROM club_settings WHERE club_id=? AND section IN (?, 'bank')",[$club,self::SECTION]);
+        $setting=['version'=>0,'data'=>[],'bank'=>null];
+        foreach($rows as $row){
+            if($row['is_bank'])$setting['bank']=$row['payload'];
+            else{
+                $setting['version']=(int)$row['version'];
+                $setting['data']=json_decode($row['payload'],true,16,JSON_THROW_ON_ERROR);
+            }
+        }
+        return $setting;
     }
     /** The invoice IBAN, local account and last scheduled read must all agree. */
-    private function connection(string $club):?array
+    private function connection(string $club,?string $raw):?array
     {
-        $raw=DocumentCatalog::query($this->db,"SELECT payload FROM club_settings WHERE club_id=? AND section='bank'",[$club])->fetchColumn();
         if(!$raw)return null;
         $bank=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
         if(empty($bank['account_id'])||empty($bank['iban'])||trim($bank['holder']??'')==='')return null;
@@ -43,8 +52,8 @@ final class ContributionMailPolicy
         $a=Permissions::finance($this->db,$this->actor);
         if($expectedClub!==null&&$a['club_id']!==$expectedClub)
             throw new DomainException('Vereinszuordnung inzwischen geändert.',403);
-        $setting=$this->setting($a['club_id']);$data=$setting['data'];
-        $link=$this->connection($a['club_id']);
+        $setting=$this->settings($a['club_id']);$data=$setting['data'];
+        $link=$this->connection($a['club_id'],$setting['bank']);
         $automatic=($data['mode']??'')==='fints';
         $active=$automatic&&$link!==null&&($data['link']??null)===$link&&is_string($data['approved_by']??null);
         if($active&&($data['approved_by']??null)===$a['id'])$active=$a['finance_access']==='write';
@@ -86,7 +95,8 @@ final class ContributionMailPolicy
     public function coversInvoice(array $snapshot):bool
     {
         $a=Permissions::finance($this->db,$this->actor,true);
-        return self::matches($this->connection($a['club_id']),$snapshot);
+        $raw=DocumentCatalog::query($this->db,"SELECT payload FROM club_settings WHERE club_id=? AND section='bank'",[$a['club_id']])->fetchColumn();
+        return self::matches($this->connection($a['club_id'],$raw===false?null:$raw),$snapshot);
     }
     private static function matches(?array $link,array $snapshot):bool
     {
@@ -98,8 +108,9 @@ final class ContributionMailPolicy
         Db::atomic($this->db,function()use($automatic,$version):void{
             $a=Permissions::finance($this->db,$this->actor,true);
             if(!Db::run($this->db,'SELECT id FROM clubs WHERE id=? FOR UPDATE NOWAIT',[$a['club_id']])->fetchColumn())throw new DomainException('Verein nicht verfügbar.',403);
-            if($this->setting($a['club_id'])['version']!==$version)throw new DomainException('Versandeinstellung wurde geändert. Bitte neu laden.',409);
-            $link=$automatic?$this->connection($a['club_id']):null;
+            $setting=$this->settings($a['club_id']);
+            if($setting['version']!==$version)throw new DomainException('Versandeinstellung wurde geändert. Bitte neu laden.',409);
+            $link=$automatic?$this->connection($a['club_id'],$setting['bank']):null;
             if($automatic&&!$link)throw new DomainException('Für den automatischen Versand ist ein aktueller FinTS-Abruf des Rechnungskontos erforderlich.',422);
             $data=['mode'=>$automatic?'fints':'manual','link'=>$link,'approved_by'=>$a['id'],'approved_at'=>gmdate(DATE_ATOM)];
         DocumentCatalog::query($this->db,'INSERT INTO club_settings VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload),version=VALUES(version),updated_at=VALUES(updated_at)',[$a['club_id'],self::SECTION,json_encode($data,JSON_THROW_ON_ERROR),$version+1,gmdate('Y-m-d\TH:i:s\Z')]);

@@ -67,24 +67,37 @@ try{
   await planForm().locator('[name=csrf]').evaluate(e=>e.value='own-expired-csrf');await planForm().locator('button').tap();
   const expired=js?planForm().locator('[data-planning-error]'):page.locator('.planning-recovery [role=alert]');await expired.waitFor({state:'visible'});views++;
   check((await expired.innerText()).includes(locale==='en'?'Form expired.':'Formular abgelaufen.'),profile+' actual expired form is localized without a mutation');
-  await (js?planForm().locator('[data-planning-check]'):page.locator('.planning-recovery [data-planning-read]')).tap();
-  await page.waitForFunction(id=>{const form=document.querySelector('input[name=automation_id][value="'+id+'"]')?.form;return form&&!form.querySelector('button').disabled;},id);await show();views++;
+  const readStatus=async activate=>{
+   if(js)await activate();
+   else await Promise.all([page.waitForNavigation({waitUntil:'load'}),activate()]);
+   await planForm().locator('button:enabled').waitFor({state:'attached'});
+   await show();views++;
+   const token=await planForm().locator('[name=csrf]').inputValue();
+   check(token.length>0&&token!=='own-expired-csrf'&&await planForm().locator('[name=version]').inputValue()==='1',profile+' fresh read restores the enabled original plan with a usable form token');
+  };
+  await readStatus(()=>(js?planForm().locator('[data-planning-check]'):page.locator('.planning-recovery [data-planning-read]')).tap());
   nextFault='sql';await planForm().locator('button').tap();
   const issue=js?planForm().locator('[data-planning-error]'):page.locator('.planning-recovery [role=alert]');await issue.waitFor({state:'visible'});views++;
   check((await issue.innerText()).includes(t.uncertain)&&!((await issue.innerText()).includes('SQLSTATE')),profile+' actual SQL rollback shows localized uncertainty and hides database details');
   if(js)check(await planForm().locator('button').isDisabled(),profile+' ambiguous result cannot be resent before a fresh read');
   const read=js?planForm().locator('[data-planning-check]'):page.locator('.planning-recovery [data-planning-read]');
   check((new URL(await read.getAttribute('href'),page.url())).searchParams.get('planning_view')==='automation',profile+' recovery keeps automatic preparation mode');
-  await read.focus();await page.keyboard.press('Enter');await page.waitForFunction(id=>{const form=document.querySelector('input[name=automation_id][value="'+id+'"]')?.form;return form&&!form.querySelector('button').disabled;},id);await show();views++;
+  await read.focus();await readStatus(()=>page.keyboard.press('Enter'));
   check(await planForm().locator('[name=version]').inputValue()==='1',profile+' pure GET confirms definite rollback without a second POST');
+  const waitForVersion=async version=>{
+   const field=planForm().locator('input[name=version][value="'+version+'"]');
+   await field.waitFor({state:'attached'});
+   check(await field.inputValue()===version,profile+' original plan reached version '+version);
+   await show();views++;
+  };
   if(js)nextFault='ack';await planForm().locator('button').tap();
   if(js){await planForm().locator('[data-planning-error]').waitFor({state:'visible'});check((await planForm().locator('[data-planning-error]').innerText()).includes(t.uncertain)&&await planForm().locator('button').isDisabled(),profile+' actual accepted COMMIT with withheld acknowledgement keeps a safe status check');await planForm().locator('[data-planning-check]').tap();}
-  await page.waitForFunction(({id})=>document.querySelector('input[name=automation_id][value="'+id+'"]')?.form.querySelector('[name=version]')?.value==='2',{id});await show();views++;
+  await waitForVersion('2');
   check((await planForm().locator('button').innerText())===t.resume&&await planForm().locator('[name=paused]').inputValue()==='0',profile+' fresh status shows exactly one accepted pause and a conscious resume');
   const replay=await ctx.request.post(original.href,{form:initial,headers:{Accept:'application/json'},maxRedirects:0});
   check(replay.status()===422&&(await replay.json()).error===(locale==='en'?'The plan has changed or is unavailable.':'Planung inzwischen geändert oder nicht verfügbar.'),profile+' real old POST replay is refused without a second version');
   await planForm().locator('button').tap();
-  await page.waitForFunction(({id})=>document.querySelector('input[name=automation_id][value="'+id+'"]')?.form.querySelector('[name=version]')?.value==='3',{id});await show();views++;
+  await waitForVersion('3');
   check((await planForm().locator('button').innerText())===t.pause&&new URL(page.url()).searchParams.get('planning_view')==='automation'&&new URL(page.url()).searchParams.get('plan_month')==='2026-11',profile+' conscious resume returns the same view month and current status');
   saves.push({mode,locale,js,module,id,version:3,status:'enabled'});await ctx.close();console.log(JSON.stringify({profile,checks,views}));
  }

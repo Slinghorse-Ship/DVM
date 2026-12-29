@@ -108,7 +108,7 @@ final class ContributionReminders
     }
 
     /** Never retained between preview, enqueue and dispatch. */
-    private function deliveryFacts(string $club,array $ids,?string $ownDelivery=null):array
+    private function deliveryFacts(string $club,array $ids,?string $ownDelivery=null,?string $queueType=null):array
     {
         $marks=implode(',',array_fill(0,count($ids),'?'));
         $args=[$club,...$ids];$facts=[];
@@ -116,11 +116,41 @@ final class ContributionReminders
             $facts[$invoice['entry_id']]['invoice']=$invoice;
         foreach($this->q("SELECT entry_id,invoice_status,invoice_sent_at FROM membership_welcome WHERE club_id=? AND entry_id IN ($marks)",$args) as $row)
             $facts[$row['entry_id']]['welcome'][]=$row;
-        foreach($this->q("SELECT entry_id,id,type,cycle,status,sent_at FROM contribution_deliveries WHERE club_id=? AND entry_id IN ($marks)",$args) as $row){
+        foreach($this->q("SELECT entry_id,id,type,cycle,status,sent_at,type=? AS same_type
+            FROM contribution_deliveries WHERE club_id=? AND entry_id IN ($marks)",[$queueType,...$args]) as $row){
             $id=$row['entry_id'];
+            // The queue checks a single entry. Compare types in SQL using the column collation.
+            if($row['same_type'])$facts[$ids[0]]['seen'][$row['cycle']]=true;
             if($row['type']==='reminder')$facts[$id]['cycles'][$row['cycle']]=true;
             if($row['id']!==$ownDelivery&&in_array($row['status'],['pending','sending','uncertain'],true))$facts[$id]['open']=true;
             if($row['status']==='sent'&&$row['sent_at']>($facts[$id]['last']??''))$facts[$id]['last']=$row['sent_at'];
+        }
+        return $facts;
+    }
+    /** Only for enqueueing an invoice, which always uses cycle zero. */
+    private function invoiceQueueFacts(string $club,string $entryId):array
+    {
+        // Lock every matching row in each arm, even without an invoice. An outer
+        // locking clause would not protect the source rows of the derived table.
+        $rows=$this->q("SELECT * FROM (
+            (SELECT 'invoice' AS source,entry_id,state,recipient_contact_id,year,document_id,
+                    NULL AS delivery_status,NULL AS seen
+                FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT)
+            UNION ALL
+            (SELECT 'welcome',entry_id,NULL,NULL,NULL,NULL,NULL,NULL
+                FROM membership_welcome WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT)
+            UNION ALL
+            (SELECT 'delivery',entry_id,NULL,NULL,NULL,NULL,status,type=? AND cycle=0
+                FROM contribution_deliveries WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT)
+        ) AS queue_facts",[$club,$entryId,$club,$entryId,'invoice',$club,$entryId]);
+        $facts=[];
+        foreach($rows as $row){
+            // Type uses the SQL collation. Status and entry keys use PHP equality.
+            if($row['seen'])$facts['seen'][0]=true;
+            if($row['entry_id']!==$entryId)continue;
+            if($row['source']==='invoice')$facts['invoice']=$row;
+            elseif($row['source']==='welcome')$facts['welcome']=[true];
+            elseif(in_array($row['delivery_status'],['pending','sending','uncertain'],true))$facts['open']=true;
         }
         return $facts;
     }
@@ -130,8 +160,12 @@ final class ContributionReminders
         $entry=(new Finance($this->db,$this->actorId))->currentEntry($entryId);
         $payer=$this->payerId($entry,$today);
         $person=$this->payers($club,[$payer])[$payer]??null;
-        $facts=$this->deliveryFacts($club,[$entryId],$ownDelivery);
-        return $this->checkDelivery($entry,$today,$type,$payer,$person,$facts[$entryId]??[]);
+        $facts=$type==='invoice'&&$ownDelivery===null&&$this->db->inTransaction()
+            ?[$entryId=>$this->invoiceQueueFacts($club,$entryId)]
+            :$this->deliveryFacts($club,[$entryId],$ownDelivery,$ownDelivery===null?$type:null);
+        $current=$this->checkDelivery($entry,$today,$type,$payer,$person,$facts[$entryId]??[]);
+        if($ownDelivery===null)$current['already_queued']=isset($facts[$entryId]['seen'][$current['cycle']]);
+        return $current;
     }
     private function payerId(array $entry,string $today):string
     {
@@ -300,9 +334,8 @@ final class ContributionReminders
                 if($scheduledClub===null||$failure->getCode()!==0)throw $failure;
                 return null;
             }
-            $old=$this->q('SELECT id FROM contribution_deliveries WHERE club_id=? AND entry_id=? AND type=? AND cycle=?',
-                [$a['club_id'],$entryId,$type,$c['cycle']])->fetchColumn();
-            if($old)return null;
+            // The current check already locked all cycles for this entry in this transaction.
+            if($c['already_queued'])return null;
             if($grant!==null){
                 $policy=new ContributionMailPolicy($this->db,$this->actorId);
                 $original=(new ContributionInvoices($this->db,$this->actorId))->deliveryOriginal(
@@ -340,7 +373,7 @@ final class ContributionReminders
                     try{
                         $entry=$finance->createAnnualContribution($person['contact_id'],(int)$person['year'],$person['family_id'],$invoiceDay??$today);
                         if($person['entry_id']==='')++$preview['created'];
-                        $invoices->issue($entry);
+                        $invoices->issueForQueue($entry);
                         if($this->queue($entry,'invoice',$today,$grant)!==null)++$preview['queued'];
                     }catch(DomainException $e){
                         $preview['errors'][]=['contact_id'=>$person['contact_id'],'reason'=>$e->getMessage()];

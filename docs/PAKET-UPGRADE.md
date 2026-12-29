@@ -77,10 +77,26 @@ Installierbare Paketgenerationen werden in `Installer/PackageVersion.php` erhöh
 normale Git-Zwischenstände und Releases sind davon unabhängig. Ein bereits neueres
 Paket kann nicht durch eine ältere Generation überschrieben werden.
 
-Die Regression verwendet den tatsächlich früher gepushten Quellstand `7ec486a`,
-einschließlich dessen Inventar und PHP-Archiven. Der synthetische Runner stellt ihn
-aus dem lokalen Git-Objekt bereit; dafür vollständige Checkout-Historie verwenden.
-Kein Netzwerkzugriff und keine realen Transporte erfolgen durch diese Prüfung.
+Die vollständige Upgrade-Prüfung braucht das unveränderte frühere Originalpaket
+`7ec486affedcfbeb1af8f8ef53a3df0016e3cb50` einschließlich seiner PHP-Archive.
+Es enthält inzwischen entfernte Konfiguration und bleibt außerhalb der Auslieferung.
+Das ZIP nur aus einem berechtigten lokalen Altbestand bereitstellen, ohne zusätzliches
+Wurzelverzeichnis. Ein heutiger vollständiger Checkout enthält das alte Objekt
+unter Umständen nicht mehr. Bei fehlendem oder abweichendem Original schlägt
+die Prüfung fehl. Der Runner prüft alle 4.332 Dateien anhand einer gemeinsamen
+SHA-256-Prüfsumme über sortierte relative Namen und Datei-Hashes und prüft danach
+das alte Inventar. Er benötigt dazu weder Git noch Internet.
+
+Einmalige Vorbereitung im autorisierten historischen Checkout, falls das ZIP fehlt.
+Als Ziel ein neues privates Verzeichnis außerhalb des Projekts verwenden.
+
+```sh
+umask 077
+export DVM_UPGRADE_PRIOR_ZIP="$(mktemp -d)/original.zip"
+git archive --format=zip -o "$DVM_UPGRADE_PRIOR_ZIP" 7ec486affedcfbeb1af8f8ef53a3df0016e3cb50
+```
+
+Im zu prüfenden Quellverzeichnis mit gesetztem absolutem ZIP-Pfad ausführen.
 
 ```sh
 bash tools/ci/local-native.sh --core native-package-upgrade

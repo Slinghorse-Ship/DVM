@@ -65,28 +65,37 @@ final class Settlement
 
     public static function post(PDO $db,array $shift,string $actor,int $cash,int $difference,string $reason):array
     {
+        // Register::close already holds the shift FOR UPDATE. Decode only
+        // its captured cash receipts before touching the shared cash account.
+        $lines=[];
+        foreach(self::sales($db,$shift,false)as$sale){
+            if((int)$sale['cash_cents']!==(int)$sale['total_cents'])continue;
+            foreach($sale['lines']as$line){
+                if(!$line['gross']||!$line['sphere']||!$line['account'])continue;
+                $lines[]=['description'=>$line['quantity'].' × '.$line['label'].' · KH-'.$sale['id'],
+                    'amount'=>Finance::decimal($line['gross']),'tax_rate'=>(string)$line['rate'],
+                    'sphere'=>$line['sphere'],'account'=>$line['account'],'gross'=>$line['gross'],'tax'=>$line['tax']];
+            }
+        }
+        Db::run($db,'SELECT id FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE',
+            [$shift['club_id'],$shift['cash_account']]);
         $finance=new Finance($db,$actor);
         $day=Finance::today();
         $year=(int)substr($day,0,4);
         $positions=[];$groups=[];$assigned=0;$accounts=null;
-        foreach(self::sales($db,$shift,false)as$sale){
-            // Preserve mixed tender, legacy receipts and purchased vouchers for explicit reconciliation.
-            if((int)$sale['cash_cents']!==(int)$sale['total_cents'])continue;
-            foreach($sale['lines']as$line){
-                if(!$line['gross']||!$line['sphere']||!$line['account'])continue;
-                $accounts??=$finance->taxAccounts($year);
-                $account=$accounts[$line['account']]??null;
-                if(!$account||!$account['active']||$account['category']!=='revenue'||$account['custom'])continue;
-                $key=$line['sphere'].'/'.$line['account'];
-                $groups[$key]??=['gross'=>0,'tax'=>0];
-                $groups[$key]['gross']+=$line['gross'];
-                $groups[$key]['tax']+=$line['tax'];
-                $assigned+=$line['gross'];
-                $positions[]=['description'=>$line['quantity'].' × '.$line['label'].' · KH-'.$sale['id'],
-                    'amount'=>Finance::decimal($line['gross']),'tax_rate'=>(string)$line['rate'],
-                    'sphere'=>$line['sphere'],'account'=>$line['account']];
-            }
+        foreach($lines as$line){
+            $accounts??=$finance->taxAccounts($year);
+            $account=$accounts[$line['account']]??null;
+            if(!$account||!$account['active']||$account['category']!=='revenue'||$account['custom'])continue;
+            $key=$line['sphere'].'/'.$line['account'];
+            $groups[$key]??=['gross'=>0,'tax'=>0];
+            $groups[$key]['gross']+=$line['gross'];
+            $groups[$key]['tax']+=$line['tax'];
+            $assigned+=$line['gross'];
+            unset($line['gross'],$line['tax']);
+            $positions[]=$line;
         }
+        unset($lines);
         if($assigned>$cash)throw new \DomainException('Baranteile des Abschlusses prüfen.');
         $transfer=$adjustment=null;$entries=[];
         $base=['account'=>$shift['cash_account'],'booked_on'=>$day,'counterparty'=>'Veranstaltungskasse'];

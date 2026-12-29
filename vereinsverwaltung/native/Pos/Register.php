@@ -335,14 +335,30 @@ final class Register
     {Db::atomic($this->db,function()use($id,$version){$s=$this->sale($id,true);if(!in_array($s['state'],['cart','payment'],true)||$s['version']!==$version)throw new \DomainException('Bezahlten Verkauf nur mit Storno korrigieren.');if(Db::run($this->db,"SELECT 1 FROM pos_attempts WHERE club_id=? AND sale_id=? AND state NOT IN ('failed','cancelled')",[$s['club_id'],$id])->fetchColumn())throw new \DomainException('Zahlungsversuch zuerst unabhängig klären.');if(self::admissions($s))$this->ticketOrders($s['club_id'])->cancelAtRegister($this,$id);$this->restoreVoucher($s,'release');$this->restoreBenefit($s);Db::run($this->db,"UPDATE pos_sales SET state='cancelled',version=version+1 WHERE club_id=? AND id=?",[$s['club_id'],$id]);});}
     private function restoreVoucher(array $sale,string $kind):void
     {foreach(Db::run($this->db,"SELECT * FROM pos_value_moves WHERE club_id=? AND sale_id=? AND kind IN ('reserve','redeem') FOR UPDATE",[$sale['club_id'],$sale['id']])->fetchAll() as $move){Db::run($this->db,'UPDATE pos_value_vouchers SET remaining_cents=remaining_cents+? WHERE club_id=? AND id=?',[-(int)$move['cents'],$sale['club_id'],$move['voucher_id']]);Db::run($this->db,'INSERT INTO pos_value_moves(club_id,id,voucher_id,sale_id,cents,kind) VALUES(?,?,?,?,?,?)',[$sale['club_id'],bin2hex(random_bytes(16)),$move['voucher_id'],$sale['id'],-(int)$move['cents'],$kind]);}}
+    /** The shift owns its sales. Preserve the maintenance barrier for bound
+     * managers and the caller's savepoint for any enclosing transaction. */
+    private function closeTransaction(\Closure $post):array
+    {
+        if(!$this->db instanceof \Kulturhus\Verein\MySqlDatabaseConnection||$this->db->inTransaction())
+            return Db::atomic($this->db,$post);
+        $this->db->beginRowTransaction();
+        try{
+            $result=$post();
+            $this->db->commit();
+            return $result;
+        }catch(\Throwable $error){
+            if($this->db->inTransaction())$this->db->rollBack();
+            throw $error;
+        }
+    }
+
     public function close(string $shift,int $counted,string $reason='',?int $confirmedExpected=null):array
     {
-        return Db::atomic($this->db,function()use($shift,$counted,$reason,$confirmedExpected){
+        return $this->closeTransaction(function()use($shift,$counted,$reason,$confirmedExpected){
             $actor=$this->actor(null,true);
             $s=$this->shift($shift,true);
             if($s['state']==='closed')return $s;
             $club=$s['club_id'];
-            Db::run($this->db,'SELECT id FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE',[$club,$s['cash_account']]);
             if(Db::run($this->db,"SELECT 1 FROM pos_sales WHERE club_id=? AND shift_id=? AND state IN ('cart','payment') LIMIT 1 FOR SHARE",
                 [$club,$shift])->fetchColumn())throw new \DomainException('Offene Warenkörbe/Zahlungen zuerst klären.');
             if(Db::run($this->db,"SELECT 1 FROM pos_refunds r JOIN pos_sales v ON v.club_id=r.club_id AND v.id=r.sale_id

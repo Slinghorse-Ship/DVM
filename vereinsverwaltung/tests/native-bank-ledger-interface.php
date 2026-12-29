@@ -45,12 +45,26 @@ $view=$render(['account'=>$bank]);
 $check($view->evaluate('string(//a[contains(@class,"account-list-refresh")]/@aria-label)')==='Refresh view'&&$view->query('//a[contains(@class,"account-list-refresh") and contains(@href,"fints")]')->length===0&&str_contains($view->evaluate('string(//a[contains(@class,"account-list-refresh")]/@href)'),$bank),'view refresh is explicitly distinct from any FinTS retrieval');
 $check($view->query('//a[normalize-space()="Retrieve bank transactions" and contains(@href,"fints=1") and contains(@href,"account='.$bank.'")]')->length===1,'real bank retrieval opens the selected original account FinTS path');
 $view=$render(['account'=>$bank,'edit_account'=>'1']);
-$check($view->query('//*[@data-account-current and @open]|//*[@data-account-original]')->length===0&&$view->query('//button[@name="action" and @value="finance-account-settings-refresh"]')->length===0,'normal account edit starts with editable fields and keeps stored comparison folded');
+$refreshButton='//button[@name="action" and @value="finance-account-settings-refresh"]';
+$check($view->query('//details[@data-account-current]')->length===1
+    &&$view->query('//*[@data-account-current and @open]|//*[@data-account-original]|//*[@data-account-original-values]')->length===0
+    &&$view->query($refreshButton)->length===0,
+    'normal account edit keeps the stored comparison folded and offers no draft recovery');
 $settingsDraft=['action'=>'finance-account-settings','account'=>$bank,'version'=>'0','name'=>'Whole repair <&> ä🙂','active'=>'1','tax_account'=>'','fints_read'=>'0','fints_write'=>'1'];
-$view=$render(['account'=>$bank,'edit_account'=>'1'],$settingsDraft);
-$check($view->evaluate('string(//*[@data-account-settings]//input[@name="name"]/@value)')===$settingsDraft['name']&&$view->evaluate('string(//*[@data-account-settings]//input[@name="version"]/@value)')==='0'&&$view->query('//button[@name="action" and @value="finance-account-settings-refresh"]')->length===1&&$view->query('//*[@data-account-current and @open]')->length===1,'rejected account edit keeps the draft version and shows the current stored values');
-$original=$view->query('//*[@data-account-original and not(@open)]//textarea[@data-account-original-values and @readonly and not(@name)]');
-$check($original->length===1&&json_decode($original->item(0)->textContent,true,512,JSON_THROW_ON_ERROR)===array_diff_key($settingsDraft,['action'=>true]),'the collapsed original edit preserves the exact submitted values without resubmitting them');
+$view=$render(['account'=>$bank,'edit_account'=>'1'],$settingsDraft+['csrf'=>'synthetic-token','unrelated'=>'synthetic-extra']);
+$check($view->evaluate('string(//*[@data-account-settings]//input[@name="name"]/@value)')===$settingsDraft['name']
+    &&$view->evaluate('string(//*[@data-account-settings]//input[@name="version"]/@value)')===$settingsDraft['version']
+    &&$view->query($refreshButton)->length===1,
+    'rejected account edit retains the exact draft name and version and offers one refresh action');
+$check($view->query('//details[@data-account-current and @open]')->length===1
+    &&$view->query('//details[@data-account-original and not(@open)]/summary')->length===1,
+    'rejected account edit opens the stored comparison and keeps original input available on demand');
+$originals=$view->query('//details[@data-account-original]/textarea[@data-account-original-values and @readonly and not(@name)]');
+$expectedOriginal=$settingsDraft;
+unset($expectedOriginal['action']);
+$check($originals->length===1&&$view->query('//*[@data-account-original-values]')->length===1
+    &&json_decode($originals->item(0)->textContent,true,32,JSON_THROW_ON_ERROR)===$expectedOriginal,
+    'readonly unnamed comparison contains exactly the submitted account values without action, token or unrelated fields');
 $view=$render(['account'=>$bank,'edit_account'=>'1'],array_replace($settingsDraft,['active'=>['1']]));
 $check($view->query('//*[@data-account-unsupported]')->length===1&&$view->query('//*[@data-account-settings]/fieldset[@disabled]')->length===1&&$view->query('//a[normalize-space()="Reopen account settings"]')->length===1,'malformed account edits cannot write and offer direct human recovery');
 $view=$render(['account'=>$bank,'bank_q'=>'Ledger original 81']);

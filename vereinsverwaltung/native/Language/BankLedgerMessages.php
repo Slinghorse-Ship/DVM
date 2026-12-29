@@ -296,6 +296,8 @@ final class BankLedgerMessages
         'Umsatzfilter prüfen.'=>'Check the movement filters.',
         'Zahlungsrichtung oder Zuordnungsstatus prüfen.'=>'Check the payment direction or allocation status.',
         'Von-Datum liegt nach Bis-Datum.'=>'The start date is after the end date.',
+        'Diese Kasse wurde am {date} eröffnet. Wähle für beide Felder diesen Tag oder ein späteres Datum.'=>'This cashbook opened on {date}. Use this date or a later one in both fields.',
+        'Daten tauschen und anzeigen'=>'Swap dates and show entries',
         'Umsatzseite neu öffnen und ihre Auswahl prüfen.'=>'Reopen the movement page and check its selection.',
         'Bankkonto angelegt. Jetzt kann die Onlineverbindung eingerichtet werden.'=>'Bank account created. You can now set up the online connection.',
         'Konto in der Vereinsbuchführung angelegt.'=>'Account created in the club records.',

@@ -5,7 +5,11 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');const
 const errors=[];let external=0,checks=0;const check=(value,label)=>{assert.ok(value,label);checks++;};const context=await browser.newContext({hasTouch:true,viewport:{width:390,height:1000},serviceWorkers:'block'});context.setDefaultTimeout(45000);context.setDefaultNavigationTimeout(60000);
 await context.route('**/*',async route=>{if(new URL(route.request().url()).origin!==f.origin){external++;return route.abort();}return route.continue();});const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
 try{
-  await page.goto(f.origin+'/own-test-enter');const root=page.locator('[data-canvas-editor]');await root.waitFor();await page.waitForFunction(()=>document.querySelector('[data-canvas-editor]')?.studio&&!document.querySelector('[data-canvas-editor]').studio.state().busy);
+  await page.goto(f.origin+'/own-test-enter');const root=page.locator('[data-canvas-editor]');await root.waitFor();
+  const layers=root.locator('details.studio-edit-layers');
+  if(!await layers.evaluate(node=>node.open))await layers.locator(':scope > summary').click();
+  await page.waitForFunction(()=>document.querySelector('[data-canvas-editor]')?.studio&&!document.querySelector('[data-canvas-editor]').studio.state().busy);
+  check(await layers.evaluate(node=>node.open)&&await layers.locator('[data-studio-layers]').isVisible(),'story layers are open and visible before editing');
   const seed=JSON.parse(await root.locator('[data-canvas-seed]').inputValue());check(seed.story_series.master&&seed.story_series.show_hint===f.hint,'editor exposes independent story rule and day-hint state');check(await page.locator('[data-story-automatic]').count()===1&&await page.locator('form [name=operation][value=communication-approve]').count()===0,'automatic story has clear scheduled behavior without a separate approval button');
   console.log(JSON.stringify({story_stage:'editor-ready',hint:f.hint}));
   const snapshot=await root.evaluate(n=>n.studio.snapshot());const text=snapshot.layers.find(n=>n.type==='text'&&n.id!=='reminder-label');assert.ok(text);await root.locator('[data-studio-layers]').selectOption(text.id);await root.locator('[data-property=text]').fill('Eigene Story');await root.getByLabel('Schrift',{exact:true}).selectOption('Georgia');await root.locator('[data-property=font_size]').fill('64');for(let i=0;i<12;i++)await root.locator('[data-property=rotation]').press('ArrowRight');

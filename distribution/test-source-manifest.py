@@ -3,6 +3,8 @@ import hashlib
 import importlib.util
 import json
 import pathlib
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -90,6 +92,9 @@ class InventoryContracts(unittest.TestCase):
     def test_licensed_operational_institutions_are_excluded(self):
         self.write('banking/fints-institutions.json', b'synthetic excluded catalog')
         self.assertEqual(module.inventory(self.root, ['banking/fints-institutions.json'])['files'], [])
+
+    def test_offline_source_zip(self):
+        subprocess.run([sys.executable, pathlib.Path(__file__).with_name('test-source-zip.py')], check=True)
 
     def test_inventory_does_not_include_itself(self):
         self.write('distribution/source-files.json', b'{}')

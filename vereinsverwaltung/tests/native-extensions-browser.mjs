@@ -26,6 +26,12 @@ try{
  check((await pub.getByRole('complementary',{name:'Hinweis',exact:true}).innerText())==='Actual <script>escaped</script> $1 notice','actual final HTML response renders escaped notice and literal replacement markers');
  check(!await pub.locator('script').filter({hasText:'escaped'}).count(),'notice text never creates executable script');
  const publicTarget=await pub.getByRole('complementary',{name:'Hinweis',exact:true}).getByRole('link').boundingBox();check(publicTarget.height>=43&&publicTarget.width>=43,'actual public notice link remains a touch target');
+ const originalSize=pub.viewportSize();
+ await pub.setViewportSize({width:320,height:640});
+ const mobileLink=pub.getByRole('complementary',{name:'Hinweis',exact:true}).getByRole('link');
+ const mobileBox=await mobileLink.boundingBox();
+ check(mobileBox.height>=44&&mobileBox.width>=44&&mobileBox.x>=0&&mobileBox.x+mobileBox.width<=320&&await mobileLink.evaluate(el=>el.scrollWidth<=el.clientWidth),'public notice wraps inside the phone viewport and remains a touch target');
+ await pub.setViewportSize(originalSize);
  const url=f.origin+'/extensions/website-notice';const urlResponse=await publicContext.request.get(url);check(urlResponse.status()===200&&(await urlResponse.json()).path==='/own-extension-page','actual namespaced URL contract exposes only configured public notice');
  check((await publicContext.request.head(url)).status()===200&&(await publicContext.request.post(url,{form:{text:'write'}})).status()===405,'actual extension URL preserves HEAD and refuses POST');
  await page.screenshot({path:artifacts+'/extensions-phone.png',fullPage:true});

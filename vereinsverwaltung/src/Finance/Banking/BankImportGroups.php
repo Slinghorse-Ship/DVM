@@ -78,7 +78,8 @@ trait BankImportGroups
     private function possibleShares(string $club,string $account,array $record):bool
     {
         $last='';$capacity=0;$seen=0;$target=abs((int)$record['cents']);
-        do{$rows=$this->q('SELECT t.* FROM finance_transactions t WHERE t.club_id=? AND t.account_id=? AND t.id>? AND (t.cents>0)=? AND '.BankCounterpayments::candidateSql($this->db).' AND NOT EXISTS(SELECT 1 FROM bank_transaction_sources classic WHERE classic.club_id=t.club_id AND classic.transaction_id=t.id) ORDER BY t.id LIMIT 200 FOR SHARE NOWAIT',[$club,$account,$last,(int)($record['cents']>0)])->fetchAll();$proofs=BankEvidence::proofs($this->db,$club,array_column($rows,'id'),true);
+        // Same transaction lookup as BankEvidence::unprovedSql, but allow partial group proofs.
+        do{$rows=$this->q('SELECT t.* FROM finance_transactions t WHERE t.club_id=? AND t.account_id=? AND t.id>? AND (t.cents>0)=? AND '.BankCounterpayments::candidateSql($this->db).' AND NOT EXISTS(SELECT 1 FROM bank_transaction_sources classic IGNORE INDEX (PRIMARY) WHERE classic.club_id=t.club_id AND classic.transaction_id=t.id) ORDER BY t.id LIMIT 200 FOR SHARE NOWAIT',[$club,$account,$last,(int)($record['cents']>0)])->fetchAll();$proofs=BankEvidence::proofs($this->db,$club,array_column($rows,'id'),true);
             foreach($rows as$row){$last=$row['id'];if(++$seen>2000)return true;$remaining=BankEvidence::describe($row,$proofs[$row['id']]??[])['bank_unproved_cents'];if($remaining>0&&(int)$record['cents']<0)return true; // A recorded outgoing amount may be followed by an explicitly documented extra bank fee.
                 $capacity+=$remaining;if(!is_int($capacity)||$capacity>=$target)return true;}
         }while(count($rows)===200);

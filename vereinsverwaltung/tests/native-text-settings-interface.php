@@ -4,6 +4,14 @@ require __DIR__.'/native-document-interface.php';
 use Kulturhus\Verein\{Settings,SettingsSchema,BoardSignature,Registry,ContributionInvoices,ContributionMail,DocumentPreview};
 use Kulturhus\Verein\Settings\{TextInput,TextContext,TextRequests,GeneralDraft};
 use Kulturhus\Native\Shared\Db;
+foreach(array_keys(TextInput::GROUPS) as $group){
+    $route=['view'=>'settings','tab'=>'texts','group'=>substr($group,6)];
+    $check(\Kulturhus\Verein\Settings\SimpleEditor::section($route)===$group&&\Kulturhus\Verein\Settings\SimpleEditor::section($route+['textsettings_resume'=>'1'])===null,'direct and resumed text editors stay separate '.$group);
+    foreach([['0',false],[str_repeat('🙂',200),false],[str_repeat('🙂',201),true],["A\rB",true],["A\nB",true],["A\r\nB",true]] as [$subject,$recover]){
+        $post=['section'=>$group,'action'=>'settings-save','data'=>[['subject'=>'OK'],['subject'=>$subject]]];
+        $check(\Kulturhus\Verein\Settings\SimpleEditor::needsTextDraft($group,$post)===$recover,'preserve unrepresentable subjects without redirecting ordinary edits '.$group);
+    }
+}
 $textSettings=new Settings($db,'own-list-admin');$textRequests=new TextRequests($db,'own-list-admin');$textKey=static fn()=>bin2hex(random_bytes(16));
 $textCompany=array_replace(SettingsSchema::defaults('club'),['name'=>'Own original text association','street'=>'Own original issuer street 1','postcode'=>'23456','city'=>'Own original town']);$textSettings->save('club',$textCompany,0);$textAccount=$finance->createAccount('Own original text invoice bank','offline','0','2026-01-01');$textBank=array_replace(SettingsSchema::defaults('bank'),['holder'=>$textCompany['name'],'iban'=>'DE89370400440532013000','account_id'=>$textAccount]);$textSettings->save('bank',$textBank,0);
 $textImage=static function(int $red,int $green,int $blue):string{$im=imagecreatetruecolor(60,24);imagefill($im,0,0,imagecolorallocate($im,255,255,255));imageline($im,4,18,52,5,imagecolorallocate($im,$red,$green,$blue));ob_start();imagepng($im);$png=(string)ob_get_clean();unset($im);return$png;};$textLogo=$textImage(20,40,110);$textPrivateSignature=$textImage(110,40,20);$textSettings->save('paper',SettingsSchema::defaults('paper'),0,['logo'=>$textLogo]);(new BoardSignature($db,'own-list-admin'))->save($textPrivateSignature,1,true);

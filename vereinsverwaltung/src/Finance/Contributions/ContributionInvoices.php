@@ -118,26 +118,38 @@ final class ContributionInvoices
 
     public function issue(string $entryId):array
     {
+        return $this->issueInvoice($entryId,true);
+    }
+
+    /** The queue independently rechecks the current invoice and balance. */
+    public function issueForQueue(string $entryId):void
+    {
+        $this->issueInvoice($entryId,false);
+    }
+
+    private function issueInvoice(string $entryId,bool $returnRow):array
+    {
         $a=Permissions::actor($this->db,$this->actorId);
         if($a['finance_access']!=='write')throw new DomainException('Finanzbearbeitung für Beitragsrechnungen erforderlich.');
+        // Admissions and manual confirmations own a larger atomic transaction.
+        // The actor above was just checked in that transaction. The nested
+        // savepoint keeps the same locks. Never reuse it for another invoice.
+        if($this->db->inTransaction()){
+            return Transactions::run($this->db,fn():array=>$this->issueLocked($a,$entryId,null,$returnRow));
+        }
         $club=$a['club_id'];
         $authorize=function()use($club):array{
             $actor=Permissions::finance($this->db,$this->actorId,true);
             if($actor['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.',403);
             return $actor;
         };
-        // Admissions and manual confirmations own a larger atomic transaction.
-        // Never release their locks or render from another connection.
-        if($this->db->inTransaction()){
-            return Transactions::run($this->db,fn():array=>$this->issueLocked($authorize(),$entryId));
-        }
         // Standalone jobs can release every lock before starting Python. The
         // subsequent writer must rebuild the exact same invoice under lock.
         $source=Transactions::read($this->db,fn():array=>$this->source($authorize(),$entryId,false));
         if(isset($source['unchanged']))return $source['unchanged'];
         $rendered=['snapshot'=>$source['snapshot'],'payer'=>$source['recipient']['id'],
             'bytes'=>$this->render($source['document'])];
-        return Transactions::run($this->db,fn():array=>$this->issueLocked($authorize(),$entryId,$rendered));
+        return Transactions::run($this->db,fn():array=>$this->issueLocked($authorize(),$entryId,$rendered,$returnRow));
     }
 
     private function render(array $document):string
@@ -165,8 +177,13 @@ final class ContributionInvoices
             throw new DomainException('Aktive Jahresbeitragsforderung erforderlich.');
         $dues=json_decode($entry['notes'],true,32,JSON_THROW_ON_ERROR);
         if(!is_array($dues)||empty($dues['payer'])||empty($dues['year']))throw new DomainException('Beitragszahler und Jahr fehlen.');
-        $recipient=DocumentCatalog::query($this->db,'SELECT * FROM contacts WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$club,$dues['payer']])->fetch();if(!$recipient)throw new DomainException('Beitragszahler fehlt.');
-        $membership=DocumentCatalog::query($this->db,'SELECT * FROM memberships WHERE club_id=? AND contact_id=? ORDER BY starts_on DESC LIMIT 1 FOR SHARE NOWAIT',[$club,$recipient['id']])->fetch();
+        // Lock the selected membership in both snapshots, including the
+        // revalidation after rendering. The outer lock covers only the contact.
+        $recipient=DocumentCatalog::query($this->db,'SELECT c.id,c.name,c.address,c.email,
+            (SELECT m.member_number FROM memberships m WHERE m.club_id=c.club_id AND m.contact_id=c.id
+                ORDER BY m.starts_on DESC LIMIT 1 FOR SHARE NOWAIT) AS member_number
+            FROM contacts c WHERE c.club_id=? AND c.id=? FOR SHARE NOWAIT',[$club,$dues['payer']])->fetch();
+        if(!$recipient)throw new DomainException('Beitragszahler fehlt.');
         $sections=DocumentCatalog::query($this->db,"SELECT section,payload FROM club_settings
             WHERE club_id=? AND section IN ('club','bank','paper','texts_contributions') ORDER BY section FOR SHARE NOWAIT",[$club])->fetchAll(PDO::FETCH_KEY_PAIR);
         $setting=static fn(string $name):array=>!empty($sections[$name])?json_decode($sections[$name],true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults($name);
@@ -179,7 +196,7 @@ final class ContributionInvoices
         if(($bank['account_id']??'')==='')$missing[]='Zugehöriges Finanzkonto';
         $ready=$missing===[];$amount=number_format((int)$entry['amount_cents']/100,2,',','.').' €';
         $values=array_fill_keys(array_keys(SettingsSchema::VARIABLES),'');
-        $values=array_replace($values,['VEREINSNAME'=>$company['name'],'BRIEFANREDE'=>'Guten Tag '.$recipient['name'].',','ZAHLUNG_FUER'=>$recipient['name'],'ZAHLBETRAG'=>$amount,'VEREINS_IBAN'=>$bank['iban'],'VEREINS_BIC'=>$bank['bic'],'KONTOINHABER'=>$bank['holder'],'MITGLIEDSNUMMER'=>$membership['member_number']??'','VERWENDUNGSZWECK'=>$entry['display_number'],'RECHNUNGSNUMMER'=>$entry['display_number'],'RECHNUNGSDATUM'=>date('d.m.Y',strtotime($entry['document_date'])),'DATUM'=>date('d.m.Y',strtotime($entry['document_date'])),'FAELLIGKEIT'=>date('d.m.Y',strtotime($entry['due_date'])),'ABRECHNUNGSZEITRAUM'=>(string)$dues['year'],'BEZEICHNUNG'=>$entry['description'],'ZAHLUNGSART'=>'Überweisung','BEARBEITER'=>$company['name']]);
+        $values=array_replace($values,['VEREINSNAME'=>$company['name'],'BRIEFANREDE'=>'Guten Tag '.$recipient['name'].',','ZAHLUNG_FUER'=>$recipient['name'],'ZAHLBETRAG'=>$amount,'VEREINS_IBAN'=>$bank['iban'],'VEREINS_BIC'=>$bank['bic'],'KONTOINHABER'=>$bank['holder'],'MITGLIEDSNUMMER'=>$recipient['member_number']??'','VERWENDUNGSZWECK'=>$entry['display_number'],'RECHNUNGSNUMMER'=>$entry['display_number'],'RECHNUNGSDATUM'=>date('d.m.Y',strtotime($entry['document_date'])),'DATUM'=>date('d.m.Y',strtotime($entry['document_date'])),'FAELLIGKEIT'=>date('d.m.Y',strtotime($entry['due_date'])),'ABRECHNUNGSZEITRAUM'=>(string)$dues['year'],'BEZEICHNUNG'=>$entry['description'],'ZAHLUNGSART'=>'Überweisung','BEARBEITER'=>$company['name']]);
         $text=$setting('texts_contributions')['invoice'];foreach(['subject','message','intro','closing'] as $field)$text[$field]=SettingsSchema::interpolate($text[$field],$values);
         foreach(['footer_left','footer_middle','footer_right'] as $field)$paper[$field]=SettingsSchema::interpolate($paper[$field],$values);
         $paper['show_delivery']=false;
@@ -194,7 +211,7 @@ final class ContributionInvoices
         return compact('old','entry','recipient','dues','document','snapshot','ready','missing');
     }
 
-    private function issueLocked(array $a,string $entryId,?array $rendered=null):array
+    private function issueLocked(array $a,string $entryId,?array $rendered=null,bool $returnRow=true):array
     {
         $data=$this->source($a,$entryId,true);
         if(isset($data['unchanged']))return $data['unchanged'];
@@ -213,7 +230,12 @@ final class ContributionInvoices
         DocumentCatalog::query($this->db,"INSERT IGNORE INTO document_links VALUES(?,?,'entry',?)",[$club,$id,$entryId]);
         DocumentCatalog::query($this->db,'INSERT INTO document_history(club_id,document_id,actor_id,action,version,happened_at,details) VALUES(?,?,?,?,?,?,?)',[$club,$id,$a['id'],$ready?'contribution.invoice.issued':'contribution.invoice.draft',$revision,$now,json_encode(['entry_id'=>$entryId,'missing_fields'=>$missing],JSON_THROW_ON_ERROR)]);
         DocumentCatalog::query($this->db,'INSERT INTO contribution_invoices VALUES(?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE recipient_email=VALUES(recipient_email),state=VALUES(state),missing_fields=VALUES(missing_fields)',[$club,$entryId,$id,$recipient['id'],$recipient['email'],(int)$dues['year'],$ready?'issued':'draft',json_encode($missing,JSON_THROW_ON_ERROR),$now]);
-        if($ready){ManagerNotifications::documentAvailable($this->db,$club,$id,$recipient['id'],$revision);ManagerNotifications::contributionPaid($this->db,$club,$entryId);}
+        if($ready){
+            ManagerNotifications::documentAvailable($this->db,$club,$id,$recipient['id'],$revision);
+            // source() holds the entry FOR UPDATE. An open entry cannot trigger a paid notice.
+            if($entry['status']!=='open')ManagerNotifications::contributionPaid($this->db,$club,$entryId);
+        }
+        if(!$returnRow)return [];
         return DocumentCatalog::query($this->db,'SELECT * FROM contribution_invoices WHERE club_id=? AND entry_id=?',[$club,$entryId])->fetch();
     }
 }

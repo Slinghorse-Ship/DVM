@@ -12,6 +12,16 @@ final class SimpleEditor
   if($tab==='texts'){$group=$query['group']??'contributions';return is_string($group)&&in_array($group,['contributions','invoices','donations'],true)?'texts_'.$group:null;}
   $section=$query['section']??'club';return $tab===''&&is_string($section)&&(GeneralValues::supports($section)||in_array($section,['bank','tax','finance_preferences'],true))?$section:null;
  }
+ /** A single-line input cannot restore line breaks from an older form. */
+ public static function needsTextDraft(string $section,array $post):bool
+ {
+  if(($post['action']??null)!=='settings-save'||($post['section']??null)!==$section||!TextInput::supports($section)||!is_array($post['data']??null))return false;
+  foreach($post['data'] as $row){
+   $subject=$row['subject']??null;
+   if(is_string($subject)&&(strlen($subject)>800||strpbrk($subject,"\r\n")!==false||mb_strlen($subject,'UTF-8')>200))return true;
+  }
+  return false;
+ }
  public static function validate(array $query,array $post):string
  {
   $section=self::section($query);

@@ -77,7 +77,9 @@ SQL;
     /** A damaged existing binding is still occupied until deliberately clarified. Fixed alias t. */
     public static function unprovedSql(PDO $db):string
     {
-        return 'NOT EXISTS(SELECT 1 FROM bank_transaction_sources known_proof WHERE known_proof.club_id=t.club_id AND known_proof.transaction_id=t.id) AND NOT ('.self::groupedSql($db).')';
+        // The primary key groups records, not transactions. During an import MySQL can
+        // otherwise rescan the club for each movement instead of using the transaction FK.
+        return 'NOT EXISTS(SELECT 1 FROM bank_transaction_sources known_proof IGNORE INDEX (PRIMARY) WHERE known_proof.club_id=t.club_id AND known_proof.transaction_id=t.id) AND NOT ('.self::groupedSql($db).')';
     }
 
     /** Catalogue prefilter only; every returned page is verified against physical originals. */

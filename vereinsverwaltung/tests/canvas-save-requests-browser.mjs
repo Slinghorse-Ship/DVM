@@ -5,14 +5,33 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');const
 let checks=0,views=0,profiles=0,posts=0,external=0,active;const errors=[],saves=[];const check=(ok,label)=>{assert.ok(ok,label);checks++;};
 const snapshot=root=>root.evaluate(node=>node.studio.snapshot());
 async function idle(p){await p.waitForFunction(()=>document.querySelector('[data-canvas-editor]')?.studio&&!document.querySelector('[data-canvas-editor]').studio.state().busy);}
-async function fit(p,root,label){for(const width of [390,820])for(const size of [16,32]){await p.setViewportSize({width,height:1000});await p.evaluate(size=>document.documentElement.style.fontSize=size+'px',size);check(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'save controls fit '+label+' '+width+'/'+size);check(await root.locator('button,a').evaluateAll(nodes=>nodes.filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden').every(n=>n.getBoundingClientRect().height>=43.5)),'save and review controls retain touch height '+label);check(await root.locator('canvas').first().evaluate(n=>{const box=n.getBoundingClientRect();return box.width>0&&box.height>0&&Math.abs(box.height/box.width-n.height/n.width)<.01;}),'save toolbar leaves a visible correct-ratio canvas '+label+' '+width+'/'+size);views++;}await p.evaluate(()=>document.documentElement.style.fontSize='');await p.setViewportSize({width:390,height:1000});}
+async function fit(p,root,label){for(const width of [390,820])for(const size of [16,32]){await p.setViewportSize({width,height:1000});await p.evaluate(size=>document.documentElement.style.fontSize=size+'px',size);check(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'save controls fit '+label+' '+width+'/'+size);
+ const preview=root.locator('.studio-story-preview > a');
+ if(await preview.count()){
+  check(await preview.evaluate(link=>{
+   const box=link.getBoundingClientRect(),image=link.querySelector('img').getBoundingClientRect();
+   return image.height>=44&&image.width>=44&&['left','top','right','bottom'].every(edge=>Math.abs(box[edge]-image[edge])<1);
+  }),'story preview link covers the displayed image '+label+' '+width+'/'+size);
+ }
+ check(await root.locator('button,a').evaluateAll(nodes=>nodes.filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden').every(n=>n.getBoundingClientRect().height>=43.5)),'save and review controls retain touch height '+label);check(await root.locator('canvas').first().evaluate(n=>{const box=n.getBoundingClientRect();return box.width>0&&box.height>0&&Math.abs(box.height/box.width-n.height/n.width)<.01;}),'save toolbar leaves a visible correct-ratio canvas '+label+' '+width+'/'+size);views++;}await p.evaluate(()=>document.documentElement.style.fontSize='');await p.setViewportSize({width:390,height:1000});}
 try{
 const smoke=process.env.DVM_CANVAS_SAVE_SMOKE==='1';
 for(const mode of smoke?['integrated']:['native','integrated'])for(const locale of smoke?['en']:['de','en']){
  const context=await browser.newContext({hasTouch:true,viewport:{width:390,height:1000},serviceWorkers:'block'});context.setDefaultNavigationTimeout(60000);context.setDefaultTimeout(45000);
  await context.route('**/*',async route=>{if(new URL(route.request().url()).origin!==f.origin){external++;return route.abort();}if(route.request().method()==='POST')posts++;return route.continue();});const p=await context.newPage();active=p;p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());await p.goto(f.origin+'/own-test-enter?'+new URLSearchParams({mode,locale}));
  for(const kind of ['post','story']){
-  console.log(JSON.stringify({canvas_profile_start:{mode,locale,kind}}));const id=f.items[mode][locale][kind];await p.goto(f.origin+(mode==='integrated'?'/vereinsverwaltung/':'/')+'?'+new URLSearchParams({view:'social',section:'compose',[mode==='integrated'?'native_item':'item']:id}));const root=p.locator('[data-canvas-editor]'),form=root.locator('[data-canvas-form]'),main=p.locator('#social-compose form').first();await root.waitFor();await idle(p);await p.waitForFunction(word=>document.querySelector('[data-studio-status]').textContent.includes(word),locale==='en'?'ready':'bereit');
+  console.log(JSON.stringify({canvas_profile_start:{mode,locale,kind}}));const id=f.items[mode][locale][kind];await p.goto(f.origin+(mode==='integrated'?'/vereinsverwaltung/':'/')+'?'+new URLSearchParams({view:'social',section:'compose',[mode==='integrated'?'native_item':'item']:id}));const root=p.locator('[data-canvas-editor]'),form=root.locator('[data-canvas-form]'),main=p.locator('#social-compose form').first();await root.waitFor();
+  // Story layers initialize the editor on first expansion.
+  if(kind==='story'){
+   const layers=root.locator('details.studio-edit-layers');
+   if(!await layers.evaluate(node=>node.open))await layers.locator(':scope > summary').click();
+  }
+  await idle(p);await p.waitForFunction(word=>document.querySelector('[data-studio-status]').textContent.includes(word),locale==='en'?'ready':'bereit');
+  if(kind==='story'){
+   const details=p.locator('[data-story-editor-details]');
+   if(!await details.evaluate(node=>node.open))await details.locator(':scope > summary').click();
+   check(await main.locator('[name=title]').isVisible()&&await main.locator('[name=id]').inputValue()===id,'opened details belong to the current story');
+  }
   const key=await form.locator('[name=canvas_request_key]').inputValue();check(/^[a-f0-9]{32}$/.test(key),'actual canvas form receives its own unpredictable key');const mainKey=await main.locator('[name=save_request_key]').inputValue(),title='0 Unsaved '+mode+'/'+locale+'/'+kind+' <literal> ä🙂',summary='0 Unsaved sibling caption';await main.locator('[name=title]').fill(title);await main.locator('[name=summary]').fill(summary);await main.locator('[data-richtext-surface]').fill('0 Unsaved sibling body <literal> ä🙂');
   const retained=async()=>{check(await main.locator('[name=title]').inputValue()===title&&await main.locator('[name=summary]').inputValue()===summary&&await main.locator('[data-richtext-surface]').textContent()==='0 Unsaved sibling body <literal> ä🙂'&&await main.locator('[name=save_request_key]').inputValue()===mainKey&&await main.locator('[name=version]').inputValue()==='1','canvas action retains complete original sibling draft and save key');};
   await root.locator('[data-canvas-review]').click();await p.waitForFunction(word=>document.querySelector('[data-studio-status]').textContent.includes(word),locale==='en'?'No saved image version':'Keine gespeicherte Bildfassung');await idle(p);check(await form.locator('[name=canvas_request_key]').inputValue()===key,'negative read-only lookup preserves its original key');await retained();

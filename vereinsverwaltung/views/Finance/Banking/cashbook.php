@@ -1,11 +1,30 @@
-<?php declare(strict_types=1); ?>
-<section class="cashbook-workspace" data-cashbook-interface>
+<?php declare(strict_types=1);
+$reversed=$cashbookError==='Von-Datum liegt nach Bis-Datum.';
+$beforeOpening=$cashbookError==='Kassenzeitraum prüfen: Beginn frühestens bei Kontoeröffnung.';
+$pageInvalid=$cashbookError==='Seite als ganze Zahl zwischen 1 und 1000000 eingeben.';
+?>
+<section class="cashbook-workspace" id="cashbook-period" data-cashbook-interface>
 <form method="get" class="book-filter" data-cashbook-filter><?= hidden('view','finance').hidden('tab','bank').hidden('account',$accountId) ?>
-<label><?=e($bankLedgerText('Von'))?><input class="form-control" type="date" name="from" required min="<?=e($selectedAccount['opened_on'])?>" value="<?=e($bookFrom)?>"></label>
-<label><?=e($bankLedgerText('Bis'))?><input class="form-control" type="date" name="to" required value="<?=e($bookTo)?>"></label>
-<label><?=e($bankLedgerText('Seite'))?><input class="form-control" name="cash_page" inputmode="numeric" required value="<?=e($cashbook?(string)$cashbook['page']:input($_GET,'cash_page','1'))?>"></label>
+<label><?=e($bankLedgerText('Von'))?><input class="form-control" type="date" name="from"<?php if($reversed||($beforeOpening&&$bookFrom<$selectedAccount['opened_on'])):?> aria-invalid="true" aria-describedby="cashbook-filter-error"<?php endif?> required min="<?=e($selectedAccount['opened_on'])?>" value="<?=e($bookFrom)?>"></label>
+<label><?=e($bankLedgerText('Bis'))?><input class="form-control" type="date" name="to"<?php if($reversed||($beforeOpening&&$bookTo<$selectedAccount['opened_on'])):?> aria-invalid="true" aria-describedby="cashbook-filter-error"<?php endif?> required value="<?=e($bookTo)?>"></label>
+<label><?=e($bankLedgerText('Seite'))?><input class="form-control" name="cash_page"<?php if($pageInvalid):?> aria-invalid="true" aria-describedby="cashbook-filter-error"<?php endif?> inputmode="numeric" required value="<?=e($cashbook?(string)$cashbook['page']:input($_GET,'cash_page','1'))?>"></label>
 <button class="btn btn-outline theme-secondary"><?=e($bankLedgerText('Zeitraum anzeigen'))?></button></form>
-<?php if($cashbookError!==''):?><p class="error" role="alert" data-cashbook-error><?=e($bankLedgerText($cashbookError))?></p><?php else:?>
+<?php if($cashbookError!==''):?>
+<p class="error" id="cashbook-filter-error" role="alert" data-cashbook-error>
+<?php if($beforeOpening):?>
+<?=e($bankLedgerText('Diese Kasse wurde am {date} eröffnet. Wähle für beide Felder diesen Tag oder ein späteres Datum.',['date'=>dateDe($selectedAccount['opened_on'])]))?>
+<?php else:?>
+<?=e($bankLedgerText($cashbookError))?>
+<?php endif?>
+</p>
+<?php if($reversed):?>
+<div class="actions">
+<a class="btn btn-outline theme-secondary" data-cashbook-swap
+   href="<?=e(url(array_replace($bankListContext,['from'=>$bookTo,'to'=>$bookFrom,'cash_page'=>1])).'#cashbook-period')?>">
+<?=e($bankLedgerText('Daten tauschen und anzeigen'))?></a>
+</div>
+<?php endif?>
+<?php else:?>
 <h3><?=e($bankLedgerText('Gesamter Kassenzeitraum'))?></h3>
 <p class="cashbook-explanation"><?=e($bankLedgerText('Die Summen und der CSV-Export umfassen den ganzen Zeitraum. Bargeldzugänge und -abgänge enthalten auch eigene Geldtransfers; sie sind keine steuerliche Einnahmen-Ausgaben-Auswertung.'))?></p>
 <div class="cash-stats" data-cashbook-period-totals>

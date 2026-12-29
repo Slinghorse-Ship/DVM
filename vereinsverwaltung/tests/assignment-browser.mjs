@@ -42,7 +42,36 @@ try{
   if(i===0){const cached=await p.request.post(url(origin,tab),{form:{csrf,action:'settings-assign',catalog_id:f.data.catalogs[tab],contact_id:f.data.people[i],start:'2040-02-30',end:'0'}});check(cached.status()===422&&(await cached.text()).includes('2040-02-30'),'actual cached old assignment form remains complete and unaccepted');}
   for(const role of['reader','foreign']){const c=await context(origin,js),rp=await c.newPage();await login(rp,origin,role);const denied=await rp.goto(url(origin,tab,{assignment_receipt:key}));check(denied.status()>=400&&await rp.locator('[data-assignment-original]').count()===0&&await rp.locator('[data-assignment-edit]').count()===0,'actual '+role+' cannot read another account personal assignment original '+label);check((await rp.request.get(url(origin,tab,{assignment_original:key}))).status()>=400,'actual '+role+' cannot download private assignment original '+label);if(role==='reader'){const read=await rp.goto(url(origin,tab,{assignment_id:id,pricing_assignment:id,pricing_date:'2030-01-20'}));check(read.status()===200&&await rp.locator('[data-assignment-current]').count()===1&&await rp.locator('[data-assignment-quote]').count()===1&&await rp.locator('[data-assignment-new],[data-assignment-template]').count()===0,'actual combined reader sees current assignment and price without write controls '+label);}await c.unrouteAll({behavior:'wait'});await c.close();}
   if(i===0)for(const role of['writer','finance-only','members-only']){const c=await context(origin,js),rp=await c.newPage();await login(rp,origin,role);const result=await rp.goto(url(origin,tab,{new_assignment:'1'}));check(role==='writer'?result.status()===200&&await rp.locator('[data-assignment-edit]').count()===1:result.status()===403&&await rp.locator('[data-assignment-edit]').count()===0,'actual '+role+' uses combined current permissions without requiring general settings rights');await c.unrouteAll({behavior:'wait'});await c.close();}
-  if(i===0){const c=await context(origin,js),rp=await c.newPage();await login(rp,origin,'price-writer');let response=await rp.goto(url(origin,'services',{assignment_id:f.data.old_assignment,pricing_assignment:f.data.old_assignment,pricing_date:'2026-10-20'}));check(response.status()===200&&await rp.locator('[data-assignment-new],[data-assignment-end-link]').count()===0&&await rp.locator('[data-assignment-template]').count()===1,'actual finance writer and member reader sees financial actions without assignment writes');response=await rp.goto(url(origin,'services',{assignment_prices:'1',price_assignment:f.data.old_assignment}));check(response.status()===200&&await rp.locator('[data-assignment-price-form]').count()===1,'actual financial writer retains existing personal price editor without member write permission');response=await rp.goto(url(origin,'services',{billing:'1',billing_assignment:f.data.old_assignment}));check(response.status()===200&&await rp.locator('.catalog-billing').count()===1,'actual financial writer retains existing local billing entry');response=await rp.goto(url(origin,'services',{automation:'1',auto_assignment:f.data.old_assignment}));check(response.status()===200&&await rp.locator('[data-auto-review]').count()===1,'actual financial writer retains existing automation review entry');await c.unrouteAll({behavior:'wait'});await c.close();}
+  if(i===0){
+   const c=await context(origin,js),rp=await c.newPage(),assignment=f.data.old_assignment;
+   await login(rp,origin,'price-writer');
+   let response=await rp.goto(url(origin,'services',{assignment_id:assignment,pricing_assignment:assignment,pricing_date:'2026-10-20'}));
+   check(response.status()===200&&await rp.locator('[data-assignment-new],[data-assignment-end-link]').count()===0&&await rp.locator('[data-assignment-template]').count()===1,'actual finance writer and member reader sees financial actions without assignment writes');
+   const billingLink=await rp.locator('[data-assignment-billing-link]').getAttribute('href');
+   const automationLink=await rp.locator('[data-assignment-automation-link]').getAttribute('href');
+   response=await rp.goto(url(origin,'services',{assignment_prices:'1',price_assignment:assignment}));
+   check(response.status()===200&&await rp.locator('[data-assignment-price-form]').count()===1,'actual financial writer retains existing personal price editor without member write permission');
+   response=await rp.goto(url(origin,'services',{billing:'1',billing_assignment:assignment}));
+   check(response.status()===200&&await rp.locator('[data-native-catalog-billing] [data-billing-list]').isVisible(),'earlier billing URL still opens the local billing list');
+   async function openAssignment(link,area){
+    const list=new URL(link,rp.url());
+    list.searchParams.set('pricing_q','Own earlier assigned person');
+    const page=await rp.goto(list.href);
+    const choice=rp.locator('[data-'+area+'-list] a[href*="'+assignment+'"]');
+    check(page.status()===200&&await choice.isVisible(),'writer can select the earlier assignment in '+area);
+    return rp.goto(new URL(await choice.getAttribute('href'),rp.url()).href);
+   }
+   response=await openAssignment(billingLink,'billing');
+   const billing=rp.locator('[data-native-catalog-billing] form[data-billing-edit]');
+   check(response.status()===200&&await billing.count()===1,'actual financial writer retains existing local billing entry');
+   check(await billing.locator('[data-billing-selected] code').innerText()===assignment&&await billing.locator('button[name=billing_intent][value=preview]').isVisible(),'billing preview is available for the selected assignment');
+   response=await openAssignment(automationLink,'automation');
+   const automation=rp.locator('[data-native-catalog-automation]');
+   check(response.status()===200&&await automation.locator('form[data-automation-edit]').count()===1,'actual financial writer retains existing automation review entry');
+   const target=await automation.locator('[data-automation-current] [data-automation-new]').getAttribute('href');
+   check(new URL(target,origin).searchParams.get('auto_assignment')===assignment&&await automation.locator('form[data-automation-edit] button[name=automation_intent][value=preview]').isVisible(),'automation preview is available for the selected assignment');
+   await c.unrouteAll({behavior:'wait'});await c.close();
+  }
   await ctx.unrouteAll({behavior:'wait'});await ctx.close();cases++;
  }
  fs.writeFileSync(f.root+'/assignment-actions.json',JSON.stringify({originals,targets}));check(errors.length===0,'native assignment JavaScript errors '+JSON.stringify(errors));check(external===0,'native assignment makes no external request');console.log(JSON.stringify({suite:'assignment-browser',checks,views,cases,external_actions:0}));

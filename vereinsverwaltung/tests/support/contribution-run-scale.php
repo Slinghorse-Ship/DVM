@@ -35,6 +35,26 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
             'family spanning two groups has one payer and both memberships in the proof');
         $db->exec("UPDATE memberships SET starts_on='2024-01-01' WHERE club_id='$club' AND contact_id='bulk-259'");
         $check($requests->prepare($input)['hash']!==$review['hash'],'a change to the final family member invalidates the first review');
+
+        // Exercise actual issuance as well as the large preview. Keep eleven singles and one family.
+        $db->exec("UPDATE memberships SET starts_on='2027-01-01' WHERE club_id='$club'
+            AND contact_id BETWEEN 'bulk-012' AND 'bulk-258'");
+        $review=$requests->prepare($input);
+        $check(count($review['plan']['annual_candidates'])===12,'twelve annual payers include one family');
+        $key=bin2hex(random_bytes(16));
+        $before=$counter();
+        $accepted=$requests->accept($input,$key,$review['hash'],true);
+        $selects=$counter()-$before;
+        $result=$accepted['result'];
+        $check($result['created']===12&&$result['queued']===12&&!$result['errors']
+            &&count($result['contributions'])===12&&count($result['deliveries'])===12,
+            'all twelve fresh annual invoices retain their proofs and delivery orders');
+        $check($selects>0&&$selects<=380,'annual approval including family, proofs and queue stays within 380 selects');
+        $check($requests->accept($input,$key,$review['hash'],true)===$accepted,
+            'lost response returns the identical twelve original invoices and orders');
+        $check((int)$db->query("SELECT COUNT(DISTINCT entry_id) FROM member_dues_people WHERE club_id='$club'
+            AND contact_id IN ('bulk-000','bulk-259') HAVING COUNT(*)=2")->fetchColumn()===1,
+            'both family members share the one original annual invoice');
     }finally{$db->rollBack();}
 }
 
@@ -85,6 +105,42 @@ function ownContributionStalePdf(PDO $other,string $actor,string $club,string $c
     $query->execute([$club,$entry]);
     $check($stale&&!$worker->inTransaction()&&!(int)$query->fetchColumn(),
         'changed recipient between read and write prevents stale PDF issuance');
+    $service=new \Kulturhus\Verein\ContributionInvoices($worker,$actor);
+    $worker->afterRead=static function()use($other,$club,$contact):void{
+        $update=$other->prepare("UPDATE memberships SET member_number='CHANGED-NUMBER' WHERE club_id=? AND contact_id=?");
+        $update->execute([$club,$contact]);
+        if($update->rowCount()!==1)throw new RuntimeException('Missing synthetic membership');
+    };
+    $stale=false;
+    try{$service->issue($entry);}
+    catch(DomainException $ex){if($ex->getCode()!==409)throw $ex;$stale=true;}
+    $query->execute([$club,$entry]);
+    $check($stale&&!$worker->inTransaction()&&!(int)$query->fetchColumn(),'changed membership prevents stale PDF issuance');
+
+    $other->beginTransaction();
+    try{
+        $lock=$other->prepare('SELECT id FROM memberships WHERE club_id=? AND contact_id=? FOR UPDATE');
+        $lock->execute([$club,$contact]);$lock->fetchAll();
+        $busy=false;
+        try{$service->issue($entry);}
+        catch(PDOException $e){if(($e->errorInfo[1]??0)!==3572)throw $e;$busy=true;}
+        $check($busy&&!$worker->inTransaction(),'locked membership prevents invoice read without waiting');
+    }finally{$other->rollBack();}
+
+    $worker->beginTransaction();
+    try{
+        $source=new ReflectionMethod($service,'source');
+        $current=static fn()=>$source->invoke($service,['club_id'=>$club],$entry,false)['document']['values']['MITGLIEDSNUMMER'];
+        $insert=$worker->prepare("INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on) VALUES(?,?,?,?,'aktiv',?)");
+        $legacy=$worker->prepare('SELECT * FROM memberships WHERE club_id=? AND contact_id=? ORDER BY starts_on DESC LIMIT 1 FOR SHARE NOWAIT');
+        foreach(['2024-01-01','2025-01-01','2026-01-01'] as $start){
+            $insert->execute(['test-'.$start,$club,$contact,'TEST-'.$start,$start]);
+            $legacy->execute([$club,$contact]);
+            $check($current()===$legacy->fetch()['member_number'],'invoice matches prior membership selection for '.$start);
+        }
+        $worker->prepare('DELETE FROM memberships WHERE club_id=? AND contact_id=?')->execute([$club,$contact]);
+        $check($current()==='','invoice retains blank number without membership');
+    }finally{$worker->rollBack();}
 }
 
 /** Actual approvals must retain the same proof as independent invoice reads. */

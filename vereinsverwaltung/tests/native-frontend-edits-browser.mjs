@@ -21,7 +21,14 @@ try{
     await page.getByRole('link',{name:'Seitenverwaltung',exact:true}).click();await page.waitForLoadState('networkidle');check(new URL(page.url()).searchParams.get(application==='native'?'item':'native_item')===original.id,'actual '+application+' backlink returns to the exact original page');await page.getByRole('link',{name:'Auf Website bearbeiten',exact:true}).click();await page.waitForLoadState('networkidle');check(new URL(page.url()).searchParams.get('native_endpoint')==='frontend-edit','actual '+application+' entry works again after returning to manager');
     const choices=await page.locator('#fe-choice option').evaluateAll(options=>options.map(option=>option.value));check(choices.includes('body_html')&&choices.includes('custom.own_fe_rich')&&!choices.some(value=>/hidden|readonly|secret/.test(value)),'actual field selector respects current contexts and secrets');
     check(!(await page.content()).includes('HIDDEN-ORIGINAL-'),'unrelated hidden original is not serialized in editing page');
-    const frame=page.frameLocator('iframe');await frame.getByText('Private Websitevorschau · Entwurf 3',{exact:true}).waitFor();check(await frame.locator('main').getByText('PUBLIC ORIGINAL '+scenario,{exact:true}).count()===1,'actual current draft body rendered inside website context');
+    const preview=page.getByRole('region',{name:'Websitevorschau',exact:true});
+    await preview.getByText('Privater gespeicherter Entwurf 3',{exact:true}).waitFor();
+    const iframe=preview.locator('iframe[title="Private Websitevorschau"]');
+    const previewUrl=new URL(await iframe.getAttribute('src'),page.url());
+    check(previewUrl.origin===f.origin&&previewUrl.searchParams.get('item')===original.id&&previewUrl.searchParams.get('version')==='3','private preview targets the exact original draft');
+    const frame=preview.frameLocator('iframe');
+    await frame.getByRole('status').getByText('Private Websitevorschau · Nicht veröffentlicht',{exact:true}).waitFor();
+    check(await frame.locator('main').getByText('PUBLIC ORIGINAL '+scenario,{exact:true}).count()===1,'actual current draft body rendered inside website context');
     const privateImages=frame.locator('img[src*="native_endpoint=media-preview"]');check(await privateImages.count()===2,'unpublished original and typed custom photo use actual authenticated routes');check(await privateImages.first().evaluate(image=>image.complete&&image.naturalWidth>0),'private original photo actually loads in preview');
     const publicBefore=await context.request.get(f.origin+'/site/'+original.slug);check((await publicBefore.text()).includes('PUBLIC ORIGINAL '+scenario),'actual public page retains original body before edits');
     const originalPhoto=await context.request.get(f.origin+'/media/'+original.private_photo+'/medium');check(originalPhoto.status()===404,'draft-only photo is not anonymously public');

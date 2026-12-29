@@ -300,7 +300,7 @@
    if (request !== generation || before !== revision) return false;
    // A second GET on timeout or overload adds another request to the same queue.
    // Preserve the current document and let the user retry explicitly.
-   if (!overloaded && !controller.signal.aborted && !options.pop && !committing && !dirty() && pageSignature() === beforeSignature) {
+   if (!options.preserveListOnError && !overloaded && !controller.signal.aborted && !options.pop && !committing && !dirty() && pageSignature() === beforeSignature) {
     return navigateDocument(url, options);
    }
    failure(error.name === 'AbortError' ? uiText('Der Bereich antwortet nicht rechtzeitig. Deine Eingaben bleiben erhalten. Bitte erneut versuchen.') : undefined);
@@ -353,7 +353,8 @@
     status.setAttribute('role','status');status.textContent=uiText('Inhalte werden geladen.');
     list.before(status);list.inert=true;list.setAttribute('aria-busy','true');
     let completed=false;
-    navigate(target.href).then(result => {completed=result;}).catch(() => failure()).finally(() => {
+    // A document retry would discard the edited filter and its previous results.
+    navigate(target.href,{preserveListOnError:true}).then(result => {completed=result;}).catch(() => failure()).finally(() => {
      list.inert=false;list.removeAttribute('aria-busy');status.remove();
      if (!completed && list.isConnected && focus?.isConnected) focus.focus({preventScroll:true});
     });
@@ -397,10 +398,20 @@
    anchor?.focus({preventScroll:true});anchor?.scrollIntoView();return;
   }
   event.preventDefault();
+  const calendarEvent = target.searchParams.get('view') === 'calendar'
+   && link.matches('[data-calendar-upcoming] a[data-calendar-upcoming-event]')
+   && !!link.dataset.calendarUpcomingEvent
+   && target.searchParams.get('event') === link.dataset.calendarUpcomingEvent;
+  const gemaEvent = target.searchParams.get('view') === 'gema'
+   && link.matches('[data-gema-overview] a[data-gema-event]')
+   && !!link.dataset.gemaEvent
+   && target.searchParams.get('event') === link.dataset.gemaEvent;
   navigate(target.href,{
    // The sidebar and module picker use the same lifecycle as live controls.
    // Linked document details can also reuse the shell and its PDF viewer lifecycle.
-   fullPage:!link.closest('#navigation .subnav, #menu-search-results, .module-navigation nav, .language-tabs, a[data-application-setup-link], [data-account-panel="api"] .account-panel-body a, .doc-attached-list a[href*="doc="]'),
+   fullPage:!calendarEvent && !gemaEvent && !(target.searchParams.get('view') === 'website' && target.searchParams.get('tab') === 'gallery'
+    && target.searchParams.has('album_list_page') && link.matches('.native-manager-embedded .album-list-pager a[href]'))
+    && !link.closest('#navigation .subnav, #menu-search-results, .module-navigation nav, .language-tabs, a[data-application-setup-link], [data-account-panel="api"] .account-panel-body a, .doc-attached-list a[href*="doc="]'),
    discardForm:link.hasAttribute('data-appearance-discard')?link.closest('form[data-appearance-form]'):null
   });
  });

@@ -6,6 +6,16 @@ $db->exec("INSERT INTO contacts(id,club_id,kind,name) VALUES ('report-auditor','
     UPDATE actors SET contact_id='report-auditor' WHERE club_id='own-list-club' AND id='own-list-reader';
     INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)
     VALUES('report-auditor','own-list-club','report-auditor','512','aktiv','2020-01-01')");
+$db->exec("INSERT INTO pos_sales VALUES ('own-list-club','year-proof','year-shift','paid','{}',300,300,0,'year-test','hash','own-list-admin',1,
+    '2023-12-31 22:50:00',JSON_OBJECT('created_at','2023-12-31T23:10:00+00:00','tax',JSON_ARRAY()));
+    INSERT INTO pos_closings VALUES ('own-list-club','year-shift','own-list-admin',300,300,0,'',NULL,'{}','2023-12-31 23:30:00')");
+// A second shift spans two pages and includes an older receipt via its closing.
+$db->exec("INSERT INTO pos_sales WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<100)
+    SELECT 'own-list-club',CONCAT('page-',LPAD(i,3,'0')),'page-shift','paid','{}',300,300,0,CONCAT('page-',i),
+        'hash','own-list-admin',1,'2024-01-02',JSON_OBJECT('created_at','2024-01-02T09:00:00Z','tax',JSON_ARRAY()) FROM seq;
+    INSERT INTO pos_sales VALUES ('own-list-club','linked-prior','page-shift','paid','{}',300,300,0,'linked-prior','hash',
+        'own-list-admin',1,'2023-12-31',JSON_OBJECT('created_at','2023-12-31T22:00:00Z','tax',JSON_ARRAY()));
+    INSERT INTO pos_closings VALUES ('own-list-club','page-shift','own-list-admin',30300,30300,0,'',NULL,'{}','2024-01-02 12:00:00')");
 $fixture=ownFreeListInterfaceBrowser($db,['profiles'=>$profiles,'account'=>$bank,'foreign_account'=>$foreignBank]);$privateKeys=[];foreach(['auth','private']as$reportKey)$privateKeys[$reportKey]=hash_file('sha256',$fixture['input']['root'].'/'.$reportKey.'.key');
 try{
     $treasuryProcess=proc_open(['node',dirname(__DIR__).'/treasury-browser.mjs'],[0=>['pipe','r'],1=>STDOUT,2=>STDERR],$pipes);

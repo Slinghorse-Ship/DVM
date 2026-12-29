@@ -17,7 +17,12 @@ function ownContributionRunFailures(PDO $db,callable $check,array $f,array $conf
     $today=ContributionRunInput::today();$input=['data'=>['day'=>$today]];$requests=$f['requests'];$finance=$f['finance'];$deny=$f['deny'];$tables=$f['tables'];$payer=$f['payer'];$club=$f['club'];$actor=$f['actor'];
     try{
         $payer('own-current-payment');$entry=$finance->createAnnualContribution('own-current-payment',2026,'','2026-01-01');(new ContributionInvoices($db,$actor))->issue($entry);
+        ownInvoiceQueueChecks($db,$caller,$check,$club,$actor,$entry);
         $caller->beginTransaction();$caller->query('SELECT COUNT(*) FROM finance_allocations')->fetchColumn();$finance->recordPayment($entry,(int)$finance->entry($entry)['version'],$f['account'],'2026-02-01','20.00');$afterPayment=ownOriginalDatabaseHash($db,$tables);
+        $partial=false;
+        try{(new ReflectionMethod(ContributionReminders::class,'queue'))->invoke(new ContributionReminders($caller,$actor),$entry,'invoice','2026-01-01',null);}
+        catch(DomainException $e){$partial=$e->getMessage()==='Teilzahlung vorhanden. Bitte den Restbetrag prüfen.';}
+        $check($partial,'stale reader sees intervening partial payment before invoice enqueue');
         $oldPreview=(new ContributionReminders($caller,$actor))->preview($today);$offered=array_values(array_filter($oldPreview['reminders'],static fn(array$row):bool=>$row['entry_id']===$entry));$mail=ContributionMail::build($caller,$club,$entry,'reminder');
         $check(count($offered)===1&&$offered[0]['remaining_cents']===2800&&str_contains($mail['text'],'Offener Betrag: 28,00 €')&&!str_contains($mail['text'],'Offener Betrag: 48,00 €'),'actual older contribution caller reads the real later partial payment in both the reminder plan and actual message');$caller->rollBack();$check(ownOriginalDatabaseHash($db,$tables)===$afterPayment,'current contribution balance and message reads preserve every complete paid original row');
         $review=$requests->prepare($input);$caller->beginTransaction();$caller->query('SELECT COUNT(*) FROM finance_allocations')->fetchColumn();$finance->recordPayment($entry,(int)$finance->entry($entry)['version'],$f['account'],'2026-02-01','28.00');$paid=ownOriginalDatabaseHash($db,$tables);$oldWorker=(new ContributionReminders($caller,$actor))->preview($today);$check(!array_filter($oldWorker['reminders'],static fn(array$row):bool=>$row['entry_id']===$entry),'actual older contribution snapshot never offers a genuinely fully paid invoice');$rejectedKey=($f['key'])();$deny(fn()=>(new ContributionRunRequests($caller,$actor))->accept($input,$rejectedKey,$review['hash'],true),409,'actual full payment after contribution review rejects an obsolete scheduling approval');$caller->rollBack();$deny(fn()=>$requests->receipt($rejectedKey),404,'rejected paid contribution schedule has no invented private first');$check(ownOriginalDatabaseHash($db,$tables)===$paid,'obsolete paid contribution rejection changes no entire earlier financial row');
@@ -37,4 +42,67 @@ function ownContributionRunFailures(PDO $db,callable $check,array $f,array $conf
         $check($requests->receipt($f['first']['key'])===$f['first']&&$otherRequests->receipt($lossKey)===$lossFirst,'later payment role and lock changes retain both entire genuinely earlier scheduling firsts');
         return compact('lossFirst','lossEntry','busyEntry','entry');
     }finally{if($caller->inTransaction())$caller->rollBack();if($loss->inTransaction())$loss->rollBack();}
+}
+
+/** Same payment as the two-connection test. All extra evidence is rolled back. */
+function ownInvoiceQueueChecks(PDO $db,PDO $other,callable $check,string $club,string $actor,string $entry):void
+{
+    $service=new ContributionReminders($db,$actor);
+    $method=new ReflectionMethod($service,'queue');
+    $enqueue=static fn()=>$method->invoke($service,$entry,'invoice','2026-01-01',null);
+    $reason=static function()use($enqueue):string{
+        try{$enqueue();}catch(DomainException $e){return $e->getMessage();}
+        throw new RuntimeException('Expected invoice refusal');
+    };
+    $args=[$club,$entry];
+    $db->beginTransaction();
+    try{
+        $id=$enqueue();
+        $job=Db::run($db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND id=?',[$club,$id])->fetch();
+        $invoice=Db::run($db,'SELECT * FROM contribution_invoices WHERE club_id=? AND entry_id=?',$args)->fetch();
+        $check($job['document_id']===$invoice['document_id']&&$job['recipient_contact_id']===$invoice['recipient_contact_id']
+            &&$job['recipient_email']==='own-current-payment@example.invalid','annual queue retains issued document and payer');
+        $open='Für diesen Beitrag läuft bereits ein Versand oder der Versandstatus ist ungeklärt.';
+        foreach(['pending','sending','uncertain','sent','skipped'] as $status){
+            Db::run($db,'UPDATE contribution_deliveries SET status=? WHERE club_id=? AND id=?',[$status,$club,$id]);
+            $check(in_array($status,['sent','skipped'],true)?$enqueue()===null:$reason()===$open,'invoice cycle zero prevents duplicate for '.$status);
+        }
+        Db::run($db,"UPDATE contribution_deliveries SET type='reminder',cycle=2,status='sending' WHERE club_id=? AND id=?",[$club,$id]);
+        Db::run($db,"INSERT INTO membership_applications(id,club_id,request_key,status,answers,configuration,consent_snapshot,configuration_version,submitted_at)
+            VALUES('queue-test',?,'queue-test','pending','{}','{}','{}',1,'2026-01-01')",[$club]);
+        Db::run($db,"INSERT INTO membership_welcome(club_id,application_id,contact_id,membership_id,email,entry_id,payload,invoice_status,created_at)
+            VALUES(?,'queue-test','own-current-payment','membership-own-current-payment','own-current-payment@example.invalid',?,'{}','sent','2026-01-01')",$args);
+        $check($reason()===$open,'open reminder wins before existing welcome');
+        Db::run($db,"UPDATE contribution_deliveries SET status='sent' WHERE club_id=? AND id=?",[$club,$id]);
+        $check($reason()==='Erste Beitragsrechnung wird mit der Aufnahme versendet.','even completed welcome prevents invoice');
+        Db::run($db,"UPDATE contribution_invoices SET state='draft' WHERE club_id=? AND entry_id=?",$args);
+        $check($reason()==='Beitragsrechnung ist noch nicht vollständig ausgegeben.','draft refusal precedes welcome');
+        Db::run($db,"UPDATE contribution_invoices SET state='issued',recipient_contact_id='own-existing-payer' WHERE club_id=? AND entry_id=?",$args);
+        $check($reason()==='Rechnung und Beitragszahler passen nicht zusammen.','another invoice recipient rejected before welcome');
+        $db->rollBack();
+    }finally{if($db->inTransaction())$db->rollBack();}
+
+    // Even uncommitted inserts missed by an older consistent read must conflict.
+    foreach(['contribution_invoices','membership_welcome','contribution_deliveries'] as $table){
+        $other->beginTransaction();
+        try{
+            $other->query('SELECT COUNT(*) FROM contribution_deliveries')->fetchColumn();
+            $db->beginTransaction();
+            if($table==='contribution_invoices'){
+                Db::run($db,'SELECT * FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR UPDATE',$args)->fetch();
+            }elseif($table==='membership_welcome'){
+                Db::run($db,"INSERT INTO membership_applications(id,club_id,request_key,status,answers,configuration,consent_snapshot,configuration_version,submitted_at)
+                    VALUES('busy',?,'busy','pending','{}','{}','{}',1,'2026-01-01')",[$club]);
+                Db::run($db,"INSERT INTO membership_welcome(club_id,application_id,contact_id,membership_id,email,entry_id,payload,created_at)
+                    VALUES(?,'busy','own-current-payment','membership-own-current-payment','own-current-payment@example.invalid',?,'{}','2026-01-01')",$args);
+            }else{$enqueue();}
+            $busy=false;
+            try{$method->invoke(new ContributionReminders($other,$actor),$entry,'invoice','2026-01-01',null);}
+            catch(PDOException $e){if(($e->errorInfo[1]??null)!==3572)throw $e;$busy=true;}
+            $check($busy,'invoice queue detects concurrent writer on '.$table);
+        }finally{
+            if($other->inTransaction())$other->rollBack();
+            if($db->inTransaction())$db->rollBack();
+        }
+    }
 }

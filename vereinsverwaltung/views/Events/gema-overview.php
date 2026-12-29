@@ -24,12 +24,12 @@ $requested=count(array_filter($gemaRows,fn($r)=>$r['status']==='requested'));
     <?php if($registry->calendarNotice()!==''): ?><p role="alert"><?= e($gemaText($registry->calendarNotice())) ?></p><?php endif ?>
     <p><?= e($gemaFormat('Kostenübernahmen: {approved} bestätigt · {requested} beantragt · {planned} geplant.',['approved'=>$approved,'requested'=>$requested,'planned'=>$planned])) ?></p>
     <div class="table-scroll" tabindex="0" aria-label="<?= e($gemaFormat('Veranstaltungen {year}',['year'=>$gemaYear])) ?>">
-        <table class="table">
+        <table class="table" data-gema-overview>
             <thead><tr><th><?= e($gemaText('Veranstaltung')) ?></th><th><?= e($gemaText('Anmeldung')) ?></th><th><?= e($gemaText('Zahlung')) ?></th><th><?= e($gemaText('Musikliste (Setlist)')) ?></th></tr></thead>
             <tbody>
             <?php foreach($gemaRows as $r): ?>
                 <tr>
-                    <td><a href="<?= e(url(['view'=>'gema','event'=>$r['event_id'],'year'=>$gemaYear])) ?>"><?= e(dateDe($r['event_date']).' · '.$r['event_title']) ?></a></td>
+                    <td><a data-gema-event="<?= e($r['event_id']) ?>" href="<?= e(url(['view'=>'gema','event'=>$r['event_id'],'year'=>$gemaYear])) ?>"><?= e(dateDe($r['event_date']).' · '.$r['event_title']) ?></a></td>
                     <td><?= e($gemaText(\Kulturhus\Verein\EventGema::STATES[$r['status']])) ?></td>
                     <td><?= e($gemaText($r['payment_state'])) ?></td>
                     <td><?= e($gemaText(['check'=>'Prüfen','not_required'=>'Nicht erforderlich','pending'=>'Offen','submitted'=>'Eingereicht'][$r['setlist']])) ?></td>

@@ -1,3 +1,4 @@
+import {submitManagerLogin} from './support/submit-manager-login.mjs';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
@@ -5,7 +6,7 @@ const f=JSON.parse(fs.readFileSync(process.argv[2]));
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,headless:true});let checks=0;
 const check=(ok,label)=>{if(!ok)throw Error(label);checks++;};
 async function go(page,url){const response=await page.goto(url,{waitUntil:'domcontentloaded'});if(response.status()!==200)console.error({url,status:response.status(),alerts:await page.locator('[role=alert]').allTextContents()});check(response.status()===200,'actual authenticated bank response');}
-async function login(page,origin,role='admin'){await go(page,origin+'/login');await page.locator('[name=email]').fill(f.accounts[role].email);await page.locator('[name=password]').fill(f.password);await page.getByRole('button',{name:'Anmelden und Vereinsmanager öffnen',exact:true}).click();}
+async function login(page,origin,role='admin'){await go(page,origin+'/login');await page.locator('[name=email]').fill(f.accounts[role].email);await page.locator('[name=password]').fill(f.password);await submitManagerLogin(page,page.getByRole('button',{name:'Anmelden und Vereinsmanager öffnen',exact:true}),origin,role,30000);}
 async function layout(page,label){
  for(const width of [320,390,820])for(const size of [16,32]){
   await page.setViewportSize({width,height:1000});await page.evaluate(s=>document.documentElement.style.fontSize=s+'px',size);await page.evaluate(()=>document.fonts.ready);

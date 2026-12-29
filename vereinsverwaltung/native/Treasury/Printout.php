@@ -61,7 +61,7 @@ final class Printout
             foreach(Report::TEXT as$key=>$label)if(($input['texts'][$key]??'')!=='')$add($label,[],[],[$input['texts'][$key]]);
             $notes=[];
             foreach($data['checks']??[]as$check){
-                $notes[]=$check['name'].' · geprüft am '.self::date($check['at']).' Uhr · ohne Einwand'.($check['note']!==''?"\n".$check['note']:'');
+                $notes[]=$check['name'].' · erfasst am '.self::date($check['at']).' Uhr durch '.($check['recorded_by']??$check['actor']).($check['note']!==''?"\n".$check['note']:'');
             }
             if(isset($data['signer'])){
                 $notes[]=$input['place'].' · '.self::date($data['approved']).' Uhr';
@@ -70,7 +70,7 @@ final class Printout
             }
             $add('Kassenprüfung und Freigabe',[],[],$notes?:['Prüfung steht aus.']);
         }else $add('Kassenprüfung',[],[],[isset($data['approved'])?
-            $data['checks'].' Prüfbestätigung(en) · freigegeben am '.self::date($data['approved']).' Uhr':'Entwurf zur Besprechung']);
+            $data['checks'].' Prüfbericht(e) · freigegeben am '.self::date($data['approved']).' Uhr':'Entwurf zur Besprechung']);
         return $tables;
     }
 

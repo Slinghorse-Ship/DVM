@@ -33,6 +33,40 @@ $check($waiting===$locked&&!$timeoutDb->inTransaction()&&ownOriginalDatabaseHash
 $busyClub=$underLock('SELECT id FROM clubs WHERE id=? FOR UPDATE','own-catalog-a',fn()=>$timeout->run());
 $check($busyClub===$locked&&!$timeoutDb->inTransaction(),'busy club does not pause a due plan');
 
+// The public single-period API does not inherit the worker's lock or authority.
+$deny(fn()=>(new Finance($db,'own-price-other'))->billScheduledPeriod('own-catalog-a',$one['assignment'],1,$today),
+    'direct billing refuses a foreign club even for an existing plan');
+try{
+    $underLock('SELECT id FROM clubs WHERE id=? FOR UPDATE','own-catalog-a',
+        fn()=>(new Finance($timeoutDb,'own-price-admin'))->billScheduledPeriod('own-catalog-a',$one['assignment'],1,$today));
+    throw new RuntimeException('expected direct billing to wait for the club lock');
+}catch(PDOException $failure){
+    $check((int)($failure->errorInfo[1]??0)===1205&&!$timeoutDb->inTransaction()&&ownOriginalDatabaseHash($db,$all)===$before,
+        'direct billing still takes the club lock before any receipt change');
+}
+// Disable the worker after selection but before its first transactional read.
+$gate=new class(TestSupport::config(),$editor)extends PDO{
+    public bool $changed=false;
+    public function __construct(array $config,private PDO $writer){
+        parent::__construct('mysql:host=127.0.0.1;port=13371;dbname='.$config['database'].';charset=utf8mb4',
+            $config['username'],$config['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+    }
+    public function beginTransaction():bool{
+        if(!$this->changed){
+            $this->changed=$this->writer->exec("UPDATE actors SET active=0 WHERE id='own-auto-worker' AND active=1")===1;
+        }
+        return parent::beginTransaction();
+    }
+};
+try{
+    $deny(fn()=>(new CatalogBillingAutomation($gate,'own-auto-worker'))->run(),
+        'revoked worker cannot bill or pause after initial plan selection');
+}finally{
+    if($gate->changed)$editor->exec("UPDATE actors SET active=1 WHERE id='own-auto-worker'");
+}
+$check($gate->changed&&!$gate->inTransaction()&&ownOriginalDatabaseHash($db,$all)===$before,
+    'revocation between selection and billing leaves the entire database unchanged after restoring the worker');
+
 // Force a real late lock timeout after the receipt, positions and number have been written.
 $db->exec("CREATE TRIGGER own_auto_busy BEFORE INSERT ON native_catalog_automation_runs FOR EACH ROW
     BEGIN DECLARE k CHAR(32); SELECT request_key INTO k FROM native_catalog_automation_changes
@@ -91,5 +125,85 @@ if(getenv('DVM_CATALOG_AUTOMATION_BROWSER')==='1'){
  $browserA=$make('Own browser automatic A');$browserB=$make('Own browser automatic B');require __DIR__.'/support/catalog-pricing-browser-fixture.php';$browser=ownCatalogPricingBrowser($db,['auto_a'=>$browserA['assignment'],'auto_b'=>$browserB['assignment'],'today'=>$today,'auto_history'=>$backlog['assignment']]);$count=(int)$db->query('SELECT COUNT(*) FROM finance_entries')->fetchColumn();$tables=array_values(array_diff($all,['native_auth_sessions']));$keys=[];foreach($tables as$table){$columns=Db::run($db,"SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND CONSTRAINT_NAME='PRIMARY' ORDER BY ORDINAL_POSITION",[$table])->fetchAll(PDO::FETCH_COLUMN);$values=$db->query('SELECT `'.implode('`,`',$columns).'` FROM `'.$table.'`')->fetchAll(PDO::FETCH_NUM);$keys[$table]=compact('columns','values');}$filter=static function(string $table)use($keys){$k=$keys[$table];if(!$k['values'])return[' WHERE 0=1',[]];$args=[];foreach($k['values']as$row)array_push($args,...$row);return[' WHERE (`'.implode('`,`',$k['columns']).'`) IN ('.implode(',',array_fill(0,count($k['values']),'('.implode(',',array_fill(0,count($k['columns']),'?')).')')).')',$args];};$originals=ownOriginalDatabaseHash($db,$tables,$filter);
  try{$p=proc_open(['node',__DIR__.'/catalog-automation-browser.mjs'],[0=>['pipe','r'],1=>['pipe','w']],$pipes);fwrite($pipes[0],json_encode($browser['input'],JSON_THROW_ON_ERROR));fclose($pipes[0]);while(($line=fgets($pipes[1]))!==false)echo$line;fclose($pipes[1]);if(proc_close($p)!==0)throw new RuntimeException('Actual automatic billing browser failed');$check((int)$db->query('SELECT COUNT(*) FROM finance_entries')->fetchColumn()===$count,'actual JS and plain activation and pause never themselves create a receipt');$check($auto->get($browserA['assignment'])['status']==='paused'&&$auto->get($browserB['assignment'])['status']==='paused','actual JS and plain controls persist both final human pause states');$check(ownOriginalDatabaseHash($db,$tables,$filter)===$originals,'actual browser approval, exact retries, history and pauses preserve every earlier whole original row');}finally{proc_terminate($browser['process']);proc_close($browser['process']);fclose($browser['log']);}
 }
+// Commit the first receipt on the real worker connection. A second connection
+// changes one role before the next attempt can acquire its club lock.
+(static function()use($db,$cfg,$today,$make,$activate,$check):void{
+    $club='own-catalog-a';
+    foreach(['cashier','worker']as$role){
+        $id='own-scheduled-'.$role;
+        Db::run($db,"INSERT INTO actors(id,club_id,role,is_superuser) VALUES(?,?,'member',0)",[$id,$club]);
+        Db::run($db,"INSERT INTO settings_roles(club_id,id,name,description,members_access,finance_access,settings_access,version)
+            VALUES(?,?,?,'','read','write',0,1)",[$club,$id,$id]);
+        Db::run($db,'INSERT INTO settings_role_assignments VALUES(?,?,?,1)',[$id,$club,$id]);
+        $a=Kulturhus\Verein\Permissions::actor($db,$id);
+        $check(empty($a['is_superuser'])&&!$a['settings_access']&&$a['finance_access']==='write'&&$a['members_access']==='read',
+            "scheduled $role uses only the assigned financial and member scope");
+    }
+    $cashier=new CatalogBillingAutomation($db,'own-scheduled-cashier');
+    $plan=fn($id)=>Db::run($db,'SELECT * FROM native_catalog_automation WHERE club_id=? AND assignment_id=?',[$club,$id])->fetch();
+    $count=fn()=>(int)$db->query('SELECT COUNT(*) FROM finance_entries')->fetchColumn();
+    foreach(['cashier','worker']as$role){
+        $pair=[$make("Own $role transition A"),$make("Own $role transition B")];
+        foreach($pair as$item)$activate($item,$today,$cashier);
+        $ids=array_column($pair,'assignment');
+        sort($ids,SORT_STRING);
+        [$first,$second]=$ids;
+        $before=$count();
+        $pending=$plan($second);
+        $snapshot=static function()use($db,$club,$first,$plan,$count){
+            $entry=Db::run($db,'SELECT e.*,c.id AS charge_ref,c.quote_json AS charge_quote,r.id AS run_ref,r.quote_json AS run_quote,
+                    r.actor_id AS runner,r.scheduled_on AS run_day
+                FROM native_catalog_charges c JOIN finance_entries e ON e.club_id=c.club_id AND e.id=c.entry_id
+                JOIN native_catalog_automation_runs r ON r.club_id=e.club_id AND r.entry_id=e.id AND r.assignment_id=c.assignment_id
+                WHERE c.club_id=? AND c.assignment_id=?',[$club,$first])->fetchAll(PDO::FETCH_ASSOC);
+            return [$entry,$plan($first),$count()];
+        };
+        $probe=new class($cfg,$db,'own-scheduled-'.$role,$snapshot)extends PDO{
+            public array $original=[];
+            public function __construct(array $config,private PDO $editor,private string $role,private Closure $snapshot){
+                parent::__construct('mysql:host=127.0.0.1;port=13371;dbname='.$config['database'].';charset=utf8mb4',
+                    $config['username'],$config['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+            }
+            public function commit():bool{
+                $ok=parent::commit();
+                if(!$this->original){
+                    if(!$ok||$this->inTransaction())throw new RuntimeException('Expected final first commit');
+                    $this->original=($this->snapshot)();
+                    $q=$this->editor->prepare("UPDATE settings_roles SET finance_access='read',version=version+1
+                        WHERE club_id='own-catalog-a' AND id=? AND finance_access='write'");
+                    $q->execute([$this->role]);
+                    if($q->rowCount()!==1)throw new RuntimeException('Expected one changed role');
+                }
+                return $ok;
+            }
+        };
+        $result=null;$denied=false;
+        try{$result=(new CatalogBillingAutomation($probe,'own-scheduled-worker'))->run($today,2);}
+        catch(DomainException $e){
+            if($role!=='worker'||!str_contains($e->getMessage(),'Finanz- und Mitgliederberechtigung'))throw $e;
+            $denied=true;
+        }
+        [$entry,$approved,$after]=$snapshot();
+        $check(!$probe->inTransaction()&&$probe->original===[$entry,$approved,$after]&&$after===$before+1
+            &&count($entry)===1&&$entry[0]['runner']==='own-scheduled-worker'&&$entry[0]['run_day']===$today
+            &&(int)$entry[0]['amount_cents']===2900&&$approved['approved_by']==='own-scheduled-cashier'&&$approved['next_on']>$today,
+            "revoking $role rights after commit preserves the first receipt and advanced plan");
+        foreach(['native_catalog_charges','native_catalog_automation_runs']as$table){
+            $check(!Db::run($db,"SELECT 1 FROM $table WHERE club_id=? AND assignment_id=?",[$club,$second])->fetchColumn(),
+                "revocation for $role leaves no second row in $table");
+        }
+        $later=$plan($second);
+        if($role==='worker'){
+            $check($denied&&$later===$pending,'revoked worker cannot bill or pause the second approved plan');
+        }else{
+            $check($result===['billed'=>1,'existing'=>0,'paused'=>1,'skipped'=>0]&&$later['status']==='paused'
+                &&$later['reason']==='review'&&$later['next_on']===$today&&$later['approved_by']===$pending['approved_by']
+                &&$later['source_hash']===$pending['source_hash'],'revoked approver pauses only the second plan for review');
+            Db::run($db,"UPDATE settings_roles SET finance_access='write',version=version+1 WHERE club_id=? AND id=?",
+                [$club,'own-scheduled-cashier']);
+        }
+    }
+})();
 $originalTables=array_values(array_diff($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN),['native_catalog_automation','native_catalog_automation_changes','native_catalog_automation_runs','native_schema_versions']));$upgradeOriginals=ownOriginalDatabaseHash($db,$originalTables);foreach(['native_catalog_automation','native_catalog_automation_changes','native_catalog_automation_runs']as$table)$db->exec('DROP TABLE '.$table);$db->exec("UPDATE native_schema_versions SET version=5 WHERE module='identity'");Kulturhus\Native\Installer\SchemaRegistry::install($db);$check(ownOriginalDatabaseHash($db,$originalTables)===$upgradeOriginals,'actual populated identity-five upgrade preserves every existing complete receipt, ledger, source, account and audit row');$check((int)$db->query('SELECT COUNT(*) FROM native_catalog_automation')->fetchColumn()===0&&(int)$db->query('SELECT COUNT(*) FROM native_catalog_automation_changes')->fetchColumn()===0&&(int)$db->query('SELECT COUNT(*) FROM native_catalog_automation_runs')->fetchColumn()===0&&$auto->run()['billed']===0,'identity-five upgrade installs only empty optional tables and never invents an earlier automatic approval');
 echo json_encode(['suite'=>'native-catalog-automation','checks'=>$n,'real_parallel_workers'=>2,'actual_cli_processes'=>1,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

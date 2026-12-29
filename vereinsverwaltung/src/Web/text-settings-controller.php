@@ -54,7 +54,7 @@ try{
     }
     $raw=$textsettingsPostedDraft['input'];if(is_array($_POST['data']??null)){$raw['data']=$_POST['data'];$raw['template']=$_POST['textsettings_template']??null;}elseif($intent!=='current')throw new DomainException('Vollständige ursprüngliche Textbausteine prüfen.',422);$raw=TextInput::capture($textsettingsScope,$raw);
     $textsettingsPostedDraft=GeneralDraft::replace($textsettingsPostedDraft,$raw,$intent==='current');$textsettingsStore($textsettingsPostedDraft);
-    if(str_starts_with($intent,'switch:')){redirectTo($textsettingsUrl(substr($intent,7)));}
+    if(str_starts_with($intent,'switch:')){redirectTo($textsettingsUrl(substr($intent,7),['textsettings_resume'=>'1']));}
     if(str_starts_with($intent,'reset:')){$textsettingsPostedDraft['input']=TextInput::reset($textsettingsScope,$raw,substr($intent,6));$textsettingsStore($textsettingsPostedDraft);return;}
     if($intent==='current'){$textsettingsPostedDraft['input']['version']=(string)$textsettingsRequests->current($textsettingsScope)['version'];$textsettingsPostedDraft['pending']=false;$textsettingsStore($textsettingsPostedDraft);}
     $preview=$textsettingsRequests->preview($textsettingsScope,$textsettingsPostedDraft['input']);$textsettingsPostedDraft['review']=$preview['review'];$textsettingsStore($textsettingsPostedDraft);

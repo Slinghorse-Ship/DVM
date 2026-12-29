@@ -41,6 +41,7 @@ final class Report
         foreach(self::PLAN as$key=>$label)$input['plan'][$key]=self::amount($post,'plan_'.$key);
         foreach(self::TEXT as$key=>$label)$input['texts'][$key]=self::text($post,$key);
         $input['place']=self::text($post,'place',100);
+        foreach(['audit_from','audit_until']as$key)$input[$key]=self::text($post,$key,16);
         $input['auditors']=array_values(array_filter([self::text($post,'first',128),self::text($post,'second',128)],'strlen'));
         return $input;
     }
