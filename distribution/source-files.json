@@ -367,8 +367,8 @@
     },
     {
       "path": "docs/vereinsverwaltung/KASSENBERICHT.md",
-      "bytes": 4688,
-      "sha256": "c96ecf6dfbab0b65cc2e3b9e96832110798f87676c42cf2978ef66d603baadb3",
+      "bytes": 5340,
+      "sha256": "6001bf46d51c85f3949006e1d851bb7aab1821dfd74e14d5130b8c3987d0ed54",
       "normalized_lf": true,
       "executable": false
     },
