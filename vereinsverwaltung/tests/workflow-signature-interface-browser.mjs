@@ -17,7 +17,16 @@ const personal=(origin,extra={})=>origin+'/vereinsverwaltung/?'+new URLSearchPar
 const signForm=page=>page.locator('[data-dwf-signature-form]');
 const primary=(form)=>form.locator('button:not([type]):visible,button[type=submit]:visible').last();
 async function discard(page,locale){await page.getByRole('button',{name:locale==='en'?'Discard changes':'Änderungen verwerfen',exact:true}).click();}
-async function follow(page,link,parameter){const target=new URL(await link.getAttribute('href'),page.url()),value=target.searchParams.get(parameter);await Promise.all([page.waitForURL(u=>u.searchParams.get(parameter)===value),link.click()]);await page.locator('input[name="'+parameter+'"][value="'+value+'"]').first().waitFor({state:'attached'});}
+async function follow(page,link,parameter){
+ const target=new URL(await link.getAttribute('href'),page.url()),value=target.searchParams.get(parameter);
+ const label=await link.locator('xpath=ancestor::nav[1]').getAttribute('aria-label');
+ if(!label||!value||!/^[1-9]\d*$/.test(value))throw new Error('Missing page target for '+parameter);
+ await Promise.all([page.waitForURL(u=>u.searchParams.get(parameter)===value),link.click()]);
+ // WorkflowPager renders links and a status, including on pages without a form.
+ const pager=page.getByRole('navigation',{name:label,exact:true}).first();
+ const status=pager.getByRole('status').filter({hasText:new RegExp('^(?:[0-9]+ Einträge · Seite '+value+' von |[0-9]+ entries · page '+value+' of )[0-9]+$')});
+ await status.waitFor({state:'visible'});
+}
 async function draw(page,touch){
  const canvas=page.locator('[data-dwf-signature-canvas]');await canvas.scrollIntoViewIfNeeded();const box=await canvas.boundingBox(),points=[[.06,.75],[.16,.18],[.28,.82],[.43,.25],[.56,.72],[.71,.2],[.9,.7]];
  if(touch){const cdp=await page.context().newCDPSession(page),event=async(type,point)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:box.x+box.width*point[0],y:box.y+box.height*point[1],id:1}]});await event('touchStart',points[0]);for(const p of points.slice(1))await event('touchMove',p);await event('touchEnd');await cdp.detach();}

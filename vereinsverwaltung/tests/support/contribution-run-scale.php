@@ -49,12 +49,42 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
         $check($result['created']===12&&$result['queued']===12&&!$result['errors']
             &&count($result['contributions'])===12&&count($result['deliveries'])===12,
             'all twelve fresh annual invoices retain their proofs and delivery orders');
-        $check($selects>0&&$selects<=380,'annual approval including family, proofs and queue stays within 380 selects');
+        $check($selects>0&&$selects<=368,'annual approval including family, proofs and queue stays within 368 selects');
         $check($requests->accept($input,$key,$review['hash'],true)===$accepted,
             'lost response returns the identical twelve original invoices and orders');
         $check((int)$db->query("SELECT COUNT(DISTINCT entry_id) FROM member_dues_people WHERE club_id='$club'
             AND contact_id IN ('bulk-000','bulk-259') HAVING COUNT(*)=2")->fetchColumn()===1,
             'both family members share the one original annual invoice');
+
+        $finance=new \Kulturhus\Verein\Finance($db,$actor);
+        $originals=static fn()=>$db->query("SELECT document_id,revision,sha256,SHA2(bytes,256),snapshot FROM document_files WHERE club_id='$club' ORDER BY document_id,revision")->fetchAll(PDO::FETCH_NUM);
+        $ledger=static fn()=>$db->query("SELECT id,number,amount_cents,request_key,version FROM finance_entries
+            WHERE club_id='$club' ORDER BY id")->fetchAll(PDO::FETCH_NUM);
+        $beforeReplay=$originals();
+        $beforeLedger=$ledger();
+        $family=$db->query("SELECT entry_id FROM member_dues_people WHERE club_id='$club' AND contact_id='bulk-000' AND year=2026")->fetchColumn();
+        $check($family&&$finance->createAnnualContribution('bulk-000',2026,'bulk-family')===$family,
+            'annual replay resolves both covered people to the same family invoice');
+        $single=$db->query("SELECT entry_id FROM member_dues_people WHERE club_id='$club' AND contact_id='bulk-001' AND year=2026")->fetchColumn();
+        $check($single&&$finance->createAnnualContribution('bulk-001',2026,'')===$single,
+            'direct annual replay returns the same individual entry');
+        $denied=false;
+        try{(new \Kulturhus\Verein\Finance($db,'own-contribution-general'))->createAnnualContribution('bulk-001',2026,'');}
+        catch(DomainException $failure){$denied=$failure->getMessage()==='Keine ausreichende Finanzberechtigung.';}
+        $check($denied,'direct annual replay still requires finance write access');
+
+        $foreignDenied=false;
+        try{(new \Kulturhus\Verein\Finance($db,'own-contribution-foreign'))->createAnnualContribution('bulk-001',2026,'');}
+        catch(DomainException $failure){$foreignDenied=$failure->getMessage()==='Beitragszahler nicht verfügbar oder archiviert.';}
+        $check($foreignDenied&&$beforeLedger===$ledger()&&$beforeReplay===$originals(),
+            'a different club cannot address this payer and replays preserve all ledger entries and originals');
+
+        // Simulate conflicting records inside the enclosing rollback-only fixture.
+        $db->exec("UPDATE member_dues_people SET entry_id='$single' WHERE club_id='$club' AND contact_id='bulk-002' AND year=2026");
+        $conflict=false;
+        try{$finance->createAnnualContribution('bulk-002',2026,'');}
+        catch(DomainException $failure){$conflict=str_contains($failure->getMessage(),'bereits eine Beitragsforderung');}
+        $check($conflict&&$beforeLedger===$ledger()&&$beforeReplay===$originals(),'conflicting annual assignment is rejected without changing original PDFs or snapshots');
     }finally{$db->rollBack();}
 }
 

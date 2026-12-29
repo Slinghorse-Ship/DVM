@@ -78,12 +78,14 @@ final class Page
         try{
             $books=new Books($db,(string)$_SESSION['actor'],$portal);
             $base=$route+['treasury'=>'1'];
-            $workspace=$books->workspace($portal&&!isset($query['year'])?null:self::year($query));
+            $workspace=$books->workspace($portal&&!isset($query['year'])?null:self::year($query),input($query,'bon_page','1'));
             if($workspace===null){
                 echo '<h1>Kassenberichte</h1><p>Aktuell liegen keine veröffentlichten Berichte oder Prüfaufträge für dich vor.</p>';
                 return;
             }
             ['year'=>$year,'years'=>$years,'page'=>$page]=$workspace;
+            $audit=$workspace['audit'];
+            $journal=$workspace['journal'];
             $base['year']=$year;
             $data=$page['data'];$state=$page['state'];$s=$data['source'];$input=$data['input'];
             $write=$page['write']??false;

@@ -29,7 +29,8 @@ use Kulturhus\Verein\Finance;
 <ul><?php foreach($issues as$message):?><li><?=e($message)?></li><?php endforeach ?></ul>
 <a href="<?=e(url(['view'=>'finance','tab'=>'bank']))?>">Bank &amp; Kasse öffnen</a></details>
 <?php endif;endif ?>
-<section class="tr-panel">
+<?php if($state==='review'&&$journal!==null)require __DIR__.'/review-journal.php'; ?>
+<section class="tr-panel" id="auswertungen">
 <?php foreach($tables as$i=>$table):?>
 <?php if($edit&&$i===4)continue; ?>
 <details <?=in_array($i,[0,2,3],true)||!$edit?'open':''?>><summary><?=e($table['title'])?></summary>
@@ -80,6 +81,9 @@ use Kulturhus\Verein\Finance;
 <?php elseif($state==='review'&&$portal): ?>
 <section class="tr-panel"><h2>Meine Kassenprüfung</h2>
 <p>Nur lesen bis <?=e(date('d.m.Y H:i',$data['until']))?> Uhr. Bitte den schriftlichen Bericht der Finanzverwaltung übergeben.</p>
+<h3 id="aktuelle-nachweise">Aktuelle Nachweise</h3>
+<p>Diese Liste zeigt den heutigen Buchungsstand. Sie enthält auch spätere Änderungen.</p>
+<?php if($journal===null):?><p>Für diesen älteren Bericht liegt keine eingereichte Umsatzliste vor.</p><?php endif ?>
 <?php require __DIR__.'/evidence-list.php' ?>
 </section>
 <?php elseif(!$portal&&in_array($state,['review','approved'],true)): ?>

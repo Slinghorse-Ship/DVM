@@ -1,7 +1,5 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Native\Treasury;
-$requested=is_string($query['bon_page']??null)?$query['bon_page']:'1';
-$audit=$books->evidence($year,null,$requested);
 $money=static fn($amount)=>Report::euro((int)$amount);
 $proofLinks=static function(array $files)use($base){
     foreach($files as$file){
@@ -41,7 +39,7 @@ $proofLinks=static function(array $files)use($base){
 <?php $proofLinks($audit['files']['']??[]); ?>
 <h3 id="kassenbons">Kassenbons und Schichtabschlüsse</h3>
 <?php
-$receipts=$audit['receipts']??new ReceiptPage($audit,$requested);
+$receipts=$audit['receipts']??new ReceiptPage($audit,input($query,'bon_page','1'));
 $receiptUrl=static fn($number)=>url($base+['bon_page'=>(string)$number]);
 $receiptNav=static function()use($receipts,$receiptUrl){
     if($receipts->pages===1)return; ?>

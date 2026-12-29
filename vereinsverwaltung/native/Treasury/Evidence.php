@@ -2,7 +2,7 @@
 namespace Kulturhus\Native\Treasury;
 
 use Kulturhus\Native\Shared\Db;
-use Kulturhus\Verein\PaymentFunding;
+use Kulturhus\Verein\{BankEvidence,Database,PaymentFunding,Permissions};
 use PDO;
 use DomainException;
 
@@ -15,7 +15,7 @@ final class Evidence
     public function __construct(private PDO $db,private string $club,int $year)
     {
         $this->args=[$club,"$year-01-01",($year+1).'-01-01'];
-        $links=PaymentFunding::movementRows($db);
+        $links=PaymentFunding::movementRows($db,annualJournal:true);
         $this->selection="WITH period_filter AS (SELECT ? club,? first_day,? next_day),
             selected_payments AS (SELECT t.* FROM finance_transactions t JOIN period_filter p
                 ON t.club_id=p.club AND t.booked_on>=p.first_day AND t.booked_on<p.next_day),
@@ -34,7 +34,7 @@ final class Evidence
 
     private function proofs(?string $key=null):array
     {
-        $columns=$key===null?'d.id,d.title,d.kind,d.document_date,f.revision,f.name,e.id entry_id':'f.name,f.bytes,f.sha256';
+        $columns=$key===null?'d.id,d.title,d.kind,d.document_date,f.revision,f.name,f.sha256,e.id entry_id':'f.name,f.bytes,f.sha256';
         $filter=$key===null?'':' AND CONCAT(d.id,CHAR(58),f.revision)=?';
         return $this->rows("SELECT DISTINCT $columns FROM documents d JOIN period_filter p ON d.club_id=p.club
             JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id
@@ -47,7 +47,7 @@ final class Evidence
                 AND h.action IN ('trashed','trash-restored') ORDER BY h.sequence DESC LIMIT 1),'')<>'trashed'
             AND (e.id IS NOT NULL OR (d.document_date>=p.first_day AND d.document_date<p.next_day
                 AND (d.kind IN ('receipt','invoice','record') OR EXISTS(SELECT 1 FROM document_links a
-                    WHERE a.club_id=d.club_id AND a.document_id=d.id AND a.source_type='account')))) $filter",
+                    WHERE a.club_id=d.club_id AND a.document_id=d.id AND a.source_type='account')))) $filter".($key===null?' ORDER BY d.id,f.revision':''),
             $key===null?[]:[$key]);
     }
 
@@ -59,22 +59,47 @@ final class Evidence
         return $file;
     }
 
-    public function listing(?string $receiptPage=null):array
+    public function movements(bool $full=false):array
     {
-        $payments=$this->rows("SELECT t.id,t.booked_on,t.description,t.counterparty,t.cents,t.reversal_of,a.name,a.kind,
-            m.outgoing_id,m.incoming_id,m.reason,m.voided_at FROM selected_payments t
+        [$allocated,$args]=PaymentFunding::catalogueConsumption($this->db,$this->club);
+        return Database::withTableCache($this->db,fn()=>$this->readMovements($full,$allocated,$args));
+    }
+
+    private function readMovements(bool $full,string $allocated,array $args):array
+    {
+        BankEvidence::primeCatalogue($this->db);
+        $enabled=Permissions::pageModules($this->db)['bank_sources']??Database::tableCount($this->db,['bank_transaction_sources']);
+        $candidate=$enabled?'NOT ('.BankEvidence::unprovedSql($this->db).')':'0';
+        $payments=$this->rows("SELECT t.id,t.account_id,t.source AS recorded_source,$candidate has_proof,t.booked_on,t.description,t.counterparty,t.cents,t.reversal_of,a.name,a.kind,
+            m.outgoing_id,m.incoming_id,m.reason,m.voided_at,
+            r.booked_on reversed_on,$allocated allocated_cents
+            FROM selected_payments t
+            LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id
             JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
             LEFT JOIN finance_internal_movements m ON m.club_id=t.club_id AND t.id IN (m.outgoing_id,m.incoming_id)
-            ORDER BY t.booked_on,t.id");
+            ORDER BY t.booked_on,t.id",$args);
+        // The presence flag alone never establishes an amount. Verify the physical originals.
+        $pending=array_filter($payments,static fn($row)=>$row['has_proof']);
+        if($pending){
+            $verified=BankEvidence::annotate($this->db,$this->club,array_values($pending));
+            foreach(array_keys($pending) as $i=>$key)$payments[$key]=$verified[$i];
+        }
         $links=[];
-        foreach($this->rows('SELECT movement_id,entry_id,cents,reversal_of FROM links')as$l)$links[$l['movement_id']][]=$l;
-        $entries=array_column($this->rows('SELECT * FROM entries ORDER BY document_date,number'),null,'id');
+        foreach($this->rows('SELECT movement_id,entry_id,cents,reversal_of FROM links ORDER BY movement_id,id')as$l)$links[$l['movement_id']][]=$l;
+        $columns=$full?'*':'id,display_number,document_date,amount_cents';
+        $entries=array_column($this->rows("SELECT $columns FROM entries ORDER BY document_date,number"),null,'id');
+        $files=[];
+        foreach($this->proofs()as$r)$files[$r['entry_id']??''][]=$r;
+        return compact('payments','links','entries','files');
+    }
+
+    public function listing(?string $receiptPage=null):array
+    {
+        $facts=$this->movements(true);
         $positions=[];
         foreach($this->rows('SELECT a.* FROM accounting_positions a JOIN entries e ON e.club_id=a.club_id AND e.id=a.entry_id ORDER BY a.ordinal')as$r)
             $positions[$r['entry_id']][]=$r;
-        $files=[];
-        foreach($this->proofs()as$r)$files[$r['entry_id']??''][]=$r;
-        return compact('payments','links','entries','positions','files')+$this->registerEvidence($payments,$receiptPage);
+        return $facts+compact('positions')+$this->registerEvidence($facts['payments'],$receiptPage);
     }
 
     /** Register writes UTC DATE_ATOM. Older receipts can have a plain UTC DATETIME. */

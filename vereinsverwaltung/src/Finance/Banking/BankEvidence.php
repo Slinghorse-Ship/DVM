@@ -139,6 +139,19 @@ SQL;
         }
         foreach($out as&$rows)usort($rows,static fn(array $a,array $b):int=>strcmp($a['record_id'],$b['record_id']));unset($rows);return $out;
     }
+    /** Ordered ledger rows from one club, validated in the caller's read snapshot. */
+    public static function annotate(PDO $db,string $club,array $rows,bool $current=false):array
+    {
+        $out=[];
+        foreach(array_chunk($rows,200) as $page){
+            $proofs=self::proofs($db,$club,array_column($page,'id'),$current);
+            foreach($page as $row){
+                $out[]=array_replace($row,self::describe($row,$proofs[$row['id']]??[]));
+            }
+        }
+        return $out;
+    }
+
     /** Count a physical group once even when several bank references prove it. */
     public static function describe(array $money,array $proofs):array
     {

@@ -141,12 +141,16 @@ final class PaymentFunding
      * MySQL rescan every allocation of the club for every movement.
      * Financial decisions must still lock their physical sources separately.
      */
-    public static function movementRows(PDO $db):string
+    public static function movementRows(PDO $db,bool $annualJournal=false):string
     {
-        $normal=<<<'SQL'
-            SELECT t.id AS movement_id,t.reversal_of,a.club_id,a.id,a.transaction_id,a.entry_id,a.cents,
+        // Drive the annual journal from the selected dates. Starting with allocations
+        // makes MySQL scan every club movement for each COALESCE match.
+        $join=$annualJournal?'STRAIGHT_JOIN':'JOIN';
+        $index=$annualJournal?'/*+ JOIN_INDEX(a allocations_transaction) */ ':'';
+        $normal=<<<SQL
+            SELECT {$index}t.id AS movement_id,t.reversal_of,a.club_id,a.id,a.transaction_id,a.entry_id,a.cents,
                    a.id AS funding_allocation_id,NULL AS refund_id,NULL AS refund_item_id
-            FROM selected_payments t JOIN finance_allocations a
+            FROM selected_payments t $join finance_allocations a
               ON a.club_id=t.club_id AND a.transaction_id=COALESCE(t.reversal_of,t.id) AND a.voided_at IS NULL
             SQL;
         if(!self::available($db))return $normal;

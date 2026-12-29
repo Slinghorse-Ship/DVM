@@ -978,13 +978,14 @@ final class Finance
         }
         return $ids;
     }
-    private function createEntryLocked(array $data,string $key,?array $admissionActor=null,?bool &$wasCreated=null,bool $freshCharge=false):string
+    private function createEntryLocked(array $data,string $key,?array $admissionActor=null,?bool &$wasCreated=null,bool $freshCharge=false,bool $annualKeyChecked=false):string
     {
             $wasCreated=false;
             $a=$admissionActor??$this->actor(true);if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Formular neu öffnen.');
-            // Tariff replay is resolved by batch or period before generating a private
-            // charge ID. Only caller-supplied keys need the early replay lookup.
-            if(!$freshCharge){
+            // Annual dues already checked this exact key with FOR SHARE NOWAIT.
+            // Keep the early lookup for other callers and the locked winner check
+            // in reserveEntry for every new entry, including fresh tariff charges.
+            if(!$freshCharge&&!$annualKeyChecked){
                 $q=$this->db->prepare('SELECT id FROM finance_entries WHERE club_id=? AND request_key=?');
                 $q->execute([$a['club_id'],$key]);
                 if($id=$q->fetchColumn())return $id;
@@ -1092,7 +1093,7 @@ final class Finance
             }
             if(!$existing&&!$matching&&array_intersect_key($this->declaredPayments($a['club_id'],$year),array_flip($covered)))
                 throw new DomainException('Dieser Beitrag gilt laut Verein als bezahlt. Einen vorhandenen Zahlungseingang direkt in der Bank zuordnen.');
-            if(!$existing){$rate=ContributionRates::all($this->db,$a['club_id'],true)[$f?'family':'single'];$payer=$f?DocumentCatalog::query($this->db,'SELECT * FROM contacts WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$a['club_id'],$f['payer_contact_id']])->fetch():$c;$today=$invoiceDate??$this->businessDay();$entry=$this->createEntryLocked(['kind'=>'contribution','description'=>($f?'Familienbeitrag · '.$f['name']:'Einzelbeitrag · '.$c['name']).' · '.$year,'counterparty'=>$payer['name'],'category'=>'membership','amount'=>self::decimal($rate['amount_cents']),'document_date'=>$today,'due_date'=>$dueDate??self::contributionDueDate($today),'notes'=>json_encode(['year'=>$year,'family'=>$f['id']??null,'payer'=>$payer['id'],'covered_contacts'=>$covered,'contribution_rate'=>$rate],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)],$key,$a);}else{$entry=$existing;}
+            if(!$existing){$rate=ContributionRates::all($this->db,$a['club_id'],true)[$f?'family':'single'];$payer=$f?DocumentCatalog::query($this->db,'SELECT * FROM contacts WHERE club_id=? AND id=? FOR SHARE NOWAIT',[$a['club_id'],$f['payer_contact_id']])->fetch():$c;$today=$invoiceDate??$this->businessDay();$entry=$this->createEntryLocked(['kind'=>'contribution','description'=>($f?'Familienbeitrag · '.$f['name']:'Einzelbeitrag · '.$c['name']).' · '.$year,'counterparty'=>$payer['name'],'category'=>'membership','amount'=>self::decimal($rate['amount_cents']),'document_date'=>$today,'due_date'=>$dueDate??self::contributionDueDate($today),'notes'=>json_encode(['year'=>$year,'family'=>$f['id']??null,'payer'=>$payer['id'],'covered_contacts'=>$covered,'contribution_rate'=>$rate],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)],$key,$a,annualKeyChecked:true);}else{$entry=$existing;}
             PreparedQueries::insertRows($this->db,'INSERT IGNORE INTO member_dues_people',
                 array_map(static fn($person)=>[$a['club_id'],$person,$year,$entry],$covered));
             return $entry;

@@ -16,7 +16,23 @@ function ownContributionRunFailures(PDO $db,callable $check,array $f,array $conf
     $dsn='mysql:host=127.0.0.1;port='.$config['port'].';dbname='.$name.';charset=utf8mb4';$options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false];$caller=new PDO($dsn,$config['username'],$config['password'],$options);$loss=new OwnContributionCommitLoss($dsn,$config['username'],$config['password'],$options);
     $today=ContributionRunInput::today();$input=['data'=>['day'=>$today]];$requests=$f['requests'];$finance=$f['finance'];$deny=$f['deny'];$tables=$f['tables'];$payer=$f['payer'];$club=$f['club'];$actor=$f['actor'];
     try{
-        $payer('own-current-payment');$entry=$finance->createAnnualContribution('own-current-payment',2026,'','2026-01-01');(new ContributionInvoices($db,$actor))->issue($entry);
+        $payer('own-current-payment');
+        // Keep a second reader open across the first writer's commit. Both
+        // the annual check and the counter must see the new winner.
+        $caller->beginTransaction();
+        try{
+            $caller->query('SELECT COUNT(*) FROM finance_entries')->fetchColumn();
+            $entry=$finance->createAnnualContribution('own-current-payment',2026,'','2026-01-01');
+            $entryKey=Db::run($db,'SELECT request_key FROM finance_entries WHERE club_id=? AND id=?',[$club,$entry])->fetchColumn();
+            $beforeWinner=ownOriginalDatabaseHash($db,$tables);
+            $again=(new \Kulturhus\Verein\Finance($caller,$actor))->createAnnualContribution('own-current-payment',2026,'','2026-01-01');
+            $check($again===$entry&&\Kulturhus\Verein\Numbering::reserveEntry($caller,$club,$entryKey)===[0,$entry],
+                'an earlier reader and the locked counter resolve the same annual entry after an independent commit');
+            $caller->commit();
+            $check($beforeWinner===ownOriginalDatabaseHash($db,$tables),
+                'annual replay and counter collision preserve all existing business rows');
+        }finally{if($caller->inTransaction())$caller->rollBack();}
+        (new ContributionInvoices($db,$actor))->issue($entry);
         ownInvoiceQueueChecks($db,$caller,$check,$club,$actor,$entry);
         $caller->beginTransaction();$caller->query('SELECT COUNT(*) FROM finance_allocations')->fetchColumn();$finance->recordPayment($entry,(int)$finance->entry($entry)['version'],$f['account'],'2026-02-01','20.00');$afterPayment=ownOriginalDatabaseHash($db,$tables);
         $partial=false;

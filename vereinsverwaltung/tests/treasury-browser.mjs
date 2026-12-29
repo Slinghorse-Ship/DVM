@@ -27,7 +27,80 @@ async function decide(page,op){
     assert.equal(response.status(),303,'confirmed '+op+' returned '+response.status());
     await page.waitForLoadState('domcontentloaded');
 }
+async function compareJournal(){
+    const results=[];
+    for(const [role,route,client] of [['office',office,43],['auditor',portal,44]]){
+        const page=await session(role,client);
+        const view=page.locator('[data-review-journal]');
+        const rows=view.locator('[data-bank-journal-row]');
+        const account=view.locator('select[name=account]');
+        const snapshots=[];
+        await page.goto(route);
+        assert.equal(await view.getAttribute('data-review-journal'),'submitted');
+        assert.equal(await view.locator('form[method=post],a[href*=quick_match]').count(),0);
+        assert.equal(await view.locator('[data-review-change]').count(),1);
+        assert.equal(await rows.count(),1);
+        assert.match(await rows.innerText(),/20,00/);
+        assert.match(await rows.locator('a').first().innerText(),/Beleg.*20,00/);
+        const original=view.locator('[data-review-original]');
+        assert.equal(await original.count(),1);
+        const download=await page.context().request.get(new URL(await original.getAttribute('href'),page.url()).href);
+        assert.equal(download.status(),200);
+        assert.equal(await download.text(),'Version 1');
+        assert.match(await account.innerText(),/Girokonto.*95,00/);
+        assert.match(await account.innerText(),/Vereinskasse.*10,00/);
+        assert.ok(await page.locator('.treasury').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        snapshots.push(await view.innerText(),await page.locator('#auswertungen').innerText());
+        if(process.env.DVM_REVIEW_CAPTURE)await view.screenshot({path:process.env.DVM_REVIEW_CAPTURE+'/'+role+'-submitted.png'});
+        if(role==='auditor'){
+            const target=await rows.locator('a').first().getAttribute('href');
+            assert.match(target,/^#entry-/);
+            assert.match(await page.locator(target).innerText(),/20,00/);
+            assert.deepEqual(await page.locator('.tr-top select[name=year] option').allTextContents().then(a=>a.map(x=>x.trim().slice(0,4))),['2024']);
+            assert.equal(await page.locator('.treasury form[method=post]').count(),0);
+        }
+        await view.getByText('Aktuelle Umsätze',{exact:true}).click();
+        await page.waitForURL(/journal=current/);
+        assert.equal(await rows.count(),2);
+        assert.equal(await original.count(),2);
+        assert.match(await account.innerText(),/Girokonto.*102,25/);
+        assert.match(await rows.first().innerText(),/Nach Einreichung/);
+        snapshots.push(await view.innerText());
+        if(process.env.DVM_REVIEW_CAPTURE)await view.screenshot({path:process.env.DVM_REVIEW_CAPTURE+'/'+role+'-current.png'});
+        const bank=(await account.locator('option').filter({hasText:'Girokonto'}).getAttribute('value'));
+        await account.selectOption(bank);
+        await view.locator('[name=bank_direction]').selectOption('income');
+        await view.locator('[name=assignment]').selectOption('open');
+        for(const [name,value] of Object.entries({bank_q:'Einreichung',bank_amount:'7,25',bank_from:'2024-11-30',bank_to:'2024-11-30'}))
+            await view.locator('[name='+name+']').fill(value);
+        await view.locator('[data-bank-journal-submit]').click();
+        await page.waitForURL(/bank_amount=/);
+        assert.equal(await rows.count(),1);
+        assert.match(await rows.innerText(),/7,25/);
+        snapshots.push(await view.innerText());
+        await view.getByText('Eingereichte Umsätze',{exact:true}).click();
+        await page.waitForURL(/journal=submitted/);
+        assert.equal(await rows.count(),0);
+        assert.equal(await view.locator('[data-bank-journal-empty]').count(),1);
+        if(role==='auditor'){
+            await page.goto(portal.replace('year=2024','year=2023')+'&journal=current');
+            assert.equal(await view.count(),0);
+            await page.goto(url+'?view=portal&tab=changes');
+            const csrf=await page.locator('input[name=csrf]').first().inputValue();
+            const bankUrl=url+'?view=finance&tab=bank';
+            const denied=await page.context().request.post(bankUrl,{form:{csrf,action:'auto-match',account:bank},maxRedirects:0});
+            assert.equal(denied.status(),403);
+            await page.goto(bankUrl);
+            assert.equal(await page.locator('[data-bank-journal]').count(),0);
+        }
+        results.push(snapshots);
+        await page.context().close();
+    }
+    assert.deepEqual(...results);
+    console.log('PASS treasurer and assigned member share frozen and current Bank & Kasse, filters, receipts, cash, year and read-only boundaries');
+}
 try{
+    await compareJournal();
     const admin=await session('admin',41);
     await admin.goto(office);
     await admin.locator('.treasury [data-balance]').first().fill('3,00');
@@ -92,6 +165,7 @@ try{
     assert.equal((await reviewer.context().request.get(draft)).status(),403);
     await reviewer.reload();
     assert.equal(await reviewer.locator('[data-audit]').count(),0);
+    assert.equal(await reviewer.locator('[data-review-journal]').count(),0);
     await admin.goto(office);
     await decide(admin,'approve');
     await admin.goto(office);

@@ -24,4 +24,5 @@ require __DIR__.'/support/bank-share-domain.php';
 require __DIR__.'/support/bank-share-failures.php';
 require __DIR__.'/support/bank-share-pages.php';
 if(getenv('DVM_BANK_PAYMENT_SHARES_BROWSER')==='1')require __DIR__.'/support/bank-share-browser-fixture.php';
+require __DIR__.'/support/treasury-bank-proof.php';
 echo json_encode(['suite'=>'native-bank-payment-shares','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

@@ -18,8 +18,9 @@ final class Figures
         return $id?PaperAssets::load($this->db,$this->club,$id):null;
     }
 
-    private function accounts(string $from,string $to):array
+    public function accounts(int $year):array
     {
+        $from=$year.'-01-01';$to=$year.'-12-31';
         $sql="SELECT a.id,a.name,a.kind,a.opened_on,a.opening_cents,
             COALESCE(t.before_year,0) prior_amount,COALESCE(t.all_amounts,0) all_amounts
             FROM finance_accounts a LEFT JOIN (
@@ -90,7 +91,7 @@ final class Figures
 
     public function read(int $year):array
     {
-        $from=$year.'-01-01';$to=$year.'-12-31';
+        $to=$year.'-12-31';
         $club=Db::run($this->db,"SELECT COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(s.payload,'$.name')),''),c.name) name,
             JSON_UNQUOTE(JSON_EXTRACT(p.payload,'$.logo')) logo
             FROM clubs c LEFT JOIN club_settings s ON s.club_id=c.id AND s.section='club'
@@ -98,7 +99,7 @@ final class Figures
         $name=$club['name'];
         $logo=$club['logo']?PaperAssets::logoDigest($this->db,$this->club,$club['logo']):null;
         $totals=(new FinanceReports($this->db,$this->actor))->treasuryTotals($year);
-        $accounts=$this->accounts($from,$to);
+        $accounts=$this->accounts($year);
         $lines=$this->categories($year,$totals);
         $open=$this->outstanding($to);
         return compact('name','year','logo','accounts','totals','lines','open');

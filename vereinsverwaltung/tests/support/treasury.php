@@ -53,7 +53,7 @@ final class TreasuryReviewRace extends PDOStatement
         SELECT id,club_id,id,id,'aktiv','2020-01-01' FROM contacts WHERE club_id='cash-club' AND id LIKE 'extra-%'");
     $stats=static fn()=>$db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_select','Bytes_sent','Handler_read_next','Handler_read_rnd_next')")->fetchAll(PDO::FETCH_KEY_PAIR);
     $prior=['source_hash'=>$office->page(2024)['source_hash'],'first'=>'auditor','second'=>'cash-member',
-        'actual_'.$bank=>'95','place'=>'Musterort','plan_next_income'=>'55'];
+        'actual_'.$bank=>'95','actual_'.$cash=>'10','place'=>'Musterort','plan_next_income'=>'55'];
     $no(fn()=>$office->change(2024,['second'=>'auditor']+$action('submit',0)+$prior),'same examiner cannot sign twice');
     $db->exec("INSERT INTO admission_board VALUES ('cash-club','cash-member','Schriftwart',1,1)");
     $no(fn()=>$office->change(2024,$action('submit',0)+$prior),'board change after opening the draft prevents submission');
@@ -333,4 +333,62 @@ final class TreasuryReviewRace extends PDOStatement
          INSERT INTO settings_revisions VALUES('cash-club','paper',1,JSON_OBJECT('signature','$assetId'),'cash-admin','2025-01-01')");
     $no(fn()=>$office->page(2025),'historic board signature cannot enter the report as a logo');
     $db->exec("DELETE FROM club_settings WHERE club_id='cash-club' AND section='paper'");
+})();
+
+
+(static function()use($db,$key,$check){
+    $db->exec("INSERT INTO clubs VALUES('later-club','Testverein');
+        INSERT INTO contacts(id,club_id,kind,name) VALUES ('later-contact','later-club','person','Prüfperson');
+        INSERT INTO actors(id,club_id,role,is_superuser,contact_id) VALUES('later-admin','later-club','member',1,NULL),
+        ('later-office','later-club','treasurer',0,NULL),
+        ('later-auditor','later-club','member',0,'later-contact');
+        INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on) VALUES
+        ('later-check','later-club','later-contact','201','aktiv','2020-01-01')");
+    $office=new Books($db,'later-office');
+    $auditor=new Books($db,'later-auditor',true);
+    $f=new Finance($db,'later-office');
+    $cash=$f->createAccount('Vereinskasse','cash','10','2024-01-01');
+    $bank=$f->createAccount('Girokonto','offline','75','2024-01-01');
+    $entry=$f->createEntry(['kind'=>'income','description'=>'Intern','counterparty'=>'Zahlende Person','amount'=>'20','category'=>'culture','document_date'=>'2024-01-10','due_date'=>'2024-01-10'],$key());
+    $f->recordPayment($entry,1,$bank,'2024-01-10');
+    $db->exec("INSERT INTO document_folders(club_id,id,name,scope) VALUES ('later-club','folder','Originale','finance');
+        INSERT INTO documents(club_id,id,folder_id,title,kind,document_date,scopes,origin,created_at)
+            VALUES ('later-club','original','folder','Beleg','receipt','2024-01-10',JSON_ARRAY('finance'),'upload',NOW());
+        INSERT INTO document_files VALUES ('later-club','original',1,'Original.pdf','application/pdf','Version 1',SHA2('Version 1',256),NOW(),NULL,'{}')");
+    $db->prepare("INSERT INTO document_links VALUES ('later-club','original','entry',?)")->execute([$entry]);
+    $office->change(2024,['source_hash'=>$office->page(2024)['source_hash'],'first'=>'later-auditor','actual_'.$bank=>'95','actual_'.$cash=>'10','place'=>'Musterort','plan_next_income'=>'55','decision'=>'submit','version'=>'0','confirm'=>'1']);
+    $original=$office->page(2024)['data'];
+    $new=$f->createTransaction(['account'=>$bank,'booked_on'=>'2024-11-30','direction'=>'income','amount'=>'7.25','description'=>'Nach Einreichung'],$key());
+    $db->exec("INSERT INTO document_files VALUES ('later-club','original',2,'Original.pdf','application/pdf','Version 2',SHA2('Version 2',256),NOW(),NULL,'{}')");
+    $a=$auditor->workspace(2024,'1');
+    $o=$office->workspace(2024,'1');
+    $check($a['journal']===$o['journal']&&$a['page']['data']===$original&&$o['page']['data']===$original
+        &&$original['source']['accounts'][$bank]['end']===9500,'both roles retain the same submitted 95 euro account and original');
+    $frozen=$a['journal']['submitted'];$live=$a['journal']['current'];
+    $historic=$frozen;
+    unset($historic[0]['source'],$historic[0]['bank_proved_cents']);
+    $check(!\Kulturhus\Native\Treasury\Journal::changed($historic,$frozen)
+        &&\Kulturhus\Native\Treasury\Journal::changed($historic,$live),
+        'missing historical proof is unknown while a later payment is a change');
+    $changedProof=$frozen;
+    $changedProof[0]['bank_proved_cents']=1000;
+    $changedProof[0]['source']='bank_partial_reconciled';
+    $check(\Kulturhus\Native\Treasury\Journal::changed($frozen,$changedProof)
+        &&!\Kulturhus\Native\Treasury\Journal::changed($historic,$changedProof),
+        'only a saved bank proof establishes a later proof change');
+    $check(count($frozen)===1&&$frozen[0]['receipts'][0]['id']===$entry&&$frozen[0]['receipts'][0]['paid']===2000
+        &&count($live)===2&&$live[1]['id']===$new&&$live[1]['cents']===725,'later payment only in current ledger, submitted receipt retained');
+    $check(array_column($frozen[0]['receipts'][0]['originals'],'revision')===[1]
+        &&array_column($live[0]['receipts'][0]['originals'],'revision')===[1,2]
+        &&$auditor->evidence(2024,'original:1')['bytes']==='Version 1','original receipt version pinned despite later upload');
+    $select=static fn($rows,$filters)=>\Kulturhus\Native\Treasury\Journal::filter($rows,$original['source']['accounts'],2024,$filters);
+    $query=['account'=>$bank,'bank_amount'=>'7,25','bank_direction'=>'income','assignment'=>'open','bank_q'=>'Einreichung','bank_from'=>'2024-11-30','bank_to'=>'2024-11-30'];
+    $check($select($live,$query)['total']===1&&$select($frozen,$query)['total']===0,'account date direction amount search and status use selected basis');
+    foreach([['account'=>'other'],['bank_from'=>'0'],['bank_from'=>'2023-01-01'],['bank_to'=>'2025-01-01'],['assignment'=>['open']]] as $bad){
+        try{$select($live,$bad);throw new RuntimeException('Invalid filter accepted');}catch(DomainException){$check(true,'reject outside or malformed review filter');}
+    }
+    $check(!isset(Report::member($original)['journal']),'no payment journal in the member presentation');
+    $invalid=$original;$invalid['journal'].='A';
+    try{\Kulturhus\Native\Treasury\Journal::submitted($invalid);throw new RuntimeException('Invalid basis accepted');}
+    catch(DomainException){$check(true,'journal bound by original review digest');}
 })();

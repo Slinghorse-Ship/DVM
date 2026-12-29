@@ -33,8 +33,8 @@ trait PaymentMatching
 
     private function bankProofRows(array $rows,string $club,bool $current=false):array
     {
-        if(!$rows||!array_key_exists('recorded_source',$rows[0]))return $rows;$out=[];
-        foreach(array_chunk($rows,200)as$page){$proofs=BankEvidence::proofs($this->db,$club,array_column($page,'id'),$current);foreach($page as$row)$out[]=array_replace($row,BankEvidence::describe($row,$proofs[$row['id']]??[]));}return $out;
+        if(!$rows||!array_key_exists('recorded_source',$rows[0]))return $rows;
+        return BankEvidence::annotate($this->db,$club,$rows,$current);
     }
 
     public static function decimal(int $cents):string

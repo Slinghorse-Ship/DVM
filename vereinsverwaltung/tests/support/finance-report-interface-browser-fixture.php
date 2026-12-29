@@ -18,6 +18,17 @@ $db->exec("INSERT INTO pos_sales WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SE
     INSERT INTO pos_closings VALUES ('own-list-club','page-shift','own-list-admin',30300,30300,0,'',NULL,'{}','2024-01-02 12:00:00')");
 $fixture=ownFreeListInterfaceBrowser($db,['profiles'=>$profiles,'account'=>$bank,'foreign_account'=>$foreignBank]);$privateKeys=[];foreach(['auth','private']as$reportKey)$privateKeys[$reportKey]=hash_file('sha256',$fixture['input']['root'].'/'.$reportKey.'.key');
 try{
+    $auth=\Kulturhus\Native\Auth\Runtime::service($db);
+    $authority=(new \Kulturhus\Native\Integration\ManagerBridge($db,'later-admin','native',static fn()=>null))->access();
+    foreach(['office','auditor'] as $role){
+        $actor='later-'.$role;
+        $email=$actor.'@example.invalid';
+        $bridge=new \Kulturhus\Native\Integration\ManagerBridge($db,$actor,'native',static fn()=>null);
+        $bridge->access();
+        $invite=$auth->createInvitation($authority,$bridge->nativeActorId(),$email);
+        $auth->acceptInvitation($invite['token'],$fixture['input']['password']);
+        $fixture['input']['accounts'][$role]=compact('actor','email');
+    }
     $treasuryProcess=proc_open(['node',dirname(__DIR__).'/treasury-browser.mjs'],[0=>['pipe','r'],1=>STDOUT,2=>STDERR],$pipes);
     fwrite($pipes[0],json_encode($fixture['input'],JSON_THROW_ON_ERROR));fclose($pipes[0]);
     if(proc_close($treasuryProcess)!==0)throw new RuntimeException('Kassenbericht browser workflow failed.');

@@ -20,6 +20,15 @@
 4. Jede Prüfperson übergibt ihren schriftlichen Bericht der Finanzverwaltung des Vereins. Öffne den Kassenbericht unter **Finanzen → Auswertungen → Kassenbericht & Kassenprüfung**. Trage unter **Stand der Prüfung** den Bericht bei der richtigen Person ein, bestätige den Erhalt und wähle **Prüfbericht erfassen**. Damit endet der Prüfzugang dieser Person. Nach der Erfassung aller Prüfberichte kannst du die Freigabe vorbereiten. Bei Änderungen am geprüften Stand ist eine erneute Prüfung nötig.
 5. Der bestätigte Kassenwart mit Finanz-Schreibrecht oder die zentrale Vereinsverwaltung bestätigt den geprüften Bericht elektronisch im eigenen Zugang. DVM speichert Name, Zeitpunkt, Prüfstand und die PDF-Fassungen. Die Bestätigung ist eine einfache elektronische Erklärung. Besondere Unterschriftsanforderungen eurer Satzung bitte gesondert beachten. Die Entlastung des Vorstands bleibt ein eigener Beschluss der Versammlung.
 
+## Umsätze und Originalbelege vergleichen
+
+Während der Prüfung sehen die Finanzverwaltung und die zugewiesenen Prüfpersonen im Kassenbericht den Abschnitt **Bank & Kasse**. Dort stehen zwei Ansichten zur Auswahl.
+
+- **Eingereichte Umsätze** zeigt den Stand bei der Übergabe zur Prüfung. Öffne den Beleg zur Zahlung. Über **Original · Version** gelangst du zur damaligen Datei, sofern sie weiterhin verfügbar ist. Eine später hochgeladene Version ersetzt diese Datei in der eingereichten Ansicht nicht.
+- **Aktuelle Umsätze** zeigt den heutigen Stand. Prüfe bei einem Änderungshinweis beide Ansichten. Die Suche und die Filter helfen beim Vergleich einzelner Zahlungen. Über **Belege und Nachweise** erreichst du die aktuellen Unterlagen.
+
+Für ältere Prüfaufträge ohne gespeicherte Umsatzliste gibt es keinen rückwirkend erzeugten Einreichungsstand. Die Prüfpersonen behalten in beiden Ansichten reinen Lesezugriff.
+
 ## Vortragen und veröffentlichen
 
 **Präsentation öffnen** zeigt die Zahlen ohne Kontonamen, Einzelbelege, Personennamen und interne Notizen. Mit den Pfeiltasten oder **Weiter** und **Zurück** wechselst du die Folie. Ohne JavaScript erscheinen alle Abschnitte untereinander.

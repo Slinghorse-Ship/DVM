@@ -140,7 +140,7 @@ final class Books
         if(!$this->portal)return Db::run($this->db,'SELECT period,state FROM treasury_years WHERE club_id=? ORDER BY period DESC',
             [$this->club])->fetchAll(PDO::FETCH_KEY_PAIR);
         $years=[];
-        $rows=Db::run($this->db,"SELECT period,state,IF(state='review',draft,NULL) draft FROM treasury_years
+        $rows=Db::run($this->db,"SELECT period,state,IF(state='review',JSON_REMOVE(draft,'$.journal'),NULL) draft FROM treasury_years
             WHERE club_id=? AND (published IS NOT NULL OR (state='review' AND JSON_CONTAINS(draft,JSON_QUOTE(?),'$.input.auditors')))
             ORDER BY period DESC",[$this->club,$this->actor]);
         foreach($rows as$row){
@@ -162,16 +162,38 @@ final class Books
     }
 
     /** Choose the year and read the report under the same rights and membership snapshot. */
-    public function workspace(?int $year):?array
+    public function workspace(?int $year,?string $receiptPage=null):?array
     {
-        return Db::read($this->db,function()use($year){
+        return Db::read($this->db,function()use($year,$receiptPage){
             $actor=$this->access();
             $years=$this->visibleYears($actor);
             if($this->portal&&!$years)return null;
             $year??=$this->portal?(int)array_key_first($years):(int)Finance::today()-1;
             $page=$this->snapshot($year,$actor,false);
-            return compact('years','year','page');
+            $audit=$journal=null;
+            if($receiptPage!==null&&$page['state']==='review'&&($this->portal||self::journalAllowed($actor))){
+                $evidence=new Evidence($this->db,$this->club,$year);
+                if($this->portal)$audit=$evidence->listing($receiptPage);
+                if(isset($page['data']['journal'])){
+                    $live=$audit??$evidence->movements();
+                    $current=Journal::capture($live);
+                    $submitted=Journal::submitted($page['data']);
+                    $accounts=$this->portal?$this->figures->accounts($year):$page['liveAccounts'];
+                    unset($page['liveAccounts']);
+                    $available=[];
+                    foreach($live['files'] as $entry=>$files)foreach($files as $file)
+                        $available[$entry][$file['id']][$file['revision']]=$file['sha256'];
+                    $journal=compact('submitted','current','accounts','available');
+                }
+            }
+            return compact('years','year','page','audit','journal');
         });
+    }
+
+    private static function journalAllowed(array $actor):bool
+    {
+        return MenuRights::allows($actor,['view'=>'finance','tab'=>'bank'])
+            &&MenuRights::allows($actor,['view'=>'finance','tab'=>'receipts']);
     }
 
     public function page(int $year):array
@@ -197,6 +219,7 @@ final class Books
                 throw new DomainException('Keine Freigabe für dieses Jahr.',403);
             return ['state'=>'published','data'=>Report::member($approved),'version'=>$row['published'],'portal'=>true];
         }
+        if(!self::journalAllowed($a))unset($d['journal']);
         $write=$a['finance_access']==='write'&&MenuRights::allows($a,self::OFFICE,true);
         $previous=$this->edition($year-1);
         $live=Database::withTableCache($this->db,fn()=>$this->live($year,$previous));
@@ -210,7 +233,7 @@ final class Books
         $row['data']=$d;
         $editions=Db::run($this->db,'SELECT edition,original_hash FROM treasury_editions WHERE club_id=? AND period=? ORDER BY edition DESC',
             [$this->club,$year])->fetchAll(PDO::FETCH_KEY_PAIR);
-        return $row+['portal'=>false,'changed'=>$changed,'write'=>$write,'editions'=>$editions,
+        return $row+['portal'=>false,'liveAccounts'=>$live['accounts'],'changed'=>$changed,'write'=>$write,'editions'=>$editions,
             'people'=>$write&&$row['state']==='draft'?$this->candidates($a):[],
             'signer'=>$write&&$row['state']!=='draft'?$this->signer($a):null,'source_hash'=>$hash];
     }
@@ -240,10 +263,7 @@ final class Books
 
     private function checkReady(array $d,array $signer):void
     {
-        $basis=$d;
-        unset($basis['basis']);
-        $basis['checks']=[];
-        if(!hash_equals($d['basis'],Report::hash($basis)))throw new DomainException('Der vorgelegte Prüfstand hat sich geändert.');
+        Journal::verify($d);
         if(Report::issues($d['source'],$d['input']))throw new DomainException('Bitte alle offenen Punkte vor der Freigabe klären.');
         $auditors=$d['input']['auditors'];
         $members=array_column($this->members($this->club,$auditors),null,'id');
@@ -360,6 +380,8 @@ final class Books
                         $until=self::instant($post,'audit_until',$from+7*86400);
                         if($until<=$from||$until<=time())throw new DomainException('Prüfzeitraum prüfen.');
                         $data+=compact('from','until');
+                        $facts=(new Evidence($this->db,$this->club,$year))->movements();
+                        $data['journal']=Journal::pack(Journal::capture($facts));
                         $state='review';
                         $data['basis']=Report::hash($data);
                     }
@@ -378,6 +400,7 @@ final class Books
                 }
             }
             $json=Report::json($data);$next=$version+1;
+            if(strlen($json)>16777215)throw new DomainException('Der Kassenbericht ist zu groß. Bitte die Vereinsverwaltung informieren.');
             if($version===0)Db::run($this->db,'INSERT INTO treasury_years VALUES(?,?,?,?,?,?)',[$this->club,$year,$next,$state,$json,$published]);
             else Db::run($this->db,'UPDATE treasury_years SET version=?,state=?,draft=?,published=? WHERE club_id=? AND period=? AND version=?',
                 [$next,$state,$json,$published,$this->club,$year,$version]);
