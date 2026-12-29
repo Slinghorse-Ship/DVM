@@ -41,6 +41,25 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
             AND contact_id BETWEEN 'bulk-012' AND 'bulk-258'");
         $review=$requests->prepare($input);
         $check(count($review['plan']['annual_candidates'])===12,'twelve annual payers include one family');
+        $source=$review['source']['rates'];
+        $check(array_column($source,'membership_type')===['family','single'],'ordered raw family and individual rates are part of the review');
+        $byType=array_column($source,null,'membership_type');
+        $catalog=$db->prepare("UPDATE settings_catalog SET payload=JSON_SET(payload,'$.amount','137.29'),version=version+1 WHERE club_id=? AND id=?");
+        $catalog->execute([$club,$byType['family']['id']]);
+        $stale=false;
+        try{$requests->accept($input,bin2hex(random_bytes(16)),$review['hash'],true);}
+        catch(DomainException $e){if($e->getCode()!==409)throw $e;$stale=true;}
+        $check($stale&&!(int)$db->query("SELECT COUNT(*) FROM finance_entries WHERE club_id='$club'")->fetchColumn(),
+            'a changed family rate invalidates review before any invoice');
+        $review=$requests->prepare($input);
+        $byType=array_column($review['source']['rates'],null,'membership_type');
+        $db->exec('SAVEPOINT test_inactive_rate');
+        $db->prepare('UPDATE settings_catalog SET active=0 WHERE club_id=? AND id=?')->execute([$club,$byType['single']['id']]);
+        $inactive=false;
+        try{$requests->accept($input,bin2hex(random_bytes(16)),$review['hash'],true);}
+        catch(DomainException $e){$inactive=str_contains($e->getMessage(),'aktiv sein');}
+        $db->exec('ROLLBACK TO SAVEPOINT test_inactive_rate');
+        $check($inactive,'inactive linked price still fails full validation');
         $key=bin2hex(random_bytes(16));
         $before=$counter();
         $accepted=$requests->accept($input,$key,$review['hash'],true);
@@ -49,7 +68,23 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
         $check($result['created']===12&&$result['queued']===12&&!$result['errors']
             &&count($result['contributions'])===12&&count($result['deliveries'])===12,
             'all twelve fresh annual invoices retain their proofs and delivery orders');
-        $check($selects>0&&$selects<=368,'annual approval including family, proofs and queue stays within 368 selects');
+        $check($selects>0&&$selects<=356,'annual approval including family, proofs and queue stays within 356 selects');
+        $check($accepted['review']['hash']===$review['hash']&&$accepted['review']['source']['rates']===$review['source']['rates'],
+            'acceptance retains original rate order payloads and review hash');
+        $kinds=['family'=>0,'single'=>0];
+        foreach($db->query("SELECT amount_cents,notes FROM finance_entries WHERE club_id='$club'") as $entry){
+            $notes=json_decode($entry['notes'],true,32,JSON_THROW_ON_ERROR);
+            $type=$notes['family']?'family':'single';
+            ++$kinds[$type];
+            $raw=$byType[$type];
+            $cents=$type==='family'?13729:\Kulturhus\Verein\Finance::cents(json_decode($raw['payload'],true,32,JSON_THROW_ON_ERROR)['amount']);
+            $check((int)$entry['amount_cents']===$cents&&$notes['contribution_rate']===['id'=>$raw['id'],'version'=>(int)$raw['version'],'amount_cents'=>$cents],
+                'annual entry retains reviewed rate identity version and cents for '.$type);
+        }
+        $check($kinds===['family'=>1,'single'=>11],'eleven individual rates and one family rate');
+        $expired=false;
+        try{$requests->ratesFor($db,$club,$actor);}catch(LogicException){$expired=true;}
+        $check($expired&&$db->inTransaction(),'manual rate scope ends even inside a longer caller transaction');
         $check($requests->accept($input,$key,$review['hash'],true)===$accepted,
             'lost response returns the identical twelve original invoices and orders');
         $check((int)$db->query("SELECT COUNT(DISTINCT entry_id) FROM member_dues_people WHERE club_id='$club'

@@ -9,8 +9,14 @@ final class ContributionRates
     public static function all(PDO $db,string $club,bool $current=false):array
     {
         $q=$db->prepare('SELECT r.membership_type,c.id,c.payload,c.version,c.active FROM membership_contribution_rates r JOIN settings_catalog c ON c.club_id=r.club_id AND c.id=r.catalog_id WHERE r.club_id=?'.($current?' FOR SHARE NOWAIT':''));
-        $q->execute([$club]);$rates=[];
-        foreach($q as $row){$data=json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);self::validate($data,(bool)$row['active']);$rates[$row['membership_type']]=['id'=>$row['id'],'version'=>(int)$row['version'],'amount_cents'=>Finance::cents($data['amount'])];}
+        $q->execute([$club]);
+        return self::validated($q);
+    }
+    /** Keep the raw review rows intact. Both readers must validate the same projection. */
+    public static function validated(iterable $rows):array
+    {
+        $rates=[];
+        foreach($rows as $row){$data=json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);self::validate($data,(bool)$row['active']);$rates[$row['membership_type']]=['id'=>$row['id'],'version'=>(int)$row['version'],'amount_cents'=>Finance::cents($data['amount'])];}
         if(!isset($rates['single'],$rates['family']))throw new DomainException('Mitgliedsbeiträge sind noch nicht eingerichtet.');
         return $rates;
     }

@@ -9,7 +9,7 @@ use Kulturhus\Verein\Infrastructure\Database\Transactions;
 /** Read-only prices from an owned assignment and the currently selected tariff. */
 final class CatalogPricing
 {
-    public function __construct(private PDO $db,private string $actorId){}
+    public function __construct(private PDO $db,private string $actorId,private ?Finance $schedule=null){}
 
     public function quote(string $assignmentId,string $day,string $mode='full',?string $priceDay=null,bool $lock=false):array
     {
@@ -29,7 +29,7 @@ final class CatalogPricing
         SettingsSchema::date($day);
         // context() checks finance and member access before reading any price inputs.
         // Recheck the current actor against that same assignment just before returning.
-        $context=(new AssignmentPrices($this->db,$this->actorId))->context($assignmentId,$lock,withPrice:true);
+        $context=(new AssignmentPrices($this->db,$this->actorId,$this->schedule))->context($assignmentId,$lock,withPrice:true);
         $assignment=$context['assignment'];$catalog=$context['catalog'];$contact=$context['contact'];
         if(!(int)$catalog['active'])throw new DomainException('Aktiven Tarif auswählen.');
         $suffix=$lock?' FOR UPDATE NOWAIT':' FOR SHARE NOWAIT';

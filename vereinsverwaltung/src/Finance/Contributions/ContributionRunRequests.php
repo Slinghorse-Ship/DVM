@@ -6,7 +6,7 @@ use DateTimeZone;
 use DomainException;
 use PDO;
 use Kulturhus\Native\Shared\Db;
-use Kulturhus\Verein\{Database,PaymentFunding,Permissions,Finance,ContributionReminders,ContributionInvoices};
+use Kulturhus\Verein\{Database,PaymentFunding,Permissions,Finance,ContributionReminders,ContributionInvoices,ContributionRates};
 use Kulturhus\Verein\Infrastructure\Database\{PreparedQueries,Transactions};
 
 /** A deliberate scheduling decision; no transport, payment or inferred delivery. */
@@ -119,6 +119,32 @@ final class ContributionRunRequests
             return compact('review','current');
         });
     }
+    private ?array $lockedRates=null;
+
+    /** Only this approval can supply prices to its own invoice loop. */
+    public function ratesFor(PDO $db,string $club,string $actorId):array
+    {
+        if($this->lockedRates===null||$this->db!==$db||!$db->inTransaction()
+            ||$this->actorId!==$actorId||$this->lockedRates['club']!==$club){
+            throw new \LogicException('Annual rates outside the current approval');
+        }
+        return $this->lockedRates['rates'];
+    }
+
+    private function schedule(string $club,string $day,array $review):array
+    {
+        $reminders=new ContributionReminders($this->db,$this->actorId);
+        // source() locked both tables before the review hash was checked.
+        // Keep existing-only runs independent of today's rates.
+        if(!in_array('',array_column($review['plan']['annual_candidates'],'entry_id'),true)){
+            return $reminders->run($day,true,null,ContributionRunInput::today());
+        }
+        $scope=new self($this->db,$this->actorId);
+        $scope->lockedRates=['club'=>$club,'rates'=>ContributionRates::validated($review['source']['rates'])];
+        try{return $reminders->run($day,true,null,ContributionRunInput::today(),$scope);}
+        finally{$scope->lockedRates=null;}
+    }
+
     public function accept(array $raw,string $key,string $reviewHash,bool $approved):array
     {
         $input=ContributionRunInput::capture($raw);
@@ -132,7 +158,7 @@ final class ContributionRunRequests
             if($old){if($old['section']!==self::SECTION||$old['actor_id']!==$actor['id']||$old['input_json']!==$json||!hash_equals($old['input_sha256'],$inputHash))throw new DomainException('Diese Beitragslaufkennung gehört zu anderen ursprünglichen Angaben.',409);$first=$this->decode($old);if(!hash_equals($first['review']['hash'],$reviewHash))throw new DomainException('Diese Beitragslaufkennung gehört zu einer anderen ursprünglichen Prüfung.',409);return $first;}
             $this->actor(true);$review=$this->prepare($input);if(!hash_equals($review['hash'],$reviewHash))throw new DomainException('Beiträge, Zahlung oder Versandgrundlage geändert. Ganzen Beitragslauf erneut prüfen.',409);
             $day=$review['normalized']['day'];$year=(int)substr($day,0,4);$previous=Db::run($this->db,'SELECT id FROM contribution_deliveries WHERE club_id=? AND year=? AND scheduled_for=? ORDER BY id FOR SHARE NOWAIT',[$club,$year,$day])->fetchAll(PDO::FETCH_COLUMN);
-            $execute=fn()=>(new ContributionReminders($this->db,$this->actorId))->run($day,true,null,ContributionRunInput::today());
+            $execute=fn()=>$this->schedule($club,$day,$review);
             // Only share table metadata within this manual approval. On legacy or partial
             // installations retain the original checks and per-recipient error handling.
             $run=null;

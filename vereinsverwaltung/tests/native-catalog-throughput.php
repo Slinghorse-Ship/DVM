@@ -93,6 +93,7 @@ checkCatalog($timing['Com_select']<=278,'new receipts register their document so
 checkCatalog($timing['Com_select']<=254,'one club lock and one initial worker authorization per attempt');
 checkCatalog($timing['Com_select']<=242,'read optional assignment prices with the locked tariff context');
 checkCatalog($timing['Com_select']<=230,'check fresh charge IDs once under the receipt counter lock');
+checkCatalog($timing['Com_select']<=206,'use the locked worker for both inner quote checks without caching across receipts');
 checkCatalog((int)$db->query("SELECT COUNT(*) FROM native_catalog_charges c JOIN finance_entries e
     ON c.club_id=e.club_id AND c.entry_id=e.id JOIN native_catalog_automation_runs r
     ON r.club_id=c.club_id AND r.assignment_id=c.assignment_id AND r.entry_id=e.id

@@ -28,8 +28,19 @@ try{
     const currentPicker=compose(p).locator('[type=file]');
     await currentPicker.setInputFiles(js?[f.root+'/large-phone.jpg',f.root+'/source.png',f.root+'/own-camera.heic',f.root+'/own-camera.dng',f.root+'/source.txt']:[f.root+'/source.png',f.root+'/source.txt']);
     if(js){
-      await p.waitForFunction(()=>{const el=document.querySelector('[data-chat-compose] input[type=file]');return !el.disabled&&el.files.length===5&&[...el.files].every(f=>!['heic','dng'].includes(f.name.split('.').pop().toLowerCase()));},null,{timeout:90000});
-      check((await compose(p).locator('[data-chat-file-count]').innerText()).includes('5 ausgewählt'),'real converted raster/HEIC/RAW selection shows its complete file count');
+      await p.waitForFunction(()=>{
+        const el=document.querySelector('[data-chat-compose] input[type=file]');
+        return !el.disabled&&el.files.length===5;
+      });
+      const selection=await currentPicker.evaluate(async el=>{
+        const photo=await createImageBitmap(el.files[0]);
+        const size=[photo.width,photo.height];photo.close();
+        return {size,names:[...el.files].map(file=>file.name)};
+      });
+      check(selection.size.join('x')==='2000x1500','large phone photo fits the actual chat image limit');
+      check(selection.names.join('|')==='large-phone.jpg|source.png|own-camera.heic|own-camera.dng|source.txt',
+        'ordered camera originals reach server conversion alongside resized raster and ordinary files');
+      check((await compose(p).locator('[data-chat-file-count]').innerText()).includes('5 ausgewählt'),'real mixed raster/HEIC/RAW selection shows its complete file count');
       check(await compose(p).locator('[data-chat-file-selection] li').count()===5,'actual compact selection keeps five independent original filenames');
     }
     let originalBody=null,headers=null;
@@ -52,7 +63,7 @@ try{
     if(mode==='native'&&js){
       await p.waitForFunction(()=>document.querySelector('#notice')?.classList.contains('error'));
       check(await compose(p).locator('[name=body]').inputValue()===body&&await compose(p).locator('[name=request_key]').inputValue()===key,'actual lost accepted multipart acknowledgement retains personal text and original send key');
-      check(await currentPicker.evaluate(el=>el.files.length)===5,'actual network error retains all converted files for exact original retry');
+      check(await currentPicker.evaluate(el=>el.files.length)===5,'actual network error retains all five selected files for exact original retry');
       const replay=await c.request.post(url(mode,account),{data:originalBody,headers});
       check(replay.status()===200,'actual exact multipart HTTP replay confirms the same accepted original without duplicate send');
       await p.goto(url(mode,account));

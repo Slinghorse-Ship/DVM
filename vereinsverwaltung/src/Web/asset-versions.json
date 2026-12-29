@@ -288,7 +288,7 @@
   "public/photo-editor.css": "693d61188545bb85",
   "public/photo-editor.js": "9dd7a4967e8116a0",
   "public/photo-import.css": "a5643220b134b560",
-  "public/photo-import.js": "880af98d03b7f075",
+  "public/photo-import.js": "9efe0cb839a266a4",
   "public/photo-library.js": "bf14ea7a9c47837d",
   "public/pos.css": "3efe61bacc90bf8f",
   "public/pos.js": "b4d9f06db8fe735e",
@@ -360,5 +360,5 @@
   "resources/reel-aac/native-aac-worker.js": "10faec5e246aa1e0",
   "tests/dialogs-ui.js": "a3f4f5bad5edec2d",
   "tests/document-deletion-ui.js": "831713cc85467fad",
-  "@website": "6eadb597ce64a51e53783da93a773743422b19223f27b881a8d37a7660e88aa1"
+  "@website": "bf869655fc8af6aa665fff5fea75a41afec4ff21af04593eb2d609b7306e1f32"
 }

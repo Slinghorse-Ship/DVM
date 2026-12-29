@@ -1,6 +1,7 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
 use DomainException;
+use Kulturhus\Verein\Finance\Contributions\ContributionRunRequests;
 use PDO;
 use Kulturhus\Verein\Finance\Contributions\ContributionMailPolicy;
 
@@ -360,7 +361,7 @@ final class ContributionReminders
             throw $failure;
         }
     }
-    public function run(string $today,bool $execute=false,?int $grant=null,?string $invoiceDay=null):array
+    public function run(string $today,bool $execute=false,?int $grant=null,?string $invoiceDay=null,?ContributionRunRequests $approval=null):array
     {
         $preview=$this->preview($today);$preview+=['executed'=>false,'created'=>0,'queued'=>0,'errors'=>[]];if(!$execute)return $preview;$a=$this->actor(true);$preview['executed']=true;
         if($grant!==null&&!(new ContributionMailPolicy($this->db,$this->actorId))->automaticAllowed($grant))throw new DomainException('FinTS-Freigabe nicht mehr gültig.');
@@ -371,7 +372,7 @@ final class ContributionReminders
             try{
                 foreach($preview['annual_candidates'] as $person){
                     try{
-                        $entry=$finance->createAnnualContribution($person['contact_id'],(int)$person['year'],$person['family_id'],$invoiceDay??$today);
+                        $entry=$finance->createAnnualContribution($person['contact_id'],(int)$person['year'],$person['family_id'],$invoiceDay??$today,$approval);
                         if($person['entry_id']==='')++$preview['created'];
                         $invoices->issueForQueue($entry);
                         if($this->queue($entry,'invoice',$today,$grant)!==null)++$preview['queued'];

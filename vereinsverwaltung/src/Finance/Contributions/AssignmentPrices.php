@@ -7,10 +7,10 @@ use Kulturhus\Verein\Infrastructure\Database\Transactions;
 /** Optional original per-assignment gross prices; global tariffs and invoices stay unchanged. */
 final class AssignmentPrices
 {
-    public function __construct(private PDO $db,private string $actorId){}
+    public function __construct(private PDO $db,private string $actorId,private ?Finance $schedule=null){}
     private function actor(bool $write=false,bool $forQuote=false):array
     {
-        $a=Permissions::actor($this->db,$this->actorId);
+        $a=$this->schedule?->scheduledReviewer($this->db,$this->actorId)??Permissions::actor($this->db,$this->actorId);
         if(!in_array($a['finance_access'],$write?['write']:['read','write'],true)||$a['members_access']==='none')throw new DomainException($forQuote
             ?'Finanz- und Mitgliederleserechte für den persönlichen Tarifpreis erforderlich.'
             :'Finanz- und Mitgliederberechtigung für persönliche Tarifpreise erforderlich.');

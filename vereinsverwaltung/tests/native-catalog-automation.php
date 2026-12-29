@@ -7,7 +7,7 @@ Kulturhus\Native\Installer\SchemaRegistry::install($db);$n=0;$check=static funct
 Db::run($db,"INSERT INTO clubs VALUES('own-catalog-a','Own automatic A'),('own-catalog-b','Own automatic B')");foreach(['own-price-admin'=>'own-catalog-a','own-price-other'=>'own-catalog-b','own-auto-worker'=>'own-catalog-a']as$actor=>$club)Db::run($db,"INSERT INTO actors(id,club_id,role,is_superuser) VALUES(?,?,'members',1)",[$actor,$club]);Database::ensureContributionRates($db);
 $settings=new Settings($db,'own-price-admin');$registry=new Registry($db,'own-price-admin');$auto=new CatalogBillingAutomation($db,'own-price-admin');$finance=new Finance($db,'own-price-admin');$today=CatalogBillingAutomation::today();$future=(new DateTimeImmutable($today))->modify('+2 days')->format('Y-m-d');
 $person=$registry->saveContact(null,0,'person','Own automatic person','own-auto@example.invalid','Own original address',['birthday'=>'2000-10-14']);$member=$registry->addMembership($person,'','aktiv','2020-01-01',false);
-$make=static function(string $name,string $interval='month',string $pricing='fixed')use($settings,$person,$db){$data=array_replace(Settings::catalogDefaults('service'),['name'=>$name,'amount'=>'29.00','interval'=>$interval,'tax_rate'=>'19','active'=>true,'pricing'=>$pricing,'tiers'=>$pricing==='fixed'?[]:[['from'=>0,'amount'=>'10.00'],['from'=>18,'amount'=>'29.00']]]);$catalog=$settings->saveCatalog('',0,'service',$data);$settings->assign($catalog,$person,'2020-01-01','');$assignment=Db::run($db,'SELECT id FROM catalog_assignments WHERE catalog_id=?',[$catalog])->fetchColumn();return compact('catalog','assignment','data');};
+$make=static function(string $name,string $interval='month',string $pricing='fixed',array $overrides=[])use($settings,$person,$db){$data=array_replace(Settings::catalogDefaults('service'),['name'=>$name,'amount'=>'29.00','interval'=>$interval,'tax_rate'=>'19','active'=>true,'pricing'=>$pricing,'tiers'=>$pricing==='fixed'?[]:[['from'=>0,'amount'=>'10.00'],['from'=>18,'amount'=>'29.00']]],$overrides);$catalog=$settings->saveCatalog('',0,'service',$data);$settings->assign($catalog,$person,'2020-01-01','');$assignment=Db::run($db,'SELECT id FROM catalog_assignments WHERE catalog_id=?',[$catalog])->fetchColumn();return compact('catalog','assignment','data');};
 $activate=static function(array $source,string $first,?CatalogBillingAutomation $service=null)use($auto){$service??=$auto;$quote=$service->review($source['assignment'],$first,'full');$key=bin2hex(random_bytes(16));$state=$service->change($source['assignment'],(int)($service->get($source['assignment'])['version']??0),$first,'full',30,$quote['fingerprint'],$key,true);return compact('quote','key','state');};
 $one=$make('Own automatic monthly');$approved=$activate($one,$today);$all=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$check((int)$db->query('SELECT COUNT(*) FROM finance_entries')->fetchColumn()===0,'explicit approval enables policy without creating any receipt or payment');
 $before=ownOriginalDatabaseHash($db,$all);$check($auto->change($one['assignment'],0,$today,'full',30,$approved['quote']['fingerprint'],$approved['key'],true)==$approved['state']&&ownOriginalDatabaseHash($db,$all)===$before,'exact accepted activation replay preserves every complete original row');$deny(fn()=>$auto->change($one['assignment'],0,$today,'full',31,$approved['quote']['fingerprint'],$approved['key'],true),'changed activation input cannot repurpose an accepted request');
@@ -140,6 +140,24 @@ if(getenv('DVM_CATALOG_AUTOMATION_BROWSER')==='1'){
             "scheduled $role uses only the assigned financial and member scope");
     }
     $cashier=new CatalogBillingAutomation($db,'own-scheduled-cashier');
+    $taxable=$make('Own scheduled gross price',overrides:['amount'=>'119.00','sphere'=>'3','tax_account'=>'40000']);
+    $activate($taxable,$today,$cashier);
+    $worker=new CatalogBillingAutomation($db,'own-scheduled-worker');
+    $check($worker->run()['billed']===1,'a distinct authorized worker bills the reviewed taxable service');
+    $readPosition=fn()=>Db::run($db,"SELECT p.*,e.number,e.display_number,e.amount_cents,r.actor_id AS runner,c.quote_json
+        FROM native_catalog_automation_runs r JOIN native_catalog_charges c
+          ON c.club_id=r.club_id AND c.assignment_id=r.assignment_id AND c.entry_id=r.entry_id AND c.quote_json=r.quote_json
+        JOIN finance_entries e ON e.id=r.entry_id AND e.club_id=r.club_id
+        JOIN accounting_positions p ON p.entry_id=e.id AND p.club_id=e.club_id
+        WHERE r.club_id=? AND r.assignment_id=?",[$club,$taxable['assignment']])->fetchAll(PDO::FETCH_ASSOC);
+    $rows=$readPosition();
+    $row=$rows[0]??[];
+    $check(count($rows)===1&&$row['runner']==='own-scheduled-worker'&&(int)$row['amount_cents']===11900
+        &&(int)$row['gross_cents']===11900&&(int)$row['tax_rate']===19&&(int)$row['tax_cents']===1900
+        &&$row['sphere']==='3'&&$row['account_code']==='40000'&&$row['account_name']!==''
+        &&$row['account_category']==='revenue'&&$row['catalog_year']!==null,
+        'scheduled 119 EUR retains 19 EUR tax and the original full account assignment');
+    $check($worker->run()['billed']===0&&$readPosition()===$rows,'scheduled replay preserves taxable position, quote and number');
     $plan=fn($id)=>Db::run($db,'SELECT * FROM native_catalog_automation WHERE club_id=? AND assignment_id=?',[$club,$id])->fetch();
     $count=fn()=>(int)$db->query('SELECT COUNT(*) FROM finance_entries')->fetchColumn();
     foreach(['cashier','worker']as$role){

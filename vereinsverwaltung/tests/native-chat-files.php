@@ -83,7 +83,21 @@ try{
                 $fileRoot=$mode==='native'?dirname(getenv('KH_NATIVE_TEST_CONFIG')).'/runtime-'.$cfg['database'].'/chat-files':$browser['root'].'/chat-files';$originalStore=new Attachments($db,new Access($db,$account['actor']),$fileRoot);
                 $text=$originalStore->file($account['thread'],(int)$messages[0]['seq'],$flow==='js'?5:2);
                 $check(file_get_contents($text['path'])===file_get_contents($root.'/source.txt'),$mode.'/'.$flow.' actual download retains the independent exact original text bytes');
-                if($flow==='js'){for($i=1;$i<=4;$i++)$check(in_array($originalStore->file($account['thread'],(int)$messages[0]['seq'],$i)['mime'],['image/jpeg','image/png'],true),$mode.' real raster, HEIC and RAW multipart file '.$i.' has independently detected image MIME');}
+                if($flow==='js'){
+                    for($i=1;$i<=4;$i++){
+                        $stored=$originalStore->file($account['thread'],(int)$messages[0]['seq'],$i);
+                        $check(in_array($stored['mime'],['image/jpeg','image/png'],true),$mode.' real raster, HEIC and RAW multipart file '.$i.' has independently detected image MIME');
+                        if($i<3)continue;
+                        $ext=$i===3?'heic':'dng';
+                        $original=__DIR__.'/fixtures/photo-import/own-camera.'.$ext;
+                        $origin=json_decode(file_get_contents(substr($stored['path'],0,-4).'.origin.json'),true,16,JSON_THROW_ON_ERROR);
+                        $check($origin['name']===basename($original)&&$origin['kind']===($i===3?'heif':'raw')
+                            &&$origin['bytes']===filesize($original)&&$origin['sha256']===hash_file('sha256',$original)
+                            &&$origin['prepared_sha256']===hash_file('sha256',$stored['path'])
+                            &&$stored['mime']==='image/jpeg'&&getimagesize($stored['path'])['mime']==='image/jpeg',
+                            $mode.' exact camera original and converted chat JPEG match for '.$ext);
+                    }
+                }
             }
         }finally{proc_terminate($browser['process']);proc_close($browser['process']);fclose($browser['log']);}
         $check(ownOriginalDatabaseHash($db,$tables,$filter)===$before&&hash_file('sha256',$oldFile['path'])===$oldBytes,'actual four browser upload workflows preserve all earlier complete unrelated originals and private bytes');

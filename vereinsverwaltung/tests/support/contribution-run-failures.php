@@ -17,6 +17,33 @@ function ownContributionRunFailures(PDO $db,callable $check,array $f,array $conf
     $today=ContributionRunInput::today();$input=['data'=>['day'=>$today]];$requests=$f['requests'];$finance=$f['finance'];$deny=$f['deny'];$tables=$f['tables'];$payer=$f['payer'];$club=$f['club'];$actor=$f['actor'];
     try{
         $payer('own-current-payment');
+        $jan=['data'=>['day'=>'2026-01-01']];
+        $review=$requests->prepare($jan);
+        $check(in_array('own-current-payment',array_column($review['plan']['annual_candidates'],'contact_id'),true),
+            'fresh payer is included before competing rate writes');
+        $locks=[
+            'catalog'=>'SELECT c.id FROM settings_catalog c JOIN membership_contribution_rates r ON r.club_id=c.club_id AND r.catalog_id=c.id WHERE c.club_id=? FOR UPDATE OF c NOWAIT',
+            'links'=>'SELECT catalog_id FROM membership_contribution_rates WHERE club_id=? FOR UPDATE NOWAIT',
+        ];
+        foreach($locks as $kind=>$sql){
+            $caller->beginTransaction();
+            try{
+                $check(count(Db::run($caller,$sql,[$club])->fetchAll())===2,'lock both annual rate '.$kind.' rows');
+                $deny(fn()=>$requests->accept($jan,bin2hex(random_bytes(16)),$review['hash'],true),503,
+                    'pending price edit blocks approval on '.$kind);
+            }finally{$caller->rollBack();}
+        }
+        $db->beginTransaction();
+        try{
+            $batch=$requests->accept($jan,bin2hex(random_bytes(16)),$review['hash'],true);
+            $check($batch['result']['created']>0&&!$batch['result']['errors'],'real approval keeps rate locks until commit');
+            foreach($locks as $kind=>$sql){
+                $blocked=false;
+                try{Db::run($caller,$sql,[$club])->fetchAll();}
+                catch(PDOException $e){if(($e->errorInfo[1]??null)!==3572)throw $e;$blocked=true;}
+                $check($blocked,'approval blocks conflicting price writer on '.$kind);
+            }
+        }finally{$db->rollBack();}
         // Keep a second reader open across the first writer's commit. Both
         // the annual check and the counter must see the new winner.
         $caller->beginTransaction();

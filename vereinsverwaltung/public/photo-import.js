@@ -107,7 +107,7 @@
   }
   async function convert(
     file,
-    { signal, maxSide = 2400, maxBytes = 1700000 } = {},
+    { signal, maxSide = 2400, maxBytes = 1700000, preserveCameraOriginal = false } = {},
   ) {
     if (signal?.aborted) throw new DOMException("Abgebrochen", "AbortError");
     if (!(file instanceof File)) throw Error("Bilddatei prüfen.");
@@ -122,7 +122,8 @@
       const extension=result.mime==='image/jpeg'?'jpg':result.mime==='image/webp'?'webp':'png';
       return new File([result.buffer],file.name.replace(/\.[^.]*$/,'')+'.'+extension,{type:result.mime,lastModified:file.lastModified});
     }
-    if (!["heif", "raw"].includes(kind)) return file;
+    // Native chat stores a receipt for the original camera bytes on the server.
+    if (preserveCameraOriginal || !["heif", "raw"].includes(kind)) return file;
     if (file.size < 1 || file.size > 256 * 1024 * 1024)
       throw Error("Bilddatei prüfen (höchstens 256 MB).");
     let result;
@@ -357,15 +358,18 @@
     "change",
     async (event) => {
       const input = event.target;
+      if (!eligible(input)) return;
+      const serverChat = input.hasAttribute("data-photo-server") && input.name === "chat_file[]" && input.multiple;
       if (
-        !eligible(input) ||
-        (input.hasAttribute("data-photo-server") && /^(?:receipt_file|document_file|document_files|inventory_file|chat_file|gema_file)(?:\[\])?$/.test(input.name)) ||
+        (!serverChat && input.hasAttribute("data-photo-server") && /^(?:receipt_file|document_file|document_files|inventory_file|chat_file|gema_file)(?:\[\])?$/.test(input.name)) ||
         input.disabled ||
         replaying.has(input) ||
         active.has(input) ||
         !input.files.length
       )
         return;
+      // The chat composer rejects more than twenty attachments as a group.
+      if (serverChat && input.files.length > 20) return;
       // Sniff before any module handles the selection, including mislabeled camera files.
       const files = [...input.files];
       event.stopImmediatePropagation();
@@ -403,12 +407,13 @@
           try {
             ready.push(
               await convert(files[index], {
+                preserveCameraOriginal: serverChat,
                 signal: controller.signal,
                 maxSide: /^chat_file(?:\[\])?$/.test(input.name) ? 2000 : 2400,
               }),
             );
           } catch (error) {
-            if (controller.signal.aborted || error.name === "AbortError")
+            if (serverChat || controller.signal.aborted || error.name === "AbortError")
               throw error;
             issues.push(
               files[index].name +
@@ -435,8 +440,7 @@
       }
       if (
         input.isConnected &&
-        input.files.length &&
-        !controller.signal.aborted
+        (serverChat || (input.files.length && !controller.signal.aborted))
       ) {
         replaying.add(input);
         try {
