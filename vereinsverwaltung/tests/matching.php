@@ -87,6 +87,38 @@ $l=$f->allocations($first,true)[0];
 $f->releaseAllocation($l['id'],(int)$l['transaction_version'],(int)$l['entry_version'],'Synthetic release');
 check($f->matchRecordedTransactions($bank,[$first])===0,'automatic batch never restores an explicitly released allocation');
 
+// The original need not be inside the reporting window when its correction is.
+$annualBank=$f->createAccount('Annual donations','offline','0','2025-01-01');
+$annualEntry=array_replace($entryData,['document_date'=>'2025-12-31','due_date'=>'2025-12-31']);
+$annualTx=array_replace($txData,['account'=>$annualBank,'booked_on'=>'2025-12-31']);
+$receipt=$f->createEntry(array_replace($annualEntry,['amount'=>'3,75']),key32());
+$originalPayment=$f->createTransaction(array_replace($annualTx,['amount'=>'3,75']),key32());
+$f->allocate($originalPayment,1,$receipt,1,'1,25',key32());
+$f->allocate($originalPayment,2,$receipt,2,'2,50',key32());
+$f->reverse($receipt,3,'2026-01-02','Next year correction','',0,$f->reversalSource($receipt)['counter_review']);
+$mixedPayment=$f->createTransaction(array_replace($annualTx,['amount'=>'10']),key32());
+$firstGift=$f->createEntry($annualEntry,key32());
+$secondGift=$f->createEntry($annualEntry,key32());
+$regular=$f->createEntry(array_replace($annualEntry,['kind'=>'income','category'=>'general']),key32());
+$f->allocate($mixedPayment,1,$firstGift,1,'1,10',key32());
+$f->allocate($mixedPayment,2,$secondGift,1,'2,20',key32());
+$f->allocate($mixedPayment,3,$regular,1,'5',key32());
+$released=$f->allocate($mixedPayment,4,$secondGift,2,'1,70',key32());
+$f->releaseAllocation($released,5,3,'Unlinked donation');
+$start='2025-12-31';$end='2026-01-02';
+$annual=$f->overview($start,$end);
+check(array_column($annual['months'],'donations','month')===['2025-12'=>705,'2026-01'=>-375]
+    &&$annual['income']===1000&&$annual['donations']===330,'mixed payments count cash once and omit released donations across years');
+check($f->overview($end,$end)['donations']===-375&&$f->overview($start,$start)['donations']===705,
+    'each report boundary counts only its own donation movements');
+$db->beginPageRead();
+try{
+    check($f->dashboardOverview($start,$end)['overview']===$annual
+        &&$f->dashboardOverview($end,$end)['overview']['donations']===-375,
+        'dashboard and finance preserve the signed reversal and split amounts');
+}finally{$db->rollBack();}
+check($other->overview($start,$end)['donations']===0,'other clubs cannot contribute to donation totals');
+
 // Native migration must preserve all existing payment and allocation history.
 $before=[];foreach(['finance_accounts','finance_entries','finance_transactions','finance_allocations','finance_reversals'] as $table)$before[$table]=\Kulturhus\Verein\Tests\MySqlFixture::rows($db,$table);
 Database::migrate($db);Database::migrate($db);

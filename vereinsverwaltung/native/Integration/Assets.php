@@ -1,11 +1,15 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Native\Integration;
+
+use Kulturhus\Native\Web\BootstrapAssets;
+
 final class Assets
 {
     public static function sources(): array
     {
         $web = dirname(__DIR__) . "/Web/assets/";
         $sources = \Kulturhus\Native\Web\BootstrapAssets::sources() + \Kulturhus\Native\Web\PhotoImportAssets::scripts() + [
+            BootstrapAssets::MANAGER_STYLE => __DIR__ . "/assets/manager-bootstrap.css",
             "native-manager.js" => __DIR__ . "/assets/manager.js",
             "native-manager.css" => __DIR__ . "/assets/manager.css",
             "native-website-workspace.css" => $web . "website-workspace.css",
@@ -87,7 +91,7 @@ final class Assets
         foreach (self::sources() as $name => $path) {
             // The core framework loads once, before the manager's own styles, in its shell.
             if (
-                isset($core[$name])
+                isset($core[$name]) || $name === BootstrapAssets::MANAGER_STYLE
             ) {
                 continue;
             }

@@ -71,32 +71,31 @@ window.KulturhusPage.register('finance-reports', pageContext => {
     });
     root.querySelector('[data-report-type]').addEventListener('change', () => form.requestSubmit());
     root.querySelector('[data-report-print]').addEventListener('click', () => window.print());
-    const selectRow = (row) => {
-        root.querySelectorAll('[data-report-row]').forEach((other) => {
-            const selected = row === other;
-            other.classList.toggle('is-selected', selected);
-        });
-    };
-    root.querySelectorAll('[data-report-row]').forEach((row) => {
-        row.addEventListener('click', () => selectRow(row));
-        row.addEventListener('keydown', (event) => {
-            if (event.target === row && ['Enter', ' '].includes(event.key)) {
-                event.preventDefault();
-                selectRow(row);
-            }
-        });
-    });
     const table = root.querySelector('.report-table');
     if (table) {
+        let selectedRow = null;
+        const selectRow = (row) => {
+            if (row === selectedRow) return;
+            selectedRow?.classList.remove('is-selected');
+            selectedRow = row;
+            selectedRow?.classList.add('is-selected');
+        };
+        table.addEventListener('click', (event) => {
+            const row = event.target.closest('[data-report-row]');
+            if (row && table.contains(row)) selectRow(row);
+        });
+        table.addEventListener('keydown', (event) => {
+            if (event.target.matches('[data-report-row]') && ['Enter', ' '].includes(event.key)) {
+                event.preventDefault();
+                selectRow(event.target);
+            }
+        });
         const rows = Array.from(table.querySelectorAll('[data-report-row]'));
         const columnOrder = JSON.parse(root.dataset.reportColumnOrder);
         const options = Array.from(root.querySelectorAll('[data-report-column-option]'));
         const visible = new Set(options.filter((option) => option.checked).map((option) => option.dataset.reportColumnOption));
         const header = table.tHead.rows[0];
         columnOrder.push('tags');
-        [header, ...rows].forEach((row) => {
-            Array.from(row.cells).forEach((cell, index) => { cell.dataset.reportColumn = columnOrder[index]; });
-        });
         const noMatches = document.createElement('tr');
         const noMatchesCell = document.createElement('td');
         noMatchesCell.className = 'report-empty';
@@ -104,10 +103,19 @@ window.KulturhusPage.register('finance-reports', pageContext => {
         noMatches.append(noMatchesCell);
         noMatches.hidden = true;
         table.tBodies[0].append(noMatches);
+        const emptyCells = table.querySelectorAll('.report-empty');
         const applyColumns = () => {
-            table.querySelectorAll('[data-report-column]').forEach((cell) => { cell.hidden = !visible.has(cell.dataset.reportColumn); });
-            noMatchesCell.colSpan = visible.size;
-            table.querySelectorAll('.report-empty').forEach((cell) => { cell.colSpan = visible.size; });
+            // The server renders all cells visible. Each column changes together, even in filtered rows.
+            columnOrder.forEach((key, index) => {
+                const hidden = !visible.has(key);
+                const heading = header.cells[index];
+                if (heading.hidden === hidden) return;
+                heading.hidden = hidden;
+                rows.forEach((row) => { row.cells[index].hidden = hidden; });
+            });
+            emptyCells.forEach((cell) => {
+                if (cell.colSpan !== visible.size) cell.colSpan = visible.size;
+            });
         };
         applyColumns();
         const dialog = root.querySelector('#report-columns-dialog');
@@ -137,7 +145,7 @@ window.KulturhusPage.register('finance-reports', pageContext => {
             rows.forEach((row) => {
                 row.hidden = query !== '' && !row.textContent.toLocaleLowerCase('de-DE').includes(query);
                 if (!row.hidden) matches += 1;
-                else row.classList.remove('is-selected');
+                else if (row === selectedRow) selectRow(null);
             });
             noMatches.hidden = query === '' || matches > 0 || rows.length === 0;
             searchStatus.textContent = text(query?'{matches} von {total} Zeilen gefunden. Ergebnis und Export: gesamter Zeitraum.':'{matches} von {total} Zeilen. Ergebnis und Export: gesamter Zeitraum.',{matches,total:rows.length});

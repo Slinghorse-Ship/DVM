@@ -164,7 +164,9 @@ final class Books
     /** Choose the year and read the report under the same rights and membership snapshot. */
     public function workspace(?int $year,?string $receiptPage=null):?array
     {
-        return Db::read($this->db,function()use($year,$receiptPage){
+        // The report and its live journal inspect the same optional tables.
+        // Share schema lookups only for this read, never the rights or figures.
+        return Db::read($this->db,fn()=>Database::withTableCache($this->db,function()use($year,$receiptPage){
             $actor=$this->access();
             $years=$this->visibleYears($actor);
             if($this->portal&&!$years)return null;
@@ -187,7 +189,7 @@ final class Books
                 }
             }
             return compact('years','year','page','audit','journal');
-        });
+        }));
     }
 
     private static function journalAllowed(array $actor):bool

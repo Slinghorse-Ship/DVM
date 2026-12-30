@@ -95,6 +95,15 @@ try {
                 document.querySelector("#navigation").getBoundingClientRect()
                   .left >= -1,
             );
+            // Soft navigation preserves the user's collapsed menu groups.
+            // Open the current group with the keyboard before focusing its link.
+            const group = active.first().locator('xpath=ancestor::details[1]');
+            if (!(await group.evaluate((node) => node.open))) {
+              console.log("Opening collapsed group", role, width, route.label);
+              await group.locator(':scope > summary').press("Enter");
+              assert(await group.evaluate((node) => node.open), "keyboard opens group");
+            }
+            await active.first().waitFor({state: "visible"});
             await active.first().focus();
             assert(
               await active

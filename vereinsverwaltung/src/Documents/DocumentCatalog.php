@@ -42,11 +42,16 @@ final class DocumentCatalog
         if(isset($known['source']))return $known['source'];
         foreach($path as $key=>$name){
             if(isset($known[$key])){$parent=$known[$key];continue;}
-            $same=self::query($db,'SELECT id FROM document_folders WHERE club_id=? AND parent_id <=> ? AND name=? AND scope=?',
-                [$club,$parent,$name,$scope])->fetchColumn();
+            $restricted=null;
+            if($newEntry!==null&&$parent!==null&&$parent!==''&&$key===array_key_last($path)){
+                [$same,$restricted]=DocumentProtection::receiptFolder($db,$club,$parent,$name);
+            }else{
+                $same=self::query($db,'SELECT id FROM document_folders WHERE club_id=? AND parent_id <=> ? AND name=? AND scope=?',
+                    [$club,$parent,$name,$scope])->fetchColumn();
+            }
             if($same){$parent=$same;continue;}
             $id=bin2hex(random_bytes(16));
-            $restricted=(int)($parent!==null&&DocumentProtection::folderRestricted($db,$club,$parent,true));
+            $restricted=(int)($restricted??($parent!==null&&DocumentProtection::folderRestricted($db,$club,$parent,true)));
             try{
                 self::query($db,'INSERT INTO document_folders(club_id,id,parent_id,name,scope,system_key,admission_only) VALUES(?,?,?,?,?,?,?)',
                     [$club,$id,$parent,$name,$scope,$key,$restricted]);

@@ -90,6 +90,14 @@ $override='1. Rechnungsdaten';
 $check(InvoiceEntryMessages::client([InvoiceEntryMessages::key($override)=>'Individuell'])===[$override=>'Individuell'],'retain custom invoice labels');
 $review=['view'=>'finance','tab'=>'bank','dues_review'=>'1','account'=>'local','dues_filter'=>'2025',
     'dues_page'=>'3','dues_search'=>'Test','dues_all'=>'0','dues_choose'=>'payment','dues_form'=>'past'];
+foreach(['GET','HEAD'] as $method){
+    foreach(['social','press'] as $module){
+        $events=['view'=>$module,'section'=>'events'];
+        $check(!ManagerPage::supports($events,$method)&&!ManagerPage::supports($events+['source'=>'website'],$method),
+            'event history and selection keep independent authorization '.$module.' '.$method);
+    }
+    $check(ManagerPage::supports(['view'=>'social','section'=>'compose'],$method),'regular social composer keeps shared page read '.$method);
+}
 foreach(['GET','HEAD'] as $method)$check(ManagerPage::supports($review,$method),'dues selection shares native page authorization');
 $check(!ManagerPage::supports($review,'POST'),'dues assignment needs fresh write authorization');
 foreach([['transaction'=>'payment'],['payment_order'=>'1'],['bank_import'=>'1'],['dues_page'=>[]],
@@ -206,13 +214,22 @@ try {
     putenv('KH_NATIVE_MANAGER=1');
     $check(\Kulturhus\Native\Web\BootstrapAssets::tags('',$assets)===\Kulturhus\Native\Web\BootstrapAssets::tags(''),
         'manager uses the same pinned Bootstrap files as the standalone renderer');
+    $journalStyle=\Kulturhus\Native\Web\BootstrapAssets::MANAGER_STYLE;
+    $vendorStyle='bootstrap-'.\Kulturhus\Native\Web\BootstrapAssets::VERSION.'.min.css';
+    $standard=\Kulturhus\Native\Web\BootstrapAssets::tags('',$assets);
+    $journal=\Kulturhus\Native\Web\BootstrapAssets::tags('',$assets,largeJournal:true);
+    $check(substr_count($journal,$assets[$journalStyle]['url'])===1
+        &&str_replace($assets[$journalStyle]['url'],$assets[$vendorStyle]['url'],$journal)===$standard,
+        'large journal replaces only the framework URL and keeps its position');
+    $check(\Kulturhus\Native\Web\BootstrapAssets::tags('',largeJournal:true)===$standard,
+        'use the pinned original when the manager registry is unavailable');
     foreach (['members','website'] as $view) {
         $check(\Kulturhus\Native\Integration\Assets::tags($view,$assets)===\Kulturhus\Native\Integration\Assets::tags($view),
             'manager assets match standalone file versions for '.$view);
     }
     $_SERVER['HTTP_HOST']='assets.example.invalid';
     $_SERVER['HTTPS']='on';
-    foreach (['app.js','native-manager.js','style.css'] as $file) {
+    foreach (['app.js','native-manager.js','style.css',$vendorStyle,$journalStyle] as $file) {
         $_SERVER['REQUEST_URI']='/vereinsverwaltung/'.$assets[$file]['url'];
         $_GET=['v'=>substr($assets[$file]['url'],-16)];
         foreach (['GET','HEAD'] as $method) {

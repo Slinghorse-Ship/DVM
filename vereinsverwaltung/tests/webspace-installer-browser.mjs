@@ -146,8 +146,13 @@ try {
   assert.equal(completed.scheduler.status, 'not-verified');
   assert.deepEqual(completed.scheduler.jobs.map(job => job.id), [
     'prepare', 'mail', 'website', 'meta', 'stories', 'stadtlandfunk', 'social', 'inbox',
-    'replies', 'push', 'events', 'press', 'billing', 'bank', 'system', 'status',
+    'replies', 'push', 'events', 'press', 'billing', 'bank', 'sumup', 'system', 'status',
   ]);
+  const sumup = completed.scheduler.jobs.find(job => job.id === 'sumup');
+  assert.equal(sumup.schedule, '* * * * *');
+  assert.equal(sumup.script, fixture.root + '/app/vereinsverwaltung/bin/native-sumup-worker.php');
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  assert.equal(sumup.command, [fixture.expected_php, sumup.script, '--config', fixture.root + '/private/worker.php'].map(quote).join(' '));
   assert(!completed.scheduler_text.includes(token));
   await fs.writeFile(path.join(fixture.root, 'private/browser-scheduler-result.json'), JSON.stringify({scheduler: completed.scheduler, scheduler_text: completed.scheduler_text}));
   const hosting = page.locator('[data-scheduler]'); await hosting.waitFor();

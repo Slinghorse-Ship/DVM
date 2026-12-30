@@ -26,6 +26,27 @@ try{
         $auth=Kulturhus\Native\Auth\Runtime::service($db);$invite=$auth->createInvitation($a,Kulturhus\Native\Integration\ManagerBridge::actorKey('carousel-browser-admin','carousel-browser'),'carousel@example.invalid');$auth->acceptInvitation($invite['token'],'Own carousel synthetic password 2026!');$token=$auth->passwordLogin('carousel@example.invalid','Own carousel synthetic password 2026!','own-carousel-browser')['session_token'];
         $socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$error);$port=(int)substr(strrchr(stream_socket_get_name($socket,false),':'),1);fclose($socket);$fixture=$root.'/browser.json';file_put_contents($fixture,json_encode(['root'=>$root,'origin'=>'http://127.0.0.1:'.$port,'actor'=>$a->user()['id'],'token'=>$token,'manager_actor'=>'carousel-browser-admin','item'=>$item['id']],JSON_THROW_ON_ERROR));chmod($fixture,0600);putenv('DVM_CAROUSEL_FIXTURE='.$fixture);
         $server=proc_open([...TestSupport::phpCommand(),'-S','127.0.0.1:'.$port,'-t',$root.'/web',__DIR__.'/support/communication-browser-router.php'],[0=>['pipe','r'],1=>['file',$root.'/server.log','a'],2=>['file',$root.'/server.log','a']],$pipes,dirname(__DIR__,2));if(!is_resource($server))throw new RuntimeException('Owned carousel server required');fclose($pipes[0]);$ready=false;for($i=0;$i<100;++$i){$socket=@fsockopen('127.0.0.1',$port,$errno,$error,.1);if($socket){fclose($socket);$ready=true;break;}usleep(50000);}if(!$ready)throw new RuntimeException('Owned carousel server unavailable');$node=proc_open(['node',__DIR__.'/carousel-browser.mjs'],[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,dirname(__DIR__,2));if(!is_resource($node)||proc_close($node)!==0)throw new RuntimeException('Actual carousel browser failed');
+
+        // The carousel UI combines approval and queuing. Verify both local snapshots.
+        $jobs=Db::run($db,"SELECT item_id,status,payload FROM khn_social_jobs WHERE club_id=?",[$a->club()])->fetchAll(PDO::FETCH_ASSOC);
+        $check(count($jobs)===2&&count(array_unique(array_column($jobs,'item_id')))===2,'one local publication per browser entry point');
+        foreach($jobs as $job){
+            $payload=json_decode($job['payload'],true,512,JSON_THROW_ON_ERROR);
+            $snap=$payload['snapshot'];
+            $check($job['status']==='cancelled'&&$payload['publish_immediately']===true&&$snap['id']===$job['item_id']&&$snap['kind']==='carousel'&&$snap['version']===$snap['approved_version']+1&&count(array_unique($snap['approved_image_ids']))===2&&array_column($snap['carousel'],'title')===['Eigenes erstes neues Bild','Eigenes zweites neues Bild'],'both original cards survive the later format switch in the approved local snapshot');
+        }
+        // Keep the separate approval and future scheduling contract at the controller boundary.
+        $later=$w->save(['title'=>'Own future carousel','kind'=>'carousel','carousel'=>array_slice($cards,0,2),'channels'=>['facebook','instagram']]);
+        $ids=(new Kulturhus\Native\Communication\Images($db,$a,$root.'/media'))->render($later['id']);
+        $base=['csrf'=>'own-carousel-csrf','id'=>$later['id']];
+        $actions->action('social',$base+['operation'=>'communication-approve','version'=>(string)$later['version']],[]);
+        $approval=$w->get($later['id']);
+        $check($approval['status']==='approved'&&$approval['approved_image_ids']===$ids&&count($ids)===2,'separate controller approval binds both rendered originals in order');
+        $actions->action('social',$base+['operation'=>'communication-schedule','version'=>(string)$approval['version'],'scheduled_at'=>'2050-05-01T14:00'],[]);
+        $future=$w->get($later['id']);
+        $check($future['status']==='scheduled'&&$future['scheduled_at']==='2050-05-01 12:00:00'&&$future['approved_image_ids']===$ids,'future Berlin time and both original images retained by the scheduling controller');
+        $deliveries=Db::run($db,"SELECT j.status,j.due_at FROM native_delivery_jobs j JOIN native_delivery_sources s ON s.club_id=j.club_id AND s.job_id=j.id WHERE s.club_id=? AND s.module='social' AND s.item_id=? AND j.kind='meta'",[$a->club(),$later['id']])->fetchAll(PDO::FETCH_ASSOC);
+        $check(count($deliveries)===2&&array_column($deliveries,'status')===['pending','pending']&&array_unique(array_column($deliveries,'due_at'))===['2050-05-01 12:00:00'],'both future Meta jobs stay pending locally for the exact requested time');
     }
     $check(ownOriginalDatabaseHash($db,$protected,$filter)===$before,'all earlier complete original rows remain byte-identical through actual carousel editing');echo json_encode(['suite'=>'native-carousel-ui','checks'=>$n,'original_tables'=>count($protected),'original_sha256'=>$before,'live_transport'=>false],JSON_THROW_ON_ERROR).PHP_EOL;
 }finally{$_GET=[];$_POST=[];if(is_resource($server)){proc_terminate($server);proc_close($server);}foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$f)$f->isDir()&&!$f->isLink()?rmdir($f->getPathname()):unlink($f->getPathname());rmdir($root);}

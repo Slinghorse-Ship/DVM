@@ -123,6 +123,9 @@ final class ManagerPage
         $view=$query['view']??'';
         $tab=$query['tab']??'';
         if (!in_array($tab,self::TABS[$view]??[],true)) return false;
+        // Event selection reads personal draft receipts. Like a filtered lookup,
+        // its initial page must run outside the shared page transaction.
+        if ($view==='social' && ($query['section']??'')==='events') return false;
         if ($view==='finance' && in_array($tab,['receipts','contributions'],true) && isset($query['entry'])) {
             // An exact original can also display the read-only reimbursement
             // member or payment picker. The form validates the term and page number.

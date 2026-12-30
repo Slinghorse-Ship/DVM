@@ -67,6 +67,6 @@ $roleContext=static function(array $context)use($rt,$scalar,$roleAccountMetadata
 <form method="get" class="role-search"><?= $rh([$pfield]) ?><?php $roleField($pfield,$pageLabel,$listing['page_input']); ?><button class="btn btn-outline theme-secondary"><?= e($rt('Seite öffnen')) ?></button></form>
 <?php else: ?>
 <?= managerPager((int)$listing['page_input'],(int)$listing['pages'],$rt($pageLabel),static fn($n)=>$ru([$pfield=>$n]).'#role-'.$part,$rt('Zurück'),$rt('Weiter')) ?>
-<?php endif ?></<?= $roleHistory?'details':'section' ?>
+<?php endif ?></<?= $roleHistory?'details':'section' ?>>
 <?php endforeach ?>
 </section>

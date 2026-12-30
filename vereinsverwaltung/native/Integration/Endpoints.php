@@ -88,6 +88,11 @@ final class Endpoints
             if($endpoint==='edition-image'){
                 $file=\Kulturhus\Native\Web\Communication\EditionPreview::image($db,$access,$mediaRoot,$query);header('Content-Type: '.$file['mime']);header('Content-Length: '.$file['bytes']);header('X-Content-Type-Options: nosniff');header('X-Robots-Tag: noindex, nofollow');if(isset($file['attachment_name']))header("Content-Disposition: attachment; filename=\"Pressefoto\"; filename*=UTF-8''".rawurlencode($file['attachment_name']));if(($_SERVER['REQUEST_METHOD']??'GET')!=='HEAD')readfile($file['path']);return;
             }
+            // These GET/HEAD previews never write draft or flash state.
+            // Their own live access and content checks still follow below.
+            if(in_array($endpoint,['website-document-preview','file-preview'],true) && session_status()===PHP_SESSION_ACTIVE){
+                session_write_close();
+            }
             if($endpoint==='website-document-preview'){
                 $file=(new \Kulturhus\Native\Cms\WebsiteDocuments($db,$access,dirname($mediaRoot).'/website-documents'))->file($text('document'));
                 \Kulturhus\Native\Web\DocumentResponse::send($file,$_SERVER['REQUEST_METHOD']??'GET');return;

@@ -1,3 +1,4 @@
+import {submitManagerLogin} from './support/submit-manager-login.mjs';
 import fs from 'node:fs';
 const fixture=JSON.parse(fs.readFileSync(0,'utf8'));
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'/workspace/.setup/browser/node_modules/playwright/index.mjs');
@@ -7,7 +8,8 @@ const route=(origin,entry)=>origin+'/vereinsverwaltung/?'+new URLSearchParams({v
 async function login(page,origin,role='finance'){
   await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
   await page.locator('[name=email]').fill(fixture.accounts[role].email);await page.locator('[name=password]').fill(fixture.password);
-  await Promise.all([page.waitForURL(u=>u.pathname==='/vereinsverwaltung/',{waitUntil:'domcontentloaded'}),page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
+  const button=page.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/});
+  await submitManagerLogin(page,button,origin,role,30000);
 }
 try{
   browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
@@ -48,6 +50,82 @@ try{
     response=await page.goto(route(origin,sample.entry),{waitUntil:'domcontentloaded'});const resume=page.locator('[data-fints-payment-link]');
     check(response.status()===200&&await page.locator('[data-transfer-payment-form]').count()===0&&await resume.count()===1&&new URL(await resume.getAttribute('href'),origin).searchParams.get('payment_order')===order,'returning to the invoice resumes its current payment '+label);
     check((await page.locator('[data-transfer-payment]').innerText()).includes(sample.mode==='instant'?'Echtzeitüberweisung':'Normale Überweisung'),'invoice retains the selected transfer mode '+label);await context.close();
+  }
+  const match=fixture.data.matching;
+  for(const js of [true,false]){
+    const origin=fixture.origins.front,context=await browser.newContext({javaScriptEnabled:js,viewport:{width:320,height:900},hasTouch:true});
+    await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));
+    const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await login(page,origin);
+    await page.goto(route(origin,match.entry),{waitUntil:'load'});
+    const open=page.locator('[data-payment-already-paid]');
+    await Promise.all([page.waitForURL(u=>u.searchParams.get('manual_payment')==='1',{waitUntil:'domcontentloaded'}),open.click()]);
+    const panel=page.locator('#manual-payment'),cards=panel.locator('article.matching-candidate');
+    await panel.waitFor();
+    const exact=match.ids.slice(0,2).map(id=>cards.filter({has:page.locator('[name=transaction_id][value="'+id+'"]')}));
+    const partial=cards.filter({has:page.locator('a[href*="transaction='+match.ids[2]+'"]')});
+    check(await exact[0].count()===1&&await exact[1].count()===1&&await partial.count()===1,'approved original has two full candidates and one partially allocated candidate');
+    for(const width of [320,1440]){
+      await page.setViewportSize({width,height:900});
+      const [a,b,c]=await Promise.all([...exact,partial].map(card=>card.innerText()));
+      const guide=await page.locator('.payment-choice-guide').innerText();
+      const action=await page.locator('form.match-form button').first().innerText();
+      check(a!==b&&[a,b,c].every((text,i)=>text.includes(match.refs[i])),'all three real payment references remain readable and literal');
+      check(a.includes('87,65')&&b.includes('87,65')&&c.includes('67,65')&&c.includes('87,65')
+        &&await partial.locator('form').count()===0,'partial movement separates its residual from its original amount and cannot pay the whole receipt');
+      const current=await panel.locator('[data-payment-match-entry]').innerText();
+      check(current.includes('87,65')&&current.includes(match.number),'the open invoice identity and remaining amount are visible at the choice');
+      check(guide.includes('„'+action+'“'),'matching hint names the actual action');
+      for(const card of [...exact,partial]){
+        const control=card.locator('button,a').first();
+        check(await control.isVisible()&&await control.evaluate(n=>{
+          const box=n.getBoundingClientRect(),card=n.closest('article');
+          return box.height>=43.5&&box.left>=-1&&box.right<=innerWidth+1&&card.scrollWidth<=card.clientWidth+1;
+        }),'the visible payment action fits its card and meets the touch target at '+width);
+      }
+      check(await exact[1].locator('button').evaluate(n=>document.getElementById(n.getAttribute('aria-describedby'))?.contains(n.closest('article').querySelector('bdi'))),
+        'the allocation button describes the correct individual movement');
+      console.log(JSON.stringify({after:true,width,js,a,b,c,guide,action,current}));
+    }
+    if(!js){
+      await page.setViewportSize({width:320,height:900});
+      const chosen=panel.locator('article').filter({hasText:match.refs[1]}).getByRole('button');
+      // Drop only the first redirect after the local controller commits. A 204
+      // leaves the original browser form available for an identical second click.
+      const posted=r=>r.method()==='POST'&&new URLSearchParams(r.postData()).get('action')==='allocate';
+      const attempts=[];
+      page.on('request',request=>{if(posted(request))attempts.push(request.postData());});
+      // Keep the real same-origin browser POST intact. Intercept only its
+      // successful local response, after the controller chose the receipt.
+      const session=await context.newCDPSession(page);
+      let dropped=false;
+      session.on('Fetch.requestPaused',async event=>{
+        const requestId=event.requestId;
+        const target=event.responseHeaders?.find(h=>h.name.toLowerCase()==='location')?.value;
+        const destination=target?new URL(target,event.request.url):null;
+        if(!dropped&&event.request.method==='POST'&&event.responseStatusCode===303
+          &&destination?.origin===origin&&destination.searchParams.get('entry')===match.entry){
+          dropped=true;
+          // Supply explicit headers so Chromium also drops the original
+          // Location and cannot silently navigate to the paid receipt.
+          await session.send('Fetch.fulfillRequest',{requestId,responseCode:204,
+            responseHeaders:[{name:'Cache-Control',value:'no-store'}],body:''});
+        }else await session.send('Fetch.continueRequest',{requestId});
+      });
+      try{
+        await session.send('Fetch.enable',{patterns:[{urlPattern:origin+'/vereinsverwaltung/*',requestStage:'Response'}]});
+        const [missing]=await Promise.all([page.waitForResponse(r=>posted(r.request())),chosen.click()]);
+        check(dropped&&missing.status()===204&&!missing.headers().location&&await chosen.isVisible(),'lost confirmation leaves the original choice on screen after acceptance');
+      }finally{
+        await session.send('Fetch.disable');
+        await session.detach();
+      }
+      const [retry]=await Promise.all([page.waitForResponse(r=>posted(r.request())),page.waitForNavigation({waitUntil:'domcontentloaded'}),chosen.click()]);
+      check(retry.status()===303&&attempts.length===2&&attempts[0]===attempts[1]
+        &&new URL(page.url()).searchParams.get('entry')===match.entry,'second identical click resumes the same receipt');
+      check(await page.locator('[data-payment-already-paid]').count()===0
+        &&await page.locator('[data-finance-allocation]').count()===1,'the paid receipt displays one allocation and no fresh payment action');
+    }
+    await context.close();
   }
   for(const sample of fixture.data.already_paid){
     const origin=fixture.origins.front,context=await browser.newContext({javaScriptEnabled:sample.kind==='cash'}),page=await context.newPage();

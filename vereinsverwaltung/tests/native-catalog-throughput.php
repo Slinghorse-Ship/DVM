@@ -2,7 +2,7 @@
 require dirname(__DIR__).'/native/bootstrap.php';
 require dirname(__DIR__).'/src/bootstrap.php';
 use Kulturhus\Native\{TestSupport,Installer\SchemaRegistry};
-use Kulturhus\Verein\{CatalogAssignments,CatalogBillingAutomation,Database,Settings};
+use Kulturhus\Verein\{CatalogAssignments,CatalogBillingAutomation,Database,Permissions,Settings};
 $db=TestSupport::db();
 SchemaRegistry::install($db);
 $db->exec("INSERT INTO clubs VALUES('a','Club A'),('b','Club B');
@@ -30,7 +30,7 @@ function checkCatalog(bool $ok,string $label):void{
     echo "PASS $label\n";
 }
 function measureCatalog(PDO $db,string $label,int $rounds,callable $work):mixed{
-    $status=fn()=>$db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_select','Questions','Bytes_sent','Handler_read_next','Handler_read_rnd_next')")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $status=fn()=>$db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_select','Com_stmt_prepare','Com_stmt_execute','Questions','Bytes_sent','Handler_read_next','Handler_read_rnd_next')")->fetchAll(PDO::FETCH_KEY_PAIR);
     $cpu=static function(){$r=getrusage();return ($r['ru_utime.tv_sec']+$r['ru_stime.tv_sec'])*1000000+$r['ru_utime.tv_usec']+$r['ru_stime.tv_usec'];};
     $base=$status();$start=$cpu();$times=[];$peak=0;
     for($i=0;$i<$rounds;$i++){
@@ -84,7 +84,9 @@ try{
     checkCatalog($service->run()['billed']===1,'another club can bill the same assignment id during the edit');
 }finally{$editor->rollBack();}
 [$batch,$timing]=measureCatalog($db,'worker-12',1,fn()=>$auto->run());
-checkCatalog($batch['billed']===12&&$auto->run()['billed']===0,'twelve local receipts exactly once');
+[$replay,$emptyCost]=measureCatalog($db,'worker-replay',1,fn()=>$auto->run());
+checkCatalog($batch['billed']===12&&$replay['billed']===0,'twelve local receipts exactly once');
+checkCatalog($emptyCost['Com_select']===3.0,'empty run reads the actor, both table names together and the due list');
 checkCatalog($timing['Com_select']<=500,'one locked price calculation per due assignment');
 checkCatalog($timing['Com_select']<=350,'schema checks are batched within each independent billing attempt');
 checkCatalog($timing['Com_select']<=315,'locked assignment, catalogue and active contact read together without reloading the price actor');
@@ -94,6 +96,14 @@ checkCatalog($timing['Com_select']<=254,'one club lock and one initial worker au
 checkCatalog($timing['Com_select']<=242,'read optional assignment prices with the locked tariff context');
 checkCatalog($timing['Com_select']<=230,'check fresh charge IDs once under the receipt counter lock');
 checkCatalog($timing['Com_select']<=206,'use the locked worker for both inner quote checks without caching across receipts');
+checkCatalog($timing['Com_select']<=182,'resolve the final receipt folder and conditional ancestor protection in one read');
+checkCatalog($timing['Com_select']<=165,'one combined period and journal lookup per due receipt');
+checkCatalog($timing['Com_stmt_execute']-$timing['Com_stmt_prepare']>=24,
+    'twelve receipts reuse the prepared actor query for the price and posting checks');
+checkCatalog($timing['Com_stmt_execute']-$timing['Com_stmt_prepare']>=35,
+    'one worker prepares the locked actor read once across twelve independent transactions');
+checkCatalog($timing['Com_stmt_execute']-$timing['Com_stmt_prepare']>=35+4*11,
+    'club, plan, contribution links and price context execute again with one preparation each per batch');
 checkCatalog((int)$db->query("SELECT COUNT(*) FROM native_catalog_charges c JOIN finance_entries e
     ON c.club_id=e.club_id AND c.entry_id=e.id JOIN native_catalog_automation_runs r
     ON r.club_id=c.club_id AND r.assignment_id=c.assignment_id AND r.entry_id=e.id
@@ -127,3 +137,176 @@ try{
         'independent manager tariff lists, prices, history and previews remain readable during a same-club edit');
     echo 'Concurrent manager read sequence ms '.round((hrtime(true)-$start)/1e6,2)."\n";
 }finally{$writer->rollBack();}
+
+// A prepared actor lookup must still bind each ID, re-read active status and
+// acquire fresh locks. Failures end the scope before rollback.
+$writer->beginTransaction();
+try{
+    try{
+        Permissions::withActorStatement($writer,static function()use($writer,$editor){
+            $a=Permissions::actor($writer,'admin-a');
+            $b=Permissions::actor($writer,'blocked');
+            checkCatalog($a['finance_access']==='write'&&$b['finance_access']==='none',
+                'rebound actor cannot inherit previous financial rights');
+            try{
+                Permissions::actor($writer,'admin-b');
+                throw new RuntimeException('Foreign club allowed');
+            }catch(DomainException $e){
+                checkCatalog(str_contains($e->getMessage(),'Vereinszuordnung'),'binding checked for every actor');
+            }
+            $editor->beginTransaction();
+            try{
+                try{
+                    $editor->query("SELECT id FROM actors WHERE id='blocked' FOR UPDATE NOWAIT");
+                    throw new RuntimeException('Missing actor lock');
+                }catch(PDOException $e){
+                    checkCatalog((int)$e->errorInfo[1]===3572,'second actor remains locked against another writer');
+                }
+            }finally{$editor->rollBack();}
+            $writer->exec("UPDATE actors SET active=0 WHERE id='admin-a'");
+            Permissions::actor($writer,'admin-a');
+            throw new RuntimeException('Inactive actor allowed');
+        });
+    }catch(DomainException $e){
+        checkCatalog($e->getMessage()==='Zugang nicht aktiv.','same-transaction revocation is immediately visible');
+    }
+}finally{$writer->rollBack();}
+checkCatalog(Permissions::actor($writer,'admin-a')['finance_access']==='write','rollback restores the original authorization');
+
+// A committed receipt releases the actor lock. An independent writer revokes
+// the role before the next attempt on the same connection and SQL handle.
+$extra=$db->query("SELECT MD5(name) FROM contacts WHERE club_id='a' ORDER BY name LIMIT 2 OFFSET 12")->fetchAll(PDO::FETCH_COLUMN);
+sort($extra);
+foreach($extra as $assignment){
+    $quote=$auto->review($assignment,$today,'full');
+    $auto->change($assignment,0,$today,'full',30,$quote['fingerprint'],bin2hex(random_bytes(16)),true);
+}
+$gate=new class($c,$editor) extends PDO{
+    public int $commits=0;
+    public function __construct(array $c,private PDO $other){
+        parent::__construct('mysql:host=127.0.0.1;port=13371;dbname='.$c['database'].';charset=utf8mb4',
+            $c['username'],$c['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+    }
+    public function commit():bool{
+        $result=parent::commit();
+        if(++$this->commits===1){
+            if($this->other->exec("UPDATE actors SET is_superuser=0 WHERE id='admin-a' AND is_superuser=1")!==1){
+                throw new RuntimeException('Expected an independent revocation');
+            }
+        }
+        return $result;
+    }
+};
+$job=new CatalogBillingAutomation($gate,'admin-a');
+try{
+    $job->run();
+    throw new RuntimeException('Revoked worker continued');
+}catch(DomainException $e){
+    checkCatalog($gate->commits===1&&!$gate->inTransaction()&&str_contains($e->getMessage(),'Finanz- und Mitgliederberechtigung'),
+        'revocation between two periods is effective before another receipt or pause');
+}finally{
+    $editor->exec("UPDATE actors SET is_superuser=1 WHERE id='admin-a'");
+}
+$pending=$db->query("SELECT assignment_id FROM native_catalog_automation WHERE club_id='a' AND status='active' AND next_on='$today'")->fetchAll(PDO::FETCH_COLUMN);
+checkCatalog($pending===[$extra[1]]&&(int)$db->query("SELECT COUNT(*) FROM native_catalog_charges WHERE club_id='a'")->fetchColumn()===13,
+    'first period stays committed and second stays due');
+checkCatalog($job->run()['billed']===1&&$job->run()['billed']===0&&
+    (int)$db->query("SELECT COUNT(*) FROM native_catalog_automation_runs WHERE club_id='a'")->fetchColumn()===14,
+    'after restoring access only the outstanding period bills once');
+
+Permissions::withWorkerActorStatement($writer,static function()use($writer,$editor){
+    $writer->beginTransaction();
+    try{
+        $writer->exec("UPDATE actors SET is_superuser=0 WHERE id='admin-a'");
+        checkCatalog(Permissions::actor($writer,'admin-a')['finance_access']==='none','temporary demotion visible on the worker connection');
+    }finally{$writer->rollBack();}
+    $writer->beginTransaction();
+    try{
+        checkCatalog(Permissions::actor($writer,'admin-a')['finance_access']==='write'
+            &&Permissions::actor($writer,'blocked')['finance_access']==='none','rollback reloads current rights and rebinds the next identity');
+        $editor->beginTransaction();
+        try{
+            $editor->query("SELECT id FROM actors WHERE id='admin-a' FOR UPDATE NOWAIT");
+            throw new RuntimeException('Missing fresh lock after rollback');
+        }catch(PDOException $e){
+            checkCatalog((int)$e->errorInfo[1]===3572,'reused statement locks the actor again after rollback');
+        }finally{$editor->rollBack();}
+    }finally{$writer->rollBack();}
+});
+
+// Deterministic fault injection after the receipt was written. The separate
+// connection observes only committed state. The trigger never commits.
+$activateNext=static function(int $offset)use($db,$today,$auto):void{
+    $id=$db->query("SELECT MD5(name) FROM contacts WHERE club_id='a' ORDER BY name LIMIT 1 OFFSET $offset")->fetchColumn();
+    $q=$auto->review($id,$today,'full');
+    $auto->change($id,0,$today,'full',30,$q['fingerprint'],bin2hex(random_bytes(16)),true);
+};
+$activateNext(14);
+$attempt=new class($c) extends PDO{
+    public int $starts=0;
+    public string $fault='';
+    public function __construct(array $c){
+        parent::__construct('mysql:host=127.0.0.1;port=13371;dbname='.$c['database'].';charset=utf8mb4',
+            $c['username'],$c['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+    }
+    private function failAt(string $phase):void{
+        if($this->fault!==$phase)return;
+        $e=new PDOException($phase);
+        $e->errorInfo=['40001',1213,$phase];
+        throw $e;
+    }
+    public function beginTransaction():bool{
+        ++$this->starts;
+        $this->failAt('begin');
+        return parent::beginTransaction();
+    }
+    public function rollBack():bool{
+        $ok=parent::rollBack();
+        $this->failAt('rollback');
+        return $ok;
+    }
+    public function commit():bool{
+        $ok=parent::commit();
+        $this->failAt('commit');
+        return $ok;
+    }
+};
+$probe=new CatalogBillingAutomation($attempt,'admin-a');
+$state=static fn()=>$editor->query("SELECT (SELECT COUNT(*) FROM finance_entries WHERE club_id='a'),
+    (SELECT COUNT(*) FROM assigned_numbers WHERE club_id='a' AND namespace='receipt'),
+    (SELECT COUNT(*) FROM native_catalog_charges WHERE club_id='a'),
+    (SELECT COUNT(*) FROM native_catalog_automation_runs WHERE club_id='a'),
+    (SELECT next_number FROM number_counters WHERE club_id='a' AND kind='entry')")->fetch(PDO::FETCH_NUM);
+$before=$state();
+$db->exec("CREATE TRIGGER own_tariff_victim BEFORE INSERT ON native_catalog_automation_runs FOR EACH ROW
+    BEGIN
+        SET @hits=COALESCE(@hits,0)+1;
+        IF @hits<=@failures THEN SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO=1213, MESSAGE_TEXT='test victim'; END IF;
+    END");
+try{
+    $attempt->exec('SET @hits=0,@failures=2');
+    checkCatalog($probe->run()===['billed'=>0,'existing'=>0,'paused'=>0,'skipped'=>1]
+        &&$attempt->starts===2&&!$attempt->inTransaction()&&$state()===$before,
+        'two victim errors stop with one pending period and no consumed number');
+    foreach(['begin','rollback','commit']as$phase){
+        $attempt->starts=0;
+        $attempt->fault=$phase;
+        $attempt->exec('SET @hits=0,@failures='.($phase==='commit'?0:1));
+        try{
+            $probe->run();
+            throw new RuntimeException('Expected transaction boundary failure');
+        }catch(PDOException $e){
+            checkCatalog($e->getMessage()===$phase&&$attempt->starts===1&&!$attempt->inTransaction()
+                &&($phase==='commit'||$state()===$before),"never repeat a $phase failure even with victim diagnostics");
+        }
+    }
+    $attempt->fault='';
+    $advanced=static fn(array $row)=>array_map(static fn($n)=>(int)$n+1,$row);
+    checkCatalog($probe->run()['billed']===0&&$state()===$advanced($before),'lost commit acknowledgment leaves one durable receipt');
+    $activateNext(15);
+    $attempt->starts=0;
+    $attempt->exec('SET @hits=0,@failures=1');
+    checkCatalog($probe->run()===['billed'=>1,'existing'=>0,'paused'=>0,'skipped'=>0]
+        &&$attempt->starts===2&&$probe->run()['billed']===0&&$state()===$advanced($advanced($before)),
+        'one victim retries the entire period exactly once with contiguous numbering');
+}finally{$db->exec('DROP TRIGGER own_tariff_victim');}

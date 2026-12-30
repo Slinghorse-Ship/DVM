@@ -17,6 +17,13 @@ async function client(mode,js){
 }
 async function opened(p){
   const panel=p.locator('#meta-webhook-settings');await panel.waitFor({state:'attached'});
+  const technical=p.locator('#website-technical-setup');
+  const query=new URL(p.url()).searchParams;
+  if(query.has('webhook_page')||query.has('webhook_focus')){
+    check(await form(p).isVisible(),'a direct receipt or page is visible without reopening either panel');
+  }else if(!await technical.evaluate(el=>el.open)){
+    await technical.locator(':scope > summary').tap();
+  }
   if(!await panel.getAttribute('open').then(v=>v!==null))await panel.locator(':scope > summary').tap();
   await form(p).waitFor();return panel;
 }
@@ -57,22 +64,28 @@ try{
   for(const mode of ['native','integrated'])for(const js of [true,false]){
     console.log('Checking actual webhook settings '+mode+'/'+js);
     const {c,p}=await client(mode,js),errors=[];p.on('pageerror',e=>errors.push(e.message));
+    // Without scripts every submission replaces the document, including
+    // validation failures. Observe the new DOM before checking the result.
+    const submit=async button=>{
+      if(js)return button.tap();
+      await Promise.all([p.waitForEvent('domcontentloaded'),button.tap()]);
+    };
     await p.goto(url(mode));const panel=await opened(p);
     check(!(await panel.locator(':scope > summary').innerText()).includes('bereit'),'configuration alone does not claim verified provider availability');
     check(await form(p).locator('[name=app_secret]').inputValue()===''&&await form(p).locator('[name=verify_token]').inputValue()==='','real settings never echo stored app keys');
     const initial=Number(await form(p).locator('[name=version]').inputValue());
     await form(p).locator('[name=app_secret]').fill('invalid-secret');
-    await form(p).getByRole('button',{name:'Empfang speichern',exact:true}).tap();
+    await submit(form(p).getByRole('button',{name:'Empfang speichern',exact:true}));
     await p.waitForFunction(()=>!!document.querySelector('[role=alert],.error,.alert'));
     check(Number(await form(p).locator('[name=version]').inputValue())===initial,'real invalid save retains exact original concurrency version');
     check(!(await p.content()).includes('value="invalid-secret"'),'real error response never renders a submitted secret');
     await form(p).locator('[name=app_secret]').fill('');
-    await form(p).getByRole('button',{name:'Empfang speichern',exact:true}).tap();await saved(p,initial+1);
+    await submit(form(p).getByRole('button',{name:'Empfang speichern',exact:true}));await saved(p,initial+1);
     check(await form(p).locator('[name=app_secret]').inputValue()==='','real accepted key retention creates one version with blank form secrets');
     // A stale form must not silently accept a second configuration.
     await form(p).locator('[name=version]').evaluate((el,v)=>el.value=String(v),initial);
-    await form(p).getByRole('button',{name:'Empfang speichern',exact:true}).tap();
-    await p.waitForFunction(()=>document.body.innerText.includes('inzwischen geändert'));
+    await submit(form(p).getByRole('button',{name:'Empfang speichern',exact:true}));
+    await p.waitForFunction(()=>document.body?.innerText.includes('inzwischen geändert')===true);
     check(Number(await form(p).locator('[name=version]').inputValue())===initial,'real rejected stale save preserves the version the user submitted');
     await p.goto(url(mode,{webhook_page:3}));await opened(p);
     check(await p.locator('#meta-webhook-settings article').count()===2,'actual direct selection reaches oldest of fourteen own original receipts');
@@ -85,15 +98,15 @@ try{
     await p.goto(url(mode,{webhook_focus:f.accounts[mode].paused}));await opened(p);
     const target=p.locator('#webhook-'+f.accounts[mode].paused);
     if(await target.locator('[name=operation][value=meta-webhook-resume]').count()){
-      await target.getByRole('button',{name:'Abgleich erneut prüfen',exact:true}).tap();
+      await submit(target.getByRole('button',{name:'Abgleich erneut prüfen',exact:true}));
       await p.waitForFunction(id=>document.querySelector('#webhook-'+id)?.innerText.includes('Abgleich steht aus'),f.accounts[mode].paused);
       check(true,'actual own resume returns focus to exact original without a provider write');
     }
     if(js){
       await p.goto(url(mode));await opened(p);await form(p).locator('[name=enabled]').uncheck();
-      await form(p).getByRole('button',{name:'Empfang speichern',exact:true}).tap();await saved(p,initial+2);
+      await submit(form(p).getByRole('button',{name:'Empfang speichern',exact:true}));await saved(p,initial+2);
       check((await c.request.get(callback(mode),{params:{'hub.mode':'subscribe','hub.verify_token':f.accounts[mode].verify,'hub.challenge':'1'}})).status()===403,'actual optional switch immediately disables anonymous receiver');
-      await form(p).locator('[name=enabled]').check();await form(p).getByRole('button',{name:'Empfang speichern',exact:true}).tap();await saved(p,initial+3);
+      await form(p).locator('[name=enabled]').check();await submit(form(p).getByRole('button',{name:'Empfang speichern',exact:true}));await saved(p,initial+3);
       check((await c.request.get(callback(mode),{params:{'hub.mode':'subscribe','hub.verify_token':f.accounts[mode].verify,'hub.challenge':'1'}})).status()===200,'actual optional receiver can be enabled again with retained private keys');
     }
     const fields=await form(p).evaluate(el=>Object.fromEntries(new FormData(el)));

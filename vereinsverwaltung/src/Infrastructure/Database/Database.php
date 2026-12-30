@@ -158,6 +158,15 @@ final class MySqlDatabaseConnection extends PDO
         $this->pageRead=null;
         try{return parent::rollBack();}finally{$this->releaseWriter();}
     }
+    /** InnoDB can undo the whole transaction without releasing GET_LOCK. */
+    public function releaseAfterServerRollback(): void
+    {
+        if (!parent::inTransaction()) {
+            $this->pageRead = null;
+            $this->releaseWriter();
+        }
+    }
+
     private function releaseWriter():void
     {
         if($this->writerLock===null)return;$key=$this->writerLock;$this->writerLock=null;
@@ -246,9 +255,11 @@ final class Database
                 $marks=implode(',',array_fill(0,$count,'?'));
                 $sql="SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ($marks)";
             }
-            $q=$db->prepare($sql);
-            $q->execute(array_keys($missing));
-            foreach($q->fetchAll(PDO::FETCH_COLUMN) as $name)$missing[$name]=true;
+            // A batch may reuse a statement, never its result. Rebind even for
+            // equally sized, unrelated groups of optional tables.
+            require_once __DIR__.'/PreparedQueries.php';
+            $names=Infrastructure\Database\PreparedQueries::read($db,$sql,array_keys($missing),PDO::FETCH_COLUMN,true);
+            foreach($names as $name)$missing[$name]=true;
             $known+=$missing;
             if(isset(self::$tableCache[$db]))self::$tableCache[$db]=$known;
         }
@@ -257,8 +268,11 @@ final class Database
     public static function tableExists(PDO $db,string $table): bool
     {
         if(isset(self::$tableCache[$db][$table]))return self::$tableCache[$db][$table];
-        $q=$db->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
-        $q->execute([$table]);$exists=(bool)$q->fetchColumn();
+        // Borrow only the statement in a batch. An upgrade may change the
+        // answer even between two checks in a READ COMMITTED transaction.
+        require_once __DIR__.'/PreparedQueries.php';
+        $sql='SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?';
+        $exists=Infrastructure\Database\PreparedQueries::read($db,$sql,[$table],PDO::FETCH_NUM)!==false;
         if(isset(self::$tableCache[$db]))self::$tableCache[$db][$table]=$exists;
         return $exists;
     }

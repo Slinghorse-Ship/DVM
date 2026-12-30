@@ -1,3 +1,4 @@
+import { readableRecoveryAction } from "./support/recovery-action.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { chromium } = await import(
@@ -57,25 +58,8 @@ try {
       (await resumeLink.count()) === 1,
     "actual bounded continuation catalogue offers the exact current own original",
   );
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const settled = await resumeLink.evaluate(
-      (node) =>
-        getComputedStyle(node).color === "rgb(255, 255, 255)" &&
-        getComputedStyle(node).backgroundColor === "rgb(36, 86, 64)",
-    );
-    if (settled) break;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  const colors = await resumeLink.evaluate((node) => ({
-    color: getComputedStyle(node).color,
-    background: getComputedStyle(node).backgroundColor,
-    height: node.getBoundingClientRect().height,
-  }));
-
   check(
-    colors.color === "rgb(255, 255, 255)" &&
-      colors.background === "rgb(36, 86, 64)" &&
-      colors.height >= 43.5,
+    await readableRecoveryAction(resumeLink),
     "actual catalogue continuation has readable contrast and a touch target",
   );
   await resumeLink.click();

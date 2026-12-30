@@ -10,6 +10,8 @@ $annual=static function(string $name)use($db,$finance):string{$db->prepare("INSE
 $draftEntry=$annual('own-source-draft');$draft=$invoices->issue($draftEntry);$check($draft['state']==='draft','source fixture has a genuine incomplete annual invoice');
 $settings->save('club',array_replace(SettingsSchema::defaults('club'),['name'=>'Owned invoice source club','street'=>'Originalstraße 1','postcode'=>'12345','city'=>'Originalort']),0);
 $issuedEntry=$annual('own-source-issued');$issued=$invoices->issue($issuedEntry);$issuedOriginal=$invoices->currentOriginal($issuedEntry);$opened=$annual('own-source-opened');$cancelled=$annual('own-source-cancelled');$finance->cancel($cancelled,1);
+require __DIR__.'/support/contribution-original-path.php';
+checkContributionPath($db,$issuedEntry,$check);
 $expense=$finance->createEntry(['kind'=>'expense','description'=>'Owned other expense <&> 🙂','counterparty'=>'Original supplier','amount'=>'17','category'=>'general','document_date'=>'2026-10-01','due_date'=>'2026-10-31'],bin2hex(random_bytes(16)));
 $profiles=[];foreach(['front','direct']as$app)foreach([false,true]as$js)foreach(['de','en']as$locale){$tag=$app.'-'.($js?'js':'nojs').'-'.$locale;$profiles[]=['tag'=>$tag,'app'=>$app,'js'=>$js,'locale'=>$locale,'fresh'=>$annual('own-source-'.count($profiles))];}
 $accesses=[];foreach(['own-list-admin','own-list-reader','own-list-foreign']as$actor){$accesses[$actor]=(new ManagerBridge($db,$actor,'native',static fn()=>null))->access();$accesses[$actor]->user();}

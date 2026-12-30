@@ -44,7 +44,13 @@ final class PaymentFunding
     // The full-ledger aggregates below keep their own access plan.
     private static function netPaid(string $a,string $returned):string
     {
-        return "(COALESCE((SELECT /*+ JOIN_INDEX(l allocations_entry) */ SUM(l.cents) FROM finance_allocations l WHERE l.club_id=$a.club_id AND l.entry_id=$a.id AND l.voided_at IS NULL AND NOT EXISTS(SELECT 1 FROM finance_transactions returned WHERE returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id)),0)-$returned)";
+        // Avoid rematerializing all reversals for each matching receipt.
+        // Keep the anti-join on the transaction's full club and reversal key.
+        $r=strcasecmp($a,'returned')===0?'reversal_row':'returned';
+        return "(COALESCE((SELECT /*+ JOIN_INDEX(l allocations_entry) */ SUM(l.cents)
+            FROM finance_allocations l
+            LEFT JOIN finance_transactions $r ON $r.club_id=l.club_id AND $r.reversal_of=l.transaction_id
+            WHERE l.club_id=$a.club_id AND l.entry_id=$a.id AND l.voided_at IS NULL AND $r.id IS NULL),0)-$returned)";
     }
 
     /** Unfiltered active receipts only. Sum each ledger once without multiplying
@@ -141,27 +147,37 @@ final class PaymentFunding
      * MySQL rescan every allocation of the club for every movement.
      * Financial decisions must still lock their physical sources separately.
      */
-    public static function movementRows(PDO $db,bool $annualJournal=false):string
+    public static function movementRows(PDO $db,bool $annualJournal=false,bool $resolvedSources=false):string
     {
         // Drive the annual journal from the selected dates. Starting with allocations
         // makes MySQL scan every club movement for each COALESCE match.
-        $join=$annualJournal?'STRAIGHT_JOIN':'JOIN';
-        $index=$annualJournal?'/*+ JOIN_INDEX(a allocations_transaction) */ ':'';
+        // The booking journal already projects DISTINCT original payment IDs
+        // with NULL reversal_of. Both allocations and returns use that ID directly.
+        $source=$resolvedSources?'t.id':'COALESCE(t.reversal_of,t.id)';
+        $indexed=$annualJournal||$resolvedSources;
+        $join=$indexed?'STRAIGHT_JOIN':'JOIN';
+        $index=$indexed?'/*+ JOIN_INDEX(a allocations_transaction) */ ':'';
         $normal=<<<SQL
             SELECT {$index}t.id AS movement_id,t.reversal_of,a.club_id,a.id,a.transaction_id,a.entry_id,a.cents,
                    a.id AS funding_allocation_id,NULL AS refund_id,NULL AS refund_item_id
             FROM selected_payments t $join finance_allocations a
-              ON a.club_id=t.club_id AND a.transaction_id=COALESCE(t.reversal_of,t.id) AND a.voided_at IS NULL
+              ON a.club_id=t.club_id AND a.transaction_id=$source AND a.voided_at IS NULL
             SQL;
         if(!self::available($db))return $normal;
-        $returned=<<<'SQL'
+        // An annual selection can span the entire club history. If MySQL
+        // starts with a refund, COALESCE on the movement side can rescan
+        // the whole history for every item. The two disjoint cases below
+        // can use the movement and reversal keys in either join order.
+        $returned=static fn(string $match):string=><<<SQL
             SELECT t.id,t.reversal_of,r.club_id,CONCAT('refund:',p.id),r.counter_id,p.entry_id,
                    -p.cents,p.allocation_id,r.id,p.id
             FROM selected_payments t JOIN finance_partial_returns r
-              ON r.club_id=t.club_id AND r.counter_id=COALESCE(t.reversal_of,t.id) AND r.voided_at IS NULL
+              ON r.club_id=t.club_id AND $match AND r.voided_at IS NULL
             JOIN finance_partial_return_items p ON p.club_id=r.club_id AND p.return_id=r.id
             SQL;
-        return $normal.' UNION ALL '.$returned;
+        if(!$annualJournal||$resolvedSources)return $normal.' UNION ALL '.$returned('r.counter_id='.$source);
+        return $normal.' UNION ALL '.$returned('t.reversal_of IS NULL AND r.counter_id=t.id')
+            .' UNION ALL '.$returned('r.counter_id=t.reversal_of');
     }
 
     /** Explicit posting facts for the balance journal, with physical current proof reads. */

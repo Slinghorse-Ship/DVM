@@ -156,6 +156,33 @@ try{
   const closed=page.locator('.notice[role=status]').filter({hasText:en?'Cash period closed.':'Kassenzeitraum abgeschlossen.'});
   await closed.waitFor({state:'visible'});
   check(await closed.count()===1,'actual corrected closing has one visible translated success notice');
+  {
+   const period={account:data.cash,from:'2021-06-01',to:'2021-06-01',bank_q:'0 <&> Prüfbeleg'};
+   await go(page,url(origin,period));
+   const done=page.locator('[data-cash-closed]'),openDays=done.locator('a');
+   check(await done.isVisible()&&(await done.innerText()).includes(en?'This cash period is closed.':'Dieser Kassenzeitraum ist abgeschlossen.')
+     &&await page.locator('[data-cash-count]').count()===0,'a completed cash day has visible feedback and no duplicate closing form');
+   check((await page.locator('#cash-close').innerText()).includes(en?'Closed through 01.06.2021':'Abgeschlossen bis 01.06.2021')
+     &&(await openDays.innerText()).includes(en?'Show open period from 02.06.2021':'Offenen Zeitraum ab 02.06.2021 anzeigen'),
+     'the previous closure and first possible next day follow the user language');
+   await fit(page,'closed cash period','#cash-close');
+   const target=new URL(await openDays.getAttribute('href'),origin);
+   check(target.searchParams.get('account')===data.cash&&target.searchParams.get('from')==='2021-06-02'
+     &&target.searchParams.get('bank_q')===period.bank_q&&target.searchParams.get('cash_page')==='1'
+     &&await openDays.evaluate(a=>a.getBoundingClientRect().height>=43.5),'one touch target retains cash account and literal context');
+   await Promise.all([page.waitForURL(u=>u.searchParams.get('from')==='2021-06-02'),openDays.click()]);
+   const fresh=page.locator('[data-cash-count]');
+   await fresh.waitFor({state:'attached'});
+   check(await fresh.locator('[name=counted]').inputValue()===''&&await fresh.locator('[name=through]').inputValue()===target.searchParams.get('to')
+     &&await fresh.getAttribute('data-confirm'),'new period requires a fresh count and still asks for confirmation');
+   await go(page,url(origin,{...period,to:'2021-06-02'}));
+   await page.locator('#cash-close > summary').click();
+   const through=fresh.locator('[name=through]');
+   check(await through.getAttribute('min')==='2021-06-02'&&await through.inputValue()==='2021-06-02'
+     &&await through.evaluate(node=>node.validity.valid),'a mixed period keeps the first open day selectable');
+   await through.fill(period.to);
+   check(await through.evaluate(node=>node.validity.rangeUnderflow),'the picker rejects the previously closed date before posting');
+  }
   accepted[profile.tag]={account,name,transaction,key,description};await context.close();
   for(const [role,offset] of [['reader',20],['foreign',40]]){
    const restricted=await browser.newContext({javaScriptEnabled:profile.js,extraHTTPHeaders:{'X-Owned-Bank-Ledger-Client':String(index+offset)}});await restricted.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(external++,route.abort()));const restrictedPage=await restricted.newPage();restrictedPage.on('pageerror',e=>errors.push(e.message));await login(restrictedPage,origin,role,profile.locale);

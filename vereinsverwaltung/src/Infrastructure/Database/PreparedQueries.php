@@ -5,9 +5,34 @@ use PDO;
 use PDOException;
 use PDOStatement;
 
-/** MySQL 1615 occurs before execution; never retry other statement outcomes. */
 final class PreparedQueries
 {
+    private static ?\WeakMap $batchReads=null;
+
+    /** Scope native statement handles to one bounded worker invocation on this connection. */
+    public static function withBatchReads(PDO $db, callable $work): mixed
+    {
+        self::$batchReads??=new \WeakMap();
+        if(isset(self::$batchReads[$db]))return $work();
+        self::$batchReads[$db]=[];
+        try{return $work();}finally{unset(self::$batchReads[$db]);}
+    }
+
+    /** Only fixed application queries opt in. Always bind and execute again.
+     * A busy or failed handle cannot be borrowed by another read. */
+    public static function read(PDO $db, string $sql, array $parameters, int $mode, bool $all=false): array|false
+    {
+        $reuse=isset(self::$batchReads[$db]) && $db->inTransaction();
+        $q=$reuse ? (self::$batchReads[$db][$sql]??null) : null;
+        if($q!==null)self::$batchReads[$db][$sql]=null;
+        $q??=$db->prepare($sql);
+        $q->execute($parameters);
+        $rows=$all ? $q->fetchAll($mode) : $q->fetch($mode);
+        if($reuse && $q->closeCursor())self::$batchReads[$db][$sql]=$q;
+        return $rows;
+    }
+
+    /** MySQL 1615 occurs before execution; never retry other statement outcomes. */
     public static function run(PDO $db, string $sql, array $parameters = []): PDOStatement
     {
         for ($attempt = 0; ; $attempt++) {

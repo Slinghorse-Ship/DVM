@@ -1,13 +1,19 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein;
 use PDO;
+use Kulturhus\Verein\Finance\Contributions\ContributionRunRequests;
 use DomainException;
 use Kulturhus\Verein\Infrastructure\Database\Transactions;
 
 /** Immutable issued invoices for actual annual dues; incomplete details remain a visible draft. */
 final class ContributionInvoices
 {
-    public function __construct(private PDO $db,private string $actorId,private ?Documents\ContributionPdfBatch $batch=null){}
+    // Only used by the short-lived manual approval loop with complete,
+    // locked settings. The same account row stays locked until outer commit.
+    private ?string $lockedOfflineAccount=null;
+
+    public function __construct(private PDO $db,private string $actorId,private ?Documents\ContributionPdfBatch $batch=null,
+        private ?ContributionRunRequests $approval=null){}
     /** An incomplete invoice may have earlier draft revisions before its actual issued original. */
     public function currentOriginal(string $entryId):array
     {
@@ -68,7 +74,7 @@ final class ContributionInvoices
         return [$snapshot,array_intersect_key($file,array_flip(['name','mime','bytes']))];
     }
 
-    /** Keep PDF bytes out of the review. Fetch at most 8 MiB together, or a single larger file. */
+    /** Verify at most 8 MiB of originals per query, or a single larger file. */
     public function reviewProofs(string $club,array $ids):array
     {
         if(!$ids)return [];
@@ -100,12 +106,14 @@ final class ContributionInvoices
         $args=[$club];$proofs=[];
         $marks=implode(',',array_fill(0,count($group),'(?,?)'));
         foreach($group as $id=>$invoices)array_push($args,$id,$heads[$id]['file']['revision']);
-        $files=DocumentCatalog::query($this->db,"SELECT document_id,bytes,snapshot FROM document_files
+        // Verify the complete locked revision in MySQL as in deliveryOriginal().
+        // The review needs the snapshot and proof, never the attachment.
+        $files=DocumentCatalog::query($this->db,"SELECT document_id,LEFT(bytes,5) AS prefix,SHA2(bytes,256) AS digest,snapshot FROM document_files
             WHERE club_id=? AND (document_id,revision) IN ($marks) FOR SHARE NOWAIT",$args);
         foreach($files as $row){
             $id=$row['document_id'];$original=$heads[$id];
             foreach($group[$id] as $invoice){
-                $snapshot=self::verify($invoice,$row+$original['file'],$original);
+                $snapshot=self::verify($invoice,$row+$original['file'],$original,digestOnly:true);
                 $file=['document_id'=>$id]+$original['file']+
                     ['snapshot_sha256'=>hash('sha256',$row['snapshot']),'draft'=>$snapshot['draft']];
                 $proofs[$invoice['entry_id']]=compact('invoice','file');
@@ -124,7 +132,12 @@ final class ContributionInvoices
     /** The queue independently rechecks the current invoice and balance. */
     public function issueForQueue(string $entryId):void
     {
-        $this->issueInvoice($entryId,false);
+        try{$this->issueInvoice($entryId,false);}
+        catch(\Throwable $failure){
+            // Do not carry a lookup out of a failed invoice savepoint.
+            $this->lockedOfflineAccount=null;
+            throw $failure;
+        }
     }
 
     private function issueInvoice(string $entryId,bool $returnRow):array
@@ -167,11 +180,19 @@ final class ContributionInvoices
     private function source(array $a,string $entryId,bool $writing):array
     {
         $club=$a['club_id'];
-        $lock=$writing?' FOR UPDATE NOWAIT':' FOR SHARE NOWAIT';
-        $entry=DocumentCatalog::query($this->db,'SELECT e.*,r.entry_id AS reversal FROM finance_entries e
+        // Both children have the same unique (club_id,entry_id) parent key.
+        // Keep the invoice shared even when the ledger and reversal need exclusive locks.
+        $lock=$writing?' FOR UPDATE OF e,r NOWAIT FOR SHARE OF i NOWAIT':' FOR SHARE NOWAIT';
+        $entry=DocumentCatalog::query($this->db,'SELECT e.kind,e.status,e.notes,e.amount_cents,e.display_number,
+            e.description,e.document_date,e.due_date,r.entry_id AS reversal,i.*
+            FROM finance_entries e
             LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
-            WHERE e.club_id=? AND e.id=?'.$lock,[$club,$entryId])->fetch();
-        $old=DocumentCatalog::query($this->db,'SELECT * FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT',[$club,$entryId])->fetch();
+            LEFT JOIN contribution_invoices i ON i.club_id=e.club_id AND i.entry_id=e.id
+            WHERE e.club_id=? AND e.id=?'.$lock,[$club,$entryId])->fetch(PDO::FETCH_ASSOC);
+        // An unchanged invoice must return exactly the original invoice row.
+        $old=isset($entry['entry_id'])?array_diff_key($entry,array_flip([
+            'kind','status','notes','amount_cents','display_number','description','document_date','due_date','reversal'
+        ])):null;
         if($old&&$old['state']==='issued')return ['unchanged'=>$old];
         if(!$entry||$entry['kind']!=='contribution'||$entry['status']==='cancelled'||$entry['reversal']!==null)
             throw new DomainException('Aktive Jahresbeitragsforderung erforderlich.');
@@ -184,7 +205,8 @@ final class ContributionInvoices
                 ORDER BY m.starts_on DESC LIMIT 1 FOR SHARE NOWAIT) AS member_number
             FROM contacts c WHERE c.club_id=? AND c.id=? FOR SHARE NOWAIT',[$club,$dues['payer']])->fetch();
         if(!$recipient)throw new DomainException('Beitragszahler fehlt.');
-        $sections=DocumentCatalog::query($this->db,"SELECT section,payload FROM club_settings
+        $lockedSettings=$this->approval?->invoiceSettingsFor($this->db,$club,$this->actorId);
+        $sections=$lockedSettings??DocumentCatalog::query($this->db,"SELECT section,payload FROM club_settings
             WHERE club_id=? AND section IN ('club','bank','paper','texts_contributions') ORDER BY section FOR SHARE NOWAIT",[$club])->fetchAll(PDO::FETCH_KEY_PAIR);
         $setting=static fn(string $name):array=>!empty($sections[$name])?json_decode($sections[$name],true,512,JSON_THROW_ON_ERROR):SettingsSchema::defaults($name);
         $company=$setting('club');$bank=$setting('bank');$paper=$setting('paper');
@@ -201,7 +223,15 @@ final class ContributionInvoices
         foreach(['footer_left','footer_middle','footer_right'] as $field)$paper[$field]=SettingsSchema::interpolate($paper[$field],$values);
         $paper['show_delivery']=false;
         $assets=[];if($paper['logo']!==''){$asset=Settings\PaperAssets::load($this->db,$club,$paper['logo']);$assets['logo']=['mime'=>$asset['mime'],'base64'=>base64_encode($asset['bytes'])];}
-        $accountId=$bank['account_id']??'';if($accountId!==''){$bankAccount=DocumentCatalog::query($this->db,"SELECT id FROM finance_accounts WHERE club_id=? AND id=? AND kind='offline' FOR SHARE NOWAIT",[$club,$accountId])->fetchColumn();if(!$bankAccount)throw new DomainException('Zugeordnetes Rechnungskonto fehlt.');}
+        $accountId=$bank['account_id']??'';
+        // invoiceSettingsFor has just verified this connection, transaction,
+        // club and actor. Never remember an absent row or a fallback setting.
+        $canReuse=$lockedSettings!==null&&is_string($accountId);
+        if($accountId!==''&&(!$canReuse||$this->lockedOfflineAccount!==$accountId)){
+            $bankAccount=DocumentCatalog::query($this->db,"SELECT id FROM finance_accounts WHERE club_id=? AND id=? AND kind='offline' FOR SHARE NOWAIT",[$club,$accountId])->fetchColumn();
+            if(!$bankAccount)throw new DomainException('Zugeordnetes Rechnungskonto fehlt.');
+            if($canReuse&&$accountId===$bankAccount)$this->lockedOfflineAccount=$accountId;
+        }
         $document=['payment_reference'=>$entry['display_number'],'payment_account_id'=>$accountId,'kind'=>'invoice','draft'=>!$ready,'paper'=>$paper,'values'=>$values,'text'=>$text,'assets'=>$assets,'title'=>'Beitragsrechnung '.$entry['display_number'],'recipient'=>$recipient['name']."\n".$recipient['address'],'positions'=>[['description'=>$entry['description'],'quantity'=>'1','unit'=>'Jahr','tax'=>'–','gross'=>$amount]],'net'=>$amount,'tax'=>'Nicht ausgewiesen','gross'=>$amount];
         $document['text']['intro']='Jährlicher Mitgliedsbeitrag gemäß Satzung für '.$dues['year'].'.'.($document['text']['intro']!==''?"\n\n".$document['text']['intro']:'');
         if(!$ready)$document['text']['closing']='Entwurf – vor Ausgabe ergänzen: '.implode(', ',$missing).'.';

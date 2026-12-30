@@ -284,6 +284,7 @@ final class Finance
         $actor=$this->actor(true);
         if(!$this->db->inTransaction())throw new DomainException('Bankimport benötigt eine bestehende Transaktion.');
         $accountId=self::field($data,'account',100,true);
+        $newLocks=null;
         if(Database::tableExists($this->db,'finance_account_settings')){
             // Lock the parent even without settings. The settings FK needs this same
             // account row on insert. Never carry the result to the next movement.
@@ -296,12 +297,12 @@ final class Finance
             if(!$account)throw new DomainException('Konto nicht verfügbar.');
             if(!(int)$account['active'])throw new DomainException('Dieses Konto ist deaktiviert. Für neue Zahlungen ein aktives Konto wählen.');
             self::requestKey($key);
-            $id=$this->storeLockedTransaction($actor,$account,$data,$key,null,true,activeBankAccount:true);
+            $id=$this->storeLockedTransaction($actor,$account,$data,$key,null,true,activeBankAccount:true,newLocks:$newLocks);
         }else{
             $this->requireActiveAccount($accountId);
             $id=$this->insertTransaction($data,$key);
         }
-        $this->autoMatchLocked($id);
+        $this->autoMatchLocked($id,$newLocks);
         return $id;
     }
     /** Correct one unused duplicate import; the real movement and all original rows remain. */
@@ -649,16 +650,14 @@ final class Finance
     {
         $funded=PaymentFunding::available($this->db)?'(SELECT COUNT(*) FROM finance_allocation_funding b FORCE INDEX (funding_entry)
             WHERE b.club_id=e.club_id AND b.entry_id=e.id FOR SHARE NOWAIT)':'0';
-        $q=$this->db->prepare('SELECT e.*,'.self::pastSettledSql(true).' past_settled,r.reversed_on,r.reason,
+        $row=PreparedQueries::read($this->db,'SELECT e.*,'.self::pastSettledSql(true).' past_settled,r.reversed_on,r.reason,
             (SELECT COALESCE(SUM(CASE WHEN l.voided_at IS NULL AND returned.id IS NULL THEN l.cents ELSE 0 END),0)
                 FROM finance_allocations l FORCE INDEX (allocations_entry)
                 LEFT JOIN finance_transactions returned ON returned.club_id=l.club_id AND returned.reversal_of=l.transaction_id
                 WHERE l.club_id=e.club_id AND l.entry_id=e.id FOR SHARE NOWAIT) AS allocated_cents,
             '.$funded.' AS _funded FROM finance_entries e
             LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
-            WHERE e.club_id=? AND e.id=? FOR SHARE NOWAIT');
-        $q->execute([$club,$id]);
-        $row=$q->fetch();
+            WHERE e.club_id=? AND e.id=? FOR SHARE NOWAIT',[$club,$id],PDO::FETCH_DEFAULT);
         if(!$row || $row['id']!==$id)throw new DomainException('Beleg nicht verfügbar.');
         if($row['_funded'])$row['allocated_cents']=PaymentFundingLedger::entry($this->db,$club,$id,(int)$row['amount_cents'],true)['paid_cents'];
         unset($row['_funded']);
@@ -693,11 +692,16 @@ final class Finance
              JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
              WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL) AS account_name";
     }
-    private function entrySelect(?string $allocated=null,string $pageJoin='',string $pageColumns=''):string
+    private function entrySelect(?string $allocated=null,string $pageJoin='',string $pageColumns='',bool $csv=false):string
     {
         $settled=self::pastSettledSql();
         $allocated??=$this->allocatedSql();
-        return "SELECT e.*,$pageColumns $settled past_settled,$allocated AS allocated_cents,
+        // The unbuffered CSV needs only entryCsv and paymentState inputs.
+        // Private notes remain searchable in SQL without transferring their contents.
+        $columns=$csv
+            ? 'e.number,e.display_number,e.kind,e.description,e.counterparty,e.document_date,e.paid_on,e.amount_cents,e.status'
+            : 'e.*';
+        return "SELECT $columns,$pageColumns $settled past_settled,$allocated AS allocated_cents,
             ".self::entryAccountName().",
             r.reversed_on,r.reason FROM finance_entries e $pageJoin
             LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE ";
@@ -735,16 +739,22 @@ final class Finance
 
     /** Match paymentState and entryTotals without transferring every receipt to PHP.
      * Historical confirmations settle only an otherwise unallocated expense. */
-    private function catalogueTotals(string $scope,array $params,string $allocated,?string $clubPaid):array
+    private function catalogueTotals(string $scope,array $params,string $allocated,?string $clubPaid,bool $checkNames):array
     {
         $settled=self::pastSettledSql();
         $active="e.status<>'cancelled' AND r.reversed_on IS NULL";
         $paid=$clubPaid??"SUM(IF($active,$allocated,0))";
+        // Only our own repeatable snapshot can use this proof on the next query.
+        // Exclude every possible PHP numeric prefix (including whitespace), NUL
+        // padding collisions and names that would truncate the binary sort key.
+        $names=$checkNames?", @@character_set_results='utf8mb4' AND @@max_sort_length>=128
+            AND MAX(OCTET_LENGTH(e.counterparty)>128 OR ASCII(e.counterparty) IN (9,10,11,12,13,32,43,45,46)
+                OR ASCII(e.counterparty) BETWEEN 48 AND 57 OR LOCATE(0x00,CAST(e.counterparty AS BINARY))>0)=0 AS byte_order":'';
         $q=$this->db->prepare("SELECT COUNT(*) AS matches,
             SUM(IF($active AND e.kind<>'expense',e.amount_cents,0)) AS income,
             SUM(IF($active AND e.kind='expense',e.amount_cents,0)) AS expense,
             $paid AS allocated,
-            SUM(IF($active AND $settled,IF($allocated=0,e.amount_cents,0),0)) AS historical
+            SUM(IF($active AND $settled,IF($allocated=0,e.amount_cents,0),0)) AS historical$names
             $scope");
         $q->execute($params);
         $row=$q->fetch();
@@ -753,13 +763,27 @@ final class Finance
         $allocated=(int)$row['allocated'];
         $remaining=$income+$expense-$allocated-(int)$row['historical'];
         $net=$income-$expense;
-        return [(int)$row['matches'],compact('income','expense','allocated','remaining','net')];
+        return [(int)$row['matches'],compact('income','expense','allocated','remaining','net'),(bool)($row['byte_order']??false)];
     }
 
     /** Legacy names use PHP numeric-string comparison for pairs like "02" and "2",
      * and byte comparison otherwise. A MySQL text collation changes that order. */
-    private function counterpartyPage(string $scope,array $params,string $order,int $offset,int $size):array
+    private function counterpartyPage(string $scope,array $params,string $order,int $offset,int $size,bool $byteOrder,int $total):array
     {
+        if($byteOrder){
+            // Rank only the compact keys. A filesort on the joined LONGTEXT
+            // rows cannot use the LIMIT priority queue on MySQL 8.4.
+            $size=min($size,$total-$offset);
+            $tail=$total-$offset-$size;
+            $reverse=$tail<$offset;
+            if($reverse){$offset=$tail;$order=$order==='asc'?'desc':'asc';}
+            $q=$this->db->prepare("SELECT /*+ NO_MERGE(names) */ id FROM (
+                SELECT e.id,CAST(e.counterparty AS BINARY(128)) AS name_key,e.number $scope
+            ) names ORDER BY name_key $order,number $order LIMIT $size OFFSET $offset");
+            $q->execute($params);
+            $ids=$q->fetchAll(PDO::FETCH_COLUMN);
+            return $reverse?array_reverse($ids):$ids;
+        }
         $q=$this->db->prepare("SELECT e.id,e.number,e.counterparty $scope ORDER BY e.document_date DESC,e.number DESC");
         $q->execute($params);
         $keys=$q->fetchAll(PDO::FETCH_NUM);
@@ -783,14 +807,14 @@ final class Finance
             }else{
                 [$allocated,$clubPaid,$args]=PaymentFunding::cataloguePayments($this->db,$params[0]);
             }
-            [$total,$totals]=$this->catalogueTotals($scope,[...$args,...$params],$allocated,$clubPaid);
+            [$total,$totals,$byteOrder]=$this->catalogueTotals($scope,[...$args,...$params],$allocated,$clubPaid,$owned&&$sort==='counterparty');
             $pages=max(1,(int)ceil($total/$size));
             $page=min((int)$page,$pages);
             $offset=($page-1)*$size;
             $rows=[];
             if($total){
                 if($sort==='counterparty'){
-                    $ids=$this->counterpartyPage($scope,$params,$order,$offset,$size);
+                    $ids=$this->counterpartyPage($scope,$params,$order,$offset,$size,$byteOrder,$total);
                     $marks=implode(',',array_fill(0,count($ids),'?'));
                     $q=$this->db->prepare($this->entrySelect($allocated).$where." AND e.id IN ($marks)");
                     $q->execute([...$params,...$ids]);
@@ -837,17 +861,17 @@ final class Finance
 
     private function lockScheduledClub(string $club):void
     {
-        $q=$this->db->prepare('SELECT id FROM clubs WHERE id=? FOR UPDATE');
-        $q->execute([$club]);
-        if(!$q->fetchColumn())throw new DomainException('Eigenen Verein auswählen.');
+        $row=PreparedQueries::read($this->db,'SELECT id FROM clubs WHERE id=? FOR UPDATE',[$club],PDO::FETCH_NUM);
+        if(empty($row[0]))throw new DomainException('Eigenen Verein auswählen.');
     }
 
     /** Classify only failures from the work itself, after the outer transaction ended. */
     private function attemptScheduledPeriod(string $club,callable $work,bool $allowReview=false):string
     {
         $workFailure=null;
+        $victim=false;
         try{
-            return Infrastructure\Database\Transactions::run($this->db,function()use($club,$work,&$workFailure):string{
+            return Infrastructure\Database\Transactions::run($this->db,function()use($club,$work,&$workFailure,&$victim):string{
                 try{
                     // Serialize the shared receipt counter. NOWAIT here would skip unrelated plans
                     // just because another worker is finishing a different period in the same club.
@@ -856,18 +880,25 @@ final class Finance
                         // Resolve schema availability once per attempt. The personal price
                         // table remains optional and each service checks its own requirements.
                         Database::tableCount($this->db,['native_catalog_charges','native_catalog_automation','native_assignment_prices']);
-                        $actor=(new CatalogBillingAutomation($this->db,$this->actorId))->actor();
-                        if($actor['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
-                        return $work($actor);
+                        return Permissions::withActorStatement($this->db,function()use($club,$work):string{
+                            $actor=(new CatalogBillingAutomation($this->db,$this->actorId))->actor();
+                            if($actor['club_id']!==$club)throw new DomainException('Vereinszuordnung inzwischen geändert.');
+                            return $work($actor);
+                        });
                     });
                 }catch(DomainException|\PDOException $failure){
                     $workFailure=$failure;
+                    // Require a direct InnoDB victim error inside the owned transaction.
+                    // PDO still reports it active until Transactions::run rolls it back.
+                    $victim=$failure instanceof \PDOException && ($failure->errorInfo[0]??null)==='40001'
+                        && (int)($failure->errorInfo[1]??0)===1213 && $this->db->inTransaction();
                     throw $failure;
                 }
             });
         }catch(DomainException|\PDOException $failure){
             // Never interpret BEGIN, COMMIT or rollback failures as a safe retry or a review.
             if($failure!==$workFailure||$this->db->inTransaction())throw $failure;
+            if($victim&&$allowReview)return 'deadlock';
             // AssignmentPrices and CatalogBilling wrap NOWAIT/timeout errors for the UI.
             for($cause=$failure;$cause!==null;$cause=$cause->getPrevious()){
                 if($cause instanceof \PDOException){
@@ -884,13 +915,29 @@ final class Finance
     public function runScheduledPeriods(?string $today=null,int $limit=20):array
     {
         [$club,$candidates]=(new CatalogBillingAutomation($this->db,$this->actorId))->duePeriods($today,$limit);
+        return Permissions::withWorkerActorStatement($this->db,fn()=>
+            PreparedQueries::withBatchReads($this->db,fn()=>$this->billCandidates($club,$candidates)));
+    }
+
+    private function billCandidates(string $club,array $candidates):array
+    {
         $out=['billed'=>0,'existing'=>0,'paused'=>0,'skipped'=>0];
         foreach($candidates as$candidate){
-            $status=$this->attemptScheduledPeriod($club,function(array $a)use($candidate):string{
+            $bill=function(array $a)use($candidate):string{
                 return $this->billAuthorizedPeriod(
                     $a,$candidate['assignment_id'],(int)$candidate['version'],$candidate['next_on'],scheduled:true
                 );
-            },allowReview:true);
+            };
+            // First receipts in distinct clubs can share an empty index gap.
+            // Retry the whole period once, reacquiring all locks and permissions.
+            $status=$this->attemptScheduledPeriod($club,$bill,allowReview:true);
+            if($status==='deadlock'){
+                // Hold no transaction during backoff. The winner may still need
+                // a gap in a later index, including the charge or run journal.
+                usleep(random_int(50_000,75_000));
+                $status=$this->attemptScheduledPeriod($club,$bill,allowReview:true);
+                if($status==='deadlock')$status='skipped';
+            }
             if($status==='review'){
                 $status=$this->attemptScheduledPeriod($club,function(array $a)use($candidate):string{
                     $q=$this->db->prepare("UPDATE native_catalog_automation SET status='paused',reason='review',version=version+1,changed_at=UTC_TIMESTAMP(6) WHERE club_id=? AND assignment_id=? AND version=? AND next_on=? AND status='active'");
@@ -938,10 +985,8 @@ final class Finance
         self::date($day);
         if($day>CatalogBillingAutomation::today()||$day>$this->businessDay())throw new DomainException('Abrechnungsdatum prüfen.');
         $club=$a['club_id'];
-        $q=$this->db->prepare('SELECT status,version,next_on,approved_by,source_hash,mode,due_days,interval_months,schedule_day
-            FROM native_catalog_automation WHERE club_id=? AND assignment_id=? FOR UPDATE NOWAIT');
-        $q->execute([$club,$assignment]);
-        $plan=$q->fetch(PDO::FETCH_ASSOC);
+        $plan=PreparedQueries::read($this->db,'SELECT status,version,next_on,approved_by,source_hash,mode,due_days,interval_months,schedule_day
+            FROM native_catalog_automation WHERE club_id=? AND assignment_id=? FOR UPDATE NOWAIT',[$club,$assignment],PDO::FETCH_ASSOC);
         if(!$plan||$plan['status']!=='active'||$plan['next_on']!==$day||(int)$plan['version']!==$version)return 'skipped';
         if(!in_array($plan['mode'],['full','days'],true)||(int)$plan['due_days']<0||(int)$plan['due_days']>90)
             throw new DomainException('Tarif und Zahlungsfrist prüfen.');
@@ -952,21 +997,33 @@ final class Finance
         // lock. Keep the final price and posting checks fresh, including for
         // newly added role/binding rows under READ COMMITTED.
         $scope=null;
+        $next=null;
+        $scheduleError=null;
         if($scheduled){
             $scope=new self($this->db,$this->actorId);
             $scope->scheduledReviewer=$a;
+            // An invalid interval still checks for a busy charge before pausing.
+            // It must not acquire a journal lock ahead of validation.
+            try{$next=CatalogBillingAutomation::nextDate($day,(int)$plan['interval_months'],(int)$plan['schedule_day']);}
+            catch(DomainException $error){$scheduleError=$error;}
         }
         try{
-            $quote=(new CatalogBilling($this->db,$this->actorId,$scope))->review([$assignment],$day,$plan['mode'],null,true)[0];
+            $quote=(new CatalogBilling($this->db,$this->actorId,$scope,$next!==null?$plan['source_hash']:null))->review([$assignment],$day,$plan['mode'],null,true)[0];
         }finally{
             if($scope!==null)$scope->scheduledReviewer=null;
         }
         if(!hash_equals($plan['source_hash'],$quote['source_fingerprint']))throw new DomainException('Preisgrundlage geändert.');
-        $next=CatalogBillingAutomation::nextDate($day,(int)$plan['interval_months'],(int)$plan['schedule_day']);
-        $q=$this->db->prepare('SELECT id FROM native_catalog_automation_runs WHERE club_id=? AND assignment_id=? AND scheduled_on=? FOR SHARE NOWAIT');
-        $q->execute([$club,$assignment,$day]);
+        if($scheduleError!==null)throw $scheduleError;
+        if($scheduled&&array_key_exists('run_id',$quote['charge']??[])){
+            $run=$quote['charge']['run_id'];
+        }else{
+            $next=CatalogBillingAutomation::nextDate($day,(int)$plan['interval_months'],(int)$plan['schedule_day']);
+            $q=$this->db->prepare('SELECT id FROM native_catalog_automation_runs WHERE club_id=? AND assignment_id=? AND scheduled_on=? FOR SHARE NOWAIT');
+            $q->execute([$club,$assignment,$day]);
+            $run=$q->fetchColumn();
+        }
         $status='existing';
-        if(!$q->fetchColumn()){
+        if(!$run){
             $key=bin2hex(random_bytes(16));
             $entry=$quote['charge']['entry_id']??null;
             if($entry===null){
@@ -1105,16 +1162,29 @@ final class Finance
             foreach($people as $person)if(isset($eligible[$person]))$covered[]=$person;
             if(!$covered)throw new DomainException('Keine Mitgliedschaft im gewählten Beitragsjahr.');
             $key=substr(hash('sha256','annual-dues:'.$a['club_id'].':'.($f?'family:'.$f['id']:'person:'.$contactId).':'.$year),0,32);
-            $q=$this->db->prepare('SELECT id FROM finance_entries WHERE club_id=? AND request_key=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$key]);$existing=$q->fetchColumn();
+            $byKey='SELECT id FROM finance_entries WHERE club_id=? AND request_key=? FOR SHARE NOWAIT';
+            // A single annual payer has at most one entry per request key and one
+            // assignment per contact/year. Keep a current locking read in each
+            // scalar subquery, including on replay after another writer committed.
+            $paired=!$matching&&$invoiceDate!==null&&count($covered)===1;
+            if(!$paired)$existing=PreparedQueries::run($this->db,$byKey,[$a['club_id'],$key])->fetchColumn();
             foreach(array_chunk($covered,500) as $batch){
                 $marks=implode(',',array_fill(0,count($batch),'?'));
-                $q=PreparedQueries::run($this->db,"SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id IN ($marks)
-                    AND year=? ORDER BY contact_id FOR SHARE NOWAIT",[$a['club_id'],...$batch,$year]);
-                foreach($q->fetchAll(PDO::FETCH_COLUMN) as $previous){
+                $byPerson="SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id IN ($marks)
+                    AND year=? ORDER BY contact_id FOR SHARE NOWAIT";
+                $params=[$a['club_id'],...$batch,$year];
+                if($paired){
+                    [$existing,$assigned]=PreparedQueries::run($this->db,"SELECT ($byKey) AS booking,($byPerson) AS assignment",
+                        [$a['club_id'],$key,...$params])->fetch(PDO::FETCH_NUM);
+                    $entries=[$assigned];
+                }else{
+                    $entries=PreparedQueries::run($this->db,$byPerson,$params)->fetchAll(PDO::FETCH_COLUMN);
+                }
+                foreach($entries as $previous){
                     if($previous&&$previous!==$existing)throw new DomainException('Für eine zugeordnete Person besteht bereits eine Beitragsforderung in diesem Jahr. Vor einer Änderung bitte die vorhandene Forderung prüfen.');
                 }
             }
-            if(!$existing&&!$matching&&array_intersect_key($this->declaredPayments($a['club_id'],$year),array_flip($covered)))
+            if(!$existing&&!$matching&&array_intersect_key($this->declaredPayments($a['club_id'],$year,annual:true),array_flip($covered)))
                 throw new DomainException('Dieser Beitrag gilt laut Verein als bezahlt. Einen vorhandenen Zahlungseingang direkt in der Bank zuordnen.');
             if(!$existing){
                 $rates=$approval?->ratesFor($this->db,$a['club_id'],$this->actorId)
@@ -1179,6 +1249,8 @@ final class Finance
         $a=$this->actor();self::date($from);self::date($to);if($from>$to)throw new DomainException('Auswertungszeitraum prüfen.');
         // Aggregate before transfer. Separate donation movements from cashflow:
         // a single payment can cover multiple documents, including reversals.
+        // The equality to the original already excludes NULL. Make that range explicit
+        // so MySQL can start with actual reversals instead of rescanning all allocations.
         $remaining='e.amount_cents-'.$this->allocatedSql();
         $settled=self::pastSettledSql();
         $sql=<<<SQL
@@ -1208,7 +1280,7 @@ final class Finance
                 FROM finance_transactions r
                 JOIN finance_allocations l ON l.club_id=r.club_id AND l.transaction_id=r.reversal_of
                 JOIN finance_entries e ON e.club_id=l.club_id AND e.id=l.entry_id
-                WHERE r.club_id=? AND r.booked_on BETWEEN ? AND ? AND l.voided_at IS NULL AND e.kind='donation'
+                WHERE r.reversal_of IS NOT NULL AND r.club_id=? AND r.booked_on BETWEEN ? AND ? AND l.voided_at IS NULL AND e.kind='donation'
             ), monthly AS (
                 SELECT month,SUM(IF(is_income,cents,0)) AS income,SUM(IF(is_income,0,-cents)) AS expense
                 FROM cash GROUP BY month
@@ -1536,7 +1608,7 @@ final class Finance
     private function exportEntries(array $filter):\Generator
     {
         [$where,$params]=$this->entryWhere($filter);$buffered=$this->db->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);$q=null;
-        try{$this->db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);$q=$this->db->prepare($this->entrySelect().$where.' ORDER BY e.document_date DESC,e.number DESC');$q->execute($params);while($row=$q->fetch())yield$this->paymentState($row);}
+        try{$this->db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,false);$q=$this->db->prepare($this->entrySelect(csv:true).$where.' ORDER BY e.document_date DESC,e.number DESC');$q->execute($params);while($row=$q->fetch())yield$this->paymentState($row);}
         finally{if($q)$q->closeCursor();$this->db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY,$buffered);}
     }
 }

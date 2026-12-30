@@ -35,7 +35,7 @@ try{
     if($roleState['selected_role']||$roleState['new_role'])$roleOpen('role-save',RoleDraft::role($roleState['selected_role']));
     if($roleState['selected_user']){
         $u=$roleState['selected_user'];$roleOpen('role-assign',['user'=>$u['id'],'version'=>(string)$u['version'],'role'=>$u['role_id']??'__base__']);
-        if($roleState['board']!==null)$roleOpen('board-grant',['user'=>$u['id'],'version'=>(string)($roleState['board']['row']['version']??0),'office'=>$roleState['board']['row']['office']??'','enabled'=>!empty($roleState['board']['row']['enabled'])?'1':'0']);
+        if($roleState['board']!==null)$roleOpen('board-grant',['user'=>$u['id'],'version'=>(string)($roleState['board']['row']['version']??0),'office'=>$roleState['board']['row']['office']??'','enabled'=>$u['active']&&!empty($roleState['board']['row']['enabled'])?'1':'0']);
         if($roleState['identity']&&$u['id']!==$rolePageActor['id']){
             $i=$roleState['identity'];$roleOpen('identity-assign',['account'=>$i['id'],'version'=>(string)$i['version'],'role_version'=>(string)$i['role_version'],'expected_contact'=>$i['contact_id']??'','role'=>'__keep__','contact'=>$i['contact_id']??'','enabled'=>!$i['suspended']&&$i['active']&&(!$i['verified']||$i['account_active'])?'1':'0']);
             if($i['verified']&&$i['active']&&$i['account_active']&&$i['role']!=='editor')$roleOpen('identity-superuser',['account'=>$i['id'],'version'=>(string)$i['version'],'enabled'=>!empty($i['is_superuser'])?'1':'0']);

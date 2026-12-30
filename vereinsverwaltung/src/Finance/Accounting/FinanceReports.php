@@ -79,7 +79,16 @@ final class FinanceReports
             if(!$catalogue)return $report;
             $report['tag_catalogue']=$catalogue;$names=array_column($catalogue,'name','id');$report['selected_tag_names']=array_map(static fn(string$id):string=>$names[$id],$report['filters']['tags']);
             [$where,$params]=$this->condition($actor,$report['filters']);$labels=[];
-            $sql='SELECT t.id,t.booked_on,g.id AS tag_id,g.name FROM finance_transactions t JOIN finance_payment_tag_assignments x ON x.club_id=t.club_id AND x.transaction_id=CASE WHEN t.source=\'reversal\' THEN COALESCE(t.reversal_of,t.id) ELSE t.id END JOIN finance_payment_tags g ON g.club_id=x.club_id AND g.id=x.tag_id WHERE '.$where.' ORDER BY t.booked_on,t.id,g.name,g.id';
+            // Income needs a set of tags per day. Journal rows retain payment identity.
+            // Keep the tag ID in the set and sort the final labels in PHP as before.
+            $journal=$type==='journal';
+            $sql=($journal?'SELECT t.id,t.booked_on':'SELECT DISTINCT t.booked_on')
+                .',g.id AS tag_id,g.name
+                  FROM finance_transactions t
+                  JOIN finance_payment_tag_assignments x ON x.club_id=t.club_id
+                    AND x.transaction_id=CASE WHEN t.source=\'reversal\' THEN COALESCE(t.reversal_of,t.id) ELSE t.id END
+                  JOIN finance_payment_tags g ON g.club_id=x.club_id AND g.id=x.tag_id
+                  WHERE '.$where.($journal?' ORDER BY t.booked_on,t.id,g.name,g.id':'');
             foreach($this->query($sql,$params)as$row){$key=$type==='journal'?$row['id']:$row['booked_on'];$labels[$key][$row['tag_id']]=$row['name'];}
             foreach($report['rows']as&$row){$rowLabels=[];if($type==='journal')$rowLabels=$labels[$row['transaction_id']]??[];else foreach($labels as$day=>$items)if($day>=$row['from']&&$day<=$row['to'])$rowLabels+=$items;asort($rowLabels,SORT_STRING);$row['tags']=array_values($rowLabels);}unset($row);
             return $report;
@@ -217,7 +226,9 @@ final class FinanceReports
     private function breakdowns(array $actor,array $f,array $totals):array
     {
         [$where,$params]=$this->condition($actor,$f);
-        $links=PaymentFunding::movementRows($this->db);
+        // Drive the allocation lookup from the filtered movements, as in the
+        // treasury journal. Starting with allocations can rescan the club per row.
+        $links=PaymentFunding::movementRows($this->db,annualJournal:true);
         $sql="WITH selected_payments AS (SELECT t.club_id,t.id,t.reversal_of FROM finance_transactions t WHERE $where),
                    links AS ($links)
               SELECT e.kind,CASE WHEN e.kind='expense' THEN 'expense' ELSE 'income' END AS direction,
@@ -363,7 +374,9 @@ final class FinanceReports
         }
         if($transactions){
             [$where,$params]=$this->condition($actor,$f);
-            $links=PaymentFunding::movementRows($this->db);
+            // Look up allocations by the selected source IDs. Joining in reverse
+            // can scan the club's entire source list for every allocation.
+            $links=PaymentFunding::movementRows($this->db,resolvedSources:true);
             // Original and reversal share slices. Deduplicate their source IDs
             // before joining wide receipt rows. Each allocation and refund item
             // has a unique key within its club.
@@ -374,7 +387,7 @@ final class FinanceReports
                   SELECT l.id,l.transaction_id,l.entry_id,l.cents,l.funding_allocation_id,l.refund_id,
                          l.refund_item_id,e.amount_cents,e.number,e.display_number,e.description AS entry_description,e.kind,
                          l.refund_id IS NULL AND NOT EXISTS (
-                            SELECT 1 FROM finance_allocations other
+                            SELECT /*+ JOIN_INDEX(other allocations_entry) */ 1 FROM finance_allocations other
                             WHERE other.club_id=l.club_id AND other.entry_id=l.entry_id
                               AND other.voided_at IS NULL AND other.id<>l.id
                          ) AS sole_allocation

@@ -134,6 +134,8 @@ final class BankLedgerMessages
         'Handkasse (Bargeld)'=>'Cashbox (cash)',
         'Ihre Auswahl'=>'Your selection',
         'Kasse abschließen'=>'Close cashbook',
+        'Offenen Zeitraum ab {date} anzeigen'=>'Show open period from {date}',
+        'Für eine Korrektur ist eine spätere Gegenbuchung nötig.'=>'To make a correction, record a reversal on a later date.',
         'Kassenabschluss'=>'Cash closing',
         'Kassenbuch'=>'Cashbook',
         'Kassenbuch exportieren'=>'Export cashbook',

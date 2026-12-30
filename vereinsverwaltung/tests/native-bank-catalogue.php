@@ -80,7 +80,21 @@ $check($f->transactionsPage(['account'=>$bank,'preferred'=>catalogueBank(0)])['r
 $preferred=$f->transactionsPage(['account'=>$bank,'assignment'=>'pending','preferred'=>catalogueBank(1)],1,6);
 $check($preferred['rows'][0]['id']===catalogueBank(1)&&$preferred['total']===1004&&$preferred['counts']['reversal']===2,
     'filtered priority keeps the original facets and puts a partial payment first');
+$selectCount=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+$start=$selectCount();
+$validTail=$f->transactionsPage($preferred['filter'],$preferred['pages'],6);
+$validReads=$selectCount()-$start;
+$start=$selectCount();
 $stale=$f->transactionsPage(['account'=>$bank,'assignment'=>'pending','preferred'=>catalogueBank(1)],1000000,6);
+$check($selectCount()-$start===$validReads&&$stale===$validTail,'stale page reuses the same classification and reads as the last valid page');
+foreach([6,20,40,100]as$width){
+    $filter=['account'=>$bank,'available'=>true,'preferred'=>catalogueBank(0)];
+    $firstPage=$f->transactionsPage($filter,1,$width);
+    $tailPage=$f->transactionsPage($filter,$firstPage['pages'],$width);
+    $check($tailPage===$f->transactionsPage($filter,1000000,$width),'every stale width preserves filtered totals, exact keys and final page order');
+}
+$small=['account'=>$bank,'q'=>'%','preferred'=>catalogueBank(0)];
+$check($f->transactionsPage($small,1,6)===$f->transactionsPage($small,2,6),'short literal search returns its original row on stale link');
 $check($stale===$f->transactionsPage($stale['filter'],$stale['pages'],6)&&count($stale['rows'])===2,
     'out-of-range link clamps to the same last filtered page including the priority order');
 $none=$f->transactionsPage(['account'=>$bank,'available'=>true,'assignment'=>'reversal'],2);

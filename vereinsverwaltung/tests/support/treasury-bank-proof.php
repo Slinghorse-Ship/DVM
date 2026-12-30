@@ -111,4 +111,34 @@ require_once dirname(__DIR__,2).'/src/Web/View.php';
     $check(count($batch)===201&&$batch[200]['bank_proved_cents']===15000
         &&array_sum(array_column($batch,'bank_proved_cents'))===15000,'validated bank evidence crosses the 200 row batch limit');
     echo 'Annual movements 201 '.json_encode(array_combine(array_keys($after),array_map(static fn($v,$b)=>$v-$b,$after,$before)))."\n";
+
+    // The January reversal reopens only the original 1 EUR. A separate
+    // December receipt has a 2 EUR balance until its second payment in January.
+    $db->exec("INSERT INTO finance_entries(id,club_id,number,kind,description,amount_cents,document_date,due_date,status,category,request_key,display_number)
+        VALUES ('split','proof-club',1301,'income','Split',300,'2025-12-31','2026-01-01','open','general','split','B1301'),
+               ('unpaid','proof-club',1302,'expense','Unpaid',450,'2026-01-01','2026-01-01','open','general','unpaid','B1302')");
+    $movement=$db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,description,cents,source,request_key,fingerprint)
+        VALUES (?,'proof-club',?,?,'Split',?,'manual',?,SHA2(?,256))");
+    $portion=$db->prepare("INSERT INTO finance_allocations(id,club_id,transaction_id,entry_id,cents,request_key)
+        VALUES (?,'proof-club',?,'split',?,?)");
+    foreach([['dec','2025-12-31',100],['jan','2026-01-01',200]] as [$key,$date,$amount]){
+        $movement->execute([$key,$bank,$date,$amount,$key,$key]);
+        $portion->execute([$key,$key,$amount,$key]);
+    }
+    $figures=new \Kulturhus\Native\Treasury\Figures($db,'proof-club','proof-office');
+    $category=Finance::CATEGORIES['general'];
+    $start=$stat();
+    $dec=$figures->read(2025);
+    $jan=$figures->read(2026);
+    $end=$stat();
+    $check($dec['lines']['income'][$category]===[35100,0]&&$jan['lines']['income'][$category]===[100,35100],
+        'annual categories retain prior-year amounts and net January reversals against current receipts');
+    $check($dec['open']['income']===200&&$dec['open']['expense']===0
+        &&$jan['open']['income']===100&&$jan['open']['expense']===450,
+        'year-end open items include only the remaining portions and documents at the cutoff');
+    $check($dec['accounts'][$bank]['end']===135100&&$jan['accounts'][$bank]['start']===135100
+        &&$jan['accounts'][$bank]['end']===135200,'closing and opening account totals agree across the reversal');
+    $check($end['Handler_read_next']-$start['Handler_read_next']<20000,
+        'annual categories and outstanding amounts avoid repeated club-wide payment scans');
+    $check($reader->page(2025)['data']===$saved,'later allocations and the January reversal leave the submitted original intact');
 })();

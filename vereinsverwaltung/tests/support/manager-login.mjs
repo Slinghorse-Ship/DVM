@@ -22,3 +22,36 @@ export function singleLanguageChange(origin, locale) {
     return true;
   };
 }
+
+// Count every manager POST except the one verified language choice per
+// profile. Retries or additional submissions must still reach the guard.
+export async function loginBalanceProfile(c,origin,locale,email,password,check,errors,onPost) {
+  const languageChange=singleLanguageChange(origin,locale);
+  let selecting=false,changes=0;
+  c.on('request',r=>{
+    if(r.method()!=='POST'||!new URL(r.url()).pathname.startsWith('/vereinsverwaltung/'))return;
+    if(selecting&&languageChange(r))changes++;
+    else onPost();
+  });
+  const p=await c.newPage();
+  p.setDefaultTimeout(60000);
+  p.on('pageerror',e=>errors.push(e.message));
+  check((await p.goto(origin+'/login',{waitUntil:'load'})).status()===200,'actual correction login opens');
+  await p.locator('[name=email]').fill(email);
+  await p.locator('[name=password]').fill(password);
+  const [landing]=await Promise.all([
+    p.waitForNavigation({waitUntil:'load'}),
+    p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()
+  ]);
+  await waitForManagerPage(p);
+  check(landing?.status()===200&&new URL(p.url()).pathname==='/vereinsverwaltung/','login reaches the manager');
+  await p.goto(origin+'/account?section=language',{waitUntil:'load'});
+  const form=p.locator('form:has([name=operation][value=select-language])');
+  await form.locator('[name=interface_locale]').selectOption(locale);
+  selecting=true;
+  const [selected]=await Promise.all([p.waitForNavigation({waitUntil:'load'}),form.getByRole('button').click()]);
+  selecting=false;
+  check(changes===1&&selected?.status()===200,'exactly one successful language selection');
+  check((await p.locator('html').getAttribute('lang'))?.startsWith(locale),'selected interface language');
+  return {c,p};
+}

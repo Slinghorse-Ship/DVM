@@ -69,7 +69,9 @@ trait BankImportCatalogue
             if($search!==''){$where[]='(INSTR(LOWER(t.description),LOWER(?))>0 OR INSTR(LOWER(t.counterparty),LOWER(?))>0 OR t.id=?)';array_push($args,$search,$search,$search);}
             if($exclude!==''){$where[]='t.id<>?';$args[]=$exclude;}
             $from=' FROM finance_transactions t WHERE '.implode(' AND ',$where);$total=(int)$this->q('SELECT COUNT(*)'.$from,$args)->fetchColumn();$bounds=self::importBounds($total,$page,$size);
-            $rows=$this->q('SELECT t.*,EXISTS(SELECT 1 FROM '.BankEvidence::table($this->db).' s WHERE s.club_id=t.club_id AND s.transaction_id=t.id) AS bank_linked,EXISTS(SELECT 1 FROM finance_transactions bank_return WHERE bank_return.club_id=t.club_id AND bank_return.reversal_of=t.id) AS bank_returned'.$from.' ORDER BY t.booked_on DESC,t.id LIMIT '.$size.' OFFSET '.(($bounds['page']-1)*$size),$args)->fetchAll();
+            // The same SELECT excludes every active group binding via groupedSql(),
+            // even a damaged one. Only a single source can prove a remaining candidate.
+            $rows=$this->q('SELECT t.*,EXISTS(SELECT /*+ JOIN_INDEX(s club_id) */ 1 FROM bank_transaction_sources s WHERE s.club_id=t.club_id AND s.transaction_id=t.id) AS bank_linked,EXISTS(SELECT 1 FROM finance_transactions bank_return WHERE bank_return.club_id=t.club_id AND bank_return.reversal_of=t.id) AS bank_returned'.$from.' ORDER BY t.booked_on DESC,t.id LIMIT '.$size.' OFFSET '.(($bounds['page']-1)*$size),$args)->fetchAll();
             return $bounds+['rows'=>$rows,'q'=>$search];
         });
     }

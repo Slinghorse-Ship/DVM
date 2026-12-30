@@ -2,6 +2,7 @@
 namespace Kulturhus\Verein;
 
 use DomainException;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 require_once __DIR__.'/StatementHistory.php';
 require_once __DIR__.'/DuesReview.php';
 require_once __DIR__.'/PastDues.php';
@@ -222,8 +223,9 @@ trait PaymentMatching
     }
 
     /** Only the bank writer has already locked and checked the active setting before replay. */
-    private function storeLockedTransaction(array $a,array $account,array $data,string $key,?string $reversalOf,bool $notify,bool $activeBankAccount):string
+    private function storeLockedTransaction(array $a,array $account,array $data,string $key,?string $reversalOf,bool $notify,bool $activeBankAccount,?array &$newLocks=null):string
     {
+        $newLocks=null;
         $date=self::field($data,'booked_on',10,true);self::date($date);
         $direction=self::field($data,'direction',10,true);$amount=self::cents(self::field($data,'amount',30,true));
         $description=self::field($data,'description',500,true);$counterparty=self::field($data,'counterparty',200);
@@ -244,6 +246,9 @@ trait PaymentMatching
         if($account['kind']==='cash'){$this->assertUnclosed($account['id'],$date);$this->assertCashBalance($account,$date,$cents);}
         $id=bin2hex(random_bytes(16));
         $this->db->prepare('INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,reversal_of,request_key,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$id,$a['club_id'],$account['id'],$date,$counterparty,$description,$cents,$reversalOf?'reversal':'manual',$reversalOf,$key,$fingerprint]);
+        // Only a successful INSERT owns this movement exclusively. An idempotent
+        // return above must still take the ordinary row locks during allocation.
+        if($activeBankAccount)$newLocks=[$a['club_id'],$id,$account['id']];
         $this->audit($a,'finance.transaction.created',$id,1);if($notify)ManagerNotifications::paymentReceived($this->db,$a['club_id'],$id);return $id;
     }
     public function allocate(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key):string
@@ -260,11 +265,19 @@ trait PaymentMatching
         DonationPreparation::afterSource($this->db,$this->actorId,'entry',$entryId);return $id;
     }
     /** Restricted to the displayed contacts. A family shares one allocation total. */
-    private function declaredPayments(string $club,int $year):array
+    private function declaredPayments(string $club,int $year,bool $annual=false):array
     {
         $q=$this->db->prepare("SELECT payload FROM club_settings WHERE club_id=? AND section='dues_history'");
         $q->execute([$club]);
-        return self::historyForYear((string)$q->fetchColumn(),$year);
+        $payload=(string)$q->fetchColumn();
+        // Keep this ordinary read after the locked assignment checks, per payer.
+        // For a compact expired statement the first cutoff is decisive only
+        // when no duplicate (including escaped) key can override it.
+        if($annual && preg_match('/\A\{"basis":"club_statement","through":([1-9][0-9]{3}),/',$payload,$match)
+            && $year>(int)$match[1] && !str_contains($payload,'\\') && substr_count($payload,'"through"')===1){
+            return [];
+        }
+        return self::historyForYear($payload,$year);
     }
 
     private static function historyForYear(string $payload,int $year):array
@@ -367,14 +380,18 @@ trait PaymentMatching
     public function duesPayers(bool $lock=false):array
     {
         $club=$this->actor(true)['club_id'];
-        $sql="SELECT c.id,c.name,f.id family_id,f.name family_name FROM contacts c
-          LEFT JOIN member_families f ON f.club_id=c.club_id AND f.payer_contact_id=c.id
+        // Read the club's families once, including all matches for each payer.
+        // The outer locking clause does not lock a materialized subquery.
+        $share=$lock?' FOR SHARE NOWAIT':'';
+        $sql="SELECT /*+ NO_MERGE(f) */ c.id,c.name,f.id family_id,f.name family_name FROM contacts c
+          LEFT JOIN (SELECT club_id,id,name,payer_contact_id FROM member_families
+                     WHERE club_id=?$share) f ON f.club_id=c.club_id AND f.payer_contact_id=c.id
           WHERE c.club_id=? AND c.archived_at IS NULL AND (f.id IS NOT NULL OR
           (EXISTS(SELECT 1 FROM memberships m FORCE INDEX (membership_contact) WHERE m.club_id=c.club_id AND m.contact_id=c.id)
           AND NOT EXISTS(SELECT 1 FROM member_family_people p WHERE p.club_id=c.club_id AND p.contact_id=c.id)))
           ORDER BY c.name,c.id,f.id";
-        $q=$this->db->prepare($sql.($lock?' FOR SHARE NOWAIT':''));
-        $q->execute([$club]);$rates=ContributionRates::all($this->db,$club,$lock);$out=[];
+        $q=$this->db->prepare($sql.$share);
+        $q->execute([$club,$club]);$rates=ContributionRates::all($this->db,$club,$lock);$out=[];
         foreach($q as $r){
             $rate=$rates[$r['family_id']?'family':'single'];
             $out[hash('sha256',json_encode([$r,$rate],JSON_THROW_ON_ERROR))]=$r+$rate;
@@ -386,7 +403,7 @@ trait PaymentMatching
     public function assignAnnualPayment(string $id,int $version,string $choice,string $year,string $key,?string $amount=null,bool $partial=false,bool $quick=false):void
     {
         if(!preg_match('/^20[0-9]{2}$/D',$year))throw new DomainException('Beitragsjahr prüfen.');
-        $entry=$this->transaction(function()use($id,$version,$choice,$year,$key,$amount,$partial,$quick){
+        $assign=function()use($id,$version,$choice,$year,$key,$amount,$partial,$quick){
             $this->lockMovements([$id]);$t=$this->transactionDetail($id,true);
             if((int)$t['version']!==$version||$t['cents']<=0||$t['remaining_cents']<=0||$t['reversal_of']||$t['reversed_on'])
                 throw new DomainException('Nur einen aktuellen offenen Zahlungseingang zuordnen.');
@@ -436,9 +453,15 @@ trait PaymentMatching
                     (int)$rows[0]['gross_cents']!==$cents||$e['category']!=='membership')
                     throw new DomainException('Buchungskonto und Bereich am Beitragsbeleg prüfen. Die Zuordnung wurde nicht gespeichert.');
             }
-            $this->insertAllocation($id,$version,$entry,(int)$e['version'],self::decimal($cents),$key);
+            // lockMovements already owns both rows FOR UPDATE in this transaction.
+            // Only pass their identity. Allocation rereads the evidence and balances.
+            $this->insertAllocation($id,$version,$entry,(int)$e['version'],self::decimal($cents),$key,
+                newLocks:[$t['club_id'],$t['id'],$t['account_id']]);
             return $entry;
-        });
+        };
+        // Rebind and execute every role, schema and receipt check under its original locks.
+        $entry=$this->transaction(fn()=>Permissions::withActorStatement($this->db,
+            fn()=>PreparedQueries::withBatchReads($this->db,$assign)));
         DonationPreparation::afterSource($this->db,$this->actorId,'entry',$entry);
     }
 
@@ -449,16 +472,26 @@ trait PaymentMatching
         $this->actor(true);
         return $this->insertAllocation($transactionId,$transactionVersion,$entryId,$entryVersion,$amount,$key);
     }
-    private function insertAllocation(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key,bool $standalone=false):string
+    private function insertAllocation(string $transactionId,int $transactionVersion,string $entryId,int $entryVersion,string $amount,string $key,bool $standalone=false,?array $newLocks=null):string
     {
         $a=$this->actor(true);self::requestKey($key);$cents=self::cents($amount);
         // A standalone allocation only changes this movement and its receipt.
         // transactionDetail locks the joined account FOR SHARE. Cash closures
         // and composite operations still need exclusive account coordination.
-        $account=$this->lockMovementRow($a['club_id'],$transactionId);
-        if(!$standalone)$this->lockMovementAccount($account);
-        else BankEvidence::primeCatalogue($this->db);
+        // The caller locked the account and either inserted or locked
+        // the movement in this transaction. Keep the writer recheck
+        // from lockMovementAccount and all current payment/evidence reads.
+        if(!$standalone && $newLocks!==null && $this->db->inTransaction()
+            && $newLocks[0]===$a['club_id'] && $newLocks[1]===$transactionId){
+            if($this->actor(true)['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.',403);
+            $account=$newLocks[2];
+        }else{
+            $account=$this->lockMovementRow($a['club_id'],$transactionId);
+            if(!$standalone)$this->lockMovementAccount($account);
+            else BankEvidence::primeCatalogue($this->db);
+        }
         $t=$this->transactionDetail($transactionId,true);
+        if($newLocks!==null && $t['account_id']!==$account)throw new DomainException('Umsatz gehört nicht zum ausgewählten Konto.');
         if($standalone&&$t['account_kind']==='cash')$this->lockMovementAccount($account);
         $e=$this->currentEntry($entryId);
         $fundingBefore=null;if(PaymentFundingLedger::hasBasis($this->db,$a['club_id'],$entryId,true)){$q=$this->db->prepare('SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR UPDATE NOWAIT');$q->execute([$a['club_id'],$entryId]);$e=$this->currentEntry($entryId);$fundingBefore=PaymentFundingLedger::entry($this->db,$a['club_id'],$entryId,(int)$e['amount_cents'],true);}

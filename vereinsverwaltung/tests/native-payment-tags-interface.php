@@ -43,6 +43,15 @@ $check($reports->income($base)===$default&&$default['totals']===['income_cents'=
 $one=$reports->income($base+['tags'=>[$tagA['id']]]);$both=$reports->income($base+['tags'=>[$tagA['id'],$tagB['id']]]);$check($one['totals']['result_cents']===3000&&$both['totals']===['income_cents'=>3000,'expense_cents'=>900,'result_cents'=>2100],'multiple real tags use any selection without doubling the shared thirty-euro payment');
 $filtered=$reports->interfaceRead('journal',$base+['tags'=>[$tagB['id']]]);$check($filtered['signed_total_cents']===2100&&count($filtered['rows'])===2&&array_column($filtered['rows'][0]['tags']?[$filtered['rows'][0]]:[],'transaction_id')!==[],'actual journal includes real tag labels and the exact filtered cashflow');
 $whole=$reports->income($base+['tags'=>[$tag['id']]]);$check($whole['totals']['result_cents']===0,'selected original and its automatic counter cancel exactly through inherited tags');
+$dayLabels=$reports->interfaceRead('income',$base+['tags'=>[$tagB['id']]]);
+$check($dayLabels['totals']===$both['totals']&&$dayLabels['rows'][0]['tags']===[$tagA['name'],$tagB['name']],
+ 'income lists shared labels once and retains the other label on a matching payment');
+$byTransaction=array_column($filtered['rows'],'tags','transaction_id');
+$check($byTransaction[$incomeSource]===[$tagA['name'],$tagB['name']]&&$byTransaction[$expenseSource]===[$tagB['name']],
+ 'journal keeps separate labels for both payments on the same date');
+$counterDay=$reports->interfaceRead('income',['from'=>'2026-09-02','to'=>'2026-09-02','account'=>$bank,'tags'=>[$tag['id']]]);
+$check($counterDay['totals']['result_cents']<0&&$counterDay['rows'][0]['tags']===[$tags->tag($tag['id'])['name']],
+ 'reversal alone inherits the current label even when its original is outside the interval');
 $beforeRead=ownOriginalDatabaseHash($db,$allTables);$reports->interfaceRead('income',$base+['tags'=>[$tagB['id']]]);$tags->history('transaction',$incomeSource);$check(ownOriginalDatabaseHash($db,$allTables)===$beforeRead,'actual tagged report and original metadata history read no business writes');
 $readerTags=new PaymentTags($db,'own-list-reader');$check(count($readerTags->catalogue())===3,'finance reader sees existing same-club labels');$denied=static function(callable$f,int$code,string$label)use($check):void{try{$f();}catch(DomainException$e){$check($e->getCode()===$code,$label);return;}throw new RuntimeException('Accepted '.$label);};
 $denied(fn()=>$readerTags->assign($incomeSource,1,[],$key()),403,'read-only financial permission never writes tags');

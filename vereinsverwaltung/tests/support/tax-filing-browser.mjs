@@ -2,9 +2,23 @@ import fs from'node:fs';import assert from'node:assert/strict';import path from'
 const f=JSON.parse(fs.readFileSync(0,'utf8')),{chromium}=await import(process.env.PLAYWRIGHT_MODULE),artifact=process.env.DVM_TAX_FILING_ARTIFACT_DIR||f.root;fs.mkdirSync(artifact,{recursive:true,mode:0o700});
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
 let checks=0,views=0,fonts=0,posts=0,external=0,client=0;const errors=[],snapshots=[],accepted=[];const check=(v,label)=>{assert(v,label);checks++;};
+// Keep the origin guard installed for the entire context. Removing a page
+// route while a subresource is in flight can continue that request twice.
+const rewrites=new WeakMap();
 async function context(origin,js=true,locale='en',role='admin'){
  console.log('Tax filing browser profile '+origin+' '+locale+' '+js+' '+role);const c=await browser.newContext({viewport:{width:390,height:1100},hasTouch:true,javaScriptEnabled:js,serviceWorkers:'block',extraHTTPHeaders:{'X-Owned-Finance-Help-Client':String(++client)}});
- await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));c.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.startsWith('/vereinsverwaltung/'))posts++;});
+ await c.route('**/*',r=>{
+  const request=r.request(),url=new URL(request.url());
+  if(url.origin!==origin){external++;return r.abort();}
+  const pending=rewrites.get(c);
+  if(pending&&request.isNavigationRequest()&&request.method()==='POST'&&url.pathname==='/vereinsverwaltung/'){
+   pending.posts++;
+   if(pending.posts!==1)return r.abort();
+   return r.continue({postData:pending.body});
+  }
+  return r.continue();
+ });
+ c.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.startsWith('/vereinsverwaltung/'))posts++;});
  const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));const login=await p.goto(origin+'/login',{waitUntil:'domcontentloaded'});check(login.status()===200&&await p.locator('[name=email]').count()===1,'actual own login opens '+login.status()+' '+(await p.locator('body').innerText()).slice(0,180));await p.locator('[name=email]').fill(f.accounts[role].email);await p.locator('[name=password]').fill(f.password);
  await Promise.all([p.waitForURL(u=>u.pathname==='/vereinsverwaltung/',{waitUntil:'domcontentloaded'}),p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);
  await p.goto(origin+'/account?section=language',{waitUntil:'domcontentloaded'});const language=p.locator('form:has([name=operation][value=select-language])');await language.locator('[name=interface_locale]').selectOption(locale);await Promise.all([p.waitForResponse(r=>r.request().method()==='POST'),language.getByRole('button').click()]);await p.waitForLoadState('domcontentloaded');await p.locator('html[lang^="'+locale+'"]').waitFor({state:'attached'});return{c,p};
@@ -13,7 +27,15 @@ async function dimensions(p,js,label){const root=p.locator('[data-tax-local]').l
 function route(origin,more={}){return origin+'/vereinsverwaltung/?'+new URLSearchParams({view:'finance',tab:'tax',tax_filings:'1',tax_year:'2025',...more});}
 async function expose(locator){await locator.evaluate(el=>{for(let p=el.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;});}
 async function submit(p,button,status){await expose(button);const response=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.startsWith('/vereinsverwaltung/'));const nav=p.waitForNavigation({waitUntil:'domcontentloaded'});await button.click();const reply=await response;await nav;check(reply.status()===status,'actual local POST expected '+status+' got '+reply.status()+(reply.status()===status?'':' '+(await reply.text()).slice(-1000)));views++;}
-async function rewrite(p,button,body,status){const handler=async r=>r.request().method()==='POST'?r.continue({postData:body}):r.continue();await p.route('**/vereinsverwaltung/**',handler);try{await submit(p,button,status);}finally{await p.unroute('**/vereinsverwaltung/**',handler);}}
+async function rewrite(p,button,body,status){
+ const c=p.context(),pending={body,posts:0};
+ assert(!rewrites.has(c),'no overlapping filing submissions');
+ rewrites.set(c,pending);
+ try{
+  await submit(p,button,status);
+  check(pending.posts===1,'exactly one local filing POST used the specified form');
+ }finally{rewrites.delete(c);}
+}
 async function body(p,action='tax-filing-save'){return p.locator('#tax-local-form').evaluate((form,action)=>{const data=new FormData(form);data.set('action',action);return new URLSearchParams(data).toString();},action);}
 async function saved(p,operation){await p.locator('[data-tax-local-saved]').waitFor();const key=await p.locator('[data-tax-local-saved]').getAttribute('data-tax-local-key'),sha256=(await p.locator('[data-tax-local-sha]').textContent()).trim(),original=await p.locator('[data-tax-local-original]').textContent();const result=JSON.parse(original),item={key,sha256,operation};accepted.push(item);return{...item,original,result};}
 async function editSection(p){const button=p.locator('button[value="section:KSt1"]');if(await button.count())await submit(p,button,200);}

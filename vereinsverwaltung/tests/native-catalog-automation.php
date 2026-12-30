@@ -82,6 +82,48 @@ $before=ownOriginalDatabaseHash($db,$all);$check($auto->run()['billed']===0&&own
 $check($auto->get($one['assignment'])['next_on']===CatalogBillingAutomation::nextDate($today,1,(int)substr($today,8)),'accepted receipt and next due date advance together');
 $check(CatalogBillingAutomation::nextDate('2024-01-31',1,31)==='2024-02-29'&&CatalogBillingAutomation::nextDate('2024-02-29',1,31)==='2024-03-31'&&CatalogBillingAutomation::nextDate('2025-01-31',1,31)==='2025-02-28','calendar schedule clamps leap month then returns to the approved day thirty-one');
 $check(CatalogBillingAutomation::nextDate('2024-11-30',3,30)==='2025-02-28'&&CatalogBillingAutomation::nextDate('2024-02-29',12,29)==='2025-02-28','quarterly and annual schedules retain actual calendar anchors');
+// Re-present a completed period. An existing charge requires an exclusive
+// lock, while another reader of the run journal must not delay the worker.
+$rerun=$one['assignment'];
+$setDue=static fn()=>Db::run($db,'UPDATE native_catalog_automation SET next_on=? WHERE club_id=? AND assignment_id=?',
+    [$today,'own-catalog-a',$rerun]);
+$setDue();
+$protected=['native_catalog_automation_runs','native_catalog_charges','finance_entries','accounting_positions','number_counters'];
+$originals=ownOriginalDatabaseHash($db,$protected);
+$pendingHash=ownOriginalDatabaseHash($db,$all);
+$chargeRead="SELECT id FROM native_catalog_charges WHERE club_id='own-catalog-a' AND assignment_id=? FOR SHARE";
+// Target the same unique secondary key as the worker. A primary-row
+// lock alone need not conflict with a covering shared index read.
+$journal="SELECT id FROM native_catalog_automation_runs WHERE club_id='own-catalog-a' AND assignment_id=? AND scheduled_on=".$db->quote($today);
+foreach([$chargeRead,$journal.' FOR UPDATE'] as $conflict){
+    $started=hrtime(true);
+    $busy=$underLock($conflict,$rerun,fn()=>$timeout->run());
+    echo 'History conflict ms '.round((hrtime(true)-$started)/1e6,3)."\n";
+    $check($busy===$locked&&!$timeoutDb->inTransaction()&&ownOriginalDatabaseHash($db,$all)===$pendingHash,
+        'busy history leaves the full due period intact under '.$conflict);
+}
+$shared=$underLock($journal.' FOR SHARE',$rerun,fn()=>$timeout->run());
+$check($shared===['billed'=>0,'existing'=>1,'paused'=>0,'skipped'=>0]
+    &&$auto->get($rerun)['next_on']===CatalogBillingAutomation::nextDate($today,1,(int)substr($today,8))
+    &&ownOriginalDatabaseHash($db,$protected)===$originals,'shared journal reader permits existing-period replay without new rows');
+
+// A stale approval or invalid calendar still encounters a busy charge first.
+// Neither can let an unrelated journal lock turn a required pause into a skip.
+$validPlan=$auto->get($rerun);
+foreach(['source_hash'=>str_repeat('0',64),'interval_months'=>0] as $column=>$invalid){
+    $setDue();
+    Db::run($db,"UPDATE native_catalog_automation SET $column=? WHERE club_id=? AND assignment_id=?",[$invalid,'own-catalog-a',$rerun]);
+    $pendingHash=ownOriginalDatabaseHash($db,$all);
+    $busy=$underLock($chargeRead,$rerun,fn()=>$timeout->run());
+    $check($busy===$locked&&ownOriginalDatabaseHash($db,$all)===$pendingHash,"busy charge precedes review for $column");
+    $pause=$underLock($journal.' FOR UPDATE',$rerun,fn()=>$timeout->run());
+    $check($pause['paused']===1&&$auto->get($rerun)['reason']==='review'
+        &&ownOriginalDatabaseHash($db,$protected)===$originals,"journal lock cannot hide invalid $column");
+    Db::run($db,"UPDATE native_catalog_automation SET $column=?,status=?,reason=?,version=?,next_on=?,changed_at=?
+        WHERE club_id=? AND assignment_id=?",[$validPlan[$column],$validPlan['status'],$validPlan['reason'],$validPlan['version'],
+        $validPlan['next_on'],$validPlan['changed_at'],'own-catalog-a',$rerun]);
+}
+$check($auto->get($rerun)===$validPlan,'restored synthetic plan keeps its exact prior version and due date');
 $pauseKey=bin2hex(random_bytes(16));$paused=$auto->change($one['assignment'],1,$today,'full',30,$approved['quote']['fingerprint'],$pauseKey,false);$before=ownOriginalDatabaseHash($db,$all);$check($paused['status']==='paused'&&$auto->change($one['assignment'],1,$today,'full',30,$approved['quote']['fingerprint'],$pauseKey,false)==$paused&&ownOriginalDatabaseHash($db,$all)===$before,'explicit pause and its exact replay preserve complete original receipts and policy revision');
 $deny(fn()=>$auto->change($one['assignment'],1,$future,'full',30,$auto->review($one['assignment'],$future,'full')['fingerprint'],bin2hex(random_bytes(16)),true),'stale version cannot reactivate a paused policy');$resumed=$activate($one,$future);$check($resumed['state']['version']===3&&$auto->run()['billed']===0,'fresh reviewed reactivation advances version and waits for explicitly selected future date');
 $once=$make('Own once','once');$deny(fn()=>$activate($once,$today),'once-only assignment has no automatic recurring activation');$deny(fn()=>$auto->review($one['assignment'],'2020-01-01','full'),'activation cannot silently start retroactive historical billing');$deny(fn()=>$auto->run($future),'worker cannot bill a future invoice date');$deny(fn()=>$auto->run(null,21),'worker bounds each invocation to twenty owned plans');

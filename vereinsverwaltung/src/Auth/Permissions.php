@@ -261,6 +261,31 @@ final class Permissions
         if(isset($actors[$id]))return $actors[$id];
         $a=self::readActor($db,$id);$actors[$id]=$a;self::$navigationActors[$db]=$actors;return $a;
     }
+    private static ?\WeakMap $actorStatements=null;
+
+    /** One locked operation. Reuse only the prepared SQL, never a role or a decision. */
+    public static function withActorStatement(PDO $db,callable $work):mixed
+    {
+        if(!$db->inTransaction())throw new \LogicException('Actor statement requires a transaction.');
+        return self::lendActorStatement($db,$work);
+    }
+
+    /** One bounded worker invocation. Only the prepared statement survives
+     * a commit. Every locked read binds its actor again and closes the cursor. */
+    public static function withWorkerActorStatement(PDO $db,callable $work):mixed
+    {
+        if($db->inTransaction())throw new \LogicException('Worker must own its transactions.');
+        return self::lendActorStatement($db,$work);
+    }
+
+    private static function lendActorStatement(PDO $db,callable $work):mixed
+    {
+        self::$actorStatements??=new \WeakMap();
+        if(isset(self::$actorStatements[$db]))return $work();
+        self::$actorStatements[$db]=[];
+        try{return $work();}finally{unset(self::$actorStatements[$db]);}
+    }
+
     private static function readActor(PDO $db,string $id,?string $club=null,?array &$facts=null):array
     {
         $lock=$db->inTransaction()?' FOR SHARE':'';
@@ -282,9 +307,17 @@ final class Permissions
         $sql="SELECT {$fields}".self::ROLE_COLUMNS."$bindingColumn FROM actors a ".self::ROLE_JOINS."
             $bindingJoin $join WHERE a.id=? AND a.active=1".$lock;
         try {
-            $q=$db->prepare($sql);
+            $reuse=$club===null && $lock!=='' && isset(self::$actorStatements[$db]);
+            $q=$reuse ? (self::$actorStatements[$db][$sql]??null) : null;
+            // Lend a single handle exclusively until its cursor is closed.
+            if($reuse)self::$actorStatements[$db]=[];
+            $q??=$db->prepare($sql);
             $q->execute([...$parameters,$id]);
             $a=$q->fetch(PDO::FETCH_ASSOC);
+            if($reuse){
+                $q->closeCursor();
+                self::$actorStatements[$db]=[$sql=>$q];
+            }
         } catch (\PDOException $error) {
             if ($club===null || ($error->errorInfo[1]??null)!==1146) throw $error;
             return self::readActor($db,$id);

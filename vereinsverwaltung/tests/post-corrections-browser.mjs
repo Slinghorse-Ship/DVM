@@ -3,7 +3,7 @@ const f=JSON.parse(fs.readFileSync(0,'utf8'));const{chromium}=await import(proce
 let checks=0,posts=0,states=0;const check=(ok,label)=>{if(!ok)throw new Error(label);checks++;console.log('PASS '+label);};
 try{
  for(const app of['root','manager'])for(const javascript of[true,false]){
-  const flow=app+'-'+(javascript?'js':'basic'),target=f.corrections[flow];const c=await browser.newContext({javaScriptEnabled:javascript,hasTouch:true,viewport:{width:390,height:1000}});const external=[],errors=[];await c.route('**/*',r=>new URL(r.request().url()).origin===f.origin?r.continue():(external.push(r.request().url()),r.abort()));const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));let wire;p.on('request',r=>{if(r.method()==='POST'){posts++;wire={url:r.url(),data:r.postDataBuffer(),type:r.headers()['content-type']};}});
+  const flow=app+'-'+(javascript?'js':'basic'),target=f.corrections[flow];const c=await browser.newContext({javaScriptEnabled:javascript,hasTouch:true,viewport:{width:390,height:1000}});const external=[],errors=[];await c.route('**/*',r=>new URL(r.request().url()).origin===f.origin?r.continue():(external.push(r.request().url()),r.abort()));const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(r.method()==='POST')posts++;});
   await p.goto(f.origin+'/own-test-enter?app='+app);const url=f.origin+(app==='manager'?'/vereinsverwaltung/':'/')+'?'+new URLSearchParams({view:'social',section:'library',q:'Own correction browser',channel:'facebook',page:target.page});await p.goto(url);await p.waitForLoadState('load');
   const panel=()=>p.locator('[data-post-correction="'+target.id+'"]');const form=()=>panel().locator('form').filter({has:p.locator('[name=correction_text]')});
   await panel().locator(':scope > summary').tap();check(await form().locator('[name=correction_text]').inputValue()===target.caption,'actual '+flow+' editor starts from the selected published original');const originalKey=await form().locator('[name=correction_key]').inputValue();const body=target.caption+'\nOwn actual corrected '+flow;await form().locator('[name=correction_text]').fill(body);
@@ -14,7 +14,20 @@ try{
    await Promise.all([p.waitForNavigation({waitUntil:'load'}),form().getByRole('button',{name:'Originalstand übernehmen',exact:true}).tap()]);check(await form().locator('[name=correction_text]').inputValue()===body&&await form().locator('[name=correction_key]').inputValue()!==originalKey&&!await form().locator('[name=correction_confirm]').isChecked(),'explicit current-original refresh preserves text and requires renewed confirmation');await form().locator('[name=correction_confirm]').check();
   }
   if(flow==='root-js')await c.request.get(f.origin+'/own-test-mode?mode=lost');
-  await form().getByRole('button',{name:'Text ändern',exact:true}).tap();const committedWire=()=>({...wire});await p.waitForFunction(id=>document.querySelector('[data-post-correction="'+id+'"] [data-post-correction-status]'),target.id);const accepted=committedWire();if(!await panel().evaluate(n=>n.open))await panel().locator(':scope > summary').tap();
+  // A tap can finish before the browser has even started the POST.
+  // Tie the replay to this exact submission, including on full-page navigation.
+  const send=form().getByRole('button',{name:'Text ändern',exact:true});
+  const key=await form().locator('[name=correction_key]').inputValue();
+  await send.evaluate(b=>b.scrollIntoView({block:'center'}));
+  const [request]=await Promise.all([
+   p.waitForRequest(r=>r.method()==='POST'&&r.postDataBuffer()?.includes(Buffer.from(key))),
+   javascript?Promise.resolve():p.waitForNavigation({waitUntil:'load'}),
+   send.tap()
+  ]);
+  const accepted={url:request.url(),data:request.postDataBuffer(),type:request.headers()['content-type']};
+  check(key.length>0&&accepted.data.includes(Buffer.from(target.id)),'exact correction and object submitted '+flow);
+  await panel().locator('[data-post-correction-status]').waitFor({state:'attached'});
+  if(!await panel().evaluate(n=>n.open))await panel().locator(':scope > summary').tap();
   if(flow==='root-js'){check((await panel().locator('[data-post-correction-status]').innerText())==='Ergebnis unklar','accepted lost provider response shows uncertain actual original');await c.request.get(f.origin+'/own-test-mode?mode=normal');await panel().getByRole('button',{name:'Ergebnis prüfen',exact:true}).tap();await p.waitForFunction(id=>document.querySelector('[data-post-correction="'+id+'"] [data-post-correction-status]')?.textContent==='Facebook bestätigt',target.id);}
   else {const status=await panel().locator('[data-post-correction-status]').innerText();if(status!=='Facebook bestätigt')console.log('Own actual correction diagnostic',flow,status,await panel().innerText());check(status==='Facebook bestätigt','actual '+flow+' change has independent provider confirmation');}
   check(new URL(p.url()).searchParams.get('page')===String(target.page)&&new URL(p.url()).searchParams.get('q')==='Own correction browser','actual '+flow+' correction preserves exact library filter and page');

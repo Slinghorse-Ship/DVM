@@ -53,8 +53,17 @@ $pageInvalid=$cashbookError==='Seite als ganze Zahl zwischen 1 und 1000000 einge
 </article></li><?php endforeach?></ol><?php endif?>
 <dl class="cashbook-page-carry"><dt><?=e($bankLedgerText('Bestand nach dieser Seite'))?></dt><dd data-cashbook-page-closing><?=e(euro($cashbook['page_closing']))?></dd><dt><?=e($bankLedgerText('Endbestand am {date}',['date'=>dateDe($bookTo)]))?></dt><dd><?=e(euro($cashbook['closing']))?></dd></dl>
 <div class="book-actions"><form id="cash-export" method="post"><?=csrf().hidden('action','cash-export').hidden('account',$accountId).hidden('from',$bookFrom).hidden('to',$bookTo)?><button class="btn btn-outline theme-secondary"><?=icon('download')?> <?=e($bankLedgerText('Kassenbuch als CSV'))?></button></form></div>
-<?php if($finance->canWrite()):
- $ready=$finance->cashCloseChecks($accountId,min($bookTo,\Kulturhus\Verein\Finance::today()));
+<?php
+$cashToday=\Kulturhus\Verein\Finance::today();
+$cashDate=min($bookTo,$cashToday);
+$cashAttempt=input($_POST,'action')==='close-cashbook' && input($_POST,'account')===$accountId;
+// The catalogue already includes all closures for this account, newest first.
+$cashLast=$cashbook['closures'][0]['closed_through']??null;
+$cashFirst=$selectedAccount['opened_on'];
+if($cashLast!==null)$cashFirst=max($cashFirst,(new \DateTimeImmutable($cashLast))->modify('+1 day')->format('Y-m-d'));
+$cashClosed=$cashLast!==null&&$cashDate<=$cashLast;
+if($finance->canWrite()):
+ $ready=$finance->cashCloseChecks($accountId,$cashDate);
  if($ready): ?>
  <section class="card">
   <h3>Vor dem Kassenabschluss</h3>
@@ -66,15 +75,25 @@ $pageInvalid=$cashbookError==='Seite als ganze Zahl zwischen 1 und 1000000 einge
   <?php $postingChecks=$ready['checks'];require __DIR__.'/posting-checks.php'; ?>
  </section>
  <?php endif;endif ?>
-<?php $cashAttempt=input($_POST,'action')==='close-cashbook' && input($_POST,'account')===$accountId;
-$cashDate=min($bookTo,\Kulturhus\Verein\Finance::today()); ?>
-<details class="cash-close" id="cash-close" <?= $cashAttempt?'open':'' ?>>
+<details class="cash-close" id="cash-close" <?= $cashAttempt||$cashClosed?'open':'' ?>>
 <summary><?= e($bankLedgerText('Kassenabschluss')) ?></summary>
+<?php if($cashClosed): ?>
+<div data-cash-closed>
+ <p role="status"><?= e($bankLedgerText('Dieser Kassenzeitraum ist abgeschlossen. Nur spätere Buchungen sind möglich.')) ?></p>
+ <p><?= e($bankLedgerText('Für eine Korrektur ist eine spätere Gegenbuchung nötig.')) ?></p>
+ <?php if($cashAttempt&&$finance->canWrite()): ?>
+ <p><?= e($bankLedgerText('Abschließen bis')) ?> · <?= e(input($_POST,'through')) ?><br><?= e($bankLedgerText('Gezählter Bestand (EUR)')) ?> · <?= e(input($_POST,'counted')) ?></p>
+ <?php endif ?>
+ <?php if($cashFirst<=$cashToday): ?>
+ <a class="btn btn-outline theme-secondary" href="<?= e(url(array_replace($bankListContext,['from'=>$cashFirst,'to'=>$cashToday,'cash_page'=>1]))) ?>#cashbook-period"><?= e($bankLedgerText('Offenen Zeitraum ab {date} anzeigen',['date'=>dateDe($cashFirst)])) ?></a>
+ <?php endif ?>
+</div>
+<?php else: ?>
 <p class="muted"><?= e($bankLedgerText('Zuerst alle Kassenumsätze zuordnen, dann den gezählten Bestand bestätigen. Nach dem Abschluss sind Buchungen und Zuordnungsänderungen bis einschließlich des Abschlussdatums gesperrt. Korrekturen erfolgen als spätere Gegenbuchung.')) ?></p>
 <?php if($finance->canWrite()): ?>
 <form method="post" class="filter-form" data-cash-count data-confirm="<?= e($bankLedgerText('Diesen Kassenzeitraum abschließen und gegen rückdatierte Änderungen sperren?')) ?>">
  <?= csrf().hidden('action','close-cashbook').hidden('account',$accountId) ?>
- <label><?= e($bankLedgerText('Abschließen bis')) ?><input class="form-control" type="date" name="through" required min="<?=e($selectedAccount['opened_on'])?>" max="<?= \Kulturhus\Verein\Finance::today() ?>" value="<?= e($cashAttempt?input($_POST,'through'):$cashDate) ?>"></label>
+ <label><?= e($bankLedgerText('Abschließen bis')) ?><input class="form-control" type="date" name="through" required min="<?=e($cashFirst)?>" max="<?=e($cashToday)?>" value="<?= e($cashAttempt?input($_POST,'through'):$cashDate) ?>"></label>
  <label><?= e($bankLedgerText('Gezählter Bestand (EUR)')) ?><input class="form-control" name="counted" inputmode="decimal" required aria-describedby="cash-comparison" value="<?= e($cashAttempt?input($_POST,'counted'):'') ?>" placeholder="<?= e($bankLedgerText('Tatsächlich gezählten Betrag eingeben')) ?>"></label>
  <output id="cash-comparison" aria-live="polite" data-date="<?=e($bookTo)?>" data-balance="<?= (int)$cashbook['closing'] ?>"
      data-equal="<?=e($bankLedgerText('Der gezählte Betrag stimmt mit dem Kassenbuch überein.'))?>"
@@ -85,6 +104,7 @@ $cashDate=min($bookTo,\Kulturhus\Verein\Finance::today()); ?>
  <button class="btn btn-solid theme-primary"><?= e($bankLedgerText('Kasse abschließen')) ?></button>
 </form>
 <script defer src="bank-journal.js?v=3"></script>
+<?php endif ?>
 <?php endif ?>
 <?php foreach($cashbook['closures'] as $closed): ?><p class="muted"><?= e($bankLedgerText('Abgeschlossen bis {date} · {amount}',['date'=>dateDe($closed['closed_through']),'amount'=>euro((int)$closed['balance_cents'])])) ?></p><?php endforeach ?></details>
 <?php endif?>

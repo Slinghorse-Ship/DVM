@@ -5,6 +5,7 @@ namespace Kulturhus\Native\Web;
 final class BootstrapAssets
 {
     public const VERSION = "6.0.0-alpha.1";
+    public const MANAGER_STYLE = 'manager-bootstrap-' . self::VERSION . '.min.css';
     public static function sources(): array
     {
         $vendor = dirname(__DIR__, 2) . "/public/vendor/bootstrap/";
@@ -21,12 +22,16 @@ final class BootstrapAssets
                 $vendor . "bootstrap-" . self::VERSION . ".bundle.min.js",
         ];
     }
-    public static function tags(string $prefix = "/assets/", array $managerAssets = [], bool $includeTicketAndSocial = true): string
+    public static function tags(string $prefix = "/assets/", array $managerAssets = [], bool $includeTicketAndSocial = true, bool $largeJournal = false): string
     {
         $html = "";
         foreach (self::sources() as $name => $path) {
             if (!$includeTicketAndSocial && in_array($name, ['tickets.css','tickets.js','social-chat.css','social-chat.js'], true)) {
                 continue;
+            }
+            // Only the manager registry provides the generated, versioned sheet.
+            if ($largeJournal && $name === 'bootstrap-' . self::VERSION . '.min.css' && isset($managerAssets[self::MANAGER_STYLE])) {
+                $name = self::MANAGER_STYLE;
             }
             $url = Html::e(
                 $prefix . ($managerAssets[$name]['url'] ?? $name . "?v=" . substr(hash_file("sha256", $path), 0, 16)),

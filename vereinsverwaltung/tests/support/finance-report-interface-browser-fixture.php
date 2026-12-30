@@ -16,6 +16,26 @@ $db->exec("INSERT INTO pos_sales WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SE
     INSERT INTO pos_sales VALUES ('own-list-club','linked-prior','page-shift','paid','{}',300,300,0,'linked-prior','hash',
         'own-list-admin',1,'2023-12-31',JSON_OBJECT('created_at','2023-12-31T22:00:00Z','tax',JSON_ARRAY()));
     INSERT INTO pos_closings VALUES ('own-list-club','page-shift','own-list-admin',30300,30300,0,'',NULL,'{}','2024-01-02 12:00:00')");
+// The 2024 opening balance stays at €3. Both pagers now have a second page.
+$reviewBank=$db->query("SELECT id FROM finance_accounts WHERE club_id='own-list-club' AND name LIKE 'Own current bank coding%'")->fetchColumn();
+if(!$reviewBank)throw new RuntimeException('Missing review account');
+for($i=1;$i<=42;$i++){
+    $reviewEntry=$finance->createEntry(['kind'=>$i===42?'expense':'income','description'=>'Vereinsfest & Café '.$i,'counterparty'=>'Test '.$i,
+        'amount'=>$i===42?'41':'1','category'=>'general','document_date'=>'2024-02-01','due_date'=>'2024-02-01'],bin2hex(random_bytes(16)));
+    $finance->recordPayment($reviewEntry,1,$reviewBank,'2024-02-01');
+}
+// Report as projected from Pos\Settlement::post. The closing itself may be outside the review year.
+$movement=$db->query("SELECT id FROM finance_transactions WHERE club_id='own-list-club' AND booked_on='2024-02-01' AND cents=100 ORDER BY id LIMIT 1")->fetchColumn();
+if(!$movement)throw new RuntimeException('Missing payment');
+$db->prepare("UPDATE pos_closings SET report_json=? WHERE club_id='own-list-club' AND shift_id='year-shift'")
+    ->execute([json_encode(['groups'=>['3/43000'=>['gross'=>107,'tax'=>7],'4/44000'=>['gross'=>119,'tax'=>19]],
+        'entries'=>[str_repeat('a',32)],'unassigned'=>74,'transfer'=>str_repeat('b',32),'private'=>'excluded-note'])]);
+$db->prepare("INSERT INTO pos_closings VALUES ('own-list-club','other-year','own-list-admin',100,99,-1,?,NULL,?,'2025-01-01 00:01:00'),
+    ('own-list-club','old-format','own-list-admin',0,0,0,'',NULL,?,'2024-01-02'),
+    ('own-list-club','no-cash','own-list-admin',0,0,0,'',NULL,?,'2024-01-02')")
+    ->execute(['Wechselgeld '.str_repeat('X',96),json_encode(['groups'=>[],'entries'=>[],'unassigned'=>100,'transfer'=>$movement]),
+        json_encode(['groups'=>['<alt>'=>['gross'=>100,'rate'=>'<b>Alt</b>']],'unassigned'=>0,'transfer'=>null,'entries'=>[]]),
+        json_encode(['groups'=>[],'entries'=>[],'unassigned'=>0,'transfer'=>null])]);
 $fixture=ownFreeListInterfaceBrowser($db,['profiles'=>$profiles,'account'=>$bank,'foreign_account'=>$foreignBank]);$privateKeys=[];foreach(['auth','private']as$reportKey)$privateKeys[$reportKey]=hash_file('sha256',$fixture['input']['root'].'/'.$reportKey.'.key');
 try{
     $auth=\Kulturhus\Native\Auth\Runtime::service($db);

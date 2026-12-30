@@ -35,30 +35,37 @@ final class ContributionReminders
     {
         return Infrastructure\Database\Transactions::run($this->db,$fn);
     }
-    /** One locked read per group, including the latest accepted application only. */
-    private function payers(string $club,array $ids):array
-    {
-        if(!$ids)return [];
-        $marks=implode(',',array_fill(0,count($ids),'?'));
-        $rows=$this->q("SELECT c.*,f.id AS family_key,f.payer_contact_id AS family_payer,
+    private const PAYER_SOURCE="f.id AS family_key,f.payer_contact_id AS family_payer,
             (SELECT a.answers FROM membership_applications a
              WHERE a.club_id=c.club_id AND a.contact_id=c.id AND a.status='accepted'
              ORDER BY a.reviewed_at DESC,a.submitted_at DESC,a.id DESC LIMIT 1 FOR SHARE NOWAIT) AS application_answers
             FROM contacts c
             LEFT JOIN member_family_people p ON p.club_id=c.club_id AND p.contact_id=c.id
             LEFT JOIN member_families f ON f.club_id=p.club_id AND f.id=p.family_id
-            WHERE c.club_id=? AND c.id IN ($marks) ORDER BY c.id FOR SHARE NOWAIT",[$club,...$ids]);
-        $result=[];
-        foreach($rows as $person){
-            $family=$person['family_key']??'';
-            $excluded=$family!==''&&$person['family_payer']!==$person['id'];
-            if(!$excluded&&$person['application_answers']){
-                $answers=json_decode($person['application_answers'],true,512,JSON_THROW_ON_ERROR);
-                $excluded=($answers['membership_type']??'single')==='family_member';
-            }
-            unset($person['family_key'],$person['family_payer'],$person['application_answers']);
-            $result[$person['id']]=compact('person','family','excluded');
+            WHERE c.club_id=? AND c.id IN";
+
+    private static function payer(array $person):array
+    {
+        $family=$person['family_key']??'';
+        $excluded=$family!==''&&$person['family_payer']!==$person['id'];
+        if(!$excluded&&$person['application_answers']){
+            $answers=json_decode($person['application_answers'],true,512,JSON_THROW_ON_ERROR);
+            $excluded=($answers['membership_type']??'single')==='family_member';
         }
+        unset($person['family_key'],$person['family_payer'],$person['application_answers']);
+        return compact('person','family','excluded');
+    }
+
+    /** One locked read per group, including the latest accepted application only. */
+    private function payers(string $club,array $ids,bool $preview=false):array
+    {
+        if(!$ids)return [];
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        // The retry source exposes the full contact. Both previews only use these three fields.
+        $columns=$preview?'c.id,c.name,c.email':'c.*';
+        $rows=$this->q("SELECT $columns,".self::PAYER_SOURCE." ($marks) ORDER BY c.id FOR SHARE NOWAIT",[$club,...$ids]);
+        $result=[];
+        foreach($rows as $person)$result[$person['id']]=self::payer($person);
         return $result;
     }
 
@@ -74,7 +81,7 @@ final class ContributionReminders
         if(count($rows)>10000)throw new DomainException('Mehr als 10.000 Mitglieder. Beitragslauf bitte gesondert planen.');
         $out=[];$rates=null;
         foreach(array_chunk($rows,250) as $group){
-            $payers=$this->payers($club,array_column($group,'id'));
+            $payers=$this->payers($club,array_column($group,'id'),preview:true);
             $ids=[];
             foreach($group as $row){
                 if($row['entry_id']&&!$payers[$row['id']]['excluded'])$ids[$row['entry_id']]=$row['entry_id'];
@@ -123,47 +130,69 @@ final class ContributionReminders
             // The queue checks a single entry. Compare types in SQL using the column collation.
             if($row['same_type'])$facts[$ids[0]]['seen'][$row['cycle']]=true;
             if($row['type']==='reminder')$facts[$id]['cycles'][$row['cycle']]=true;
-            if($row['id']!==$ownDelivery&&in_array($row['status'],['pending','sending','uncertain'],true))$facts[$id]['open']=true;
-            if($row['status']==='sent'&&$row['sent_at']>($facts[$id]['last']??''))$facts[$id]['last']=$row['sent_at'];
+            $facts[$id]??=[];
+            self::recordDelivery($facts[$id],$row,$ownDelivery);
         }
         return $facts;
     }
-    /** Only for enqueueing an invoice, which always uses cycle zero. */
-    private function invoiceQueueFacts(string $club,string $entryId):array
+    /** Single-entry queue and dispatch checks need only the invoice identity.
+     * Keep every welcome and delivery, including older cycles and other authors. */
+    private function lockedDeliveryFacts(string $club,string $entryId,string $type,?string $ownDelivery,string $payer):array
     {
-        // Lock every matching row in each arm, even without an invoice. An outer
-        // locking clause would not protect the source rows of the derived table.
-        $rows=$this->q("SELECT * FROM (
-            (SELECT 'invoice' AS source,entry_id,state,recipient_contact_id,year,document_id,
-                    NULL AS delivery_status,NULL AS seen
+        // Each arm must lock its own source rows, including when another arm is empty.
+        // UNION ALL keeps multiple histories independent without multiplying their rows.
+        // Lock the payer first for both queue and dispatch. Keep contact values out of history columns.
+        $args=[$club,$payer,$club,$entryId,$club,$entryId,$type,$club,$entryId];
+        $contact="(SELECT 'payer' AS source,NULL AS entry_id,NULL AS state,NULL AS recipient_contact_id,
+                NULL AS year,NULL AS document_id,NULL AS id,NULL AS status,NULL AS sent_at,NULL AS cycle,
+                NULL AS same_type,c.id AS payer_id,c.email,".self::PAYER_SOURCE." (?) ORDER BY c.id FOR SHARE NOWAIT)
+            UNION ALL ";
+        $padding=',NULL,NULL,NULL,NULL,NULL';
+        $rows=$this->q($contact."(SELECT 'invoice' AS source,entry_id,state,recipient_contact_id,year,document_id,
+                    NULL AS id,NULL AS status,NULL AS sent_at,NULL AS cycle,NULL AS same_type$padding
                 FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT)
             UNION ALL
-            (SELECT 'welcome',entry_id,NULL,NULL,NULL,NULL,NULL,NULL
+            (SELECT 'welcome',entry_id,NULL,NULL,NULL,NULL,NULL,invoice_status,invoice_sent_at,NULL,NULL$padding
                 FROM membership_welcome WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT)
             UNION ALL
-            (SELECT 'delivery',entry_id,NULL,NULL,NULL,NULL,status,type=? AND cycle=0
-                FROM contribution_deliveries WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT)
-        ) AS queue_facts",[$club,$entryId,$club,$entryId,'invoice',$club,$entryId]);
+            (SELECT 'delivery',entry_id,NULL,NULL,NULL,NULL,id,status,sent_at,cycle,type=?$padding
+                FROM contribution_deliveries WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT)",$args);
         $facts=[];
         foreach($rows as $row){
-            // Type uses the SQL collation. Status and entry keys use PHP equality.
-            if($row['seen'])$facts['seen'][0]=true;
+            if($row['source']==='payer'){
+                $facts['payers'][$row['payer_id']]=self::payer([
+                    'id'=>$row['payer_id'],'email'=>$row['email'],'family_key'=>$row['family_key'],
+                    'family_payer'=>$row['family_payer'],'application_answers'=>$row['application_answers'],
+                ]);
+                continue;
+            }
+            // Compare the unique queue key using SQL collation, other identities strictly.
+            if($row['same_type'])$facts['seen'][$row['cycle']]=true;
             if($row['entry_id']!==$entryId)continue;
             if($row['source']==='invoice')$facts['invoice']=$row;
-            elseif($row['source']==='welcome')$facts['welcome']=[true];
-            elseif(in_array($row['delivery_status'],['pending','sending','uncertain'],true))$facts['open']=true;
+            elseif($row['source']==='welcome')$facts['welcome'][]=[
+                'invoice_status'=>$row['status'],'invoice_sent_at'=>$row['sent_at']];
+            else self::recordDelivery($facts,$row,$ownDelivery);
         }
         return $facts;
     }
+    private static function recordDelivery(array &$facts,array $row,?string $ownDelivery):void
+    {
+        if($row['id']!==$ownDelivery&&in_array($row['status'],['pending','sending','uncertain'],true))$facts['open']=true;
+        if($row['status']==='sent'&&$row['sent_at']>($facts['last']??''))$facts['last']=$row['sent_at'];
+    }
     /** Re-evaluate current balance and recipient from source records, not queued text. */
-    private function current(string $club,string $entryId,string $today,string $type,?string $ownDelivery=null):array
+    private function current(string $club,string $entryId,string $today,string $type,?string $ownDelivery=null,bool $fullInvoice=false):array
     {
         $entry=(new Finance($this->db,$this->actorId))->currentEntry($entryId);
         $payer=$this->payerId($entry,$today);
-        $person=$this->payers($club,[$payer])[$payer]??null;
-        $facts=$type==='invoice'&&$ownDelivery===null&&$this->db->inTransaction()
-            ?[$entryId=>$this->invoiceQueueFacts($club,$entryId)]
-            :$this->deliveryFacts($club,[$entryId],$ownDelivery,$ownDelivery===null?$type:null);
+        if(!$fullInvoice&&$this->db->inTransaction()){
+            $facts=[$entryId=>$this->lockedDeliveryFacts($club,$entryId,$type,$ownDelivery,$payer)];
+            $person=$facts[$entryId]['payers'][$payer]??null;
+        }else{
+            $person=$this->payers($club,[$payer])[$payer]??null;
+            $facts=$this->deliveryFacts($club,[$entryId],$ownDelivery,$ownDelivery===null?$type:null);
+        }
         $current=$this->checkDelivery($entry,$today,$type,$payer,$person,$facts[$entryId]??[]);
         if($ownDelivery===null)$current['already_queued']=isset($facts[$entryId]['seen'][$current['cycle']]);
         return $current;
@@ -208,7 +237,7 @@ final class ContributionReminders
             if($own)$this->db->exec('START TRANSACTION');$actor=$this->actor();self::day($day);
             $delivery=$this->q('SELECT * FROM contribution_deliveries WHERE club_id=? AND id=?',[$actor['club_id'],$id])->fetch();
             if(!$delivery)throw new DomainException('Beitragsmailauftrag nicht verfügbar.',404);
-            $current=$this->current($actor['club_id'],$delivery['entry_id'],$day,$delivery['type'],$id);
+            $current=$this->current($actor['club_id'],$delivery['entry_id'],$day,$delivery['type'],$id,fullInvoice:true);
             $original=(new ContributionInvoices($this->db,$this->actorId))->currentOriginal($delivery['entry_id']);
             $message=ContributionMail::build($this->db,$actor['club_id'],$delivery['entry_id'],$delivery['type']);
             if($own)$this->db->commit();return compact('delivery','current','original','message');
@@ -248,7 +277,7 @@ final class ContributionReminders
                     $payers[$i]=$this->payerId($entry,$today);
                 }catch(DomainException $e){$errors[$i]=$e;}
             }
-            $people=$this->payers($a['club_id'],array_values(array_unique($payers)));
+            $people=$this->payers($a['club_id'],array_values(array_unique($payers)),preview:true);
             $facts=$payers?$this->deliveryFacts($a['club_id'],array_intersect_key($group,$payers)):[];
             foreach($group as $i=>$id){
                 try{
@@ -277,6 +306,7 @@ final class ContributionReminders
         if($size>10000)throw new DomainException('Mehr als 10.000 Jahresbeiträge. Beitragslauf bitte eingrenzen.');
         if(!$size)return [];
         $paid=PaymentFunding::paidSql($this->db);
+        // Probe (club_id,entry_id,type,cycle) for each entry. A club-only scan here grows quadratically.
         return $this->q("SELECT e.id FROM (
                 SELECT DISTINCT entry_id FROM member_dues_people WHERE club_id=? AND year=?
             ) dues
@@ -284,7 +314,7 @@ final class ContributionReminders
             JOIN contribution_invoices i ON i.club_id=e.club_id AND i.entry_id=e.id
             WHERE e.kind='contribution' AND e.status<>'cancelled' AND e.due_date<? AND i.state='issued'
               AND NOT EXISTS(SELECT 1 FROM finance_reversals r WHERE r.club_id=e.club_id AND r.entry_id=e.id)
-              AND NOT EXISTS(SELECT 1 FROM contribution_deliveries d WHERE d.club_id=e.club_id AND d.entry_id=e.id
+              AND NOT EXISTS(SELECT /*+ JOIN_INDEX(d club_id) */ 1 FROM contribution_deliveries d WHERE d.club_id=e.club_id AND d.entry_id=e.id
                   AND (d.status IN ('sending','pending','uncertain')
                        OR (d.type='reminder' AND d.cycle=FLOOR((DATEDIFF(?,e.due_date)-1)/30))))
               AND $paid<e.amount_cents
@@ -367,7 +397,7 @@ final class ContributionReminders
         if($grant!==null&&!(new ContributionMailPolicy($this->db,$this->actorId))->automaticAllowed($grant))throw new DomainException('FinTS-Freigabe nicht mehr gültig.');
         if($preview['annual_due']&&$preview['annual_candidates']){
             $batch=count($preview['annual_candidates'])>1?new Documents\ContributionPdfBatch():null;
-            $invoices=new ContributionInvoices($this->db,$this->actorId,$batch);
+            $invoices=new ContributionInvoices($this->db,$this->actorId,$batch,$approval);
             $finance=new Finance($this->db,$this->actorId);
             try{
                 foreach($preview['annual_candidates'] as $person){
@@ -440,6 +470,11 @@ final class ContributionReminders
             if((int)$job['year']!==$current['year'])throw new DomainException('Versand gehört nicht zum aktuellen Beitragsjahr.');
             if($current['invoice']['document_id']!==$job['document_id'])
                 throw new DomainException('Beitragsrechnung geändert. Bitte erneut prüfen.');
+            // A partial reminder cannot attach the full invoice. Use the balance
+            // locked in this transaction, even if it changed after the claim.
+            // deliveryOriginal still checks the PDF prefix, digest and revision.
+            if($job['type']==='reminder'&&$current['remaining_cents']!==(int)$current['entry']['amount_cents'])
+                $withBytes=false;
             $original=(new ContributionInvoices($this->db,$this->actorId))->deliveryOriginal(
                 $actor['club_id'],$job['entry_id'],$job['document_id'],$withBytes);
         }catch(\JsonException $failure){

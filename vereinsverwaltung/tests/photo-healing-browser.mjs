@@ -312,6 +312,12 @@ try {
     saved.status() === 200 && !data.error,
     "actual repaired native PNG saves through its real current boundary",
   );
+  await studio
+    .locator("[data-studio-status]")
+    .filter({ hasText: "Bildfassung gespeichert. Ungespeicherte Beitragstexte und weitere Gestaltungen bleiben erhalten." })
+    .waitFor();
+  assert.deepEqual(await snapshot(), fixture.expected);
+  await page.reload();
   await page
     .locator("[data-canvas-editor] [data-studio-status]")
     .filter({ hasText: "Bildstudio bereit" })

@@ -207,7 +207,9 @@ final class Workspace extends BaseWorkspace
             ) .
             $this->logoPicker($c["logo_id"]) .
             '<button class="btn btn-solid theme-primary">Website-Angaben speichern</button></form>';
-        $technicalOpen=$webhookFailure!==[]||(($_SERVER['REQUEST_METHOD']??'')==='POST'&&($_POST['operation']??'')!=='club-settings'&&($_POST['operation']??'')!=='website-design');
+        // Keep the receiver visible when paging or returning to an individual receipt.
+        $technicalOpen=isset($_GET['webhook_page'])||isset($_GET['webhook_focus'])||$webhookFailure!==[]
+            ||(($_SERVER['REQUEST_METHOD']??'')==='POST'&&($_POST['operation']??'')!=='club-settings'&&($_POST['operation']??'')!=='website-design');
         $h.='<details class="panel website-technical-setup" id="website-technical-setup"'.($technicalOpen?' open':'').'><summary>'.Html::e($this->contentText('Technische Einrichtung & Anbieter')).'</summary><p>Für die technische Betreuung: Suchmaschinen, Veranstaltungsquelle, Ticketweg, Mailzugänge und Anbieteranbindungen einrichten.</p>'.IndexingPanel::render($this->db,$this->access,$this->csrf).NewsPolicyPanel::render($this->db,$this->access,$this->csrf).EventWorkflowPanel::render($this->db,$this->access,$this->csrf,$this->contentText(...));
         try {
             $status = (new \Kulturhus\Native\Delivery\MailAccount(

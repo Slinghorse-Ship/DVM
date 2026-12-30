@@ -12,9 +12,14 @@ const open=async page=>{
  if(await picker(page).getAttribute('open')===null)await picker(page).locator(':scope > summary').click();
 };
 const start=async(page,mode,module='press')=>{const response=await page.goto(f.origin+'/own-test-enter?mode='+mode+'&module='+module);check(response.status()===200,'actual '+mode+' controller renders authenticated own '+module+' composer');if(module==='press')await open(page);};
-const browse=async(page,value)=>{
+// Without scripting each search replaces the document. A 200 response
+// can precede the new picker and the styles used to measure its controls.
+const readyAfterPost=(page,js)=>js?Promise.resolve():page.waitForEvent('load');
+const browse=async(page,value,js)=>{
+ const ready=readyAfterPost(page,js);
  const response=page.waitForResponse(r=>r.request().method()==='POST');
  await picker(page).locator('button[name=press_browse][value="'+value+'"]').click();check((await response).status()===200,'read-only '+value+' completes');
+ await ready;
  await page.waitForFunction(()=>{const p=document.querySelector('[data-press-picker]');return p&&!p.hasAttribute('aria-busy');});
 };
 const fit=async(page,label)=>{
@@ -54,14 +59,17 @@ try{
   const context=await browser.newContext({viewport:{width:390,height:900},hasTouch:true,javaScriptEnabled:js});const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));context.on('request',r=>{if(r.method()==='POST')posts++;if(!r.url().startsWith(f.origin+'/'))outside.push(r.url());});
   await start(page,mode);
   // Empty title is allowed for searching. Enter must search, never silently save.
-  await picker(page).locator('[name=press_query]').fill('Redaktion 0900');const enter=page.waitForResponse(r=>r.request().method()==='POST');await picker(page).locator('[name=press_query]').press('Enter');const entered=await enter;if(entered.status()!==200)console.log('Own search error',entered.status(),(await entered.text()).match(/<p>([^<]*)<\/p>/)?.[1]);check(entered.status()===200,'Enter searches with an incomplete title');await page.waitForFunction(()=>document.querySelector('[data-press-picker] [name="press_choice[]"]')?.closest('article').textContent.includes('0900'));
+  await picker(page).locator('[name=press_query]').fill('Redaktion 0900');const searchReady=readyAfterPost(page,js);
+  const enter=page.waitForResponse(r=>r.request().method()==='POST');await picker(page).locator('[name=press_query]').press('Enter');const entered=await enter;if(entered.status()!==200)console.log('Own search error',entered.status(),(await entered.text()).match(/<p>([^<]*)<\/p>/)?.[1]);check(entered.status()===200,'Enter searches with an incomplete title');
+  await searchReady;
+  await page.waitForFunction(()=>document.querySelector('[data-press-picker] [name="press_choice[]"]')?.closest('article').textContent.includes('0900'));
   check(await form(page).locator('[name=version]').inputValue()==='0'&&await form(page).locator('[name=id]').inputValue()==='','Enter search creates no hidden draft');
-  await picker(page).locator('[name=press_query]').fill('');await browse(page,'search');await text(page,js);
-  await picker(page).locator('[name="press_choice[]"][value="'+f.first+'"]').check();await browse(page,'next');await retained(page,js);
-  await picker(page).locator('[name="press_choice[]"][value="'+f.second+'"]').check();await picker(page).locator('[name=press_query]').fill('%_!');await browse(page,'search');await retained(page,js);
-  check(await picker(page).locator('[name="press_choice[]"]').count()===1,'literal wildcard characters match one own outlet');await picker(page).locator('[name="press_choice[]"][value="'+f.literal+'"]').check();await browse(page,'selected');await retained(page,js);
+  await picker(page).locator('[name=press_query]').fill('');await browse(page,'search',js);await text(page,js);
+  await picker(page).locator('[name="press_choice[]"][value="'+f.first+'"]').check();await browse(page,'next',js);await retained(page,js);
+  await picker(page).locator('[name="press_choice[]"][value="'+f.second+'"]').check();await picker(page).locator('[name=press_query]').fill('%_!');await browse(page,'search',js);await retained(page,js);
+  check(await picker(page).locator('[name="press_choice[]"]').count()===1,'literal wildcard characters match one own outlet');await picker(page).locator('[name="press_choice[]"][value="'+f.literal+'"]').check();await browse(page,'selected',js);await retained(page,js);
   check(await picker(page).locator('[name="press_choice[]"]:checked').count()===3,'all three page-spanning originals remain chosen');
-  await picker(page).locator('[name="press_choice[]"][value="'+f.first+'"]').uncheck();await browse(page,'active');await retained(page,js);check((await picker(page).locator('[data-press-count]').textContent()).includes('2 ausgewählt'),'explicit visible removal keeps exactly two hidden original selections');
+  await picker(page).locator('[name="press_choice[]"][value="'+f.first+'"]').uncheck();await browse(page,'active',js);await retained(page,js);check((await picker(page).locator('[data-press-count]').textContent()).includes('2 ausgewählt'),'explicit visible removal keeps exactly two hidden original selections');
   if(js){
    await form(page).evaluate(form=>{const input=document.createElement('input');input.type='file';input.name='private_search_fixture';input.hidden=true;const transfer=new DataTransfer();transfer.items.add(new File([new Uint8Array(512000)],'Private original.dat'));input.files=transfer.files;form.append(input);});
    // The editor may change while the read request is pending. It is never replaced.
@@ -73,7 +81,9 @@ try{
    // An interrupted response preserves the actual chooser and dirty text; no retry.
    const failed=async route=>{if(route.request().method()==='POST')await route.abort('failed');else await route.continue();};await page.route('**/*',failed);const before=posts;await picker(page).locator('[value=next]').click();await picker(page).locator('[data-press-error]').waitFor({state:'visible'});await retained(page,js);check(posts===before+1,'lost search response makes no automatic second request');await page.unroute('**/*',failed);
   }
-  await fit(page,mode+'/flow/390/1x');const saved=page.waitForResponse(r=>r.request().method()==='POST');await form(page).getByRole('button',{name:'Entwurf speichern',exact:true}).first().click();check((await saved).status()<400,'only explicit save reaches actual '+mode+' controller');
+  await fit(page,mode+'/flow/390/1x');const saveReady=readyAfterPost(page,js);
+  const saved=page.waitForResponse(r=>r.request().method()==='POST');await form(page).getByRole('button',{name:'Entwurf speichern',exact:true}).first().click();check((await saved).status()<400,'only explicit save reaches actual '+mode+' controller');
+  await saveReady;
   await page.waitForFunction(mode=>new URL(location.href).searchParams.get(mode==='native'?'item':'native_item')?.length===32,mode);check(await form(page).locator('[name=version]').inputValue()==='1','explicit save creates exactly version one');
   // Submit an actual outdated form without changing the independently stored draft.
   await form(page).locator('[name=version]').evaluate(input=>input.value='0');await form(page).locator('[name=title]').fill('Human text after stale version');const conflict=page.waitForResponse(r=>r.request().method()==='POST'),navigation=js?Promise.resolve():page.waitForNavigation({waitUntil:'domcontentloaded'});await form(page).getByRole('button',{name:'Entwurf speichern',exact:true}).first().click();check((await conflict).status()>=400,'actual stale form is rejected by '+mode+'/'+js);await navigation;

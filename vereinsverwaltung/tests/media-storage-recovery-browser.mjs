@@ -1,3 +1,4 @@
+import { readableRecoveryAction } from "./support/recovery-action.mjs";
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 const { chromium } = await import(
@@ -192,15 +193,8 @@ try {
   const openPhoto = page
     .locator(".media-storage-recovery")
     .getByRole("link", { name: "Foto öffnen", exact: true });
-  const colors = await openPhoto.evaluate((node) => ({
-    color: getComputedStyle(node).color,
-    background: getComputedStyle(node).backgroundColor,
-    height: node.getBoundingClientRect().height,
-  }));
   check(
-    colors.color === "rgb(255, 255, 255)" &&
-      colors.background === "rgb(36, 86, 64)" &&
-      colors.height >= 43.5,
+    await readableRecoveryAction(openPhoto),
     "actual saved photo action has visible contrasting text and a touch target",
   );
   check(

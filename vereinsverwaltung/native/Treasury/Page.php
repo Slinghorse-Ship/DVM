@@ -85,6 +85,8 @@ final class Page
             }
             ['year'=>$year,'years'=>$years,'page'=>$page]=$workspace;
             $audit=$workspace['audit'];
+            // The complete list arrives without a pre-built receipt page.
+            if($audit!==null)$audit['receipts']??=new ReceiptPage($audit,input($query,'bon_page','1'));
             $journal=$workspace['journal'];
             $base['year']=$year;
             $data=$page['data'];$state=$page['state'];$s=$data['source'];$input=$data['input'];

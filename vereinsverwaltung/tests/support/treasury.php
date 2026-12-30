@@ -152,6 +152,33 @@ final class TreasuryReviewRace extends PDOStatement
     foreach(['loose:2','foreign:1','outside:1']as$file)
         $no(fn()=>$auditor->evidence(2025,$file),'deny proof '.$file);
     $proofs=$auditor->evidence(2025);
+    $db->beginTransaction();
+    try{
+        $db->prepare("INSERT INTO document_links VALUES ('cash-club','previous','entry',?)")->execute([$late]);
+        $db->exec("INSERT INTO document_files VALUES ('cash-club','previous',2,'Neu.pdf','application/pdf','Neu',SHA2('Neu',256),NOW(),NULL,'{}')");
+        $files=$auditor->evidence(2025)['files'];
+        $versions=static fn($id)=>array_map(static fn($file)=>$file['id'].':'.$file['revision'],$files[$id]);
+        $check($versions($entry)===['following:1','previous:1','previous:2']
+            &&$versions($late)===['previous:1','previous:2']&&$versions('')===['loose:1','loose:2']
+            &&$auditor->evidence(2025,'previous:2')['bytes']==='Neu',
+            'shared prior proof keeps each revision per entry and separate unlinked originals');
+    }finally{$db->rollBack();}
+    // The movement indexes are non-unique. Even a voided or cross-year pair
+    // must remain a separate line on the selected side of the evidence.
+    $db->beginTransaction();
+    try{
+        $priorId=$db->query("SELECT id FROM finance_transactions WHERE club_id='cash-club' AND booked_on='2024-01-10'")->fetchColumn();
+        $addPair=$db->prepare("INSERT INTO finance_internal_movements
+            (club_id,id,outgoing_id,incoming_id,cents,reason,request_key,created_by,created_at,voided_at,void_reason)
+            VALUES('cash-club',?,?,?,1000,?,?,'cash-admin',NOW(),NOW(),'Korrektur')");
+        foreach([['1',$out,$priorId],['2',$priorId,$out],['3',$out,$in]]as[$num,$from,$to])
+            $addPair->execute([str_repeat($num,32),$from,$to,'Korrektur '.$num,$key()]);
+        $items=$auditor->evidence(2025)['payments'];
+        $reasons=static fn($id)=>array_column(array_filter($items,static fn($t)=>$t['id']===$id&&$t['voided_at']!==null),'reason');
+        $check($reasons($out)===['Korrektur 1','Korrektur 2','Korrektur 3']&&$reasons($in)===['Korrektur 3']
+            &&!in_array($priorId,array_column($items,'id'),true)&&count($items)===count($proofs['payments'])+4,
+            'retain each internal movement leg once in evidence across years and voids');
+    }finally{$db->rollBack();}
     $check(!str_contains(Report::json($proofs['sales']),'SYNTHETIC-CODE'),'gift codes stay private');
     $check(count($proofs['sales'])===1&&count($proofs['closings'])===1,'POS receipts and shift report');
     // The cash desk stores receipt timestamps as gmdate(DATE_ATOM), closing times as UTC DATETIME.
@@ -381,6 +408,32 @@ final class TreasuryReviewRace extends PDOStatement
     $check(array_column($frozen[0]['receipts'][0]['originals'],'revision')===[1]
         &&array_column($live[0]['receipts'][0]['originals'],'revision')===[1,2]
         &&$auditor->evidence(2024,'original:1')['bytes']==='Version 1','original receipt version pinned despite later upload');
+    // Older invoices included by a payment, with unrelated next-year entries.
+    // Two payments per invoice must not duplicate receipts or accounting lines.
+    $db->beginTransaction();
+    try{
+        $db->exec("INSERT INTO finance_entries(id,club_id,number,kind,description,counterparty,amount_cents,document_date,due_date,status,category,request_key,display_number)
+            WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<600)
+            SELECT CONCAT('carry-',i),'later-club',1000+i,'income','Jahreswechsel','Testperson',200,
+                IF(i<=200,'2023-12-31','2025-01-01'),'2025-01-01','open','general',CONCAT('carry-',i),CONCAT('ALT-',i) FROM seq");
+        $db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,request_key,fingerprint)
+            WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<400)
+            SELECT CONCAT('paid-',i),'later-club',?,'2024-03-01','Testperson','Teilbetrag',100,'manual',CONCAT('paid-',i),SHA2(i,256) FROM seq")
+            ->execute([$bank]);
+        $db->exec("INSERT INTO finance_allocations(id,club_id,transaction_id,entry_id,cents,request_key)
+            WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<400)
+            SELECT CONCAT('part-',i),'later-club',CONCAT('paid-',i),CONCAT('carry-',CEIL(i/2)),100,CONCAT('part-',i) FROM seq");
+        $scans=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Handler_read_rnd_next'")->fetchColumn(1);
+        $start=$scans();
+        $cross=$auditor->workspace(2024,'1');
+        $cost=$scans()-$start;
+        $entries=$cross['audit']['entries'];
+        $check(count($entries)===201&&isset($entries[$entry],$entries['carry-1'],$entries['carry-200'])
+            &&!isset($entries['carry-201'])&&$cross['journal']['submitted']===$frozen
+            &&count($cross['journal']['current'])===count($live)+400,'cross-year split payments keep only relevant entries and exact frozen journal');
+        $check($cost<100000,'annual review avoids one full allocation scan per unrelated entry');
+    }finally{$db->rollBack();}
+    $check($auditor->workspace(2024,'1')['journal']===$a['journal'],'rolled-back journal and source receipts are exact');
     $select=static fn($rows,$filters)=>\Kulturhus\Native\Treasury\Journal::filter($rows,$original['source']['accounts'],2024,$filters);
     $query=['account'=>$bank,'bank_amount'=>'7,25','bank_direction'=>'income','assignment'=>'open','bank_q'=>'Einreichung','bank_from'=>'2024-11-30','bank_to'=>'2024-11-30'];
     $check($select($live,$query)['total']===1&&$select($frozen,$query)['total']===0,'account date direction amount search and status use selected basis');

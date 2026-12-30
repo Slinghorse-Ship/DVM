@@ -4,6 +4,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use DomainException;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use Kulturhus\Verein\Infrastructure\Database\Transactions;
 
 /** Read-only prices from an owned assignment and the currently selected tariff. */
@@ -50,7 +51,9 @@ final class CatalogPricing
             if(($contact['kind']??'')!=='person'||empty($contact['birthday'])||$contact['birthday']>$priceDay)throw new DomainException('Einen persönlichen Geburtstag vor dem Stichtag hinterlegen.');
             $years=(new DateTimeImmutable($contact['birthday'],$date->getTimezone()))->diff($priceDate)->y;
         }elseif(!$fixed&&$data['pricing']==='duration'){
-            $statement=$this->db->prepare('SELECT * FROM memberships WHERE club_id=? AND contact_id=? ORDER BY starts_on,id'.$suffix);$statement->execute([$assignment['club_id'],$contact['id']]);$memberships=$statement->fetchAll(PDO::FETCH_ASSOC);
+            $memberships=PreparedQueries::read($this->db,
+                'SELECT * FROM memberships WHERE club_id=? AND contact_id=? ORDER BY starts_on,id'.$suffix,
+                [$assignment['club_id'],$contact['id']],PDO::FETCH_ASSOC,all:true);
             foreach($memberships as$row)if($row['starts_on']<=$priceDay&&($row['ends_on']===null||$row['ends_on']>=$priceDay)&&(!$membership||$row['starts_on']>$membership['starts_on']))$membership=$row;
             if(!$membership||($membership['starts_precision']??'day')!=='day')throw new DomainException('Für die Dauerstaffel eine am Stichtag bestehende Mitgliedschaft mit genauem Eintrittsdatum hinterlegen.');
             $years=(new DateTimeImmutable($membership['starts_on'],$date->getTimezone()))->diff($priceDate)->y;

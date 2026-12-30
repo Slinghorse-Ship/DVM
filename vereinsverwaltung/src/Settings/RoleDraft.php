@@ -50,6 +50,11 @@ final class RoleDraft
         if((string)$version!==$input['version'])$issues[]='Die ursprüngliche Fassung ist nicht mehr aktuell.';
         if($operation==='identity-assign'&&((string)$context['subject']['role_version']!==$input['role_version']||($context['subject']['contact_id']??'')!==$input['expected_contact']))$issues[]='Die ursprüngliche persönliche Zuordnung ist nicht mehr aktuell.';
         if($operation==='role-save'&&$context['matching_roles'])$issues[]='Dieser Rollenname ist inzwischen vergeben.';
+        if($operation==='board-grant'&&!$context['target']['active']){
+            $old=\Kulturhus\Verein\AdmissionVotes::officeName($context['subject']['board']['office']??'');
+            $office=\Kulturhus\Verein\AdmissionVotes::officeName(trim($input['office']));
+            if($input['enabled']!=='0'||($office!==''&&$office!==$old))$issues[]='Bei gesperrtem Konto nur bestehendes Stimmrecht entziehen oder Vorstandsamt entfernen.';
+        }
         if($operation==='role-assign'&&!$context['target']['active'])$issues[]='Eigenes Konto nicht aktiv.';
         if($operation==='identity-superuser'&&(!$context['subject']['verified']||!$context['subject']['active']||!$context['subject']['account_active']||$context['subject']['role']==='editor'))$issues[]='Aktiven persönlichen Zugang außerhalb der getrennten Redaktions-Grundrolle auswählen.';
         if($operation==='role-save'&&$input['data']['website_custom']==='0'){

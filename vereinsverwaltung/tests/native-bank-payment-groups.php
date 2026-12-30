@@ -22,6 +22,43 @@ foreach($case['transactions']as$id)$check($f->transactionDetail($id)['source']==
 require __DIR__.'/support/bank-group-failures.php';
 require __DIR__.'/support/bank-group-pages.php';
 require __DIR__.'/support/bank-group-reads.php';
+// A search for one component must still verify the entire group and use its bank date.
+$pair=ownBankGroupCase($db,$actor,'probe-window','split-income');
+$first=ownBankGroupObserve($db,$actor,$pair);
+$proposal=$service->groupPreview($first['record'],$pair['transactions'],$reason);
+$service->decideGroup($first['record'],1,$pair['transactions'],$reason,'',$proposal['hash'],true);
+$inside=ownBankGroupObserve($db,$actor,$pair,'inside','2026-01-27',5000);
+$before=ownOriginalDatabaseHash($db,$tables);
+$hits=$service->candidates($inside['record']);
+$check($service->record($inside['record'])['reason']==='possible_existing_payment'
+    &&count($hits)===2&&!array_diff($pair['transactions'],array_column($hits,'id'))
+    &&array_sum(array_column($hits,'bank_linked'))===2,'both original group components remain proved on day seven');
+$check(ownOriginalDatabaseHash($db,$tables)===$before,'correlated candidate lookup preserves all bank originals');
+$outside=ownBankGroupObserve($db,$actor,$pair,'outside','2026-01-28',5000);
+$hits=$service->candidates($outside['record']);
+$check($service->record($outside['record'])['state']==='imported'&&count($hits)===1
+    &&!in_array($hits[0]['id'],$pair['transactions'],true)&&$hits[0]['bank_linked'],
+    'day eight admits the new payment and finds only its own single proof');
+// Manual single-payment review excludes occupied parts even when the proof is damaged.
+$choose=static fn()=>$service->candidatesPage($inside['record']);
+$onlySingle=$choose();
+$check($onlySingle['total']===1&&$onlySingle['rows'][0]['id']===$hits[0]['id']
+    &&$onlySingle['rows'][0]['bank_linked'],'manual choice keeps only the separate day-eight single proof');
+$link=$groups->active($first['record'])['link'];
+$edit=$db->prepare('UPDATE bank_payment_group_links SET reason=? WHERE club_id=? AND id=?');
+$edit->execute(['Damaged occupied proof',$link['club_id'],$link['id']]);
+try{
+    $check($choose()===$onlySingle,'damaged active group cannot reappear as a single choice');
+    $deny(fn()=>$service->groupOriginal($first['record'],$link['id']),'damaged group still fails the independent original check');
+}finally{$edit->execute([$link['reason'],$link['club_id'],$link['id']]);}
+$savedProof=$service->groupOriginal($first['record'],$link['id']);
+$service->correct($first['record'],(int)$service->record($first['record'])['version'],'unlink','',(int)$link['version'],'','Release this reviewed group',$key(),true);
+$releasedChoices=$choose();
+$check($releasedChoices['total']===3&&array_sum(array_column($releasedChoices['rows'],'bank_linked'))===1
+    &&!array_diff($pair['transactions'],array_column($releasedChoices['rows'],'id')),
+    'fresh manual page includes both released parts without assigning them the earlier group proof');
+$check($service->groupOriginal($first['record'],$link['id'])['original_json']===$savedProof['original_json'],
+    'release keeps the exact earlier bank group original');
 // Older supported schema reads remain DDL-free; migration adds only the three empty group tables.
 $db->exec('RENAME TABLE bank_payment_groups TO own_saved_bank_groups,bank_payment_group_items TO own_saved_bank_group_items,bank_payment_group_links TO own_saved_bank_group_links');$db->exec('DELETE FROM schema_migrations WHERE version>=120');$older=array_values(array_diff($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN),['schema_migrations','own_saved_bank_groups','own_saved_bank_group_items','own_saved_bank_group_links']));$oldHash=ownOriginalDatabaseHash($db,$older,null,true);$check(!$service->groupsAvailable()&&$service->recordsPage()['total']>0,'supported119 keeps ordinary bank originals readable without implicit group DDL');$deny(fn()=>$service->groupPreview($record,$case['transactions'],'No implicit schema'),'group preparation never installs missing schema');$check(!Database::tableExists($db,'bank_payment_groups')&&(int)$db->query('SELECT MAX(version) FROM schema_migrations')->fetchColumn()===119,'denied group action leaves complete maintained119 schema untouched');Database::migrate($db);Database::migrate($db);$check(hash_equals($oldHash,ownOriginalDatabaseHash($db,$older,null,true))&&(int)$db->query('SELECT MAX(version) FROM schema_migrations')->fetchColumn()===Database::SCHEMA_VERSION,'explicit repeatable119-to-current upgrade preserves every earlier whole table definition and row');foreach(['bank_payment_groups','bank_payment_group_items','bank_payment_group_links']as$table)$check((int)$db->query('SELECT COUNT(*) FROM '.$table)->fetchColumn()===0,'group upgrade invents no retrospective original in '.$table);
 // Restore only this fixture's previously retained tables, after exact empty upgraded table checks.

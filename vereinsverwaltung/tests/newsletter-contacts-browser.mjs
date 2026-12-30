@@ -55,8 +55,21 @@ try{
   check(await list(page).locator('[name=reason]').inputValue()==='Menschliche Abmeldung '+mode+' '+js&&await list(page).locator('[name="choice[]"]:checked').count()===2,'rejected bulk request retains its exact selection and human reason');
   await page.locator('.contact-unsubscribe > summary').click();await list(page).locator('[name=confirm_unsubscribe]').check();await submit(page,list(page).getByRole('button',{name:'Auswahl abmelden'}));
   check(await list(page).locator('[name^="selected["]').count()===0,'successful group clears deliberate selection');
-  await browse(page,'all');await list(page).locator('[name=contact_status]').selectOption('unsubscribed');await list(page).locator('[name=contact_query]').fill('browser');await browse(page,'search');
-  check(await page.locator('.newsletter-contact .contact-status').count()>=2&&await page.locator('.newsletter-contact .contact-status').evaluateAll(nodes=>nodes.every(n=>n.textContent==='Abgemeldet')),'actual status filter shows preserved unsubscribed originals');
+  // Withdrawn records are removed, including their consent history.
+  // Exercise the real catalogue in the same club after the explicit save.
+  await browse(page,'all');
+  const status=list(page).locator('[name=contact_status]');
+  assert.deepEqual(await status.locator('option').evaluateAll(options=>options.map(o=>o.value)),['all','confirmed','pending']);
+  for(const offset of [4,10]){
+   await search(page,'browser'+(flow+offset)+'@example.invalid');
+   check(await page.locator('.newsletter-contact').count()===0&&await list(page).getByText('Keine Empfänger gefunden.',{exact:true}).isVisible(),
+    'withdrawn address is absent from all contacts '+mode+'/'+js+'/'+offset);
+  }
+  await status.selectOption('confirmed');
+  await search(page,'browser');
+  const badges=page.locator('.newsletter-contact .contact-status');
+  check(await status.inputValue()==='confirmed'&&await badges.count()===6&&await badges.evaluateAll(nodes=>nodes.every(n=>n.textContent==='Bestätigt')),
+   'actual status filter shows only confirmed remaining originals');
   await fit(page,mode+'/complete/'+js);flow++;await context.close();
  }
  check(!errors.length,'no actual browser exceptions '+errors.join(';'));check(!outside.length,'every browser request stays on own loopback fixture');

@@ -6,6 +6,7 @@
   "native/Extensions/assets/extensions.css": "dcffaaf4c9fd50f0",
   "native/Extensions/editorial-layouts.css": "1a2359f062810627",
   "native/Files/Web/library.css": "db9b15cea6098fa3",
+  "native/Integration/assets/manager-bootstrap.css": "01c378ab747b01a1",
   "native/Integration/assets/manager.css": "ec8b429b677690e1",
   "native/Integration/assets/manager.js": "0057d55c78d274f7",
   "native/System/system.css": "c9119ec0fda410a9",
@@ -174,7 +175,7 @@
   "public/finance-reimbursement.css": "4a0a8f4af6c51173",
   "public/finance-reports-nojs.css": "caf6ee9428d8f7e5",
   "public/finance-reports.css": "402c91011d6eac23",
-  "public/finance-reports.js": "efbb8c97730467a7",
+  "public/finance-reports.js": "d999b4a4a81f72cf",
   "public/finance-workflows.css": "4cc607c6fc3c20c0",
   "public/financial-investment-profile.css": "cd85a20416a9464a",
   "public/financial-investment-profile.js": "ec4e7994c93095e9",
@@ -360,5 +361,5 @@
   "resources/reel-aac/native-aac-worker.js": "10faec5e246aa1e0",
   "tests/dialogs-ui.js": "a3f4f5bad5edec2d",
   "tests/document-deletion-ui.js": "831713cc85467fad",
-  "@website": "bf869655fc8af6aa665fff5fea75a41afec4ff21af04593eb2d609b7306e1f32"
+  "@website": "046fb49a1976ffad451fe51ed5c8792114313a5bcdcb1efa9a629b57f6a34db7"
 }

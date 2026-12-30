@@ -6,6 +6,9 @@ use Kulturhus\Verein\Finance\Contributions\ContributionRunInput;
 /** Synchronize real independent finance writes with the real preparation reads. */
 final class OwnContributionDeliverySnapshotPDO extends PDO
 {
+    public array $invoiceReads=[];
+    public array $recipientReads=[];
+    public ?Closure $checkLocks=null;
     public ?Closure $beforeSource=null;
     public ?Closure $insideMessage=null;
     public function exec(string $statement):int|false
@@ -15,6 +18,21 @@ final class OwnContributionDeliverySnapshotPDO extends PDO
     }
     public function prepare(string $query,array $options=[]):PDOStatement|false
     {
+        if(str_contains($query,'FROM contacts c')||str_contains($query,'FROM membership_welcome WHERE club_id=? AND entry_id=?')){
+            $this->recipientReads[]=$this->inTransaction()&&str_contains($query,'FROM contacts c')
+                &&str_contains($query,'FROM membership_welcome')&&str_contains($query,'FROM contribution_invoices')
+                &&str_contains($query,'FROM contribution_deliveries')&&substr_count($query,'FOR SHARE NOWAIT')>=5;
+        }
+        if(str_contains($query,'SELECT i.state,f.snapshot,')){
+            if($this->checkLocks!==null)($this->checkLocks)();
+            if(!$this->inTransaction()||!str_contains($query,'f.revision=? FOR SHARE NOWAIT'))
+                throw new RuntimeException('Locked invoice revision expected');
+            $this->invoiceReads[]=match(true){
+                str_contains($query,'LEFT(f.bytes,5) AS prefix,SHA2(f.bytes,256) AS digest')=>'digest',
+                str_contains($query,'f.snapshot,f.bytes')=>'bytes',
+                default=>throw new RuntimeException('Expected a verified PDF source'),
+            };
+        }
         if($this->insideMessage!==null&&str_contains($query,"section='texts_contributions'"))foreach(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,8)as$call)if(($call['class']??null)==='Kulturhus\\Verein\\ContributionMail'&&($call['function']??null)==='compose'){$hook=$this->insideMessage;$this->insideMessage=null;$hook();break;}
         return parent::prepare($query,$options);
     }
@@ -34,11 +52,28 @@ function ownContributionDeliveryPaymentSnapshot(PDO $db,callable $check,array $f
             $payer='own-prepared-payment-'.$index;($f['payer'])($payer);$entry=$f['finance']->createAnnualContribution($payer,2026,'','2026-01-01');$original=(new ContributionInvoices($db,$f['actor']))->issue($entry);$originalFile=(new ContributionInvoices($db,$f['actor']))->currentOriginal($entry)['file'];$run=(new ContributionReminders($db,$f['actor']))->run(ContributionRunInput::today(),true);$check($run['queued']===1,'prepared-payment '.$mode.' probe uses one genuinely newly queued canonical reminder');$job=Db::run($db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND entry_id=?',[$f['club'],$entry])->fetch();
             \Kulturhus\Native\Shared\Db::run($db,"INSERT INTO audit_events(club_id,actor_id,action,object_id,object_version,happened_at) SELECT club_id,actor_id,'contribution.mail.approved',id,1,created_at FROM contribution_deliveries WHERE status='pending' AND club_id=?",[$f['club']]);
         $source=new OwnContributionDeliverySnapshotPDO($dsn,$config['username'],$config['password'],$options);$writes=0;$attempts=0;$blocked=false;$pay=static function()use($f,$entry,&$writes):void{$current=$f['finance']->entry($entry);$f['finance']->recordPayment($entry,(int)$current['version'],$f['account'],ContributionRunInput::today(),'20.00');++$writes;};
+            $locked=[];
+            $source->checkLocks=static function()use($db,$f,$payer,$entry,&$locked):void{
+                foreach(['contacts'=>['id',$payer],'contribution_invoices'=>['entry_id',$entry]] as $table=>[$column,$id]){
+                    try{
+                        Db::run($db,"SELECT $column FROM $table WHERE club_id=? AND $column=? FOR UPDATE NOWAIT",[$f['club'],$id])->fetch();
+                    }catch(PDOException $failure){
+                        if(($failure->errorInfo[1]??0)!==3572)throw $failure;
+                        $locked[]=$table;
+                    }
+                }
+            };
             if($mode==='before-source')$source->beforeSource=static function()use($db,$job,$f,$pay,&$attempts):bool{$status=Db::run($db,'SELECT status FROM contribution_deliveries WHERE club_id=? AND id=?',[$f['club'],$job['id']])->fetchColumn();if($status!=='sending')return false;++$attempts;$pay();return true;};
             else $source->insideMessage=static function()use($pay,&$attempts,&$blocked):void{++$attempts;try{$pay();}catch(PDOException $failure){if(!in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw $failure;$blocked=true;}};
             $captured=null;$sent=(new ContributionReminders($source,$f['actor']))->dispatch('https://own-contribution.example.invalid',static function($to,$subject,$text,$html,$attachments)use(&$captured,$db,$job,$f,$source,&$blocked,$pay):bool{
                 $row=Db::run($db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND id=?',[$f['club'],$job['id']])->fetch();$captured=['no_open_transaction'=>!$source->inTransaction(),'recorded'=>$row['sent_remaining_cents'],'state'=>$row['status'],'has28'=>str_contains($text,'28,00 €'),'has48'=>str_contains($text,'48,00 €'),'pdf_sha256'=>$attachments?hash('sha256',$attachments[0]['bytes']):null];if($blocked)$pay();return false;
             },ContributionRunInput::today());$after=Db::run($db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND id=?',[$f['club'],$job['id']])->fetch();$amount=$mode==='before-source'?2800:4800;
+            $check($source->recipientReads===[true,true],
+                'claim and preparation independently read one locked recipient and history set each: '.$mode);
+            $check($locked===['contacts','contribution_invoices','contacts','contribution_invoices'],
+                'both delivery decisions hold the contact and invoice against independent writers: '.$mode);
+            $check($source->invoiceReads===['digest',$amount===2800?'digest':'bytes'],
+                'two independent locked PDF checks transfer bytes only for a full-amount attachment in this race: '.$mode);
             $check($attempts===1&&$writes===1&&($f['finance']->entry($entry)['remaining_cents']===2800),'prepared-payment '.$mode.' race performs exactly one real independent partial payment without synthetic ledger substitutions');
             $check($captured!==null&&$captured['no_open_transaction']&&$captured['state']==='sending'&&$captured['recorded']===$amount&&$captured[$amount===2800?'has28':'has48']&&!$captured[$amount===2800?'has48':'has28'],'actual prepared message and durable attempt amount agree before callback with no financial locks held during transport boundary: '.$mode);
             $check($sent===0&&$after['status']==='uncertain'&&$after['sent_remaining_cents']===$amount&&$captured['pdf_sha256']===($amount===4800?$originalFile['sha256']:null),'actual unknown acknowledgement retains exactly the prepared amount and omits the full-amount PDF on partial payment: '.$mode);

@@ -139,5 +139,47 @@ if(getenv('DVM_CATALOG_BILLING_BROWSER')==='1'){
         throw new Exception('callback missing');
     }
     catch(RuntimeException $e){$check($e->getMessage()==='stop-after-audit'&&$hash()===$before,'late error rolls back document, entry, audit, foreign fixture, number and positions');}
+
+    // Exercise both transaction modes. Reusing a named sibling must not
+    // acquire a new lock on a busy parent. Creation must lock every ancestor.
+    $editor=TestSupport::db();
+    $path=['Finanzen','Protected branch','Level two','Level three','Level four'];
+    $parents=[$root];
+    for($i=2;$i<=count($path);$i++)$parents[]=DocumentCatalog::folder($db,'a',array_slice($path,0,$i),'finance');
+    $parent=end($parents);
+    $sibling=$key();
+    $db->prepare("INSERT INTO document_folders(club_id,id,parent_id,name,scope) VALUES('a',?,?,'Existing receipt','finance')")->execute([$sibling,$parent]);
+    $destination=static fn($name)=>\Kulturhus\Verein\DocumentProtection::receiptFolder($db,'a',$parent,$name);
+    $busy=$editor->prepare("SELECT id FROM document_folders WHERE club_id='a' AND id=? FOR UPDATE NOWAIT");
+    $timeout=(int)$db->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
+    $db->exec('SET SESSION innodb_lock_wait_timeout=1');
+    try{
+        foreach(['READ COMMITTED','REPEATABLE READ'] as $mode){
+            $db->exec("SET TRANSACTION ISOLATION LEVEL $mode");
+            $db->beginTransaction();
+            $editor->beginTransaction();
+            try{
+                $busy->execute([$parent]);
+                $check($destination('Existing receipt')===[$sibling,false],"existing sibling needs no busy ancestor lock under $mode");
+                $busy->execute([$sibling]);
+                $check($busy->fetchColumn()===$sibling,"matching a sibling does not lock its row under $mode");
+                $editor->rollBack();
+                $check($destination('New receipt')===[null,true],"deep receipt path inherits original restriction under $mode");
+                $editor->beginTransaction();
+                foreach($parents as $id){
+                    $blocked=false;
+                    try{$busy->execute([$id]);}
+                    catch(PDOException $ex){if((int)$ex->errorInfo[1]!==3572)throw $ex;$blocked=true;}
+                    $check($blocked,"receipt creation locks each real ancestor under $mode");
+                }
+                $db->rollBack();
+                $busy->execute([$root]);
+                $check($busy->fetchColumn()===$root,"rollback releases receipt ancestors under $mode");
+            }finally{
+                if($db->inTransaction())$db->rollBack();
+                if($editor->inTransaction())$editor->rollBack();
+            }
+        }
+    }finally{$db->exec("SET SESSION innodb_lock_wait_timeout=$timeout");}
 })($db,$check);
 echo json_encode(['suite'=>'native-catalog-billing','checks'=>$n,'real_parallel_workers'=>4,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

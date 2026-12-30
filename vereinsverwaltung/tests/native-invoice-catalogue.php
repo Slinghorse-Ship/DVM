@@ -37,10 +37,24 @@ $check($catalogue->page(['inv_kind'=>'cancellation'])['rows'][0]['id']===$cancel
 $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$before=ownOriginalDatabaseHash($db,$tables);foreach(['','draft','reviewed','issued','cancelled']as$s)$catalogue->page(['inv_status'=>$s]);$check(ownOriginalDatabaseHash($db,$tables)===$before,'invoice summaries and all status reads preserve every complete original financial, accounting, profile and document row');
 if(getenv('DVM_INVOICE_CATALOGUE_BROWSER')==='1'){
  $edits=[$make('Own actual browser draft A'),$make('Own actual browser draft B')];$editOriginals=array_map(fn($id)=>$service->get($id),$edits);require __DIR__.'/support/catalog-pricing-browser-fixture.php';$browser=ownCatalogPricingBrowser($db,['edits'=>$edits,'foreign'=>$foreign,'issued'=>$issued,'cancellation'=>$cancellation,'number'=>$issuedRow['number']]);
- $protected=array_values(array_diff($tables,['native_auth_sessions']));$auditBoundary=(int)$db->query('SELECT COALESCE(MAX(sequence),0) FROM audit_events')->fetchColumn();$filter=static fn(string$table)=>$table==='audit_events'?[' WHERE sequence<=?',[$auditBoundary]]:($table==='outgoing_invoices'?[' WHERE id NOT IN (?,?)',$edits]:($table==='outgoing_invoice_history'?[' WHERE invoice_id NOT IN (?,?) OR version=1',$edits]:['',[]]));$originals=ownOriginalDatabaseHash($db,$protected,$filter);
+ // The native workflow appends a personal confirmation for each successful save.
+ $check((int)$db->query('SELECT COUNT(*) FROM native_settings_requests')->fetchColumn()===0,'the isolated catalogue starts without personal confirmations');
+ $protected=array_values(array_diff($tables,['native_auth_sessions','native_settings_requests']));
+ $auditBoundary=(int)$db->query('SELECT COALESCE(MAX(sequence),0) FROM audit_events')->fetchColumn();$filter=static fn(string$table)=>$table==='audit_events'?[' WHERE sequence<=?',[$auditBoundary]]:($table==='outgoing_invoices'?[' WHERE id NOT IN (?,?)',$edits]:($table==='outgoing_invoice_history'?[' WHERE invoice_id NOT IN (?,?) OR version=1',$edits]:['',[]]));$originals=ownOriginalDatabaseHash($db,$protected,$filter);
  try{$p=proc_open(['node',__DIR__.'/invoice-catalogue-browser.mjs'],[0=>['pipe','r'],1=>['pipe','w']],$pipes);fwrite($pipes[0],json_encode($browser['input'],JSON_THROW_ON_ERROR));fclose($pipes[0]);while(($line=fgets($pipes[1]))!==false)echo$line;fclose($pipes[1]);if(proc_close($p)!==0)throw new RuntimeException('Actual invoice catalogue browser failed');
  foreach($edits as$i=>$id){$current=$service->get($id);$old=$editOriginals[$i];$check((int)$current['version']===2&&$current['data']===array_replace($old['data'],['note'=>'Own actual changed human invoice note ä🙂'])&&array_replace($current,['version'=>$old['version'],'data'=>$old['data'],'payload'=>$old['payload']])===$old,'actual JS/plain form changes only intended exact human note and version while retaining complete original invoice metadata');}
  $check(ownOriginalDatabaseHash($db,$protected,$filter)===$originals,'actual draft edit and rejected correction preserve every earlier whole invoice, issued document, ledger, accounting, payment, history, profile and role row');
+ $receipts=new \Kulturhus\Verein\Finance\Invoices\OutgoingInvoiceRequests($db,'own-price-admin');
+ $keys=$db->query('SELECT request_key FROM native_settings_requests')->fetchAll(PDO::FETCH_COLUMN);
+ $check(count($keys)===2&&count(array_unique($keys))===2,'only the two successful draft saves have personal confirmations');
+ $confirmed=[];
+ foreach($keys as$key){
+  $receipt=$receipts->receipt($key);
+  $id=$receipt['result']['id'];
+  $check($receipt['input']['operation']==='save'&&$receipt['input']['invoice']===$id&&$receipt['input']['version']==='1'&&$receipt['result']+['delivery'=>null]===$service->get($id),'original personal confirmation matches the complete saved invoice');
+  $confirmed[]=$id;
+ }
+ $check(!array_diff($edits,$confirmed),'each intended invoice has its own confirmation');
  $newAudits=Db::run($db,'SELECT action,object_id,object_version FROM audit_events WHERE sequence>? ORDER BY sequence',[$auditBoundary])->fetchAll();$check(count($newAudits)===2&&array_column($newAudits,'object_id')===$edits&&array_column($newAudits,'action')===['outgoing.saved','outgoing.saved']&&array_map('intval',array_column($newAudits,'object_version'))===[2,2],'exactly two intended next-version draft save events are appended without modifying original audit rows');
  $check((new Documents($db,'own-price-admin'))->file($issuedRow['document_id'],1)===$issuedFile,'actual invoice catalogue and rejected correction retain exact original issued PDF and XML bytes');
  }finally{proc_terminate($browser['process']);proc_close($browser['process']);fclose($browser['log']);}

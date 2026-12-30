@@ -49,6 +49,33 @@ final class Documents
             return $read();
         }finally{$this->readActor=null;$this->readFolders=null;$this->readBoard=null;}
     }
+    /** Read the usual contribution path in one locking statement. A recursive
+     * CTE with an outer lock would leave its underlying folder rows unlocked. */
+    private function lockedFinancialPathRows(string $club,string $leaf):array
+    {
+        $fields=['id','parent_id','name','scope','admission_only'];
+        $columns=[];
+        foreach(['f','p','g','r'] as $alias){
+            foreach($fields as $field)$columns[]="$alias.$field";
+        }
+        // A parent may be absent. Keep the child so financialPath() can reject
+        // missing keys, wrong scopes and cycles exactly as for a batch.
+        $row=$this->q("SELECT ".implode(',',$columns)."
+            FROM document_folders f FORCE INDEX (PRIMARY)
+            LEFT JOIN document_folders p FORCE INDEX (PRIMARY) ON p.club_id=f.club_id AND p.id=f.parent_id
+            LEFT JOIN document_folders g FORCE INDEX (PRIMARY) ON g.club_id=p.club_id AND g.id=p.parent_id
+            LEFT JOIN document_folders r FORCE INDEX (PRIMARY) ON r.club_id=g.club_id AND r.id=g.parent_id
+            WHERE f.club_id=? AND f.id=? FOR SHARE NOWAIT",[$club,$leaf])->fetch(\PDO::FETCH_NUM);
+        if(!$row)return [];
+        $folders=[];
+        foreach(array_chunk($row,count($fields)) as $values){
+            if($values[0]===null)return $folders;
+            $folder=array_combine($fields,$values);
+            $folders[$folder['id']]=$folder;
+        }
+        return $folders;
+    }
+
     /** Load each required folder at most once, even when many receipts
      * share a path. Missing ancestors and cycles are rejected by path(). */
     private function ancestorFolders(string $club,array $ids,bool $locked=false,bool $complete=false):array
@@ -60,7 +87,7 @@ final class Documents
         $parentsById=$known && $known['club']===$club && $known['actor']===$this->actorId?$known['parents']:[];
         $folders=[];
         // A non-locking page can read all paths in one snapshot. Keep the
-        // per-level locking traversal for mutations. path() checks each scope,
+        // locking traversal for mutations. path() checks each scope,
         // detects cycles and enforces the same depth limit on both paths.
         if(!$locked&&!$complete&&$remaining&&count($remaining)<=500){
             $marks=implode(',',array_fill(0,count($remaining),'?'));
@@ -92,7 +119,15 @@ final class Documents
                 }
             }
         }
-        for($depth=0;$remaining&&$depth<=30;++$depth){
+        $depth=0;
+        if($locked&&!$complete&&count($remaining)===1){
+            $folders=$this->lockedFinancialPathRows($club,(string)array_key_first($remaining));
+            $depth=count($folders);
+            $next=end($folders)['parent_id']??null;
+            if($depth<4||$next===null||isset($folders[$next]))return $folders;
+            $remaining=[$next=>true];
+        }
+        for(;$remaining&&$depth<=30;++$depth){
             $parents=[];
             foreach(array_chunk(array_keys($remaining),500) as $batch){
                 $marks=implode(',',array_fill(0,count($batch),'?'));
@@ -723,6 +758,25 @@ final class Documents
         }
     }
 
+    /** Recheck access for every approval. Once the ZIP holds this revision,
+     * compare the actual stored bytes again without sending the BLOB twice. */
+    public function financeApprovalFile(string $id,int $revision,bool $digestOnly):array
+    {
+        if(!$this->db->inTransaction()||$this->readActor!==null)throw new DomainException('Belegpaket benötigt einen gemeinsamen Lesestand.');
+        // The role is locked FOR SHARE. Keep it only for this document and
+        // its folder checks, never for another approval or a later export.
+        $this->readActor=Permissions::finance($this->db,$this->actorId);
+        try{
+            $document=$this->document($id);
+            $fields=$digestOnly?'SHA2(bytes,256) AS digest':'bytes';
+            $file=$this->q("SELECT name,mime,$fields FROM document_files WHERE club_id=? AND document_id=? AND revision=?",
+                [$this->readActor['club_id'],$id,$revision?:$document['revision']])->fetch();
+            if(!$file)throw new DomainException('Dokumentversion nicht verfügbar.');
+            if(!$digestOnly)$file['digest']=hash('sha256',$file['bytes']);
+            return $file;
+        }finally{$this->readActor=null;$this->readBoard=null;}
+    }
+
     public function file(string $id,int $revision=0):array
     {
         $d=$this->document($id);$revision=$revision?:$d['revision'];$file=$this->q('SELECT * FROM document_files WHERE club_id=? AND document_id=? AND revision=?',[$this->actor()['club_id'],$id,$revision])->fetch();if(!$file)throw new DomainException('Dokumentversion nicht verfügbar.');return $file;
@@ -779,9 +833,18 @@ final class Documents
         return $window;
     }
 
-    private function libraryKeys(array $filters,bool $withAssignment,?int $choicePage):array
+    /** Candidates for the first $through entries of a merged catalogue, plus
+     * exact visible counts. Keep all previews until their snapshots are checked.
+     * Only the caller can order these keys together with its workflow rows. */
+    public function libraryCandidates(array $filters,bool $withAssignment,int $through):array
     {
-        return $this->readContext(function()use($filters,$withAssignment,$choicePage){
+        if($through<0)throw new DomainException('Ungültige Dokumentseite.');
+        return $this->libraryKeys($filters,$withAssignment,null,$through);
+    }
+
+    private function libraryKeys(array $filters,bool $withAssignment,?int $choicePage,?int $through=null):array
+    {
+        return $this->readContext(function()use($filters,$withAssignment,$choicePage,$through){
             $a=$this->actor();$term=self::text($filters['q']??'',150);$scope=self::text($filters['scope']??'',20);$folder=self::text($filters['folder']??'',100);
             if($scope!==''&&(!isset(DocumentCatalog::SCOPES[$scope])||!$this->canScope($scope)))throw new DomainException('Diese Dokumentansicht ist nicht verfügbar.');
             if($folder)$this->folder($folder);$type=$filters['source_type']??'';$source=$filters['source_id']??'';if($type)$this->source($type,$source);
@@ -799,12 +862,13 @@ final class Documents
             if($scope!==''){$where.=' AND ('.$preview.' OR JSON_CONTAINS(d.scopes,JSON_QUOTE(?)))';$args[]=$scope;}
             if(($filters['kind']??'')!==''){$where.=' AND BINARY d.kind=?';$args[]=$filters['kind'];}
             if($type){$where.=' AND EXISTS(SELECT 1 FROM document_links l JOIN document_sources s ON s.club_id=l.club_id AND s.source_type=l.source_type AND s.source_id=l.source_id WHERE l.club_id=d.club_id AND l.document_id=d.id AND l.source_type=? AND l.source_id=?)';array_push($args,$type,$source);}
-            $projection='';
+            $projection='';$needsMime=false;
             $onlyUnassigned=($filters['unassigned']??'')==='1';
             if($onlyUnassigned||$withAssignment){
                 $unlinked="BINARY d.origin<>'generated' AND NOT EXISTS(SELECT 1 FROM document_links l JOIN document_sources s ON s.club_id=l.club_id AND s.source_type=l.source_type AND s.source_id=l.source_id WHERE l.club_id=d.club_id AND l.document_id=d.id)";
                 $notice=$this->canScope('finance')?($this->taxNoticeSettings()['notice_document_id']??''):'';
                 if(is_string($notice)&&$notice!==''){
+                    $needsMime=true;
                     $unlinked.=" AND NOT (d.id=? AND BINARY d.origin='upload' AND f.mime='application/pdf' AND JSON_CONTAINS(d.scopes,'\"finance\"'))";
                     // A projection is bound before WHERE; a filter comes last.
                     if($onlyUnassigned)$args[]=$notice;else array_unshift($args,$notice);
@@ -834,15 +898,60 @@ final class Documents
                     return ['rows'=>$rows]+$window;
                 }
             }
-            // Assignment also checks the MIME type of the current original.
-            if($withAssignment||$onlyUnassigned){
+            // Only a configured tax notice needs the MIME type of the latest file.
+            if($needsMime){
                 $source=' FROM documents d '.self::LATEST_FILE_JOIN.$where;
             }
-            $q=$this->q('SELECT d.id,d.document_date,d.created_at,'.$preview.' AS protected_preview'.$projection.$source.$order,$args);$index=[];
-            foreach($q as$row){if($row['protected_preview']){try{$doc=$this->document($row['id'],false,$state==='trash');}catch(DomainException){continue;}if($scope!==''&&!in_array($scope,$doc['scopes'],true))continue;}$key=['id'=>$row['id'],'document_date'=>$row['document_date'],'created_at'=>$row['created_at']];
+            $sql='SELECT d.id,d.document_date,d.created_at,'.$preview.' AS protected_preview'.$projection.$source;
+            if($through===null){
+                $sql.=$order;
+            }else{
+                // No omitted normal key can enter this prefix, even if all previews
+                // are denied. Keep assigned and unassigned prefixes independently.
+                // Oversized legacy keys need the full PHP bytewise sort.
+                $limit=max(1,$through);
+                $group=$withAssignment?'protected_preview,unassigned':'protected_preview';
+                $free=$withAssignment?'SUM(unassigned) OVER totals':'0';
+                $columns=$withAssignment?"id,document_date,created_at,protected_preview,unassigned":"id,document_date,created_at,protected_preview";
+                // Share one totals window. Send its values only on the first
+                // row of each partition, including when requesting a deep page.
+                $sql="SELECT $columns,IF(position_no=1,hits,NULL) AS hits,
+                        IF(position_no=1,free_count,NULL) AS free_count FROM (
+                    SELECT k.*,COUNT(*) OVER totals AS hits,$free AS free_count,
+                        MAX(GREATEST(OCTET_LENGTH(document_date),OCTET_LENGTH(created_at),OCTET_LENGTH(id))) OVER totals AS longest,
+                        ROW_NUMBER() OVER(PARTITION BY $group ORDER BY BINARY document_date DESC,BINARY created_at DESC,BINARY id) AS position_no
+                    FROM ($sql) k WINDOW totals AS ()
+                ) ranked WHERE protected_preview OR position_no<=$limit OR longest>=@@session.max_sort_length";
+            }
+            $q=$this->q($sql,$args);
+            $index=[];$previews=[];$denied=0;$total=0;$unassigned=0;
+            foreach($q as$row){
+                if($through!==null&&$row['hits']!==null){
+                    $total=(int)$row['hits'];
+                    $unassigned=(int)$row['free_count'];
+                }
+                if($row['protected_preview'])$previews[count($index)]=$row['id'];
+                $key=['id'=>$row['id'],'document_date'=>$row['document_date'],'created_at'=>$row['created_at']];
                 if($withAssignment)$key['unassigned']=(bool)$row['unassigned'];
                 $index[]=$key;
             }
+            // Older previews can inherit finance protection only from the latest
+            // snapshot. Recheck scope, folder and trash before counting or slicing.
+            // As for bundles, omit denied originals without loading their links.
+            foreach(array_chunk($previews,16,true) as $batch){
+                $visible=$this->visiblePage(array_values($batch),$state==='trash',forBundle:true);
+                foreach($batch as $position=>$id){
+                    if(!isset($visible[$id])||($scope!==''&&!in_array($scope,$visible[$id]['scopes'],true))){
+                        unset($index[$position]);++$denied;
+                    }
+                }
+                unset($visible);
+            }
+            if($through!==null){
+                // Generated previews cannot be unassigned.
+                return ['index'=>array_values($index),'total'=>$total-$denied,'unassigned'=>$unassigned];
+            }
+            if($previews)$index=array_values($index);
             return $choicePage===null?$index:Pagination::slice($index,$choicePage,6);
         });
     }

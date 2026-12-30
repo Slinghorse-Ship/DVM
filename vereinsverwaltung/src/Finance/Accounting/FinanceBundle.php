@@ -183,6 +183,7 @@ final class FinanceBundle
    $a=Permissions::finance($this->db,$this->actor);$documents=new Documents($this->db,$this->actor);$files=[];$rows=[];$missing=[];$blocked=[];$historicalMissing=[];$mailMissing=[];$total=0;
    $data=$this->relatedRows($a['club_id'],$entries);
    $attachments=$this->attachments($a['club_id'],$documents,$data['links']??[],$files,$total,$mailMissing);
+   $verified=[];
    foreach($entries as $entry){
     $key=$entry['id'];
     $record=['id'=>$key,'number'=>$entry['display_number'],'description'=>$entry['description'],'date'=>$entry['document_date'],
@@ -198,7 +199,10 @@ final class FinanceBundle
      $record['approval_history']=$data['reviews'][$key]['history'];
      $record['approval_documents']=[];
      foreach($record['approval_history'] as $decision){$snapshot=json_decode($decision['snapshot'],true,512,JSON_THROW_ON_ERROR);
-      foreach($snapshot['documents'] as $reference){$refKey=$reference['id'].':'.$reference['revision'];if(isset($record['approval_documents'][$refKey]))continue;
+      foreach($snapshot['documents'] as $reference){
+       // Equal decisions share one manifest row, divergent expected hashes never do.
+       $refKey=$reference['id'].':'.$reference['revision'].':'.$reference['sha256'];
+       if(isset($record['approval_documents'][$refKey]))continue;
        $meta=['document_id'=>$reference['id'],'revision'=>(int)$reference['revision'],'expected_sha256'=>$reference['sha256']];
        $current=$attachments[$reference['id']]??null;
        if($current&&$current['revision']===$meta['revision']&&hash_equals($meta['expected_sha256'],$current['sha256'])){
@@ -208,10 +212,17 @@ final class FinanceBundle
        }
        try{
         if($current&&$current['revision']===$meta['revision'])throw new DomainException('Historische Dateiprüfsumme stimmt nicht überein.');
-        $historical=$documents->file($reference['id'],(int)$reference['revision']);if(!hash_equals($reference['sha256'],hash('sha256',$historical['bytes'])))throw new DomainException('Historische Dateiprüfsumme stimmt nicht überein.');
-        $path=self::receiptPath($reference['id'],(int)$reference['revision'],$historical['mime']);
+        $known=$verified[$meta['document_id']][$meta['revision']]??null;
+        $historical=$documents->financeApprovalFile($meta['document_id'],$meta['revision'],$known!==null);
+        $digest=$historical['digest'];
+        $path=self::receiptPath($meta['document_id'],$meta['revision'],$historical['mime']);
+        if(!is_string($digest)||!hash_equals($meta['expected_sha256'],$digest)
+            ||($known!==null&&($known['path']!==$path||!hash_equals($known['digest'],$digest)))){
+         throw new DomainException('Historische Dateiprüfsumme stimmt nicht überein.');
+        }
         if(!isset($files[$path])){$total+=strlen($historical['bytes']);if($total>52428800)throw new \LengthException('Belegpaket über 50 MB. Zeitraum eingrenzen.');$files[$path]=$historical['bytes'];}
-        $meta+=['state'=>'included','path'=>$path,'original_name'=>$historical['name'],'sha256'=>hash('sha256',$historical['bytes']),'mail_origin'=>$attachments[$reference['id']]['mail_origin']??$this->provenance($a['club_id'],[$reference['id']],$files,$total,$mailMissing)[$reference['id']]];
+        $meta+=['state'=>'included','path'=>$path,'original_name'=>$historical['name'],'sha256'=>$digest,'mail_origin'=>$attachments[$reference['id']]['mail_origin']??$this->provenance($a['club_id'],[$reference['id']],$files,$total,$mailMissing)[$reference['id']]];
+        $verified[$meta['document_id']][$meta['revision']]=['path'=>$path,'digest'=>$digest];
        }catch(DomainException){$meta+=['state'=>'unavailable','reason'=>'Dateifassung fehlt, ist nicht freigegeben oder ihre Prüfsumme stimmt nicht mehr.'];$historicalMissing[]=['entry_id'=>$entry['id'],'number'=>$entry['display_number']]+$meta;}
        $record['approval_documents'][$refKey]=$meta;
       }

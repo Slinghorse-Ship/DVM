@@ -240,6 +240,19 @@ trait BankCatalogue
             // Share the materialized payment facts between counts and page
             // selection. Even an empty or out-of-range page returns the counts.
             $offset=($page-1)*$size;
+            // A stale page link still needs the final page. Only when visible
+            // is empty, take up to one page from the opposite end of the same
+            // classified rows, reversing every sort key including priority.
+            $selection='visible';
+            $tailArgs=[];
+            if($offset>0){
+                $reverse=$preferred!==''?'(id=?) ASC,':'';
+                $selection="(SELECT id,booked_on FROM visible UNION ALL
+                    (SELECT id,booked_on FROM classified
+                     WHERE NOT EXISTS (SELECT 1 FROM visible) AND $condition
+                     ORDER BY {$reverse}booked_on ASC,id ASC LIMIT $size)) AS chosen";
+                $tailArgs=[...$states,...$sortArgs];
+            }
             $sql=$facts.", counts AS (
                 SELECT SUM(assignment='open') AS n_open,SUM(assignment='partial') AS n_partial,
                     SUM(assignment='assigned') AS n_assigned,SUM(assignment='reversal') AS n_reversal
@@ -248,10 +261,10 @@ trait BankCatalogue
                 SELECT id,booked_on FROM classified WHERE $condition
                 ORDER BY {$preferred}booked_on DESC,id DESC LIMIT $size OFFSET $offset
             )
-            SELECT counts.*,visible.id FROM counts LEFT JOIN visible ON TRUE
+            SELECT counts.*,id FROM counts LEFT JOIN $selection ON TRUE
             ORDER BY {$preferred}booked_on DESC,id DESC";
             $q=$this->db->prepare($sql);
-            $q->execute([...$args,...$states,...$sortArgs,...$sortArgs]);
+            $q->execute([...$args,...$states,...$sortArgs,...$tailArgs,...$sortArgs]);
             $result=$q->fetchAll();
             $counts=[];
             foreach(['open','partial','assigned','reversal'] as $state)$counts[$state]=(int)$result[0]['n_'.$state];
@@ -260,12 +273,9 @@ trait BankCatalogue
             $pages=max(1,(int)ceil($total/$size));
             $rows=[];
             if($total && $page>$pages){
-                // Clamp stale deep links within the same snapshot.
-                $offset=($pages-1)*$size;
-                $q=$this->db->prepare($facts." SELECT id FROM classified WHERE $condition
-                    ORDER BY {$preferred}booked_on DESC,id DESC LIMIT $size OFFSET $offset");
-                $q->execute([...$args,...$states,...$sortArgs]);
-                $result=$q->fetchAll();
+                // The outer ordering already restored the normal direction.
+                // Keep exactly the final remainder, including a full last page.
+                $result=array_slice($result,-($total%$size?:$size));
             }
             $page=min($page,$pages);
             if($total){

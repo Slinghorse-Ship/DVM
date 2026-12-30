@@ -2,6 +2,37 @@
 use Kulturhus\Verein\Finance;use Kulturhus\Native\Shared\Db;
 require __DIR__.'/native-goods-catalogue.php';
 $ownIds=Db::run($db,'SELECT id FROM finance_entries WHERE club_id=? ORDER BY number',['own-catalog-a'])->fetchAll(PDO::FETCH_COLUMN);$bank=$finance->createAccount('Own original ledger bank','offline','0','2020-01-01');
+// Equal names must use the receipt number without transferring every match.
+$sent=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Bytes_sent'")->fetchColumn(1);
+$bytes=$sent();
+$names=$finance->entriesPage([],2,'counterparty','desc',6);
+$check($names['total']===1001&&array_column($names['rows'],'id')===array_slice(array_reverse($ownIds),6,6),
+    'equal names keep descending receipt numbers across the page boundary');
+$check($sent()-$bytes<40000,'name page transfers only the visible receipts and totals');
+// A filter computes paid amounts for the whole result, including off-page
+// receipts. One actual reversal must remove only its own payment.
+$db->beginTransaction();
+try{
+    Db::run($db,"INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,request_key,fingerprint)
+        SELECT LEFT(SHA2(CONCAT('movement',id),256),32),club_id,?,'2026-10-01',counterparty,description,40,'manual',
+            LEFT(SHA2(CONCAT('request',id),256),32),SHA2(id,256)
+        FROM finance_entries WHERE club_id='own-catalog-a' AND kind='donation' ORDER BY number LIMIT 500",[$bank]);
+    $db->exec("INSERT INTO finance_allocations(id,club_id,entry_id,transaction_id,cents,request_key)
+        SELECT LEFT(SHA2(CONCAT('allocation',e.id),256),32),e.club_id,e.id,t.id,t.cents,t.request_key
+        FROM finance_entries e JOIN finance_transactions t ON t.club_id=e.club_id AND t.id=LEFT(SHA2(CONCAT('movement',e.id),256),32)
+        WHERE e.club_id='own-catalog-a';
+        INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,reversal_of,request_key,fingerprint)
+        SELECT LEFT(SHA2(CONCAT('return',id),256),32),club_id,account_id,booked_on,counterparty,description,-cents,'reversal',id,
+            LEFT(SHA2(CONCAT('reverse',id),256),32),SHA2(CONCAT('reverse',id),256)
+        FROM finance_transactions WHERE club_id='own-catalog-a' ORDER BY id LIMIT 1");
+    $reads=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Handler_read_next'")->fetchColumn(1);
+    $start=$reads();
+    $filtered=$finance->entriesPage(['status'=>'partial'],2,'document_date','desc',20);
+    $cost=$reads()-$start;
+    $check($filtered['total']===499 && $filtered['totals']['allocated']===499*40 && $filtered['totals']['remaining']===499*60
+        && count($filtered['rows'])===20,'partial filter excludes the reversed payment and sums every matching original');
+    $check($cost<50000,'partial filter avoids repeated scans of all bank movements');
+}finally{$db->rollBack();}
 $partial=$ownIds[0];$paid=$ownIds[1];$cancelled=$ownIds[2];$reversed=$ownIds[3];
 $finance->recordPayment($partial,(int)$finance->entry($partial)['version'],$bank,'2026-10-02','0.40');$finance->recordPayment($paid,(int)$finance->entry($paid)['version'],$bank,'2026-10-01','1');$finance->cancel($cancelled,(int)$finance->entry($cancelled)['version']);$finance->recordPayment($reversed,(int)$finance->entry($reversed)['version'],$bank,'2026-10-02','1');$finance->reverse($reversed,(int)$finance->entry($reversed)['version'],'2026-10-03','Whole original explicit reversal');
 foreach(['income','expense','contribution']as$kind)$finance->createEntry(['kind'=>$kind,'description'=>'Own extra original '.$kind,'counterparty'=>'Own '.$kind,'amount'=>'2','document_date'=>'2026-10-01','due_date'=>'2026-10-01','category'=>'general'],bin2hex(random_bytes(16)));
@@ -25,6 +56,22 @@ $check($finance->entriesPage(['status'=>'partial'])['rows'][0]['remaining_cents'
 foreach([0,'01','1junk',[],1000001]as$bad)$deny(fn()=>$finance->entriesPage([],$bad),'malformed ledger page rejected');foreach([[[], 'desc'],['invented','desc'],['number',[]],['number','invented']]as[$sort,$order])$deny(fn()=>$finance->entriesPage([],1,$sort,$order),'malformed ledger sorting rejected');foreach([['kind'=>[]],['q'=>[]],['from'=>'2026-02-30'],['from'=>'2026-10-03','to'=>'2026-10-01']]as$filter)$deny(fn()=>$finance->entriesPage($filter),'malformed financial filter rejected without coercion');
 $check(ownOriginalDatabaseHash($db,$tables)===$before,'all complete pages filters sorts and failures preserve every whole original database row');
 $protected=['finance_entries','finance_transactions','finance_allocations','finance_reversals','accounting_positions','goods_donations'];$financial=ownOriginalDatabaseHash($db,$protected);$buffered=$db->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);$csv=$finance->export([]);$stream=fopen('php://temp','r+');fwrite($stream,substr($csv,3));rewind($stream);$header=fgetcsv($stream,null,';','"','');$csvRows=[];while(($row=fgetcsv($stream,null,';','"',''))!==false)$csvRows[]=$row;fclose($stream);$check(count($csvRows)===1010&&count($header)===13&&str_starts_with($csv,"\xEF\xBB\xBF"),'actual CSV contains all 1010 original rows and exact original thirteen columns and BOM');$check(str_contains($csv,"'=Own %_! ä🙂")&&!str_contains($csv,'Foreign money original'),'whole CSV preserves literal Unicode formula protection and own scope');$check($db->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY)===$buffered&&count($finance->accounts())===1,'complete unbuffered CSV restores original PDO query mode before another real account query');$check(ownOriginalDatabaseHash($db,$protected)===$financial,'actual complete CSV never changes original entries transactions allocations reversals positions or goods');
+// A note-only match must keep every exported byte but never return the large
+// private notes to PHP. Compare transfer on the same connection and result.
+$db->beginTransaction();
+try{
+    $sentBytes=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Bytes_sent'")->fetchColumn(1);
+    $start=$sentBytes();
+    $plain=$finance->export([]);
+    $cost=$sentBytes()-$start;
+    $db->exec("UPDATE finance_entries SET notes=REPEAT('Internal receipt marker ',50) WHERE club_id='own-catalog-a'");
+    $start=$sentBytes();
+    $matched=$finance->export(['q'=>'Internal receipt marker']);
+    $extra=$sentBytes()-$start-$cost;
+    $check($csv===$plain&&$plain===$matched,'private note search preserves every original CSV byte in order');
+    $check($extra<65536,'large private notes stay on the database server during CSV export');
+}finally{$db->rollBack();}
+$check(ownOriginalDatabaseHash($db,$protected)===$financial,'private note export leaves all original ledger rows intact after rollback');
 Db::run($db,'UPDATE settings_roles SET finance_access=? WHERE club_id=? AND id=?',['read','own-catalog-a',$role]);$check($reader->entriesPage()['total']===1010,'finance reader without membership access can read the complete original ledger');Db::run($db,'UPDATE settings_roles SET finance_access=? WHERE club_id=? AND id=?',['none','own-catalog-a',$role]);$deny(fn()=>$reader->entriesPage(),'existing reader immediately honors current financial role withdrawal');$deny(fn()=>$reader->export([]),'existing reader cannot export after current financial role withdrawal');
 final class OwnLedgerCommitSwitch extends PDO{public ?Closure$after=null;public function commit():bool{$ok=parent::commit();if($this->after){$f=$this->after;$this->after=null;$f();}return$ok;}}
 $cfg=Kulturhus\Native\TestSupport::config();$switched=new OwnLedgerCommitSwitch('mysql:host='.$cfg['host'].';port='.$cfg['port'].';dbname='.$cfg['database'].';charset=utf8mb4',$cfg['username'],$cfg['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);$switched->after=static fn()=>Db::run($db,"UPDATE actors SET club_id='own-catalog-b' WHERE id='own-price-admin'");$moving=new Finance($switched,'own-price-admin');try{$deny(fn()=>$moving->entriesPage(),'real accepted read COMMIT followed by another connection moving the actor cannot expose prior-club originals');}finally{Db::run($db,"UPDATE actors SET club_id='own-catalog-a' WHERE id='own-price-admin'");}$check(!$switched->inTransaction()&&ownOriginalDatabaseHash($db,$protected)===$financial,'declined original read leaves both connections and every monetary original intact');

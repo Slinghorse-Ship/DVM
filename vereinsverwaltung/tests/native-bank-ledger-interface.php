@@ -86,5 +86,33 @@ $check($view->evaluate('string(//input[@name="name"]/@value)')==='Umsätze <&> �
 $check($view->query('//*[@data-account-help and @hidden]')->length===0&&$view->evaluate('string(//form[@data-account-create]/@data-account-online-label)')==='Save account and connect online banking','account help stays available without scripts and supplies translated dynamic save wording');
 $check(ownOriginalDatabaseHash($db,$tables)===$before,'all actual account journal cash error and form reads preserve every complete original row and schema');
 $check($f->entry($receipt)['payment_state']==='partial'&&$f->entry($fully)['payment_state']==='paid','overview language and failure recovery preserve independent invoice payment state');
+// Closed days remain readable and exportable. The server still protects stale tabs.
+$locked=$f->createAccount('Cash period boundary','cash','25.50','2020-01-01');
+$f->closeCashbook($locked,'2020-12-31','25,50');
+$yearTurn=$render(['account'=>$locked,'from'=>'2020-12-31','to'=>'2021-01-01']);
+$check($yearTurn->evaluate('string(//form[@data-cash-count]//input[@name="through"]/@min)')==='2021-01-01'
+    &&$yearTurn->evaluate('string(//form[@data-cash-count]//input[@name="through"]/@value)')==='2021-01-01',
+    'first admissible cash day follows the last closure across a year boundary');
+try{
+    $f->closeCashbook($locked,'2020-12-31','25,50');
+    throw new RuntimeException('A stale tab created a duplicate cash closing');
+}catch(DomainException $failure){
+    $check($failure->getMessage()==='Dieser Kassenzeitraum ist abgeschlossen. Nur spätere Buchungen sind möglich.'
+        &&!$db->inTransaction(),'a stale closing remains rejected and rolled back on the server');
+}
+$today=Finance::today();
+$f->closeCashbook($locked,$today,'25.50');
+$history=$f->cashbookPage($locked,'2020-12-31',$today);
+$check(count($history['closures'])===2&&$history['closing']===2550,'two distinct dates preserve the counted balance');
+$closedDay=$render(['account'=>$locked,'from'=>'2020-12-31','to'=>'2020-12-31']);
+$check($closedDay->query('//*[@data-cash-closed]')->length===1&&$closedDay->query('//*[@data-cash-count or @data-cash-closed]//a')->length===0
+    &&$closedDay->query('//*[@data-cash-count]')->length===0&&$closedDay->query('//form[@id="cash-export"]')->length===1,
+    'closed through today keeps export and history without another submission or a future link');
+$stale=$render(['account'=>$locked,'from'=>'2020-12-31','to'=>'2020-12-31'],
+    ['action'=>'close-cashbook','account'=>$locked,'through'=>'2020-12-31','counted'=>'25,50']);
+$check($stale->query('//*[@data-cash-count]')->length===0
+    &&str_contains($stale->evaluate('string(//*[@data-cash-closed])'),'25,50')
+    &&str_contains($stale->evaluate('string(//*[@data-cash-closed])'),'2020-12-31'),
+    'a stale submission keeps the attempted date and count readable without resubmission');
 if(getenv('DVM_BANK_LEDGER_BROWSER')==='1')require __DIR__.'/support/bank-ledger-browser-fixture.php';
 echo json_encode(['suite'=>'native-bank-ledger-interface','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

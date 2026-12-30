@@ -1,8 +1,36 @@
+import {singleLanguageChange,waitForManagerPage} from './support/manager-login.mjs';
 import fs from'node:fs';
 const f=JSON.parse(fs.readFileSync(0,'utf8')),{chromium}=await import(process.env.PLAYWRIGHT_MODULE),browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
 let checks=0,fonts=0,views=0,posts=0,external=0,client=0,stage='start';const profiles=[],limited=[],errors=[],requested=process.env.DVM_INVENTORY_LINKS_CASE?.split(',').filter(Boolean),check=(v,s)=>{if(!v)throw Error(stage+': '+s);checks++;if(checks%50===0)console.log('Inventory links checks '+checks+' '+stage);};
-async function context(origin,js){const c=await browser.newContext({javaScriptEnabled:js,viewport:{width:390,height:1100},hasTouch:true,serviceWorkers:'block',extraHTTPHeaders:{'X-Owned-Finance-Help-Client':String(++client)}});await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));c.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.startsWith('/vereinsverwaltung/'))posts++;});return c;}
-async function login(p,origin,role,locale){p.on('pageerror',e=>errors.push(e.message));await p.goto(origin+'/login',{waitUntil:'domcontentloaded'});await p.locator('[name=email]').fill(f.accounts[role].email);await p.locator('[name=password]').fill(f.password);await Promise.all([p.waitForURL(u=>u.pathname==='/vereinsverwaltung/',{waitUntil:'domcontentloaded'}),p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()]);await p.goto(origin+'/account?section=language',{waitUntil:'domcontentloaded'});const form=p.locator('form:has([name=operation][value=select-language])');await form.locator('[name=interface_locale]').selectOption(locale);await Promise.all([p.waitForResponse(r=>r.request().method()==='POST'),form.getByRole('button').click()]);await p.waitForFunction(l=>document.documentElement.lang.startsWith(l),locale);}
+async function context(origin,js){const c=await browser.newContext({javaScriptEnabled:js,viewport:{width:390,height:1100},hasTouch:true,serviceWorkers:'block',extraHTTPHeaders:{'X-Owned-Finance-Help-Client':String(++client)}});await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));return c;}
+async function login(p,origin,role,locale){
+  console.log('Links login '+stage);
+  p.on('pageerror',e=>errors.push(e.message));
+  const languageChange=singleLanguageChange(origin,locale);
+  let selectingLanguage=false,changes=0;
+  p.context().on('request',r=>{
+    if(r.method()!=='POST'||!new URL(r.url()).pathname.startsWith('/vereinsverwaltung/'))return;
+    if(selectingLanguage&&languageChange(r))changes++;
+    else posts++;
+  });
+  await p.goto(origin+'/login',{waitUntil:'load'});
+  await p.locator('[name=email]').fill(f.accounts[role].email);
+  await p.locator('[name=password]').fill(f.password);
+  const [landing]=await Promise.all([
+    p.waitForNavigation({waitUntil:'load'}),
+    p.getByRole('button',{name:/^(Anmelden und Vereinsmanager öffnen|Sign in and open club manager)$/}).click()
+  ]);
+  await waitForManagerPage(p);
+  check(landing?.status()===200&&new URL(p.url()).pathname==='/vereinsverwaltung/','login reaches the manager after all redirects');
+  await p.goto(origin+'/account?section=language',{waitUntil:'load'});
+  const n=p.locator('form:has([name=operation][value=select-language])');
+  await n.locator('[name=interface_locale]').selectOption(locale);
+  selectingLanguage=true;
+  const [selected]=await Promise.all([p.waitForNavigation({waitUntil:'load'}),n.getByRole('button').click()]);
+  selectingLanguage=false;
+  check(changes===1&&selected?.status()===200,'exactly one successful language selection');
+  check((await p.locator('html').getAttribute('lang'))?.startsWith(locale),'selected interface language');
+}
 const parameters=kind=>({...f.data.sources[kind].route,...(kind==='expense'?{q:'0'}:kind==='goods'?{goods_q:'0'}:{bank_q:'0'})});
 async function ready(p){const panel=p.locator('[data-inventory-links]');await panel.waitFor({state:'attached'});if(!await panel.evaluate(n=>n.open))await panel.locator(':scope>summary').tap();await p.waitForFunction(()=>[...document.querySelectorAll('link[rel=stylesheet]')].every(n=>n.sheet));await p.evaluate(()=>document.fonts.ready);return panel;}
 async function open(p,url){const response=await p.goto(url,{waitUntil:'domcontentloaded'});check(response.status()===200,'actual original financial source GET');views++;return ready(p);}

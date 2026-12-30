@@ -4,22 +4,51 @@ namespace Kulturhus\Verein;
 /** Preserve source permissions when a preview is copied into the document archive. */
 final class DocumentProtection
 {
+    private const FIELDS='f.id,f.parent_id,f.admission_only,
+                p.id,p.parent_id,p.admission_only,g.id,g.parent_id,g.admission_only';
+    private const ANCESTORS='
+            LEFT JOIN document_folders p ON p.club_id=f.club_id AND p.id=f.parent_id AND f.parent_id<>\'\'
+            LEFT JOIN document_folders g ON g.club_id=p.club_id AND g.id=p.parent_id AND p.parent_id<>\'\'';
+
+    /**
+     * A receipt may reuse a named folder without creating a child. Keep that
+     * lookup non-locking. Only a missing sibling needs locked inheritance.
+     * @return array{0:?string,1:bool} Existing folder or protection for a new one.
+     */
+    public static function receiptFolder(\PDO $db,string $club,string $parent,string $name):array
+    {
+        if(!$db->inTransaction())throw new \LogicException('Belegordner benötigt eine Buchung.');
+        $q=$db->prepare("SELECT ".self::FIELDS.",s.id
+            FROM (SELECT 1) seed
+            LEFT JOIN document_folders s ON s.club_id=? AND s.parent_id=? AND s.name=? AND s.scope='finance'
+            LEFT JOIN document_folders f ON f.club_id=? AND f.id=IF(s.id IS NULL,?,NULL)"
+            .self::ANCESTORS.' FOR SHARE OF f,p,g');
+        $q->execute([$club,$parent,$name,$club,$parent]);
+        $first=$q->fetch(\PDO::FETCH_NUM);
+        if(!$first)throw new \DomainException('Ordner nicht verfügbar.');
+        if($first[9])return [$first[9],false];
+        return [null,self::inheritance($db,$club,$parent,true,$first[9]===null?$first:null)];
+    }
+
     /** Read inherited protection before authorizing a move, even on older data. */
     public static function folderRestricted(\PDO $db,string $club,string $folder,bool $current=false):bool
     {
         if($folder==='')return false;
-        // A receipt usually has three ancestor folders. Lock the actual rows, including
-        // ancestors above a protected node. Longer paths continue in groups of three.
-        $q=$db->prepare('SELECT f.id,f.parent_id,f.admission_only,
-                p.id,p.parent_id,p.admission_only,g.id,g.parent_id,g.admission_only
-            FROM document_folders f
-            LEFT JOIN document_folders p ON p.club_id=f.club_id AND p.id=f.parent_id AND f.parent_id<>\'\'
-            LEFT JOIN document_folders g ON g.club_id=p.club_id AND g.id=p.parent_id AND p.parent_id<>\'\'
-            WHERE f.club_id=? AND f.id=?'.($current?' FOR SHARE':''));
+        return self::inheritance($db,$club,$folder,$current,null);
+    }
+    private static function inheritance(\PDO $db,string $club,string $folder,bool $current,?array $row):bool
+    {
+        $q=null;
         $seen=[];$restricted=false;
         while($folder!==''){
-            $q->execute([$club,$folder]);
-            $row=$q->fetch(\PDO::FETCH_NUM);
+            // A receipt usually fits the first three locked rows. Continue
+            // deeper paths with the same cycle, depth and missing-row guards.
+            if($row===null){
+                $q??=$db->prepare('SELECT '.self::FIELDS.' FROM document_folders f'.self::ANCESTORS
+                    .' WHERE f.club_id=? AND f.id=?'.($current?' FOR SHARE':''));
+                $q->execute([$club,$folder]);
+                $row=$q->fetch(\PDO::FETCH_NUM);
+            }
             for($i=0;$i<9 && $folder!=='';$i+=3){
                 if(isset($seen[$folder])||count($seen)>30)throw new \DomainException('Ungültige Ordnerstruktur.');
                 if(!isset($row[$i]))throw new \DomainException('Ordner nicht verfügbar.');
@@ -27,6 +56,7 @@ final class DocumentProtection
                 $restricted=$restricted||(bool)$row[$i+2];
                 $folder=(string)($row[$i+1]??'');
             }
+            $row=null;
         }
         return $restricted;
     }

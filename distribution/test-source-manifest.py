@@ -48,6 +48,16 @@ class InventoryContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.account_index(self.root)
 
+    def test_manager_bootstrap_preserves_all_vendor_rules(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        vendor = root / 'vereinsverwaltung/public/vendor/bootstrap'
+        pin = json.loads((vendor / 'provenance.json').read_text(encoding='utf-8'))
+        original = (vendor / ('bootstrap-' + pin['version'] + '.min.css')).read_bytes()
+        css = module.manager_bootstrap(root)
+        self.assertEqual(css.count(b')>:where(:not(:last-child))'), 156)
+        self.assertEqual(css.count(b')>:where(:not(:first-child))'), 24)
+        self.assertEqual(css.replace(b')>:where(:not(:', b'>:not(:'), original)
+
     def test_website_stamp_tracks_code_and_assets(self):
         renderer = 'vereinsverwaltung/native/Web/Site.php'
         layout = 'vereinsverwaltung/native/Web/assets/site/site.css'

@@ -16,6 +16,33 @@ function ownContributionRunFailures(PDO $db,callable $check,array $f,array $conf
     $dsn='mysql:host=127.0.0.1;port='.$config['port'].';dbname='.$name.';charset=utf8mb4';$options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false];$caller=new PDO($dsn,$config['username'],$config['password'],$options);$loss=new OwnContributionCommitLoss($dsn,$config['username'],$config['password'],$options);
     $today=ContributionRunInput::today();$input=['data'=>['day'=>$today]];$requests=$f['requests'];$finance=$f['finance'];$deny=$f['deny'];$tables=$f['tables'];$payer=$f['payer'];$club=$f['club'];$actor=$f['actor'];
     try{
+        $invoices=new ContributionInvoices($db,$actor);
+        $existing=$f['existing'];$keys=[$club,$existing];
+        $check($invoices->issue($existing)===$f['invoice'],'standalone replay returns only the complete issued invoice');
+        $db->beginTransaction();
+        try{
+            $check($invoices->issue($existing)===$f['invoice'],'nested replay keeps the complete issued invoice');
+            $check(Db::run($caller,'SELECT entry_id FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR SHARE NOWAIT',$keys)->fetchColumn()===$existing,
+                'issued invoice still permits concurrent readers');
+            foreach([
+                'entry reader'=>'SELECT id FROM finance_entries WHERE club_id=? AND id=? FOR SHARE NOWAIT',
+                'invoice writer'=>'SELECT entry_id FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR UPDATE NOWAIT',
+            ] as $kind=>$sql){
+                $blocked=false;
+                try{Db::run($caller,$sql,$keys)->fetchAll();}
+                catch(PDOException $e){if(($e->errorInfo[1]??null)!==3572)throw $e;$blocked=true;}
+                $check($blocked,'nested invoice replay blocks '.$kind);
+            }
+        }finally{$db->rollBack();}
+        $caller->beginTransaction();
+        try{
+            Db::run($caller,'INSERT INTO finance_reversals(club_id,entry_id,reversed_on,reason,actor_id) VALUES(?,?,?,?,?)',
+                [$club,$existing,'2026-01-02','Pending reversal',$actor]);
+            $blocked=false;
+            try{$invoices->issue($existing);}
+            catch(PDOException $e){if(($e->errorInfo[1]??null)!==3572)throw $e;$blocked=true;}
+            $check($blocked&&!$db->inTransaction(),'standalone invoice replay observes pending reversal');
+        }finally{$caller->rollBack();}
         $payer('own-current-payment');
         $jan=['data'=>['day'=>'2026-01-01']];
         $review=$requests->prepare($jan);
@@ -24,6 +51,7 @@ function ownContributionRunFailures(PDO $db,callable $check,array $f,array $conf
         $locks=[
             'catalog'=>'SELECT c.id FROM settings_catalog c JOIN membership_contribution_rates r ON r.club_id=c.club_id AND r.catalog_id=c.id WHERE c.club_id=? FOR UPDATE OF c NOWAIT',
             'links'=>'SELECT catalog_id FROM membership_contribution_rates WHERE club_id=? FOR UPDATE NOWAIT',
+            'invoice settings'=>"SELECT section FROM club_settings WHERE club_id=? AND section IN ('club','bank') FOR UPDATE NOWAIT",
         ];
         foreach($locks as $kind=>$sql){
             $caller->beginTransaction();
@@ -59,6 +87,21 @@ function ownContributionRunFailures(PDO $db,callable $check,array $f,array $conf
             $check($beforeWinner===ownOriginalDatabaseHash($db,$tables),
                 'annual replay and counter collision preserve all existing business rows');
         }finally{if($caller->inTransaction())$caller->rollBack();}
+        // Each scalar branch must still perform its own current, nonwaiting read.
+        foreach([
+            'request key'=>['SELECT id FROM finance_entries WHERE club_id=? AND request_key=? FOR UPDATE NOWAIT',[$club,$entryKey]],
+            'covered person'=>['SELECT entry_id FROM member_dues_people WHERE club_id=? AND contact_id=? AND year=? FOR UPDATE NOWAIT',[$club,'own-current-payment',2026]],
+        ] as $kind=>[$sql,$args]){
+            $caller->beginTransaction();
+            try{
+                $check(Db::run($caller,$sql,$args)->fetchColumn()===$entry,'competing writer found annual '.$kind);
+                $blocked=false;
+                try{$finance->createAnnualContribution('own-current-payment',2026,'','2026-01-01');}
+                catch(PDOException $error){if(($error->errorInfo[1]??null)!==3572)throw $error;$blocked=true;}
+                $check($blocked&&!$db->inTransaction(),'annual replay observes competing writer on '.$kind);
+            }finally{$caller->rollBack();}
+        }
+        $check($beforeWinner===ownOriginalDatabaseHash($db,$tables),'blocked annual replays leave ledger and document originals unchanged');
         (new ContributionInvoices($db,$actor))->issue($entry);
         ownInvoiceQueueChecks($db,$caller,$check,$club,$actor,$entry);
         $caller->beginTransaction();$caller->query('SELECT COUNT(*) FROM finance_allocations')->fetchColumn();$finance->recordPayment($entry,(int)$finance->entry($entry)['version'],$f['account'],'2026-02-01','20.00');$afterPayment=ownOriginalDatabaseHash($db,$tables);
@@ -100,11 +143,22 @@ function ownInvoiceQueueChecks(PDO $db,PDO $other,callable $check,string $club,s
     $args=[$club,$entry];
     $db->beginTransaction();
     try{
+        $application=static function(PDO $connection,string $id,string $type,string $day)use($club,$actor):void{
+            Db::run($connection,"INSERT INTO membership_applications(id,club_id,request_key,status,answers,configuration,consent_snapshot,configuration_version,submitted_at,reviewed_at,reviewed_by,contact_id)
+                VALUES(?,?,?,'accepted',?,'{}','{}',1,?,?,?,'own-current-payment')",
+                [$id,$club,$id,json_encode(['membership_type'=>$type]),$day,$day,$actor]);
+        };
+        $application($db,'queue-family','family_member','2025-12-01');
+        $check($reason()==='Familienangehörige erhalten keine eigene Beitragsmail.','invoice queue respects accepted family application');
+        $application($db,'queue-single','single','2025-12-02');
+        Db::run($db,"UPDATE contacts SET notes='queue retry only' WHERE club_id=? AND id='own-current-payment'",[$club]);
         $id=$enqueue();
         $job=Db::run($db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND id=?',[$club,$id])->fetch();
         $invoice=Db::run($db,'SELECT * FROM contribution_invoices WHERE club_id=? AND entry_id=?',$args)->fetch();
         $check($job['document_id']===$invoice['document_id']&&$job['recipient_contact_id']===$invoice['recipient_contact_id']
             &&$job['recipient_email']==='own-current-payment@example.invalid','annual queue retains issued document and payer');
+        $source=$service->deliverySource($id,'2026-01-01');
+        $check($source['current']['recipient']['notes']==='queue retry only','retry still returns the full payer after queue projection');
         $open='Für diesen Beitrag läuft bereits ein Versand oder der Versandstatus ist ungeklärt.';
         foreach(['pending','sending','uncertain','sent','skipped'] as $status){
             Db::run($db,'UPDATE contribution_deliveries SET status=? WHERE club_id=? AND id=?',[$status,$club,$id]);
@@ -126,12 +180,16 @@ function ownInvoiceQueueChecks(PDO $db,PDO $other,callable $check,string $club,s
     }finally{if($db->inTransaction())$db->rollBack();}
 
     // Even uncommitted inserts missed by an older consistent read must conflict.
-    foreach(['contribution_invoices','membership_welcome','contribution_deliveries'] as $table){
+    foreach(['contacts','membership_applications','contribution_invoices','membership_welcome','contribution_deliveries'] as $table){
         $other->beginTransaction();
         try{
             $other->query('SELECT COUNT(*) FROM contribution_deliveries')->fetchColumn();
             $db->beginTransaction();
-            if($table==='contribution_invoices'){
+            if($table==='contacts'){
+                Db::run($db,"UPDATE contacts SET email='' WHERE club_id=? AND id='own-current-payment'",[$club]);
+            }elseif($table==='membership_applications'){
+                $application($db,'busy-application','family_member','2025-12-01');
+            }elseif($table==='contribution_invoices'){
                 Db::run($db,'SELECT * FROM contribution_invoices WHERE club_id=? AND entry_id=? FOR UPDATE',$args)->fetch();
             }elseif($table==='membership_welcome'){
                 Db::run($db,"INSERT INTO membership_applications(id,club_id,request_key,status,answers,configuration,consent_snapshot,configuration_version,submitted_at)

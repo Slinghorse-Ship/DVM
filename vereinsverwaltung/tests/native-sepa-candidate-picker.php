@@ -30,7 +30,12 @@ if(getenv('DVM_SEPA_CANDIDATE_PICKER_BROWSER')==='1'){
  $grant=static function(string$action,int$version,array$data)use($db,$session):string{$token=bin2hex(random_bytes(32));Db::run($db,'INSERT INTO member_bank_grants VALUES(?,?,?,?,?,?,?,?,?,NULL)',[hash('sha256',$token),'own-catalog-a','own-sepa-owner','own-original-person',$action,$version,MemberBankVault::payloadHash($action,$data),$session,time()+60]);return$token;};
  $bank=['holder'=>'Own original payer','iban'=>'DE89370400440532013000','bic'=>'COBADEFFXXX'];$vault->save('own-original-person',0,$bank,$grant('save',0,$bank),$session);$terms=$vault->mandateTerms('own-original-person')['payload'];$vault->mandate('own-original-person',1,$terms,$grant('mandate',1,$terms),$session);
  $finance->saveAccountSettings($account,0,true,'',true,true);(new Settings($db,'own-price-admin'))->save('bank',['account_id'=>$account,'holder'=>'Own synthetic association','iban'=>'DE12500105170648489890'],0);
- require __DIR__.'/support/catalog-pricing-browser-fixture.php';$browser=ownCatalogPricingBrowser($db,['account'=>$account,'first'=>$selection[0],'last'=>$ids[502]]);$original=ownOriginalDatabaseHash($db,['sepa_orders','sepa_order_items','finance_entries','finance_transactions','finance_allocations']);
+ require __DIR__.'/support/catalog-pricing-browser-fixture.php';
+ // Both dates are in the future. Only the second meets the 14-day notice period.
+ $notice=new DateTimeImmutable(Finance::today(),new DateTimeZone('Europe/Berlin'));
+ $browser=ownCatalogPricingBrowser($db,[
+  'notice'=>$notice->format('Y-m-d'),'early'=>$notice->modify('+13 days')->format('Y-m-d'),
+  'collection'=>$notice->modify('+14 days')->format('Y-m-d'),'account'=>$account,'first'=>$selection[0],'last'=>$ids[502]]);$original=ownOriginalDatabaseHash($db,['sepa_orders','sepa_order_items','finance_entries','finance_transactions','finance_allocations']);
  try{$p=proc_open(['node',__DIR__.'/sepa-candidate-picker-browser.mjs'],[0=>['pipe','r'],1=>['pipe','w']],$pipes);fwrite($pipes[0],json_encode($browser['input'],JSON_THROW_ON_ERROR));fclose($pipes[0]);while(($line=fgets($pipes[1]))!==false)echo$line;fclose($pipes[1]);if(proc_close($p)!==0)throw new RuntimeException('Actual SEPA picker browser failed');}finally{proc_terminate($browser['process']);proc_close($browser['process']);fclose($browser['log']);}
  $check(ownOriginalDatabaseHash($db,['sepa_orders','sepa_order_items','finance_entries','finance_transactions','finance_allocations'])===$original,'actual whole-controller selection navigation and failed preview preserve all order and finance originals');
 }

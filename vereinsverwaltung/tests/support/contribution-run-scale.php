@@ -16,6 +16,33 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
         $db->exec('INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on) VALUES '.implode(',',$memberships));
         $db->exec("INSERT INTO member_families(club_id,id,name,payer_contact_id) VALUES('$club','bulk-family','Family','bulk-000')");
         $db->exec("INSERT INTO member_family_people VALUES('$club','bulk-000','bulk-family'),('$club','bulk-259','bulk-family')");
+        // The second family member alone can block the payer. A later key can
+        // override an apparently expired cutoff, even when JSON-escaped.
+        $db->exec('SAVEPOINT annual_history');
+        try{
+            $history=$db->prepare("INSERT INTO club_settings VALUES(?,'dues_history',?,1,UTC_TIMESTAMP())
+                ON DUPLICATE KEY UPDATE payload=VALUES(payload)");
+            $dues=new \Kulturhus\Verein\Finance($db,$actor);
+            $bill=static fn(int $year)=>$dues->createAnnualContribution('bulk-000',$year,'bulk-family','2026-01-01');
+            $prefix='{"basis":"club_statement","through":';
+            $paid='"years":{"2025":["bulk-259"],"2026":["bulk-259"]}}';
+            foreach([
+                'current'=>[2026,'2026,'],
+                'earlier'=>[2025,'2025,'],
+                'overridden'=>[2026,'2025,"through":2026,'],
+                'escaped'=>[2026,'2025,"thr\u006fugh":2026,'],
+                'string'=>[2026,'"2026",'],
+            ]as$case=>[$year,$cutoff]){
+                $history->execute([$club,$prefix.$cutoff.$paid]);
+                $denied=false;
+                try{$bill($year);}catch(DomainException $e){$denied=str_contains($e->getMessage(),'laut Verein als bezahlt');}
+                $check($denied,"$case declaration of a covered family member prevents a duplicate charge");
+            }
+            $history->execute([$club,$prefix.'2025,'.$paid]);
+            $annual=$bill(2026);
+            $history->execute([$club,$prefix.'2026,'.$paid]);
+            $check($annual!==''&&$bill(2026)===$annual,'expired declaration permits one bill and later declaration preserves replay');
+        }finally{$db->exec('ROLLBACK TO SAVEPOINT annual_history');}
         $counter=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
         $requests=new ContributionRunRequests($db,$actor);
         $before=$counter();
@@ -60,6 +87,80 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
         catch(DomainException $e){$inactive=str_contains($e->getMessage(),'aktiv sein');}
         $db->exec('ROLLBACK TO SAVEPOINT test_inactive_rate');
         $check($inactive,'inactive linked price still fails full validation');
+        // Exercise the configured invoice path separately, retaining the
+        // original default-section run below on exactly the same payers.
+        $db->exec('SAVEPOINT configured_invoices');
+        try{
+            $settings=new \Kulturhus\Verein\Settings($db,'own-contribution-admin');
+            $paper=\Kulturhus\Verein\SettingsSchema::defaults('paper');
+            $paper['footer_left']='Own reviewed annual footer';
+            $settings->save('paper',$paper,0);
+            $texts=\Kulturhus\Verein\SettingsSchema::defaults('texts_contributions');
+            $texts['invoice']['intro']='Own reviewed annual introduction';
+            $settings->save('texts_contributions',$texts,0);
+            $stale=false;
+            try{$requests->accept($input,bin2hex(random_bytes(16)),$review['hash'],true);}
+            catch(DomainException $e){if($e->getCode()!==409)throw $e;$stale=true;}
+            $check($stale,'new invoice settings invalidate the previous approval');
+            $configured=$requests->prepare($input);
+            $configuredKey=bin2hex(random_bytes(16));
+            $before=$counter();
+            $run=$requests->accept($input,$configuredKey,$configured['hash'],true);
+            $reads=$counter()-$before;
+            $check($reads>0&&$reads<=333&&$run['result']['created']===12&&$run['result']['queued']===12
+                &&!$run['result']['errors'],'twelve configured annual invoices reuse locked settings within 333 selects');
+            $check($reads<=321,'configured annual approval reads ledger and invoices within 321 selects');
+            $check($reads<=305,'configured annual run reuses its locked offline account across twelve payers');
+            $accountId=json_decode(array_column($configured['source']['settings'],'payload','section')['bank'],true,512,JSON_THROW_ON_ERROR)['account_id'];
+            $editor=\Kulturhus\Native\TestSupport::db();
+            $editor->beginTransaction();
+            try{
+                $busy=false;
+                try{$editor->prepare('SELECT id FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE NOWAIT')->execute([$club,$accountId]);}
+                catch(PDOException $e){if((int)$e->errorInfo[1]!==3572)throw $e;$busy=true;}
+                $check($busy,'the selected account remains locked after the final nested invoice');
+            }finally{$editor->rollBack();}
+            $files=$db->query("SELECT snapshot,sha256,SHA2(bytes,256) AS actual FROM document_files
+                WHERE club_id='$club' AND mime='application/pdf'")->fetchAll();
+            $check(count($files)===12,'all configured invoices have an original PDF');
+            foreach($files as $file){
+                $doc=json_decode($file['snapshot'],true,512,JSON_THROW_ON_ERROR);
+                $check($doc['payment_account_id']===$accountId,'each invoice uses the exact reviewed offline account');
+                $check($file['actual']===$file['sha256']&&$doc['paper']['footer_left']===$paper['footer_left']
+                    &&str_ends_with($doc['text']['intro'],$texts['invoice']['intro']),'issued PDF digest and reviewed invoice settings match');
+            }
+            $check($requests->accept($input,$configuredKey,$configured['hash'],true)===$run,
+                'configured annual approval replays the original delivery orders');
+        }finally{$db->exec('ROLLBACK TO SAVEPOINT configured_invoices');}
+        $check($requests->prepare($input)['hash']===$review['hash'],'rolled back invoice settings leave the original review intact');
+
+        // Use dated original invoices so all twelve are overdue on the review day.
+        $db->exec('SAVEPOINT own_manual_reminders');
+        try{
+            $worker=new \Kulturhus\Verein\ContributionReminders($db,$actor);
+            $january=$worker->run('2026-01-01',true,null,'2026-01-01');
+            $check($january['created']===12&&$january['queued']===12&&!$january['errors'],
+                'twelve issued invoices with one family prepare a separate reminder approval');
+            $db->prepare("UPDATE contribution_deliveries SET status='sent',sent_at='2026-01-01T12:00:00Z'
+                WHERE club_id=? AND type='invoice' AND status='pending'")->execute([$club]);
+            $april=['data'=>['day'=>'2026-04-04']];
+            $pending=$requests->prepare($april);
+            $check(count($pending['plan']['reminders'])===12,'all twelve overdue invoices are eligible');
+            $reminderKey=bin2hex(random_bytes(16));
+            $approve=static fn()=>$requests->accept($april,$reminderKey,$pending['hash'],true);
+            $start=$counter();
+            $receipt=$approve();
+            $reads=$counter()-$start;
+            $check($reads>0&&$reads<=118&&$receipt['result']['queued']===12&&!$receipt['result']['errors'],
+                "twelve manual reminders reuse funding schema checks within 118 selects ($reads)");
+            $start=$counter();
+            $check(\Kulturhus\Verein\PaymentFunding::available($db)&&$counter()-$start===1,
+                'funding table scope ends before the enclosing transaction ends');
+            $check($receipt['review']['hash']===$pending['hash']&&$approve()===$receipt
+                &&!$requests->prepare($april)['plan']['reminders'],
+                'the reviewed reminder receipt replays without another delivery');
+        }finally{$db->exec('ROLLBACK TO SAVEPOINT own_manual_reminders');}
+
         $key=bin2hex(random_bytes(16));
         $before=$counter();
         $accepted=$requests->accept($input,$key,$review['hash'],true);
@@ -69,6 +170,8 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
             &&count($result['contributions'])===12&&count($result['deliveries'])===12,
             'all twelve fresh annual invoices retain their proofs and delivery orders');
         $check($selects>0&&$selects<=356,'annual approval including family, proofs and queue stays within 356 selects');
+        $check($selects<=345,'annual approval combines single payer checks within 345 selects');
+        $check($selects<=333,'annual approval with default settings reads ledger and invoices within 333 selects');
         $check($accepted['review']['hash']===$review['hash']&&$accepted['review']['source']['rates']===$review['source']['rates'],
             'acceptance retains original rate order payloads and review hash');
         $kinds=['family'=>0,'single'=>0];
@@ -206,6 +309,19 @@ function ownContributionStalePdf(PDO $other,string $actor,string $club,string $c
         $worker->prepare('DELETE FROM memberships WHERE club_id=? AND contact_id=?')->execute([$club,$contact]);
         $check($current()==='','invoice retains blank number without membership');
     }finally{$worker->rollBack();}
+
+    // A different issuer may commit while this job renders outside its transaction.
+    $winner=null;
+    $worker->afterRead=static function()use($other,$actor,$entry,&$winner):void{
+        $winner=(new \Kulturhus\Verein\ContributionInvoices($other,$actor))->issue($entry);
+    };
+    $observed=$service->issue($entry);
+    $check($winner!==null&&$winner['state']==='issued'&&$observed===$winner,
+        'revalidation returns the exact concurrently issued invoice');
+    $files=$other->prepare('SELECT COUNT(*) FROM document_files WHERE club_id=? AND document_id=?');
+    $files->execute([$club,$winner['document_id']]);
+    $check((int)$files->fetchColumn()===1,'competing issuance leaves one original PDF revision');
+
 }
 
 /** Actual approvals must retain the same proof as independent invoice reads. */
@@ -227,5 +343,24 @@ function ownContributionProofs(PDO $db,callable $check,string $club,string $acto
             if($proofs[$entry]!==compact('invoice','file'))$exact=false;
         }
         $check($exact,'bulk verification preserves every original invoice revision and digest');
+        $first=$service->currentOriginal($ids[0])['file'];
+        // Each invalid revision exists only inside this rolled-back fixture.
+        $revision=(int)$first['revision'];
+        $insert=$db->prepare('INSERT INTO document_files(club_id,document_id,revision,name,mime,bytes,sha256,created_at,created_by,snapshot)
+            VALUES(?,?,?,?,?,?,?,?,?,?)');
+        foreach(['digest','prefix'] as $fault){
+            $bytes=$first['bytes'];
+            if($fault==='prefix')$bytes[0]='!';
+            else $bytes[strlen($bytes)-1]=$bytes[strlen($bytes)-1]^"\x01";
+            $digest=$fault==='prefix'?hash('sha256',$bytes):$first['sha256'];
+            $insert->execute([$club,$first['document_id'],++$revision,$first['name'],$first['mime'],
+                $bytes,$digest,$first['created_at'],$first['created_by'],$first['snapshot']]);
+            $rejected=false;
+            try{$service->reviewProofs($club,$ids);}
+            catch(DomainException $e){
+                $rejected=$e->getCode()===503&&$e->getMessage()==='Ursprüngliches Beitragsrechnungs-PDF bitte prüfen lassen.';
+            }
+            $check($insert->rowCount()===1&&$rejected,'locked batch refuses invalid original PDF '.$fault);
+        }
     }finally{$db->rollBack();}
 }

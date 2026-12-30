@@ -67,9 +67,29 @@ final class Transactions
                 $db->exec("RELEASE SAVEPOINT " . $savepoint);
                 return $result;
             } catch (\Throwable $error) {
-                if ($db->inTransaction()) {
-                    $db->exec("ROLLBACK TO SAVEPOINT " . $savepoint);
-                    $db->exec("RELEASE SAVEPOINT " . $savepoint);
+                try {
+                    // mysqlnd can still report the pre-error status after InnoDB
+                    // discarded the entire transaction. Refresh it without touching
+                    // tables. A statement timeout can leave the owner active.
+                    if ($db->inTransaction() && $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                        $db->exec('DO 0');
+                    }
+                    if ($db->inTransaction()) {
+                        $db->exec("ROLLBACK TO SAVEPOINT " . $savepoint);
+                        $db->exec("RELEASE SAVEPOINT " . $savepoint);
+                    } elseif ($db instanceof \Kulturhus\Verein\MySqlDatabaseConnection) {
+                        $db->releaseAfterServerRollback();
+                    }
+                } catch (\Throwable) {
+                    // An unusable savepoint cannot safely isolate the inner writes.
+                    // Abort the owner too and retain the original operation failure.
+                    try {
+                        if ($db->inTransaction()) {
+                            $db->rollBack();
+                        }
+                    } finally {
+                        throw $error;
+                    }
                 }
                 throw $error;
             }

@@ -119,16 +119,26 @@ final class ContributionRunRequests
             return compact('review','current');
         });
     }
-    private ?array $lockedRates=null;
+    private ?array $lockedApproval=null;
+
+    public function invoiceSettingsFor(PDO $db,string $club,string $actorId):?array
+    {
+        return $this->approvalFor($db,$club,$actorId)['invoiceSettings'];
+    }
 
     /** Only this approval can supply prices to its own invoice loop. */
     public function ratesFor(PDO $db,string $club,string $actorId):array
     {
-        if($this->lockedRates===null||$this->db!==$db||!$db->inTransaction()
-            ||$this->actorId!==$actorId||$this->lockedRates['club']!==$club){
-            throw new \LogicException('Annual rates outside the current approval');
+        return $this->approvalFor($db,$club,$actorId)['rates'];
+    }
+
+    private function approvalFor(PDO $db,string $club,string $actorId):array
+    {
+        if($this->lockedApproval===null||$this->db!==$db||!$db->inTransaction()
+            ||$this->actorId!==$actorId||$this->lockedApproval['club']!==$club){
+            throw new \LogicException('Annual data outside the current approval');
         }
-        return $this->lockedRates['rates'];
+        return $this->lockedApproval;
     }
 
     private function schedule(string $club,string $day,array $review):array
@@ -140,9 +150,18 @@ final class ContributionRunRequests
             return $reminders->run($day,true,null,ContributionRunInput::today());
         }
         $scope=new self($this->db,$this->actorId);
-        $scope->lockedRates=['club'=>$club,'rates'=>ContributionRates::validated($review['source']['rates'])];
+        // Only existing rows are protected by FOR SHARE at READ COMMITTED.
+        // Keep the per-invoice locking read if a missing section could appear.
+        $sections=array_column($review['source']['settings'],'payload','section');
+        $required=['club','bank','paper','texts_contributions'];
+        $scope->lockedApproval=[
+            'club'=>$club,
+            'rates'=>ContributionRates::validated($review['source']['rates']),
+            'invoiceSettings'=>array_diff($required,array_keys($sections))
+                ?null:array_intersect_key($sections,array_flip($required)),
+        ];
         try{return $reminders->run($day,true,null,ContributionRunInput::today(),$scope);}
-        finally{$scope->lockedRates=null;}
+        finally{$scope->lockedApproval=null;}
     }
 
     public function accept(array $raw,string $key,string $reviewHash,bool $approved):array
@@ -162,7 +181,9 @@ final class ContributionRunRequests
             // Only share table metadata within this manual approval. On legacy or partial
             // installations retain the original checks and per-recipient error handling.
             $run=null;
-            if(count($review['plan']['annual_candidates'])>1){
+            // Manual reminders also share this transaction. Only the presence
+            // of funding tables is shared, never balances or delivery decisions.
+            if(count($review['plan']['annual_candidates'])>1||count($review['plan']['reminders'])>1){
                 $run=Database::withTableCache($this->db,fn()=>
                     Database::tableCount($this->db,PaymentFunding::TABLES)===count(PaymentFunding::TABLES)
                         ?$execute():null

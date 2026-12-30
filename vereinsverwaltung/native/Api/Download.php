@@ -9,6 +9,11 @@ final class Download
     public function send(bool $head=false):void
     {
         $this->context->require('files.read');
+        // The general file response has no further session writes. Keep both
+        // live revision checks and verify the contents again before sending.
+        if($this->general && $this->context->mode==='session' && session_status()===PHP_SESSION_ACTIVE){
+            session_write_close();
+        }
         if($this->authorize!==null){$current=($this->authorize)();if(($current['path']??null)!==$this->path||($current['bytes']??null)!==$this->bytes||!hash_equals($this->sha256,$current['sha256']??''))throw Problem::missing();}
         if(is_link($this->path)||!is_file($this->path)||filesize($this->path)!==$this->bytes||!hash_equals($this->sha256,hash_file('sha256',$this->path)))throw Problem::missing();
         $handle=fopen($this->path,'rb');if(!$handle)throw Problem::missing();

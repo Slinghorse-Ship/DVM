@@ -58,6 +58,25 @@ $prior=$f->memberPaymentStates([$member],2025)[$member];
 $expect($prior['state']==='paid'&&$prior['historical']&&!$prior['voucher'],'historical settlement without a voucher');
 $expect(!$f->memberPaymentStates([$member],2024),'no settlement before joining');
 $deny(fn()=>$f->createAnnualContribution($member,2025,''));
+// A payer may occur more than once. Identical names must not merge payment choices.
+$db->beginTransaction();
+try{
+    foreach(['payer-a','payer-b','child-a','payer-hidden'] as $person){
+        $db->prepare("INSERT INTO contacts(club_id,id,kind,name) VALUES('quick-test',?,'person','Synthetic Twin')")->execute([$person]);
+        $db->prepare("INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)
+            VALUES(?,'quick-test',?,?,'aktiv','2025-01-01')")->execute(['m-'.$person,$person,'n-'.$person]);
+    }
+    $db->exec("UPDATE contacts SET archived_at=UTC_TIMESTAMP() WHERE id='payer-hidden' AND club_id='quick-test'");
+    $db->exec("INSERT INTO member_families(club_id,id,name,payer_contact_id) VALUES
+        ('quick-test','f2','Family','payer-a'),('quick-test','f1','Family','payer-a'),('quick-test','f3','Family','payer-hidden')");
+    $db->exec("INSERT INTO member_family_people(club_id,contact_id,family_id) VALUES
+        ('quick-test','payer-a','f1'),('quick-test','child-a','f1')");
+    $visible=$f->duesPayers();
+    $expect($visible===$f->duesPayers(true),'displayed choices and locked choices match including keys and rates');
+    $twins=array_filter($visible,static fn($p)=>$p['name']==='Synthetic Twin');
+    $expect(array_values(array_map(static fn($p)=>[$p['id'],$p['family_id']],$twins))===
+        [['payer-a','f1'],['payer-a','f2'],['payer-b',null]],'all distinct family choices and independent payer in order');
+}finally{$db->rollBack();}
 $choices=array_filter($f->duesPayers(),fn($p)=>$p['id']===$member);
 $choice=array_key_first($choices);$fee=(int)$choices[$choice]['amount_cents'];
 $tx=$f->createTransaction(['account'=>$cash,'booked_on'=>'2025-05-01','direction'=>'income','amount'=>$f::decimal($fee+100),
@@ -93,4 +112,43 @@ $deny(fn()=>$overview->financePdf($member,'2024'));
 $deny(fn()=>$overview->own());
 $postal=\Kulturhus\Verein\DonationForms::donorAddress(['name'=>'Synthetic Member','address'=>'Testweg 1, 12345 Testort']);
 $expect($postal==="Synthetic Member\nTestweg 1\n12345 Testort",'postal formatting preserves contact data');
+// Two different households have both a namesake payer and a namesake relative.
+foreach (['a','b'] as $suffix) {
+    foreach (['adult'=>'Paula Becker','child'=>'Max Winter'] as $kind=>$name) {
+        $person=$kind.'-'.$suffix;
+        $db->prepare("INSERT INTO contacts(club_id,id,kind,name) VALUES('quick-test',?,'person',?)")->execute([$person,$name]);
+        $db->prepare("INSERT INTO memberships(id,club_id,contact_id,member_number,status,starts_on)
+            VALUES(?,'quick-test',?,?,'aktiv','2025-01-01')")->execute(['m-'.$person,$person,'n-'.$person]);
+    }
+    $db->prepare("INSERT INTO member_families(club_id,id,name,payer_contact_id) VALUES('quick-test',?,'Family',?)")
+        ->execute(['family-'.$suffix,'adult-'.$suffix]);
+    foreach (['adult','child'] as $kind) {
+        $db->prepare("INSERT INTO member_family_people(club_id,contact_id,family_id) VALUES('quick-test',?,?)")
+            ->execute([$kind.'-'.$suffix,'family-'.$suffix]);
+    }
+}
+$options=$f->duesPayers();
+$twins=array_filter($options,static fn($row)=>$row['name']==='Paula Becker');
+$expect(count($twins)===2&&count(array_unique(array_column($twins,'amount_cents')))===1,'same name and family fee');
+$chosen=array_key_last($twins);
+$fee=(int)$twins[$chosen]['amount_cents'];
+foreach (['Paula Becker'=>7,'Max Winter'=>6] as $name=>$score) {
+    $tx=$f->createTransaction(['account'=>$cash,'booked_on'=>'2025-05-02','direction'=>'income','amount'=>Finance::decimal($fee),
+        'counterparty'=>$name,'description'=>'Beitrag 2025'],$key());
+    $hints=$f->duesHints($f->transactionDetail($tx),$options);
+    $expect(array_column($hints['names'],'score')===[$score,$score],'two equally strong matches');
+    try {
+        $f->assignAnnualPayment($tx,1,$chosen,'2025',$key(),Finance::decimal($fee),false,true);
+        throw new RuntimeException('ambiguous quick match accepted');
+    } catch (DomainException $e) {
+        $expect(str_contains($e->getMessage(),'Name und Beitragsjahr'),'ambiguity rejected by the name check');
+    }
+    $expect(!$f->allocations($tx,true)&&$f->transactionDetail($tx)['remaining_cents']===$fee,'still unallocated');
+}
+$f->assignAnnualPayment($tx,1,$chosen,'2025',$key());
+$covered=$db->query("SELECT contact_id FROM member_dues_people WHERE club_id='quick-test' AND year=2025
+    AND contact_id IN ('adult-a','adult-b','child-a','child-b') ORDER BY contact_id")->fetchAll(PDO::FETCH_COLUMN);
+$expect($covered===['adult-b','child-b']&&count($f->allocations($tx,true))===1&&$f->transactionDetail($tx)['remaining_cents']===0,
+    'only the explicitly selected second household is paid');
+echo "ambiguous payer and relative rejected, second family paid OK ";
 echo "PASS\n";

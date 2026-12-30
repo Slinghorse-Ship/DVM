@@ -5,6 +5,13 @@ namespace Kulturhus\Native\Language;
 final class FinanceMatchingMessages
 {
     public const ENGLISH=[
+        'unten suchen und „{action}“ wählen.'=>'search below and choose “{action}”.',
+        'Vergleichen Sie Datum, Name, Betrag und Verwendungszweck. Wenn Sie eine vorhandene Zahlung zuordnen, bleibt der Kontostand gleich.'=>'Compare the date, name, amount and payment reference. Allocating an existing payment leaves the balance unchanged.',
+        'Diesen Umsatz zuordnen · Saldo bleibt gleich'=>'Allocate this movement · Balance stays the same',
+        'Umsatz prüfen'=>'Review movement',
+        'Banknachweis vorhanden'=>'Bank evidence available',
+        'Kein offener Umsatz mit genau diesem Betrag gefunden. Prüfe auch Teilzahlungen und andere Beträge.'=>'No unallocated movement for this exact amount. Check partial payments and other amounts too.',
+        'Weitere Umsätze suchen'=>'Search other movements',
         'Mitgliedsbeitrag zuordnen'=>'Match a membership fee',
         'Beitrag {year} für ein ehemaliges Mitglied zuordnen'=>'Match a former member’s fee for {year}',
         'Schon im Manager eingetragen?'=>'Already recorded in the manager?',

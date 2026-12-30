@@ -12,9 +12,7 @@ final class CatalogBillingAutomation
     public function __construct(private PDO $db,private string $actorId){}
     public function actor():array
     {
-        $a=(new CatalogBilling($this->db,$this->actorId))->actor(true);
-        if(!Database::tableExists($this->db,'native_catalog_automation'))throw new DomainException('Tarifautomatik benötigt das aktuelle installierte Paket.');
-        return $a;
+        return (new CatalogBilling($this->db,$this->actorId))->actor(automation:true);
     }
     private static function date(string $day):DateTimeImmutable
     {

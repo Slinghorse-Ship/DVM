@@ -21,6 +21,18 @@ for(const [app,origin] of [['main',f.origin],['native',f.native_origin]]){
     const listing=await bearer('/api/v1/files/assets?tag='+encodeURIComponent(name));const listed=await listing.json();check(listing.status===200&&listed.meta.limit===10&&listed.meta.total===2&&listed.data.length===2&&safe(listed),app+' actual counted list exposes ten-item contract and no duplicate upload');
     const revisionResponse=await bearer('/api/v1/files/revisions/'+asset.revision_id);const revision=await revisionResponse.json();check(revisionResponse.status===200&&revision.data.resource==='revision'&&revision.data.id===asset.revision_id&&revision.data.asset_id===asset.id&&!('version'in revision.data)&&safe(revision),app+' immutable HTTP resource cannot be confused with mutable group CAS');
     const content='/api/v1/files/revisions/'+asset.revision_id+'/content';const bytes=await bearer(content);check(bytes.status===200&&await bytes.text()===text,app+' private immutable download returns exact original UTF-8 bytes');check(bytes.headers.get('content-type')==='application/octet-stream'&&bytes.headers.get('content-disposition').startsWith('attachment;')&&bytes.headers.get('x-content-type-options')==='nosniff'&&bytes.headers.get('content-security-policy').includes('sandbox'),app+' general download has fixed attachment and sandbox headers');const head=await bearer(content,{method:'HEAD'});check(head.status===200&&(await head.arrayBuffer()).byteLength===0&&Number(head.headers.get('content-length'))===Buffer.byteLength(text),app+' HEAD authorizes the same original bytes without a response body');
+    const streams=[[content,asset.sha256]];
+    if(app==='main')streams.push(
+        ['/vereinsverwaltung/?native_endpoint=file-preview&revision='+asset.revision_id,asset.sha256],
+        ['/vereinsverwaltung/?native_endpoint=website-document-preview&document='+f.data.preview_document,f.data.preview_sha]
+    );
+    for(const [path,hash] of streams){
+        const reply=await session(path,{headers:{'X-Own-Stream':'1'}});
+        check(reply.status===200&&createHash('sha256').update(Buffer.from(await reply.arrayBuffer())).digest('hex')===hash,
+            app+' session download keeps exact original bytes');
+        check(reply.headers.get('x-own-stream-session')==='released',app+' first download byte leaves the session available');
+    }
+    check((await session('/api/v1/files/assets')).status===200,app+' session remains authenticated after streaming');
     const picture=await bearer('/api/v1/files/revisions/'+image.revision_id+'/content');check(picture.status===200&&createHash('sha256').update(Buffer.from(await picture.arrayBuffer())).digest('hex')===image.sha256,app+' original image rendition matches its retained SHA-256');
     check((await limited('/api/v1/files/assets')).status===200,app+' own personally scoped file reader can read');check((await json(limited,'/api/v1/files/assets/'+asset.id+'/metadata','POST',{version:1,data:{title:'Denied'}})).status===403,app+' scoped file reader cannot write');
     const replacementText='Own '+app+' next original\n';const replaced=await bearer('/api/v1/files/assets/'+asset.id+'/replace',{method:'POST',headers:{'Idempotency-Key':key()},body:multipart('Own next.txt',replacementText,false,1)});check(replaced.status===200,app+' real multipart replacement appends one controlled original');const next=(await replaced.json()).data[0];check(next.version===2&&next.revision_id!==asset.revision_id,app+' replacement has independent current CAS and immutable ID');check(await(await bearer(content)).text()===text,app+' replacement retains old download bytes');

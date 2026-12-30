@@ -79,5 +79,23 @@ function dailyContributionReminders(PDO $db,Finance $finance,string $account,str
         'recovery processes only the formerly locked reminder and duplicate runs send nothing');
     $next=$run($send,['today'=>$year.'-04-05'])['contributions'];
     $check($next['status']==='completed'&&!$next['queued']&&count($mail)===3,'existing reminder cycle prevents a second notification');
+    // Next cycle still needs the previous deliveries to enforce the contact interval.
+    $later=$year.'-05-10';
+    $other->beginTransaction();
+    try{
+        $held=Db::run($other,"SELECT id FROM contribution_deliveries
+            WHERE club_id=? AND type='reminder' AND scheduled_for=? AND status='sent' FOR UPDATE",
+            [$origin,$today])->fetchAll();
+        $busy=$worker->scheduledReminders($origin,$later,1);
+        $check(count($held)===3&&$busy['status']==='retry'&&$busy['blocked']===3&&!$busy['queued']
+            &&!$db->inTransaction(),'locked previous deliveries defer every later reminder without losing the retry');
+    }finally{$other->rollBack();}
+    $before=$selects();
+    $laterRun=$worker->scheduledReminders($origin,$later,1);
+    $reads=$selects()-$before;
+    $check($laterRun['status']==='completed'&&$laterRun['queued']===3&&!$laterRun['blocked']
+        &&$reads>0&&$reads<=58,'three next-cycle reminders recheck originals and authorisation within 58 selects');
+    $check(!$worker->scheduledReminders($origin,$later,1)['queued']&&count($mail)===3,
+        'repeated preparation leaves each new cycle pending once without calling the transport');
     $policy->save(false,1);
 }

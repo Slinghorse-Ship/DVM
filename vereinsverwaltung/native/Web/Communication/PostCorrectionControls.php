@@ -14,7 +14,7 @@ final class PostCorrectionControls extends Workspace
     {
         if($object['channel']!=='facebook'||$object['kind']!=='post'||!preg_match('/\A[0-9]+_[0-9]+\z/D',$object['remote_id'])||!$this->can('social','edit')||!$this->can('social','publish'))return'';
         $service=new PostCorrections($this->db,$this->box());if(!$service->installed())return'';
-        try{$source=$service->source($this->access,$object['id']);$latest=$service->latest($this->access,$object['id']);}catch(\DomainException){return'';}
+        try{$source=$service->sourceForDisplay($this->access,$object['id']);$latest=$service->latest($this->access,$object['id']);}catch(\DomainException){return'';}
         $local=$state&&($state['object_id']??null)===$object['id']?$state:null;$active=$latest&&in_array($latest['status'],['pending','sending','uncertain'],true);
         $h='<details class="social-post-correction" data-post-correction="'.Html::e($object['id']).'"'.($local||$active?' open':'').'><summary>'.$this->text('Text korrigieren').'</summary>';
         if($latest)$h.='<p role="status" data-post-correction-status>'.$this->text(self::label($latest)).'</p>';

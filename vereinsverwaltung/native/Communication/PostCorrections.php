@@ -16,9 +16,17 @@ final class PostCorrections
     private function actor(Access $access):array
     {$access->require('social','read');$access->require('social','edit');return$access->require('social','publish');}
     public function source(Access $access,string $id):array
+    {return $this->readSource($access,$id,$this->db->inTransaction());}
+
+    /** Form display can run inside the manager's read-only snapshot.
+     * Submission re-reads and locks the source before comparing its fingerprint. */
+    public function sourceForDisplay(Access $access,string $id):array
+    {return $this->readSource($access,$id,false);}
+
+    private function readSource(Access $access,string $id,bool $lock):array
     {
         $access->require('social','read');Content::id($id);
-        $row=Db::run($this->db,'SELECT * FROM native_social_objects WHERE club_id=? AND id=?'.($this->db->inTransaction()?' FOR UPDATE':''),[$access->club(),$id])->fetch(PDO::FETCH_ASSOC);
+        $row=Db::run($this->db,'SELECT * FROM native_social_objects WHERE club_id=? AND id=?'.($lock?' FOR UPDATE':''),[$access->club(),$id])->fetch(PDO::FETCH_ASSOC);
         if(!$row||$row['channel']!=='facebook'||$row['kind']!=='post'||!preg_match('/\A[0-9]+_[0-9]+\z/D',$row['remote_id']))throw new DomainException('Eigenen veröffentlichten Facebook-Beitrag auswählen.');
         $payload=json_decode($row['payload_json'],true,32,JSON_THROW_ON_ERROR);
         $source=['id'=>$id,'remote_id'=>$row['remote_id'],'caption'=>$row['caption'],'connection_id'=>$payload['connection_id']??''];

@@ -46,12 +46,21 @@ const context=async(role,js,width)=>{
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external.push(r.request().url()),r.abort()));
   const page=await c.newPage();page.on('pageerror',e=>errors.push(e.message));return {c,page};
 };
+const openSetup=async page=>{
+  const setup=page.locator('details#website-technical-setup');
+  if(!await setup.evaluate(element=>element.open)){
+    await setup.locator(':scope > summary').filter({hasText:'Technische Einrichtung'}).click();
+  }
+  check(await setup.evaluate(element=>element.open),'technical settings opened through the visible summary');
+};
 const rule=async(page,enabled)=>{
   check((await page.goto(origin+'/vereinsverwaltung/?view=website&tab=integrations')).status()===200,'settings opens with current account');
+  await openSetup(page);
   const panel=page.getByRole('region',{name:'Freigabe für Beiträge'});await panel.getByLabel('Vier-Augen-Freigabe verlangen').setChecked(enabled);
   const version=await form(page,'news-policy').locator('[name=version]').inputValue();
   await panel.getByRole('button',{name:'Freigaberegel speichern',exact:true}).click();saves++;
   await page.waitForFunction(v=>document.querySelector('input[name=operation][value="news-policy"]')?.form.querySelector('[name=version]')?.value!==v,version);
+  await openSetup(page);
   check(await panel.getByLabel('Vier-Augen-Freigabe verlangen').isChecked()===enabled,'saved club rule is explicit');
   check(await fits(page),'settings fits viewport');
 };

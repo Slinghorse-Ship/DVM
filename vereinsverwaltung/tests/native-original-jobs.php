@@ -971,12 +971,47 @@ $check(
 Db::run($db, "UPDATE native_auth_accounts SET active=1 WHERE id=?", [
     $accountId,
 ]);
-$panel = \Kulturhus\Native\Web\Settings\WorkerPanel::render($db, $own);
-$check(
-    str_contains($panel, "Website veröffentlichen") &&
-        str_contains($panel, "Veröffentlichungen oder Zustellungen prüfen"),
-    "operational panel names actual publication mode and review outcomes",
-);
+// Same-second runs are sorted by random ID. A full page of newer successes
+// must not hide either real publication decision from the history test.
+$workerQuery = $_GET;
+$db->beginTransaction();
+try {
+    for ($i = 0; $i < \Kulturhus\Native\Integration\Jobs\RunCatalogue::SIZE; ++$i) {
+        $newId = \Kulturhus\Native\Integration\Jobs\WorkerRuns::begin($db, $own->club(), ['publish' => true]);
+        \Kulturhus\Native\Integration\Jobs\WorkerRuns::finish(
+            $db, $own->club(), $newId, ['publications' => ['published' => 1]],
+        );
+        Db::run($db, 'UPDATE native_worker_runs SET started_at=UTC_TIMESTAMP()+INTERVAL 1 SECOND,
+            finished_at=UTC_TIMESTAMP()+INTERVAL 1 SECOND WHERE club_id=? AND id=?', [$own->club(), $newId]);
+    }
+    $verified = [];
+    for ($page = 1; ; ++$page) {
+        $_GET = ['worker_page' => (string)$page, 'worker_state' => 'all'];
+        $listing = \Kulturhus\Native\Integration\Jobs\RunCatalogue::page($db, $own, $_GET);
+        $panel = \Kulturhus\Native\Web\Settings\WorkerPanel::render($db, $own);
+        foreach ($listing['rows'] as $row) {
+            $summary = json_decode($row['summary_json'] ?? '{}', true, 16, JSON_THROW_ON_ERROR);
+            foreach (['conflicted', 'blocked'] as $outcome) {
+                if (($summary['publications'][$outcome] ?? 0) !== 1) continue;
+                $start = strstr($panel, '<tr data-worker-run="' . $row['id'] . '">');
+                $line = $start === false ? '' : explode('</tr>', $start, 2)[0];
+                $check(
+                    $page > 1 && $row['status'] === 'needs_review' &&
+                        str_contains($line, 'Website veröffentlichen') &&
+                        str_contains($line, 'Veröffentlichungen oder Zustellungen prüfen'),
+                    'publication review names the mode and guidance on the exact later history row for ' . $outcome,
+                );
+                $verified[$outcome] = true;
+            }
+        }
+        if ($page >= $listing['pages']) break;
+    }
+    $check(isset($verified['conflicted'], $verified['blocked']),
+        'operational panel names actual publication mode and review outcomes');
+} finally {
+    $_GET = $workerQuery;
+    $db->rollBack();
+}
 [$exit, $stdout] = $cli(["--publish", "--meta"]);
 $check(
     $exit === 1 && $stdout === "",

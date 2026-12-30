@@ -96,8 +96,27 @@ try{
    }
    await page.evaluate(()=>document.documentElement.style.zoom='2');await audit(page,'populated member profile at 200 percent zoom');if(owned){check((await page.locator('.member-profile .page-heading h1').boundingBox()).height<500,'profile title remains a bounded readable heading at 320 pixels and double zoom');if(process.env.DVM_BROWSER_ARTIFACT_DIR){await mkdir(process.env.DVM_BROWSER_ARTIFACT_DIR,{recursive:true,mode:0o700});await page.locator('.member-profile > .page-heading').screenshot({path:process.env.DVM_BROWSER_ARTIFACT_DIR+'/profile-title-double-zoom.png'});}}await page.evaluate(()=>document.documentElement.style.zoom='');
    if(fixture.profile_only){await context.close();break;}
-   await page.goto(origin+'/vereinsverwaltung/?view=calendar');const picker=page.getByRole('combobox',{name:'Einträge anzeigen',exact:true});await picker.tap();
-   const option=page.getByRole('option',{name:'Alles',exact:true});check(await option.isVisible(),'actual calendar search opens by touch');const box=await option.boundingBox();check(box.height>=43.5,'calendar option has touch height');await option.tap();check(await picker.getAttribute('aria-expanded')==='false','calendar touch selection closes search');
+   // The calendar has five native options. Chromium's system picker isn't
+   // a DOM listbox, so verify the native control and its selected value.
+   await page.goto(origin+'/vereinsverwaltung/?view=calendar');
+   const calendar=page.getByRole('combobox',{name:'Einträge anzeigen',exact:true});
+   check((await calendar.boundingBox()).height>=43.5,'calendar native picker has touch height');
+   await calendar.tap();
+   await page.keyboard.press('Escape');
+   await calendar.selectOption('events');
+   check(await calendar.inputValue()==='events','calendar selects published events');
+   await calendar.selectOption({label:'Alles'});
+   check(await calendar.inputValue()==='all','calendar restores all entries');
+   // Exercise the actual searchable listbox, including its touch targets.
+   await page.goto(origin+'/vereinsverwaltung/?view=finance&tab=receipts');
+   const picker=page.getByRole('combobox',{name:'Belegstatus',exact:true});
+   await picker.tap();
+   const option=page.getByRole('option',{name:'Teilbezahlt',exact:true});
+   await option.waitFor({state:'visible'});
+   check(await option.isVisible(),'actual receipt status search opens by touch');
+   const box=await option.boundingBox();check(box.height>=43.5,'receipt option has touch height');
+   await option.tap();check(await picker.getAttribute('aria-expanded')==='false','receipt touch selection closes search');
+   check(await page.locator('select#finance-status').inputValue()==='partial','touch selection changes the submitted status');
    await page.goto(origin+'/vereinsverwaltung/?view=press'+(owned?'&section=compose':''));
    const menus=page.locator('.kh-rte-menu');
    check(await menus.count()>0,'actual rich text editor has tool menus');

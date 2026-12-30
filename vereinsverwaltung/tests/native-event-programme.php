@@ -24,6 +24,7 @@ for ($i = 1; $i <= 24; $i++) {
         $pages->save([
             "slug" => $slug,
             "title" => "Programmprüfung " . $i,
+            "page_policy" => [], // The manager form explicitly submits inherited page access.
             "template" => "event",
             "event_start" =>
                 "2050-01-" .
@@ -84,19 +85,21 @@ $raw = [
     "status" => "live",
     "url" => "https://www.eventbrite.de/e/9000000099",
 ];
-$cancel = $pages->events()->publicPage("veranstaltungen/eventbrite-9000000099");
-if (!$cancel) {
-    $importer = new Eventbrite($db, $access);
-    $result = $importer->import([Eventbrite::normalize($raw)]);
-    $p = $pages->get($result[0]["id"]);
-    if ($p["published_revision"] === null) {
-        $p = $pages->publish($p["id"], $p["version"]);
-    }
-    $raw["status"] = "canceled";
-    $importer->import([Eventbrite::normalize($raw)]);
-    $cancel = $pages->events()->publicId($p["id"]);
+$importer = new Eventbrite($db, $access);
+$result = $importer->import([Eventbrite::normalize($raw)]);
+$p = $pages->get($result[0]["id"]);
+if ($p["published_revision"] === null) {
+    $p = $pages->publish($p["id"], $p["version"]);
 }
-if (!$cancel || !$cancel["cancellation_notice"]) {
+$published = $pages->events()->publicId($p["id"]);
+if (!$published || $published["cancellation_notice"] || !$published["slug"]) {
+    throw new RuntimeException("Öffentliche Adresse vor der Absage fehlt.");
+}
+$raw["status"] = "canceled";
+$importer->import([Eventbrite::normalize($raw)]);
+$cancel = $pages->events()->publicPage($published["slug"]);
+if (!$cancel || !$cancel["cancellation_notice"] || $cancel["id"] !== $p["id"]
+    || $cancel["published_version"] !== $published["published_version"]) {
     throw new RuntimeException("Synthetisches Absageoriginal nicht verfügbar.");
 }
 $history = new PathHistory($db, $access);
@@ -118,7 +121,7 @@ $data = [
     "programme" => "/veranstaltungen/?q=Programmpr%C3%BCfung&jahr=2050",
     "detail" => "/veranstaltungen/programmbrowser-1/",
     "archive" => "/veranstaltungen/?archiv=1&q=Programmpr%C3%BCfung&jahr=2020",
-    "cancel" => "/veranstaltungen/eventbrite-9000000099/",
+    "cancel" => "/" . $published["slug"] . "/",
     "event_id" => $ids[0],
     "cancel_id" => $cancel["id"],
     "editor" => Kulturhus\Native\Integration\Routes::url("events", $ids[0]),

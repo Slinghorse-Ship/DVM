@@ -209,13 +209,13 @@ trait AutomaticMatching
         return $result;
     }
 
-    private function autoMatchLocked(string $id):bool
+    private function autoMatchLocked(string $id,?array $newLocks=null):bool
     {
         $a=$this->actor(true);$t=$this->transactionDetail($id);
         $q=$this->db->prepare('SELECT 1 FROM finance_allocations WHERE club_id=? AND transaction_id=? LIMIT 1');
         $q->execute([$a['club_id'],$id]);if($q->fetchColumn())return false;
         $candidate=$this->matchingCandidates($a['club_id'],[$id=>$t])[$id]??null;
-        return $candidate&&$this->applyMatch($a,$t,$candidate);
+        return $candidate&&$this->applyMatch($a,$t,$candidate,newLocks:$newLocks);
     }
 
     private function matchEntries(string $club,array $candidates):array
@@ -232,7 +232,7 @@ trait AutomaticMatching
         return $entries;
     }
 
-    private function applyMatch(array $a,array $t,array $options,?array &$entries=null,bool $checkOnly=false):bool
+    private function applyMatch(array $a,array $t,array $options,?array &$entries=null,bool $checkOnly=false,?array $newLocks=null):bool
     {
         $id=$t['id'];$matches=$options['entries'];$people=$options['members'];
         foreach($options['suppliers'] as $entryId){
@@ -261,7 +261,7 @@ trait AutomaticMatching
         if($checkOnly)return true;
         if($this->actor(true)['club_id']!==$a['club_id'])throw new \DomainException('Vereinszugang geändert.');
         $key=substr(hash('sha256','auto-allocation:'.$a['club_id'].':'.$id.':'.$e['id']),0,32);
-        $allocation=$this->insertAllocation($id,(int)$t['version'],$e['id'],(int)$e['version'],self::decimal($t['remaining_cents']),$key);
+        $allocation=$this->insertAllocation($id,(int)$t['version'],$e['id'],(int)$e['version'],self::decimal($t['remaining_cents']),$key,newLocks:$newLocks);
         if($entries!==null)unset($entries[$e['id']]);
         $this->audit($a,'finance.allocation.automatic',$allocation,1);return true;
     }

@@ -95,4 +95,50 @@ $archive=\Kulturhus\Verein\FinanceArchive::consume($parts);
 check($parts===[],'shared archive writer releases all input buffers');
 check(array_map(static fn($bytes)=>hash('sha256',$bytes),$unzip($archive))===$hashes,
     'shared archive writer preserves filenames, order and all bytes including empty files');
+// Separate approvals can pin the same attachment. A later version must
+// leave each decision bound to its own expected digest and original mail.
+$group=[];
+for($i=0;$i<4;$i++)$group[]=$f->createEntry(['description'=>'Shared package row '.$i]+$bill,$key());
+$oldPdf="%PDF-1.4\n%".str_repeat('A',262144)."\n%%EOF";
+$common=$d->upload('shared.pdf',$oldPdf,['title'=>'Shared attachment','kind'=>'invoice',
+    'links'=>array_map(fn($id)=>'entry:'.$id,$group)],$key());
+$message="From: synthetic@example.invalid\r\nSubject: Group\r\n\r\nShared source";
+$db->prepare('INSERT INTO invoice_mail_originals VALUES(?,?,?,?,?,?)')
+    ->execute(['a','shared','5:5',hash('sha256',$message),$message,gmdate('c')]);
+$db->prepare('INSERT INTO invoice_mail_original_links VALUES(?,?,?,?)')->execute(['a',$common,'shared','5:5']);
+foreach($group as $id)$approval->approve($id,$approval->state($id)['hash'],'',$key(),true);
+$d->newVersion($common,1,'current.png',$replacement,'Updated attachment');
+$filter=['q'=>'Shared package row'];
+$sent=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Bytes_sent'")->fetchColumn(1);
+$start=$sent();
+$groupResult=$bundle->build($filter);
+$transfer=$sent()-$start;
+$files=$unzip($groupResult['bytes']);
+$manifest=json_decode($files['zuordnung.json'],true,512,JSON_THROW_ON_ERROR);
+check(count($manifest['entries'])===4&&$transfer<3*strlen($oldPdf),'shared historical bytes transfer only once plus bounded metadata');
+foreach($manifest['entries'] as $row){
+    $ref=$row['approval_documents'][0];
+    $mailRef=$ref['mail_origin']['original_messages'][0];
+    check($ref['revision']===1&&$ref['sha256']===$ref['expected_sha256']&&$ref['sha256']===hash('sha256',$oldPdf)
+        &&$files[$ref['path']]===$oldPdf&&$files[$mailRef['path']]===$message
+        &&$files[$row['documents'][0]['path']]===$replacement,'each historical decision keeps its own original, current revision and mail');
+}
+// Model inconsistent imported history without changing any existing decision.
+$fixture=$db->prepare('SELECT * FROM invoice_approvals WHERE entry_id=? AND club_id=?');
+$fixture->execute([$group[0],'a']);$decision=$fixture->fetch(PDO::FETCH_ASSOC);unset($decision['id']);
+foreach([['sha256'=>hash('sha256','wrong original')],['revision'=>999]] as $fault){
+    $copy=$decision;
+    $snap=json_decode($copy['snapshot'],true,512,JSON_THROW_ON_ERROR);
+    $snap['documents'][0]=$fault+$snap['documents'][0];
+    $copy['snapshot']=json_encode($snap,JSON_THROW_ON_ERROR);
+    $copy['snapshot_hash']=hash('sha256',$copy['snapshot']);
+    $copy['request_key']=$key();
+    $db->prepare('INSERT INTO invoice_approvals ('.implode(',',array_keys($copy)).') VALUES ('.implode(',',array_fill(0,count($copy),'?')).')')->execute(array_values($copy));
+}
+$broken=$bundle->build($filter);
+$files=$unzip($broken['bytes']);
+$manifest=json_decode($files['zuordnung.json'],true,512,JSON_THROW_ON_ERROR);
+check($broken['historical_missing']===2&&count($manifest['unavailable_approval_files'])===2,
+    'one included revision never validates a different digest or missing revision');
+check(count(array_filter($files,fn($v)=>$v===$oldPdf))===1,'valid shared original stays available exactly once');
 echo "$n bundle checks passed\n";

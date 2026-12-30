@@ -103,6 +103,20 @@ try{
   $server=proc_open([...TestSupport::phpCommand(),'-S','127.0.0.1:'.$port,'-t',$root.'/web',__DIR__.'/support/press-recipients-router.php'],[0=>['pipe','r'],1=>['file',$root.'/server.log','a'],2=>['file',$root.'/server.log','a']],$pipes,dirname(__DIR__,2));if(!is_resource($server))throw new RuntimeException('Owned contacts server required.');fclose($pipes[0]);
   $ready=false;for($i=0;$i<100;$i++){$socket=@fsockopen('127.0.0.1',$port,$errno,$error,.1);if($socket){fclose($socket);$ready=true;break;}usleep(50000);}if(!$ready)throw new RuntimeException('Contacts server unavailable.');
   $node=proc_open(['node',__DIR__.'/newsletter-contacts-browser.mjs'],[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,dirname(__DIR__,2));if(!is_resource($node)||proc_close($node)!==0)throw new RuntimeException('Actual contacts browser failed.');
+  // Both clubs have the same fixture IDs. Each removes only its own two pairs.
+  foreach([[$club,[4,5,10,11]],[$browserClub,[6,7,12,13]]] as [$tenant,$removed]){
+   foreach($browserRows as $i=>$initial){
+    $params=[$tenant,$initial['id']];
+    $current=Db::run($db,'SELECT email,status FROM khn_newsletter_subscribers WHERE club_id=? AND id=?',$params)->fetch();
+    $events=(int)Db::run($db,'SELECT COUNT(*) FROM khn_newsletter_consent_events WHERE club_id=? AND subscriber_id=?',$params)->fetchColumn();
+    if(in_array($i,$removed,true)){
+     $check(!$current&&$events===0,'withdrawn contact and associated consent records removed only in the selected club');
+    }else{
+     $check($current&&$current['email']===$initial['email']&&$current['status']==='confirmed'&&$events>0,
+      'all unselected addresses retain confirmed status and consent in their club');
+    }
+   }
+  }
  }
  echo json_encode(['suite'=>'native-newsletter-contacts','checks'=>$checks,'live_transport'=>false],JSON_THROW_ON_ERROR)."\n";
 }finally{if(is_resource($server)){proc_terminate($server);proc_close($server);}unset($_GET);}

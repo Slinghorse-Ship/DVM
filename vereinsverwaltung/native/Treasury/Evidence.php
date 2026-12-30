@@ -16,15 +16,19 @@ final class Evidence
     {
         $this->args=[$club,"$year-01-01",($year+1).'-01-01'];
         $links=PaymentFunding::movementRows($db,annualJournal:true);
+        // A prior-year invoice may be paid several times this year. Join its
+        // identity once, without rescanning every payment for each older entry.
         $this->selection="WITH period_filter AS (SELECT ? club,? first_day,? next_day),
             selected_payments AS (SELECT t.* FROM finance_transactions t JOIN period_filter p
                 ON t.club_id=p.club AND t.booked_on>=p.first_day AND t.booked_on<p.next_day),
             links AS ($links),
+            linked_entries AS (SELECT DISTINCT club_id,entry_id FROM links),
             entries AS (SELECT e.*,r.reversed_on,r.reason FROM finance_entries e JOIN period_filter p ON e.club_id=p.club
                 LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
+                LEFT JOIN linked_entries l ON l.club_id=e.club_id AND l.entry_id=e.id
                 WHERE (e.document_date>=p.first_day AND e.document_date<p.next_day)
                     OR (r.reversed_on>=p.first_day AND r.reversed_on<p.next_day)
-                    OR EXISTS(SELECT 1 FROM links l WHERE l.club_id=e.club_id AND l.entry_id=e.id)) ";
+                    OR l.entry_id IS NOT NULL) ";
     }
 
     private function rows(string $sql,array $args=[]):array
@@ -34,13 +38,18 @@ final class Evidence
 
     private function proofs(?string $key=null):array
     {
+        // For the complete list, probe links by document and build only the
+        // eligible entry keys once. Merging entries here can rescan every
+        // linked payment for every proof. Keep single downloads selective.
+        $entries=$key===null?'(SELECT DISTINCT club_id,id FROM entries)':'entries';
+        $select=$key===null?'SELECT /*+ JOIN_INDEX(l PRIMARY) */':'SELECT';
         $columns=$key===null?'d.id,d.title,d.kind,d.document_date,f.revision,f.name,f.sha256,e.id entry_id':'f.name,f.bytes,f.sha256';
         $filter=$key===null?'':' AND CONCAT(d.id,CHAR(58),f.revision)=?';
-        return $this->rows("SELECT DISTINCT $columns FROM documents d JOIN period_filter p ON d.club_id=p.club
+        return $this->rows("$select DISTINCT $columns FROM documents d JOIN period_filter p ON d.club_id=p.club
             JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id
             JOIN document_folders folder ON folder.club_id=d.club_id AND folder.id=d.folder_id
             LEFT JOIN document_links l ON l.club_id=d.club_id AND l.document_id=d.id AND l.source_type='entry'
-            LEFT JOIN entries e ON e.club_id=l.club_id AND e.id=l.source_id
+            LEFT JOIN $entries e ON e.club_id=l.club_id AND e.id=l.source_id
             WHERE d.state IN ('active','archived') AND d.admission_only=0 AND folder.admission_only=0
             AND folder.scope='finance' AND JSON_LENGTH(d.scopes)=1 AND JSON_CONTAINS(d.scopes,JSON_QUOTE('finance'))
             AND COALESCE((SELECT h.action FROM document_history h WHERE h.club_id=d.club_id AND h.document_id=d.id
@@ -70,14 +79,24 @@ final class Evidence
         BankEvidence::primeCatalogue($this->db);
         $enabled=Permissions::pageModules($this->db)['bank_sources']??Database::tableCount($this->db,['bank_transaction_sources']);
         $candidate=$enabled?'NOT ('.BankEvidence::unprovedSql($this->db).')':'0';
+        // With fresh imports MySQL can scan the club twice per payment.
+        // Probe each leg by (club, transaction) even when the other leg falls
+        // outside this year. Neither index is unique. Preserve every match,
+        // including voided pairs, in movement ID order within each payment.
         $payments=$this->rows("SELECT t.id,t.account_id,t.source AS recorded_source,$candidate has_proof,t.booked_on,t.description,t.counterparty,t.cents,t.reversal_of,a.name,a.kind,
             m.outgoing_id,m.incoming_id,m.reason,m.voided_at,
             r.booked_on reversed_on,$allocated allocated_cents
             FROM selected_payments t
             LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id
             JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id
-            LEFT JOIN finance_internal_movements m ON m.club_id=t.club_id AND t.id IN (m.outgoing_id,m.incoming_id)
-            ORDER BY t.booked_on,t.id",$args);
+            LEFT JOIN LATERAL (
+                SELECT /*+ JOIN_INDEX(leg internal_outgoing) */ id,outgoing_id,incoming_id,reason,voided_at FROM finance_internal_movements leg
+                WHERE club_id=t.club_id AND outgoing_id=t.id
+                UNION ALL
+                SELECT /*+ JOIN_INDEX(leg internal_incoming) */ id,outgoing_id,incoming_id,reason,voided_at FROM finance_internal_movements leg
+                WHERE club_id=t.club_id AND incoming_id=t.id AND outgoing_id<>t.id
+            ) m ON TRUE
+            ORDER BY t.booked_on,t.id,m.id",$args);
         // The presence flag alone never establishes an amount. Verify the physical originals.
         $pending=array_filter($payments,static fn($row)=>$row['has_proof']);
         if($pending){

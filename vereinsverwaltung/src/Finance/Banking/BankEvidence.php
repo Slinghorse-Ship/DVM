@@ -23,12 +23,19 @@ final class BankEvidence
     }
 
     /** Same six columns as the historical single source; mutations continue to use their own table. */
-    public static function table(PDO $db):string
+    public static function table(PDO $db,bool $forCandidate=false):string
     {
         if(!self::groupsAvailable($db))return 'bank_transaction_sources';
-        return <<<'SQL'
-(SELECT single_source.club_id,single_source.record_id,single_source.transaction_id,single_source.kind,single_source.linked_by,single_source.linked_at
- FROM bank_transaction_sources single_source
+        // For the outer transaction t, restrict both arms before MySQL builds
+        // the UNION. Keep all group members in the integrity checks below.
+        // Prefer the (club_id, transaction_id) FK for repeated equal amounts.
+        // A legacy schema with a differently named key can ignore this hint.
+        $hint=$forCandidate?' /*+ JOIN_INDEX(single_source club_id) */':'';
+        $single=$forCandidate?' WHERE single_source.club_id=t.club_id AND single_source.transaction_id=t.id':'';
+        $group=$forCandidate?' AND binding.club_id=t.club_id AND line.transaction_id=t.id':'';
+        return <<<SQL
+(SELECT$hint single_source.club_id,single_source.record_id,single_source.transaction_id,single_source.kind,single_source.linked_by,single_source.linked_at
+ FROM bank_transaction_sources single_source$single
  UNION ALL
  SELECT binding.club_id,binding.record_id,line.transaction_id,'reconciled',binding.actor_id,binding.created_at
  FROM bank_payment_group_links binding
@@ -36,7 +43,7 @@ final class BankEvidence
  JOIN bank_payment_group_items line ON line.club_id=payment_group.club_id AND line.group_id=payment_group.id
  JOIN bank_import_records bank_original ON bank_original.club_id=binding.club_id AND bank_original.id=binding.record_id
  JOIN bank_account_mappings bank_mapping ON bank_mapping.club_id=bank_original.club_id AND bank_mapping.id=bank_original.mapping_id
- WHERE binding.released_at IS NULL AND bank_mapping.account_id=payment_group.account_id
+ WHERE binding.released_at IS NULL$group AND bank_mapping.account_id=payment_group.account_id
  AND bank_original.bank_status='BOOK' AND bank_original.currency='EUR' AND bank_original.cents=payment_group.total_cents
  AND SHA2(payment_group.original_json,256)=payment_group.original_sha256
  AND SHA2(binding.original_json,256)=binding.original_sha256
@@ -128,8 +135,47 @@ SQL;
         $transactions=array_values(array_unique($transactions));if(!$transactions)return [];if(count($transactions)>200)throw new DomainException('Banknachweise in begrenzten Seiten prüfen.');$marks=implode(',',array_fill(0,count($transactions),'?'));$lock=$current?' FOR SHARE NOWAIT':'';$args=[$club,...$transactions];$out=[];
         $q=$db->prepare('SELECT s.transaction_id,s.record_id,s.kind,s.linked_by,s.linked_at,r.version AS bank_version,r.state AS bank_state,r.content_hash AS bank_hash,r.booked_on,r.cents AS bank_cents,r.cents AS evidence_cents,r.currency,r.bank_status,m.account_id FROM bank_transaction_sources s JOIN bank_import_records r ON r.club_id=s.club_id AND r.id=s.record_id JOIN bank_account_mappings m ON m.club_id=r.club_id AND m.id=r.mapping_id WHERE s.club_id=? AND s.transaction_id IN('.$marks.') ORDER BY s.transaction_id,s.record_id'.$lock);$q->execute($args);foreach($q as$row){$row['group_id']='';$row['proof_schema']=0;$out[$row['transaction_id']][]=$row;}
         if(self::groupsAvailable($db)){
-            $sql="SELECT line.transaction_id,line.cents AS evidence_cents,binding.club_id,binding.id AS binding_id,binding.record_id,binding.record_version AS binding_version,binding.group_id,binding.operation,binding.actor_id,binding.reason,binding.original_json AS binding_json,binding.original_sha256 AS binding_sha256,binding.created_at AS binding_created_at,payment_group.account_id AS group_account,payment_group.record_id AS group_record,payment_group.total_cents,payment_group.original_json AS group_json,payment_group.original_sha256 AS group_sha256,payment_group.created_by AS group_created_by,payment_group.created_at AS group_created_at,r.version AS bank_version,r.state AS bank_state,r.content_hash AS bank_hash,r.booked_on,r.cents AS bank_cents,r.currency,r.bank_status,m.account_id FROM bank_payment_group_items line JOIN bank_payment_groups payment_group ON payment_group.club_id=line.club_id AND payment_group.id=line.group_id JOIN bank_payment_group_links binding ON binding.club_id=line.club_id AND binding.group_id=line.group_id JOIN bank_import_records r ON r.club_id=binding.club_id AND r.id=binding.record_id JOIN bank_account_mappings m ON m.club_id=r.club_id AND m.id=r.mapping_id WHERE line.club_id=? AND line.transaction_id IN($marks) AND binding.released_at IS NULL ORDER BY line.transaction_id,binding.record_id".$lock;
+            // Keep locking reads on the physical rows. In a snapshot, rank just the
+            // selected components, before joining their potentially large originals.
+            $compact=!$current&&count($transactions)>1;
+            $filter="club_id=? AND transaction_id IN($marks)";
+            $lines=$compact?"(SELECT club_id,group_id,transaction_id,cents,
+                    ROW_NUMBER() OVER (PARTITION BY club_id,group_id ORDER BY transaction_id) AS pos
+                FROM bank_payment_group_items FORCE INDEX (bank_group_transaction) WHERE $filter)":"bank_payment_group_items";
+            $where=$compact?'':"line.club_id=? AND line.transaction_id IN($marks) AND ";
+            $linkJson=$compact?'CASE WHEN line.pos=1 THEN binding.original_json END':'binding.original_json';
+            $groupJson=$compact?'CASE WHEN line.pos=1 THEN payment_group.original_json END':'payment_group.original_json';
+            // Start at the bounded page, never at all bindings of this club.
+            $order=$compact?'STRAIGHT_JOIN ':'';
+            $bindingIndex=$compact?' FORCE INDEX (bank_group_proof)':'';
+            $sql="SELECT {$order}line.transaction_id,line.cents AS evidence_cents,binding.club_id,
+                    binding.id AS binding_id,binding.record_id,binding.record_version AS binding_version,
+                    binding.group_id,binding.operation,binding.actor_id,binding.reason,
+                    $linkJson AS binding_json,binding.original_sha256 AS binding_sha256,binding.created_at AS binding_created_at,
+                    payment_group.account_id AS group_account,payment_group.record_id AS group_record,payment_group.total_cents,
+                    $groupJson AS group_json,payment_group.original_sha256 AS group_sha256,
+                    payment_group.created_by AS group_created_by,payment_group.created_at AS group_created_at,
+                    r.version AS bank_version,r.state AS bank_state,r.content_hash AS bank_hash,
+                    r.booked_on,r.cents AS bank_cents,r.currency,r.bank_status,m.account_id
+                FROM $lines line
+                JOIN bank_payment_groups payment_group ON payment_group.club_id=line.club_id AND payment_group.id=line.group_id
+                JOIN bank_payment_group_links binding{$bindingIndex} ON binding.club_id=line.club_id AND binding.group_id=line.group_id
+                JOIN bank_import_records r ON r.club_id=binding.club_id AND r.id=binding.record_id
+                JOIN bank_account_mappings m ON m.club_id=r.club_id AND m.id=r.mapping_id
+                WHERE {$where}binding.released_at IS NULL ORDER BY line.transaction_id,binding.record_id".$lock;
             $q=$db->prepare($sql);$q->execute($args);$rows=$q->fetchAll();
+            if($compact){
+                // Every active binding has its own first row in this result, even
+                // when a group crosses pages. Do not reuse anything from another read.
+                $first=[];
+                foreach($rows as $i=>$row){
+                    $id=$row['binding_id'];
+                    if($row['binding_json']!==null){$first[$id]=$i;continue;}
+                    if(!isset($first[$id]))throw new DomainException('Original des Sammelnachweises fehlt.',409);
+                    $rows[$i]['binding_json']=$rows[$first[$id]]['binding_json'];
+                    $rows[$i]['group_json']=$rows[$first[$id]]['group_json'];
+                }
+            }
             $verified=self::verifiedGroups($db,$club,$rows,$lock);
             foreach($rows as$row){
                 $binding=['club_id'=>$club,'id'=>$row['binding_id'],'record_id'=>$row['record_id'],'record_version'=>$row['binding_version'],'group_id'=>$row['group_id'],'operation'=>$row['operation'],'actor_id'=>$row['actor_id'],'reason'=>$row['reason'],'original_json'=>$row['binding_json'],'original_sha256'=>$row['binding_sha256'],'created_at'=>$row['binding_created_at']];BankPaymentGroups::verifyOriginal($binding);

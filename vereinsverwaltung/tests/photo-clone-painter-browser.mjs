@@ -359,27 +359,45 @@ try {
     true,
     "discarding a full-limit local draft leaves the exact original editor untouched",
   );
-  const sourceUrl = await studio
+  const source = await studio
     .locator("[data-canvas-seed]")
     .evaluate(
       (input, id) =>
-        JSON.parse(input.value).media.find((photo) => photo.id === id).url,
+        JSON.parse(input.value).media.find((photo) => photo.id === id),
       original.layers[0].media_ref,
     );
   const failedPage = await context.newPage();
   failedPage.on("pageerror", (error) => errors.push(String(error)));
-  const imagePath = new URL(sourceUrl, page.url()).pathname;
-  await failedPage.route("**/*", (route) =>
-    new URL(route.request().url()).pathname === imagePath
-      ? route.abort("failed")
-      : route.continue(),
-  );
+  // The editor can use an inline preview, the large file or its medium fallback.
+  // Simulate a browser that refuses inline images on this one document and
+  // fail only the private source requests for the selected photo.
+  const variants = [source.url, source.fallback].map(url => new URL(url, page.url()).href);
+  const blocked = new Set();
+  await failedPage.route("**/*", async route => {
+    const request = route.request();
+    if (request.isNavigationRequest() && request.url() === page.url()) {
+      const response = await route.fetch();
+      const headers = response.headers();
+      const policy = "content-security-policy";
+      headers[policy] = [headers[policy], "img-src 'self' blob:"].filter(Boolean).join(", ");
+      return route.fulfill({ response, headers });
+    }
+    if (variants.includes(request.url())) {
+      blocked.add(request.url());
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
   await failedPage.goto(page.url());
   const failedStudio = failedPage.locator("[data-canvas-editor]");
   await failedStudio
     .locator("[data-studio-status]")
     .filter({ hasText: "Ein Quellbild konnte nicht geladen" })
     .waitFor();
+  check(
+    blocked.size === 2 && variants.every(url => blocked.has(url)),
+    "both the large private photo and its fallback actually failed",
+  );
   await failedStudio
     .getByRole("tab", { name: "Bearbeiten", exact: true })
     .click();

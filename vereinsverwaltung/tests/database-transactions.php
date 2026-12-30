@@ -49,5 +49,61 @@ fails(fn() => Transactions::read($db, fn() => $db->exec("INSERT INTO test_rows V
 check(!Transactions::reading($db) && !$db->inTransaction() && (int)$db->query("SELECT COUNT(*) FROM test_rows")->fetchColumn() === 2, 'read failure rolls back cleanly');
 Transactions::run($db, fn() => $db->exec("UPDATE test_rows SET name='writable' WHERE id=2"));
 check($other->query("SELECT name FROM test_rows WHERE id=2")->fetchColumn() === 'writable', 'later writes remain writable');
+require_once __DIR__.'/../src/Infrastructure/Database/PreparedQueries.php';
+// Both triples share one prepared lookup. Neither the arguments nor the presence
+// of optional payment tables may be retained, even within one assignment.
+// Use the manager isolation level so a concurrent DDL commit is visible.
+$db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+$db->beginTransaction();
+try {
+    \Kulturhus\Verein\Infrastructure\Database\PreparedQueries::withBatchReads($db, static function () use ($db,$other) {
+        $count=static fn(array $tables)=>\Kulturhus\Verein\Database::tableCount($db,$tables);
+        $has=static fn(string $table)=>\Kulturhus\Verein\Database::tableExists($db,$table);
+        check(!$has('opt_first') && $has('test_rows') && !$has('opt_second'), 'single catalogue requests rebind names');
+        $optional=['opt_first','opt_second','opt_third'];
+        $existing=['test_rows','child_rows','opt_first'];
+        check($count($optional)===0 && $count($existing)===2, 'same-sized catalogue requests bind their own names');
+        $other->exec('CREATE TABLE opt_first(id INT PRIMARY KEY) ENGINE=InnoDB');
+        check($has('opt_first') && !$has('opt_third'), 'single lookup sees new table');
+        check($count($optional)===1 && $count($existing)===3, 'new optional table immediately visible on repeated lookup');
+        $other->exec('DROP TABLE opt_first');
+        check(!$has('opt_first') && $has('child_rows'), 'single lookup sees removed table');
+        check($count($optional)===0, 'removed table not retained');
+    });
+} finally {
+    $db->rollBack();
+}
 $other->exec('SET SESSION TRANSACTION READ ONLY');$other->beginTransaction();fails(fn()=>$other->exec("INSERT INTO test_rows VALUES(3,'blocked')"),'read-only bridge rejects mutation');$other->rollBack();
+// A server error number alone cannot determine whether the caller still owns a transaction.
+$db->beginTransaction();
+$db->exec("INSERT INTO test_rows VALUES(3,'outer')");
+try {
+    Transactions::run($db, static function () use ($db) {
+        $db->exec("INSERT INTO test_rows VALUES(4,'inner')");
+        $db->exec("SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO=1213");
+    });
+    throw new RuntimeException('missing statement error');
+} catch (PDOException $error) {
+    check($error->errorInfo[1]===1213 && $db->inTransaction(), 'statement-only 1213 retains the owner');
+    check($db->query('SELECT id FROM test_rows WHERE id>=3')->fetchAll(PDO::FETCH_COLUMN)===[3], 'savepoint removes only the inner write');
+}
+$db->rollBack();
+// Reproduce an error packet arriving after a server-side rollback without racing two workers.
+$db->exec("CREATE PROCEDURE abort_owner() BEGIN ROLLBACK; SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO=1213; END");
+$db->beginTransaction();
+$db->exec("INSERT INTO test_rows VALUES(3,'discarded owner')");
+try {
+    Transactions::run($db, static function () use ($db) {
+        $db->exec("INSERT INTO test_rows VALUES(4,'discarded inner')");
+        $db->prepare('CALL abort_owner()')->execute();
+    });
+    throw new RuntimeException('missing transaction error');
+} catch (PDOException $error) {
+    check($error->errorInfo[1]===1213 && !$db->inTransaction(), 'original error after complete server rollback');
+    check((int)$other->query('SELECT COUNT(*) FROM test_rows WHERE id>=3')->fetchColumn()===0, 'both writes discarded');
+    $q->execute([$lock]);
+    check((int)$q->fetchColumn()===1, 'server rollback also releases the manager lock');
+    $other->prepare('SELECT RELEASE_LOCK(?)')->execute([$lock]);
+}
+$db->exec('DROP PROCEDURE abort_owner');
 check(MySqlFixture::integrity($db)==='ok'&&MySqlFixture::foreignKeyErrors($db)===[],'native transaction integrity');

@@ -39,8 +39,10 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-news-review=review]'));
     assert.equal(await version(), originalVersion + 1);
     const staleReview = await context.request.post(url, {headers: {Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded'}, data: new URLSearchParams(oldReviewForm).toString()});
-    assert.equal(staleReview.status(), 422);
+    assert.equal(staleReview.status(), 409);
     await page.reload();
+    assert.equal(await version(), originalVersion + 1);
+    assert.equal(await reviewPanel().locator('[data-news-review]').getAttribute('data-news-review'), 'review');
     await reviewPanel().getByRole('button', {name: 'Redaktionell freigeben', exact: true}).click();
     await page.waitForFunction(() => document.querySelector('[data-news-review=approved]'));
     assert.equal(await version(), originalVersion + 2);
@@ -63,7 +65,7 @@ try {
     assert.equal(await reviewPanel().locator('[data-news-review]').getAttribute('data-news-review'), 'draft');
     assert.equal((await context.request.get(origin + '/' + item.slug + '/')).status(), 200, 'channel edit stays private until publication');
     const rejected = await context.request.post(url, {headers: {Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded'}, data: new URLSearchParams(stale).toString()});
-    assert.equal(rejected.status(), 422);
+    assert.equal(rejected.status(), 409);
     await page.reload();
     assert.equal(await version(), saved + 1);
     assert.equal(await form().getByLabel('Website', {exact: true}).isChecked(), false);

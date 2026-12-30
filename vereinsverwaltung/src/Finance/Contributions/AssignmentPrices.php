@@ -2,6 +2,7 @@
 namespace Kulturhus\Verein;
 use DomainException;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 use Kulturhus\Verein\Infrastructure\Database\Transactions;
 
 /** Optional original per-assignment gross prices; global tariffs and invoices stay unchanged. */
@@ -39,7 +40,7 @@ final class AssignmentPrices
             $includePrice=$withPrice&&Database::tableExists($this->db,'native_assignment_prices');
             $priceFields=$includePrice?',p.club_id,p.assignment_id,p.version,p.mode,p.value_units,p.changed_by,p.changed_at':'';
             $priceJoin=$includePrice?' LEFT JOIN native_assignment_prices p ON p.club_id=a.club_id AND p.assignment_id=a.id':'';
-            $q=$this->db->prepare('SELECT a.club_id,a.id,a.catalog_id,a.contact_id,a.starts_on,a.ends_on,a.version,
+            $row=PreparedQueries::read($this->db,'SELECT a.club_id,a.id,a.catalog_id,a.contact_id,a.starts_on,a.ends_on,a.version,
                 t.club_id,t.id,t.kind,t.payload,t.version,t.active,
                 c.id,c.kind,c.name,c.email,c.birthday,c.version,
                 EXISTS(SELECT 1 FROM membership_contribution_rates r
@@ -47,9 +48,7 @@ final class AssignmentPrices
                 FROM catalog_assignments a
                 LEFT JOIN settings_catalog t ON t.club_id=a.club_id AND t.id=a.catalog_id
                 LEFT JOIN contacts c ON c.club_id=a.club_id AND c.id=a.contact_id AND c.archived_at IS NULL'.$priceJoin.'
-                WHERE a.club_id=? AND a.id=?'.$suffix);
-            $q->execute([$a['club_id'],$id]);
-            $row=$q->fetch(PDO::FETCH_NUM);
+                WHERE a.club_id=? AND a.id=?'.$suffix,[$a['club_id'],$id],PDO::FETCH_NUM);
             if(!$row)throw new DomainException('Eigene Tarifzuweisung auswählen.',404);
             $assignment=array_combine(['club_id','id','catalog_id','contact_id','starts_on','ends_on','version'],array_slice($row,0,7));
             $catalog=array_combine(['club_id','id','kind','payload','version','active'],array_slice($row,7,6));

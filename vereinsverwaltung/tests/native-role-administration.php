@@ -30,6 +30,9 @@ $check($catalogue->roles(['roles_q'=>'%_!'])['total']===1,'role metadata search 
 $deny(fn()=>(new RoleCatalogue($db,'own-price-other'))->role($role),'foreign role lookup cannot bypass the counted own catalogue');$deny(fn()=>(new RoleCatalogue($db,'own-price-other'))->account($users[0]),'foreign account cannot be opened by direct identifier');foreach([['roles_page'=>'0'],['roles_page'=>[]],['roles_q'=>"\0"],['roles_q'=>str_repeat('x',151)]]as$bad)$deny(fn()=>$catalogue->roles($bad),'invalid catalogue controls cannot expand ownership or page size');
 
 if(getenv('DVM_ROLE_ADMINISTRATION_BROWSER')==='1'){
+ // Native lists use 25 rows. Keep the six-row catalogue checks above.
+ for($i=11;$i<27;$i++)$settings->saveRole('',0,array_replace($data,['name'=>'Own searchable role '.$i,'description'=>'Own bounded role']));
+ for($i=8;$i<28;$i++)Db::run($db,"INSERT INTO actors(id,club_id,role,is_superuser) VALUES(?,'own-catalog-a','member',0)",['own-role-person-'.$i]);
  require __DIR__.'/support/catalog-pricing-browser-fixture.php';
  $browser=ownCatalogPricingBrowser($db,['role'=>$role,'native_user'=>$users[1],'users'=>[$users[5],$users[6]],'foreign_user'=>'own-price-other','foreign_role'=>$lastRole]);
  $nativeMutableAccount=$find()['id'];$tables=array_values(array_diff($all,['native_auth_sessions']));$keys=[];$quote=chr(96);foreach($tables as$table){$columns=Db::run($db,"SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND CONSTRAINT_NAME='PRIMARY' ORDER BY ORDINAL_POSITION",[$table])->fetchAll(PDO::FETCH_COLUMN);$values=$db->query('SELECT '.$quote.implode($quote.','.$quote,$columns).$quote.' FROM '.$quote.$table.$quote.($table==='settings_role_assignments'?" WHERE actor_id <> 'own-role-person-1'":($table==='native_auth_accounts'?" WHERE id <> ".$db->quote($nativeMutableAccount):'')))->fetchAll(PDO::FETCH_NUM);$keys[$table]=compact('columns','values');}

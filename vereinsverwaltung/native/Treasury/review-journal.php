@@ -4,12 +4,19 @@ use DomainException;
 use Kulturhus\Native\Language\BankLedgerMessages;
 
 // Adapt the approved slice to the regular Bank & Kasse view. Never bind a writer here.
-(static function(array $basis,array $accounts,array $route,array $query,bool $portal,?array $audit):void{
+$receiptRoute=(static function(array $basis,array $accounts,array $route,array $query,bool $portal,?array $audit):array{
     $year=(int)$route['year'];
     $current=input($query,'journal')==='current';
     $changed=Journal::changed($basis['submitted'],$basis['current'])||$accounts!==$basis['accounts'];
     if($current)$accounts=$basis['accounts'];
     $bankRoute=$route+['journal'=>$current?'current':'submitted'];
+    // Only the assigned reviewer has a receipt panel. Its page has already
+    // been bounded against the authorised receipts for this year.
+    $receipts=$audit['receipts']??null;
+    if($portal&&$receipts&&$receipts->pages>1){
+        if($receipts->all)$bankRoute['bon_page']='all';
+        elseif($receipts->number>1)$bankRoute['bon_page']=(string)$receipts->number;
+    }
     $bankViewWritable=false;
     $bankLedgerText=static fn(string $source,array $values=[]):string=>BankLedgerMessages::text($source,[],$values);
     $bankProofText=static fn(string $source):string=>\Kulturhus\Native\Language\FinanceBankMessages::text($source,[]);
@@ -17,11 +24,15 @@ use Kulturhus\Native\Language\BankLedgerMessages;
     $journalQuery=input($query,'bank_q');
     $accountId=input($query,'account');
     $bankListContext=$bankRoute;
-    foreach(['account','bank_q','assignment','bank_from','bank_to','bank_amount','bank_direction'] as $key)
-        if(input($query,$key)!=='')$bankListContext[$key]=input($query,$key);
     $journalError='';$journal=[];$bankCatalogue=null;
     try{
         $bankCatalogue=Journal::filter($basis[$bankRoute['journal']],$accounts,$year,$query);
+        // Carry only successful journal filters. A new filter or mode starts
+        // on page one, while a receipt link keeps the actual journal page.
+        foreach(['account','bank_q','assignment','bank_from','bank_to','bank_amount','bank_direction'] as $key){
+            $value=trim(input($query,$key));
+            if($value!=='')$bankListContext[$key]=$value;
+        }
         $journalCounts=$bankCatalogue['counts'];
         $journal=$bankCatalogue['visible'];
     }catch(DomainException $e){$journalError=$e->getMessage();}
@@ -71,4 +82,8 @@ use Kulturhus\Native\Language\BankLedgerMessages;
 <?php require dirname(__DIR__,2).'/views/Finance/Banking/journal.php'; ?>
 </div>
 </section>
-<?php })($journal,$s['accounts'],$base,$query,$portal,$audit);
+<?php
+    unset($bankListContext['bon_page']);
+    if(($bankCatalogue['page']??1)>1)$bankListContext['bank_page']=$bankCatalogue['page'];
+    return $bankListContext;
+})($journal,$s['accounts'],$base,$query,$portal,$audit);

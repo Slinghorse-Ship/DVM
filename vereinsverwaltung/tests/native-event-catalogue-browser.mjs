@@ -41,7 +41,53 @@ try {
       ),
       "horizontal overflow",
     );
-  if(ownFixture){const basicContext=await browser.newContext({javaScriptEnabled:false,viewport:{width:320,height:950}});await basicContext.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());const basic=await basicContext.newPage();await basic.goto(origin+fixture.programme);await basic.evaluate(()=>document.documentElement.style.zoom='2');const form=basic.locator('form').filter({has:basic.locator('[name=q]')});await form.locator('[name=q]').fill('Programmprüfung');const filtering=basic.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).searchParams.get('q')==='Programmprüfung');await form.locator('button').click();verify.equal((await filtering).status(),200);await basic.waitForLoadState();await basic.evaluate(()=>document.documentElement.style.zoom='2');verify.equal(await basic.locator('.event-row').count(),20);const fits=await basic.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);if(!fits)console.error(JSON.stringify(await basic.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('input,select,button,form,.event-row,.event-filters,.site-header,main')].map(node=>{const r=node.getBoundingClientRect();return{tag:node.tagName,class:node.className,left:r.left,right:r.right,width:r.width,text:node.textContent.slice(0,60)}}).filter(row=>row.left<0||row.right>innerWidth+1).slice(0,25)}))));const artifact=process.env.DVM_BROWSER_ARTIFACT_DIR||ownFixture.root;await mkdir(artifact,{recursive:true});await basic.screenshot({path:artifact+'/event-programme-nojs-zoom.png'});verify.ok(fits,'actual programme and filters fit 320 at 200 percent without JavaScript');await basic.getByRole('link',{name:'Seite 2',exact:true}).click();verify.equal(await basic.locator('.event-row').count(),5);await basicContext.close();checks.push({width:320,javascript:false,zoom:2,actualFilter:true,pagination:true});}
+  // At 200% CSS zoom Playwright's stability check can time out during
+  // scrolling. Verify the real hit target before sending a pointer click.
+  const clickAtZoom = async (basic, target) => {
+    await target.evaluate(node => node.scrollIntoView({block:'center', behavior:'instant'}));
+    const {x,y} = await target.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      if (!rect.width || !rect.height || !node.contains(document.elementFromPoint(x,y)))
+        throw new Error('Zoomed programme control is obscured');
+      return {x,y};
+    });
+    await basic.mouse.click(x,y);
+  };
+  if (ownFixture) {
+    const basicContext = await browser.newContext({javaScriptEnabled:false,viewport:{width:320,height:950}});
+    await basicContext.route('**/*', route => new URL(route.request().url()).origin===origin ? route.continue() : route.abort());
+    const basic = await basicContext.newPage();
+    await basic.goto(origin + fixture.programme);
+    const zoom = () => basic.evaluate(() => document.documentElement.style.zoom = '2');
+    await zoom();
+    const form = basic.locator('form').filter({has:basic.locator('[name=q]')});
+    await form.locator('[name=q]').fill('Programmprüfung');
+    const [filtering] = await Promise.all([
+      basic.waitForNavigation({waitUntil:'load'}),
+      clickAtZoom(basic, form.locator('button')),
+    ]);
+    verify.equal(filtering.request().method(),'GET');
+    verify.equal(new URL(filtering.url()).searchParams.get('q'),'Programmprüfung');
+    verify.equal(filtering.status(),200);
+    await zoom();
+    verify.equal(await basic.locator('.event-row').count(),20);
+    const fits = await basic.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1);
+    if(!fits)console.error(JSON.stringify(await basic.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,overflow:[...document.querySelectorAll('input,select,button,form,.event-row,.event-filters,.site-header,main')].map(node=>{const r=node.getBoundingClientRect();return{tag:node.tagName,class:node.className,left:r.left,right:r.right,width:r.width,text:node.textContent.slice(0,60)}}).filter(row=>row.left<0||row.right>innerWidth+1).slice(0,25)}))));
+    const artifact = process.env.DVM_BROWSER_ARTIFACT_DIR || ownFixture.root;
+    await mkdir(artifact,{recursive:true});
+    await basic.screenshot({path:artifact+'/event-programme-nojs-zoom.png'});
+    verify.ok(fits,'actual programme and filters fit 320 at 200 percent without JavaScript');
+    const [second] = await Promise.all([
+      basic.waitForNavigation({waitUntil:'load'}),
+      clickAtZoom(basic, basic.getByRole('link',{name:'Seite 2',exact:true})),
+    ]);
+    verify.equal(second.status(),200);
+    await zoom();
+    verify.equal(await basic.locator('.event-row').count(),5);
+    await basicContext.close();
+    checks.push({width:320,javascript:false,zoom:2,actualFilter:true,pagination:true});
+  }
   for (const width of (ownFixture?[1440,820,390,320]:[1440,820,390])) {
     await page.setViewportSize({ width, height: 900 });
     verify.equal((await page.goto(origin + fixture.programme)).status(), 200);
@@ -67,6 +113,7 @@ try {
     }
     await fit();
     await page.getByRole("link", { name: "Seite 2", exact: true }).click();
+    await page.getByRole("link", {name:"Seite 2", exact:true}).and(page.locator('[aria-current="page"]')).waitFor();
     verify.equal(await page.locator(".event-row").count(), 5);
     verify.ok(
       page.url().includes("jahr=2050") && page.url().includes("q=Programmpr"),
@@ -125,7 +172,8 @@ try {
       1,
     );
     await fit();
-    await page.goto(origin + fixture.cancel);
+    verify.equal((await page.goto(origin + fixture.cancel)).status(), 200);
+    verify.equal(new URL(page.url()).pathname, fixture.cancel);
     await page
       .getByRole("status")
       .filter({ hasText: "Diese Veranstaltung wurde abgesagt." })
@@ -146,7 +194,7 @@ try {
     verify.equal(old.status(), 308);
     verify.equal(
       old.headers().location,
-      "/veranstaltungen/eventbrite-9000000099/?quelle=kalender",
+      fixture.cancel + "?quelle=kalender",
     );
     await fit();
     checks.push({
@@ -184,7 +232,7 @@ try {
     await form.locator("[name=event_status]").waitFor();
     verify.equal(
       await form.locator("[name=event_status]").inputValue(),
-      "scheduled",
+      "automatic",
     );
     verify.equal(
       await form.locator("[name=event_end_local]").inputValue(),
@@ -204,6 +252,7 @@ try {
         ) === expected,
       version + 1,
     );
+    verify.equal(await form.locator("[name=event_status]").inputValue(), "automatic");
     verify.equal(
       await form.locator("[name=event_end_local]").inputValue(),
       "2050-01-02T21:30",

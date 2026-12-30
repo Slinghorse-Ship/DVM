@@ -203,4 +203,30 @@ try{
         'a second movement cannot inherit the first active account check');
 }finally{$db->rollBack();}
 $check($moneyBefore===$counts(),'rolling back the caller removes the complete test booking');
+// An exact receipt reference exercises inline allocation, not just import review.
+$db->beginTransaction();
+try{
+    $db->prepare("INSERT INTO finance_entries(id,club_id,number,kind,description,counterparty,amount_cents,document_date,due_date,status,category,request_key,display_number)
+        VALUES('inline-receipt','own-list-club',87001,'income','Synthetic','Payer',1111100,'2020-01-01','2020-02-01','open','general',?,'KH-INLINE-87001')")->execute([$key()]);
+    $data=array_replace($bankData,['description'=>'Zahlung KH-INLINE-87001']);
+    $request=$key();
+    $tx=$f->createBankTransactionLocked($data,$request);
+    $check($f->entry('inline-receipt')['payment_state']==='paid' && !$f->transactionDetail($tx)['remaining_cents'],
+        'automatic import settles the exact receipt and movement');
+    $second->beginTransaction();
+    try{
+        foreach([['finance_accounts',$bank],['finance_transactions',$tx]] as [$table,$id]){
+            try{
+                $second->prepare("SELECT id FROM $table WHERE club_id='own-list-club' AND id=? FOR UPDATE NOWAIT")->execute([$id]);
+                throw new RuntimeException('Inline import lost its exclusive lock');
+            }catch(PDOException $failure){
+                $check((int)$failure->errorInfo[1]===3572,'inline import still locks '.$table);
+            }
+        }
+    }finally{$second->rollBack();}
+    $check($f->createBankTransactionLocked($data,$request)===$tx && count($f->allocations($tx,true))===1,
+        'same request keeps one original allocation');
+}finally{$db->rollBack();}
+$check($moneyBefore===$counts() && !(int)$db->query("SELECT COUNT(*) FROM finance_allocations WHERE entry_id='inline-receipt'")->fetchColumn(),
+    'rollback removes the new movement and its inline allocation');
 echo json_encode(['suite'=>'native-bank-import-review','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

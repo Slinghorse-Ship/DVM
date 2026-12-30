@@ -105,6 +105,23 @@ def website_version(root, paths, assets):
     return digest.hexdigest()
 
 
+def manager_bootstrap(root):
+    """Keep the vendor file intact. Split zero-specificity child selectors for the manager."""
+    vendor = root / 'vereinsverwaltung/public/vendor/bootstrap'
+    info = json.loads((vendor / 'provenance.json').read_text(encoding='utf-8'))
+    name = 'bootstrap-' + info['version'] + '.min.css'
+    raw = (vendor / name).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != info['files'][name]:
+        raise RuntimeError('Bootstrap source differs from its pinned digest')
+    # Same parent class, direct child, order and zero specificity. Keeping the
+    # ancestor outside the subject's :where() lets Blink reject absent classes early.
+    pattern = rb':where\((\.(?:(?:sm|md|lg|xl|\\32 xl)\\:)?(?:space-[xy]-\d+|divide-[xy](?:-0)?))>(:not\(:(?:first|last)-child\))\)'
+    css, count = re.subn(pattern, rb':where(\1)>:where(\2)', raw)
+    if count != 180:
+        raise RuntimeError('Review Bootstrap spacing selectors before upgrading')
+    return css
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='Check the committed inventory without changing files.')
@@ -163,6 +180,16 @@ def main():
                 return 1
         else:
             catalogue.write_bytes(content)
+    style = 'vereinsverwaltung/native/Integration/assets/manager-bootstrap.css'
+    if style not in paths or (root / style).is_symlink():
+        raise RuntimeError('Expected a tracked manager stylesheet')
+    content = manager_bootstrap(root)
+    if options.check:
+        if not (root / style).is_file() or (root / style).read_bytes() != content:
+            print('Stale manager Bootstrap stylesheet')
+            return 1
+    else:
+        (root / style).write_bytes(content)
     # Reuse the release hashes. The runtime still chooses allowed assets
     # exclusively from its own registries, never from this version index.
     index = root / 'vereinsverwaltung/src/Web/asset-versions.json'

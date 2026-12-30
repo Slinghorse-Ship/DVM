@@ -10,6 +10,23 @@ if($path==='/own-api-files-enter'&&$method==='GET'){
     else{\Kulturhus\Native\Integration\ManagerSession::start();$csrf=$_SESSION['csrf'];}
     $_SESSION['auth_token']=$f['account']['token'];$_SESSION['actor']=$f['account']['actor'];header('Content-Type: application/json');header('Cache-Control: no-store');echo json_encode(['csrf'=>$csrf],JSON_THROW_ON_ERROR);exit;
 }
+// Check the lock when the first byte is emitted, before PHP's normal shutdown.
+if(($_SERVER['HTTP_X_OWN_STREAM']??'')==='1'){
+    ob_start(static function(string $bytes):string{
+        if($bytes!==''&&!headers_sent())header('X-Own-Stream-Session: '.(session_status()===PHP_SESSION_ACTIVE?'active':'released'));
+        return $bytes;
+    },1);
+}
+if(!$native&&$path==='/vereinsverwaltung/'&&$method==='GET'
+    &&in_array($_GET['native_endpoint']??null,['file-preview','website-document-preview'],true)){
+    putenv('APP_SECRET='.str_repeat('own-download-fixture-',3));
+    putenv('KULTURHUS_LOCAL_DEMO=php');
+    putenv('KULTURHUS_DEMO_DATABASE=mysql:host=127.0.0.1;port=13371;dbname='.$cfg['database'].';charset=utf8mb4');
+    putenv('VEREIN_DATABASE_USER='.$cfg['username']);
+    putenv('VEREIN_DATABASE_PASSWORD='.$cfg['password']);
+    putenv('KULTURHUS_DISABLE_PAYMENTS=1');putenv('KULTURHUS_DISABLE_WALLET=1');
+    require dirname(__DIR__,2).'/public/index.php';exit;
+}
 if($native){require dirname(__DIR__,2).'/native/Web/router.php';exit;}
 // The same actual public application adapter owns the API before public slug resolution.
 $db=TestSupport::db();if(!\Kulturhus\Native\Integration\PublicSite::serve($db,new \Kulturhus\Native\Shared\Access($db,$f['public_actor']),$f['root'].'/media',$f['root'],$f['club'],$f['origin']))http_response_code(404);

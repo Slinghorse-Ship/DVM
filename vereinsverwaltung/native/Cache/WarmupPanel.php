@@ -17,9 +17,9 @@ final class WarmupPanel
             .'<p>'.$e('Öffentliche Seiten, Beiträge, Veranstaltungen, Archiv und Galerien bis Mitternacht zwischenspeichern. Veröffentlichte Änderungen gelten sofort. Suche, Anmeldeformulare und Vereinsverwaltung bleiben ausgenommen.').'</p>'
             .$form.Html::hidden('action','cache-warm-settings')
             .'<div class="d-flex flex-wrap gap-3 align-items-center mb-3">'
-            .'<label class="d-flex align-items-center gap-2"><input type="checkbox" name="warm_daily" value="1"'.($data['daily']?' checked':'').'> '.$e('Täglich vorladen').'</label>'
+            .'<label class="d-flex align-items-center gap-2"><input class="check" type="checkbox" name="warm_daily" value="1"'.($data['daily']?' checked':'').'> '.$e('Täglich vorladen').'</label>'
             .'<label>'.$e('Uhrzeit in Berlin').' <input class="form-control mw-100" type="time" required name="warm_time" value="'.Html::e($data['time']).'"></label>'
-            .'<label class="d-flex align-items-center gap-2"><input type="checkbox" name="warm_changes" value="1"'.($data['changes']?' checked':'').'> '.$e('Bei Änderungen und bei Veranstaltungsbeginn oder -ende vorladen').'</label></div>'
+            .'<label class="d-flex align-items-center gap-2"><input class="check" type="checkbox" name="warm_changes" value="1"'.($data['changes']?' checked':'').'> '.$e('Bei Änderungen und bei Veranstaltungsbeginn oder -ende vorladen').'</label></div>'
             .'<button type="submit" class="btn btn-solid theme-primary px-3 py-3 text-wrap">'.$e('Einstellungen speichern').'</button></form>';
         $status=$data['pending']?'Start vorgemerkt':match($data['phase']??'idle'){
             'working'=>'Läuft','complete'=>'Abgeschlossen','waiting'=>'Wartet auf Wiederholung','failed'=>'Mit Fehlern beendet',default=>'Bereit'
