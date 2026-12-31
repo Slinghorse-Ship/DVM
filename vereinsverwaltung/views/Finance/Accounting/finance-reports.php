@@ -6,7 +6,7 @@ $reportT=static fn(string $source,array $values=[]):string=>\Kulturhus\Native\La
 $reportE=static fn(string $source,array $values=[]):string=>e($reportT($source,$values));
 
 $reportService=new FinanceReports($db,(string)$_SESSION['actor']);
-$reportState=$financeReportPageState??\Kulturhus\Verein\Web\FinanceReportState::read($reportService,$_GET,date('Y'));
+$reportState=$financeReportPageState??\Kulturhus\Verein\Web\FinanceReportState::read($reportService,$_GET,substr(\Kulturhus\Verein\Finance::today(),0,4));
 if(!$reportState['available']){require __DIR__.'/finance-report-errors.php';return;}
 $reportType=$reportState['values']['report_type'];$reportDisplay=$reportState['values']['report_display'];$report=$reportState['report'];
 $reportFilters=$report['filters'];
@@ -54,7 +54,7 @@ $reportTableIcon='<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="curr
     <details class="report-filter-group" open><summary><?= $reportE('Zeitraum') ?> <?= icon('chevron') ?></summary>
         <div class="report-date-fields"><label><?= $reportE('Start') ?><input class="form-control" type="date" name="from" required value="<?= e($reportFrom) ?>" aria-label="<?= $reportE('Start des Zeitraums') ?>"></label><label><?= $reportE('Ende') ?><input class="form-control" type="date" name="to" required value="<?= e($reportTo) ?>" aria-label="<?= $reportE('Ende des Zeitraums') ?>"></label></div>
         <?php if($reportType==='income'): ?>
-        <div class="report-period-grid report-years" aria-label="<?= $reportE('Jahr auswählen') ?>"><?php for($yr=(int)date('Y')-3;$yr<=(int)date('Y');$yr++): ?><a href="<?= e($reportLink(['from'=>$yr.'-01-01','to'=>$yr.'-12-31'])) ?>" data-report-year="<?= $yr ?>" <?= $reportYear===$yr?'aria-current="true"':'' ?>><?= $yr ?></a><?php endfor ?></div>
+        <div class="report-period-grid report-years" aria-label="<?= $reportE('Jahr auswählen') ?>"><?php for($yr=$reportState['business_year']-3;$yr<=$reportState['business_year'];$yr++): ?><a href="<?= e($reportLink(['from'=>$yr.'-01-01','to'=>$yr.'-12-31'])) ?>" data-report-year="<?= $yr ?>" <?= $reportYear===$yr?'aria-current="true"':'' ?>><?= $yr ?></a><?php endfor ?></div>
         <div class="report-period-grid report-quarters" aria-label="<?= $reportE('Quartal auswählen') ?>"><?php for($quarter=1;$quarter<=4;$quarter++):$start=sprintf('%04d-%02d-01',$reportYear,($quarter-1)*3+1);$end=(new DateTimeImmutable($start))->modify('+2 months')->format('Y-m-t'); ?><a href="<?= e($reportLink(['from'=>$start,'to'=>$end])) ?>" data-report-quarter="<?= $quarter ?>" <?= $reportFrom===$start&&$reportTo===$end?'aria-current="true"':'' ?>>Q<?= $quarter ?></a><?php endfor ?></div>
         <div class="report-period-grid report-months" aria-label="<?= $reportE('Monat auswählen') ?>"><?php foreach($reportMonths as $month=>$monthLabel):$start=sprintf('%04d-%02d-01',$reportYear,$month+1);$end=(new DateTimeImmutable($start))->format('Y-m-t'); ?><a href="<?= e($reportLink(['from'=>$start,'to'=>$end])) ?>" data-report-month="<?= $month+1 ?>" <?= $reportFrom===$start&&$reportTo===$end?'aria-current="true"':'' ?>><?= $monthLabel ?></a><?php endforeach ?></div>
         <?php endif ?>

@@ -20744,8 +20744,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Web/FinanceReportState.php",
-      "bytes": 2135,
-      "sha256": "54d7419ddd38a5f651899c804ee34598652ebe2af3f5c9d7e5aad33912f3b321",
+      "bytes": 2163,
+      "sha256": "6d36564d08bc8074d6198c5ac521e39297b0ada50993b92ee7ecb1dbca32b221",
       "normalized_lf": true,
       "executable": false
     },
@@ -30936,8 +30936,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/native-finance-report-interface.php",
-      "bytes": 8904,
-      "sha256": "e5931ceccbb94ff167484784261aba0f923f9634d3d8a5f1b9636a579a60da62",
+      "bytes": 9606,
+      "sha256": "35eed65b82e9217b89b0cd9ac13624cf93cf75dfe3cd27e79e7e3d89579b8553",
       "normalized_lf": true,
       "executable": false
     },
@@ -43536,8 +43536,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Accounting/finance-reports.php",
-      "bytes": 30376,
-      "sha256": "5c7af18207339b1b272483c63201bb52d01ed34057ac07bc0144d9039c6c23e1",
+      "bytes": 30443,
+      "sha256": "5f26de8e6ca9879200469f0ad4b415daa7d2abbf18def45d3f11ca48a6a167a2",
       "normalized_lf": true,
       "executable": false
     },
