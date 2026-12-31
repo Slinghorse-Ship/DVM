@@ -13,7 +13,8 @@ final class ActivityReport
     public function versions(int $from,int $to,string $kind='tax',bool $includeMinutes=true):array
     {
         $a=Permissions::actor($this->db,$this->actor);if(!(new ActivityReportReview($this->db,$this->actor,$this->website,$kind))->canRead())throw new DomainException('Keine Berechtigung für diesen Tätigkeitsbericht.');
-        if($from<2000||$to>$from+2||$to<$from||$to>(int)date('Y'))throw new DomainException('Berichtszeitraum prüfen.');
+        $currentYear=$kind==='tax'?Finance::businessYear():(int)date('Y');
+        if($from<2000||$to>$from+2||$to<$from||$to>$currentYear)throw new DomainException('Berichtszeitraum prüfen.');
         $tz=new \DateTimeZone('Europe/Berlin');$start=(new \DateTimeImmutable($from.'-01-01',$tz))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');$end=(new \DateTimeImmutable(($to+1).'-01-01',$tz))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
         $rows=DocumentCatalog::query($this->db,"SELECT id,title,starts_at,ends_at,location,activity_kind,report_summary,version,source_reference FROM appointments WHERE club_id=? AND starts_at>=? AND starts_at<? AND activity_state='completed' ORDER BY starts_at,id LIMIT 5001",[$a['club_id'],$start,$end])->fetchAll();if(count($rows)>5000)throw new DomainException('Zu viele Tätigkeiten im Zeitraum.');
         $types=['event'=>'Veranstaltung','external'=>'Externe Veranstaltung','assembly'=>'Mitgliederversammlung','board'=>'Vorstandssitzung','other'=>'Tätigkeit'];$period=$from===$to?(string)$from:$from.'–'.$to;$text="Tätigkeitsbericht {$period}\n";$seen=[];$activities=[];

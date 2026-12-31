@@ -16,9 +16,14 @@ $workpapers=static function(array $query)use($db):string{
     $_GET=['view'=>'finance','tab'=>'tax','tax_workpapers'=>'1']+$query;
     ob_start();require __DIR__.'/../views/Finance/Tax/tax-preparation.php';return ob_get_clean();
 };
-foreach(['2024','2000',(string)date('Y'),null,'1999',(string)((int)date('Y')+1),'2024x',['2024']] as $year){
+$berlinYear=(int)(new DateTimeImmutable('now',new DateTimeZone('Europe/Berlin')))->format('Y');
+$defaultForm=$workpapers([]);
+foreach(['from_year','to_year'] as $field){
+    check(str_contains($defaultForm,'name="'.$field.'" type="number" min="2000" max="'.$berlinYear.'" value="'.($berlinYear-1).'"'),'workpapers default to the last completed Berlin year and allow the current year '.$field);
+}
+foreach(['2024','2000',(string)$berlinYear,null,'1999',(string)($berlinYear+1),'2024x',['2024']] as $year){
     $page=$workpapers(['tax_year'=>$year,'year'=>'2021','action'=>'discard','q'=>'discard']);
-    $valid=in_array($year,['2024','2000',(string)date('Y')],true);
+    $valid=in_array($year,['2024','2000',(string)$berlinYear],true);
     $suffix=$valid?'&amp;tax_year='.$year:'';
     check(str_contains($page,'href="?view=finance&amp;tab=tax'.$suffix.'">Jahresabschluss &amp; Steuern</a>'),'workpapers return only a valid closing year '.json_encode($year));
 }

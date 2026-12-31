@@ -276,8 +276,8 @@
     },
     {
       "path": "docs/ZUSATZLAUFZEITEN.md",
-      "bytes": 13696,
-      "sha256": "4d01d05b28162ca7ce2414f0f0dd6d95151755d310d72324a2439b773e9c6adb",
+      "bytes": 13702,
+      "sha256": "22bdc296089a0740751ef9aeb379b8ebaf8b1d292aa7de42eed0d3b238c1fdd5",
       "normalized_lf": true,
       "executable": false
     },
@@ -4288,7 +4288,7 @@
     {
       "path": "vereinsverwaltung/native/Installer/PackageVersion.php",
       "bytes": 233,
-      "sha256": "c06d6b7e71206c97cb85f1cb8447e771d8f84ca59dc5773cc88bfb116593ece1",
+      "sha256": "1b4caaeeb807a61ebdd8364264f353acc2ff6d4136ffb34601f4583498cf35ad",
       "normalized_lf": true,
       "executable": false
     },
@@ -8641,8 +8641,8 @@
     },
     {
       "path": "vereinsverwaltung/public/bank-workflows.css",
-      "bytes": 26559,
-      "sha256": "20f2e6f79b3e96df00a82d2a1e7412b43e7ada2d9f318c9b06326c6936bff3a7",
+      "bytes": 26633,
+      "sha256": "3b750a573906e60e0c3ea0dcda1404c7f9a0a6dc3046f8ddf0e4702d53f43188",
       "normalized_lf": true,
       "executable": false
     },
@@ -16313,8 +16313,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Accounting/Finance.php",
-      "bytes": 124707,
-      "sha256": "b22f99faa58a2bf1487a52841a5168465732b4f237f3fc0d5bdc3ff716bdc0eb",
+      "bytes": 124849,
+      "sha256": "203c796137c843ae297beec9301dd97a8cf45e82604eb6cc7cd227660e53648b",
       "normalized_lf": true,
       "executable": false
     },
@@ -16362,8 +16362,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Accounting/FinanceReports.php",
-      "bytes": 37703,
-      "sha256": "97380a88b0e963e2bfdcf83ff44c07767af3003c7a20edb0879a02599c1cddd0",
+      "bytes": 37712,
+      "sha256": "a8e236bb2366c3bd36cc2c80b9ffb9cc602305ecef148d80c4dd040f35b969ed",
       "normalized_lf": true,
       "executable": false
     },
@@ -19106,8 +19106,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Tax/TaxAnnualReport.php",
-      "bytes": 9862,
-      "sha256": "fe6dac433ac5f5842d1d0795f38a2184cc9b1cdb0ddc145b25d82910b5902820",
+      "bytes": 9871,
+      "sha256": "75bd59b88e58f866c17e4288155b3a0eea3b160c4c06dd8a9285951d47af00fe",
       "normalized_lf": true,
       "executable": false
     },
@@ -19260,8 +19260,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Tax/TaxFilingScope.php",
-      "bytes": 10034,
-      "sha256": "0450adfda2e372c26c555398a19ea0d07f1832246de5933e9477f1803f6b7f9b",
+      "bytes": 10043,
+      "sha256": "7a3685cc58628ad92574d028ffa2424968fe929d0bc882d7dad0128cbd56a3a8",
       "normalized_lf": true,
       "executable": false
     },
@@ -19302,8 +19302,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Tax/TaxPreparation.php",
-      "bytes": 27775,
-      "sha256": "bfc439b80db2ca3917045f8de4bcb28ae7204935326ced6494f3596b2bdfa839",
+      "bytes": 27824,
+      "sha256": "caa18202a7eee5d683713829c32ec4685bfb83c824c929b201b1fe9745633faf",
       "normalized_lf": true,
       "executable": false
     },
@@ -19330,8 +19330,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Finance/Tax/TaxYearNotes.php",
-      "bytes": 9644,
-      "sha256": "3b182257bd554a2e96270b1c2c9206ce67ed9ee1e690c026add83f170529757d",
+      "bytes": 9689,
+      "sha256": "eed2a3f767571f54ed3a7848f8ea94c0f21b9d54c93147f409ff9225ec6f9866",
       "normalized_lf": true,
       "executable": false
     },
@@ -19393,8 +19393,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Governance/ActivityReport.php",
-      "bytes": 4990,
-      "sha256": "c9f9211ec6ccb241dd5a0c5085e88fae1363d79dd9b8cd83d318a7c2c1372377",
+      "bytes": 5063,
+      "sha256": "4201b5066e4219dfb8e6943bfc2e87e4cffad14aef90138612dcc58246c67107",
       "normalized_lf": true,
       "executable": false
     },
@@ -20051,8 +20051,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Settings/BillingInput.php",
-      "bytes": 2294,
-      "sha256": "6ea8fbd759f17a4110a69fb158833ca2f71bcfe63353c5571a9ecb83f303002d",
+      "bytes": 3034,
+      "sha256": "01ac5ab5374ec236941f90218bafb215652baa168da192cf618b2ddae8f406ea",
       "normalized_lf": true,
       "executable": false
     },
@@ -20534,8 +20534,8 @@
     },
     {
       "path": "vereinsverwaltung/src/Web/AnnualTaxForm.php",
-      "bytes": 7739,
-      "sha256": "d251285d76792dda33ec2f7ecfcbad68ef1b17c0c5ebac1eb91a20a0ce982599",
+      "bytes": 7756,
+      "sha256": "7320330567e3ae7986f2260a984002ec71a9e870de22a2cfd9fbc8da2b17274c",
       "normalized_lf": true,
       "executable": false
     },
@@ -21298,7 +21298,7 @@
     {
       "path": "vereinsverwaltung/src/Web/asset-versions.json",
       "bytes": 19827,
-      "sha256": "ba9a1fdb8f49177a03f3d46046e70bb14cc68529cd1b399e12de135bab175f96",
+      "sha256": "b23b171f4315ab276fe268ad29ba5cdf81e27764692f044ae41c95c314107a0d",
       "normalized_lf": true,
       "executable": false
     },
@@ -21339,15 +21339,15 @@
     },
     {
       "path": "vereinsverwaltung/src/Web/billing-page.php",
-      "bytes": 6907,
-      "sha256": "3b958eab9590889e6a81bcff4b51e8a65d61bfc52b9a23d9d9800467793a4a06",
+      "bytes": 6301,
+      "sha256": "cc3f6860fbbc4cb3b0ebb79e691da91e47ed2e9237b8ecb34a284d4ebd0b0341",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/src/Web/compiled-manager-assets.php",
       "bytes": 70686,
-      "sha256": "11dbcbd6ee8a703563b59af594ee7591219f7b328e5584844c627509762e62bb",
+      "sha256": "064ebc1903bd9c32238965f80292f362a2b45bd6fb1a5e80efbb4be872c8ba2a",
       "normalized_lf": true,
       "executable": false
     },
@@ -23670,8 +23670,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/bank-ledger-interface-browser.mjs",
-      "bytes": 28373,
-      "sha256": "e0d928c150e0d2f77cc3c225a99822adcc16e0bb75f670073812ad513faa389a",
+      "bytes": 29536,
+      "sha256": "a7a2654f57f880db0159f7ae89523fe5d1be5c3c52bb25ac737939e77e74d7ab",
       "normalized_lf": true,
       "executable": false
     },
@@ -30033,8 +30033,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/native-catalog-billing.php",
-      "bytes": 25784,
-      "sha256": "4119efa82ee922a529047abb737b4417bb8f7c882898412f9305310748adda46",
+      "bytes": 26535,
+      "sha256": "b1af903aa3e12cfd1978cf84f88fd8be7957b3a0bb416457f36d2b39b32adf0e",
       "normalized_lf": true,
       "executable": false
     },
@@ -41282,8 +41282,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/tax-filing-scope.php",
-      "bytes": 1640,
-      "sha256": "3b162c8dccc94dd98c14943d85daecb1f742c068f7955dd4c3017a3d755f4ec0",
+      "bytes": 1623,
+      "sha256": "7efd5c3088b940d278f64cf6b33d64c6e3dd72021982734e9a3eb6e9ea462386",
       "normalized_lf": true,
       "executable": false
     },
@@ -41331,8 +41331,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/tax-preparation-flow.php",
-      "bytes": 14957,
-      "sha256": "65109b8c3f807df94d6ee1547c978ee9f346a4844e9c37f5a6efaeeaef6ca2c1",
+      "bytes": 15354,
+      "sha256": "315e25374f306126f42777094319eaaedb75b02f6cff065fb528488b52a6f7dc",
       "normalized_lf": true,
       "executable": false
     },
@@ -41394,8 +41394,8 @@
     },
     {
       "path": "vereinsverwaltung/tests/tax-year-notes.php",
-      "bytes": 8210,
-      "sha256": "0415cab9b139209685c376772fb9e8e513ce46609b70675c06b03094efe6a7a5",
+      "bytes": 8447,
+      "sha256": "b39609637ba5cc16bde86c1805461d7df51c040ec08203e90d5857f052bcd100",
       "normalized_lf": true,
       "executable": false
     },
@@ -42619,8 +42619,8 @@
     },
     {
       "path": "vereinsverwaltung/tools/materialize-eric-sdk.py",
-      "bytes": 5272,
-      "sha256": "5cfeefc97c7494310ac0d72fe664b713de44cb1c47e61e07625e3a49ba4cccd2",
+      "bytes": 5274,
+      "sha256": "b44c2a684ba3e9af5ff7756e0d3a3ab5e3a65759d1de4b058e34c5a3e8f9422d",
       "normalized_lf": true,
       "executable": false
     },
@@ -45230,8 +45230,8 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Tax/tax-preparation.php",
-      "bytes": 13481,
-      "sha256": "2715e831cda1111b7a8c13a83551f458756d56b452c7afd07f6d44a3557222fa",
+      "bytes": 13559,
+      "sha256": "f688e9c90264642338a5b3c5ed4cc5ebcde8ea71d9dac3f72fea773c0cd78b3e",
       "normalized_lf": true,
       "executable": false
     },
@@ -45265,15 +45265,15 @@
     },
     {
       "path": "vereinsverwaltung/views/Finance/Tax/tax-start.php",
-      "bytes": 7327,
-      "sha256": "536d96593e2977f2bbd975d99c3102db48bce1a7a6b8f6456dd374078e60173e",
+      "bytes": 7391,
+      "sha256": "4b461b9505e918110f3b699163d1f4a6974a0b386c69a3ec20006506e3d69dac",
       "normalized_lf": true,
       "executable": false
     },
     {
       "path": "vereinsverwaltung/views/Finance/Tax/tax-year-notes.php",
-      "bytes": 14375,
-      "sha256": "8491e989dd1d8bbbd31dedd660e94edc93d6c6fe3271f5a832516a9c45a3182f",
+      "bytes": 14446,
+      "sha256": "4e262989d273a945a349fc894e8457d3817ff5ae83798168a6dc1f90e2972b5f",
       "normalized_lf": true,
       "executable": false
     },
@@ -48641,8 +48641,8 @@
     },
     {
       "path": "distribution/prepare-runtimes.php",
-      "bytes": 7670,
-      "sha256": "56fe96f2d8d6e5b042ac685dad28a8826b93d900f7f2f6906696128585cbe3c9",
+      "bytes": 7672,
+      "sha256": "e6b3b189d3c5e852f4a17150f1d7047b1c07ad15da87ddd7ca78cef9ff4e28e6",
       "normalized_lf": true,
       "executable": false
     },

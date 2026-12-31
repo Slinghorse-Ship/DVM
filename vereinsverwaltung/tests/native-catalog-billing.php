@@ -1,11 +1,18 @@
 <?php declare(strict_types=1);
 ini_set('zend.exception_ignore_args','1');require dirname(__DIR__).'/native/bootstrap.php';require dirname(__DIR__).'/src/bootstrap.php';require __DIR__.'/support/original-database-hash.php';
+use Kulturhus\Verein\Settings\BillingInput;
 use Kulturhus\Native\{TestSupport};use Kulturhus\Native\Shared\Db;
 use Kulturhus\Verein\{Settings,Registry,Finance,CatalogBilling,Database,ContributionRates,DocumentCatalog};
 $db=TestSupport::db();
 if(($argv[1]??'')==='worker'){$input=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);try{$ids=(new Finance($db,'own-price-admin'))->createCatalogCharges($input['items'],$input['day'],$input['due'],'full',null,$input['key']);echo json_encode(['ids'=>$ids],JSON_THROW_ON_ERROR);}catch(DomainException $e){echo json_encode(['denied'=>$e->getMessage()],JSON_THROW_ON_ERROR);}exit;}
 Kulturhus\Native\Installer\SchemaRegistry::install($db);$n=0;
 $check=static function(bool $ok,string $label)use(&$n){if(!$ok)throw new RuntimeException($label);++$n;echo 'PASS '.$label."\n";};
+foreach(['2026-12-31T22:59:59Z'=>['2026-12-31','2027-01-31'],'2026-12-31T23:00:00Z'=>['2027-01-01','2027-02-01']] as $instant=>[$date,$due]){
+    $draft=BillingInput::fromQuery('services',[],new DateTimeImmutable($instant));
+    $check($draft['data']['date']===$date&&$draft['data']['due']===$due,'billing defaults follow Berlin at '.$instant);
+}
+$historical=BillingInput::fromQuery('rates',['billing_date'=>'2026-12-31','billing_due'=>'2027-01-20','billing_day'=>'2026-12-15'],new DateTimeImmutable('2026-12-31T23:00:00Z'));
+$check($historical['data']===['date'=>'2026-12-31','due'=>'2027-01-20','mode'=>'full','price_day'=>'2026-12-15'],'preserve explicit billing, due and pricing dates at year change');
 $deny=static function(callable $f,string $label)use($check){try{$f();}catch(DomainException){$check(true,$label);return;}throw new RuntimeException($label);};
 Db::run($db,"INSERT INTO clubs VALUES('own-catalog-a','Own billing A'),('own-catalog-b','Own billing B')");
 foreach(['own-price-admin'=>'own-catalog-a','own-price-other'=>'own-catalog-b']as$actor=>$club)Db::run($db,"INSERT INTO actors(id,club_id,role,is_superuser) VALUES(?,?,'members',1)",[$actor,$club]);Database::ensureContributionRates($db);

@@ -34,6 +34,10 @@ final class Finance
     {
         return ($clock??new \DateTimeImmutable('now',new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('Y-m-d');
     }
+    public static function businessYear(?\DateTimeImmutable $clock=null):int
+    {
+        return (int)substr(self::today($clock),0,4);
+    }
     private function businessDay():string{return self::today($this->clock);}
     public function hasRecordedExpense():bool{$a=$this->actor();$q=$this->db->prepare("SELECT 1 FROM finance_entries WHERE club_id=? AND kind='expense' AND status!='cancelled' LIMIT 1");$q->execute([$a['club_id']]);return (bool)$q->fetchColumn();}
 

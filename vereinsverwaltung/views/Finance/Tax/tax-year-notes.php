@@ -3,9 +3,10 @@ $taxText??=static function(string $source,array $values=[]):string{foreach($valu
 $annualRowsEnabled=isset($annualTaxRoute);
 // Embedded in the preparation form. Keep raw inputs so failed requests lose no draft.
 $taxNotesInput=is_array($taxNotesInput??null)?$taxNotesInput:[];
-$taxNotesFrom=(int)($taxNotesFrom??date('Y')-1);$taxNotesTo=(int)($taxNotesTo??$taxNotesFrom);
-$taxNotesYears=$taxNotesFrom>=2000&&$taxNotesTo>=$taxNotesFrom&&$taxNotesTo<=(int)date('Y')&&$taxNotesTo-$taxNotesFrom<=2?range($taxNotesFrom,$taxNotesTo):[];
-foreach(array_slice(array_keys($taxNotesInput),0,6) as $taxNotesKey)if(preg_match('/^[0-9]{4}$/D',(string)$taxNotesKey)&&(int)$taxNotesKey>=2000&&(int)$taxNotesKey<=(int)date('Y')&&!in_array((int)$taxNotesKey,$taxNotesYears,true))$taxNotesYears[]=(int)$taxNotesKey;
+$taxBusinessYear=\Kulturhus\Verein\Finance::businessYear();
+$taxNotesFrom=(int)($taxNotesFrom??$taxBusinessYear-1);$taxNotesTo=(int)($taxNotesTo??$taxNotesFrom);
+$taxNotesYears=$taxNotesFrom>=2000&&$taxNotesTo>=$taxNotesFrom&&$taxNotesTo<=$taxBusinessYear&&$taxNotesTo-$taxNotesFrom<=2?range($taxNotesFrom,$taxNotesTo):[];
+foreach(array_slice(array_keys($taxNotesInput),0,6) as $taxNotesKey)if(preg_match('/^[0-9]{4}$/D',(string)$taxNotesKey)&&(int)$taxNotesKey>=2000&&(int)$taxNotesKey<=$taxBusinessYear&&!in_array((int)$taxNotesKey,$taxNotesYears,true))$taxNotesYears[]=(int)$taxNotesKey;
 $taxNotesValue=static fn(array $row,string $key,string $default=''):string=>is_string($row[$key]??null)?$row[$key]:$default;
 $taxNotesSelect=static function(string $name,string $label,array $options,string $value,array $attrs=[])use($taxText) { ?>
 <label><?= e($taxText($label)) ?><select class="form-control" name="<?= e($name) ?>"<?php foreach($attrs as $attr=>$attrValue): ?> <?= e($attr) ?>="<?= e($attrValue) ?>"<?php endforeach ?>><?php foreach($options as $key=>$text): ?><option value="<?= e((string)$key) ?>" <?= $value===(string)$key?'selected':'' ?>><?= e($taxText((string)$key==='unknown'?'Weiß ich nicht – prüfen lassen':$text)) ?></option><?php endforeach ?></select></label>

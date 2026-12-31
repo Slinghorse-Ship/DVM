@@ -1,10 +1,13 @@
 <?php declare(strict_types=1);
-require __DIR__.'/../src/Finance/Tax/TaxYearNotes.php';
-use Kulturhus\Verein\TaxYearNotes;
+require __DIR__.'/../src/bootstrap.php';
+use Kulturhus\Verein\{Finance,TaxYearNotes};
 $count=0;function check(bool $ok,string $label):void{global $count;if(!$ok)throw new RuntimeException($label);++$count;echo "PASS $label\n";}
 function denied(callable $work,string $label):void{try{$work();}catch(DomainException){check(true,$label);return;}throw new RuntimeException($label);}
 set_error_handler(static function(int $level,string $message,string $file,int $line):bool{if(!(error_reporting()&$level))return false;throw new ErrorException($message,0,$level,$file,$line);});
-$year=(int)date('Y')-1;$normalize=static fn(array $r)=>TaxYearNotes::normalize([$year=>$r],$year,$year)[$year];
+foreach(['2026-12-31T22:59:59Z'=>2026,'2026-12-31T23:00:00Z'=>2027] as $instant=>$expected){
+    check(Finance::businessYear(new DateTimeImmutable($instant))===$expected,'annual filters use the Berlin year at '.$instant);
+}
+$year=Finance::businessYear()-1;$normalize=static fn(array $r)=>TaxYearNotes::normalize([$year=>$r],$year,$year)[$year];
 $unknown=$normalize([]);
 check($unknown['receivables_cents']===null&&$unknown['liabilities_cents']===null&&$unknown['fixed_assets_book_value_cents']===null&&$unknown['other_assets_cents']===null,'missing monetary values are unknown, never zero');
 foreach(['record_completeness','reserves_status','funds_use_status','corrections_status'] as $field)check($unknown[$field]==='unknown',$field.' defaults to unknown');
@@ -13,7 +16,7 @@ check($normalize(['receivables'=>'0'])['receivables_cents']===0,'explicit zero r
 foreach(['1.234,56'=>123456,'1234.56'=>123456,'1.234'=>123400,'0,01'=>1,'1,2'=>120,'00001.05'=>105,' 12,00 '=>1200,'1.000.000.000,00'=>100000000000] as $input=>$expected)check($normalize(['receivables'=>(string)$input])['receivables_cents']===$expected,'exact cents '.$input);
 check($normalize(['other_assets'=>'12,34'])['other_assets_cents']===1234,'other assets have their own exact amount');
 foreach(['-1','+1','1e2','NaN','12,345','1.2345','1,234.56','1 234,56','1.000.000.000,01','9999999999999999999',true,12,1.23,[]] as $input)denied(fn()=>$normalize(['liabilities'=>$input]),'invalid or ambiguous amount rejected '.json_encode($input));
-foreach([[1999,$year],[$year,$year-1],[$year-3,$year],[$year,(int)date('Y')+1]] as [$from,$to])denied(fn()=>TaxYearNotes::normalize([],$from,$to),'invalid report range rejected');
+foreach([[1999,$year],[$year,$year-1],[$year-3,$year],[$year,Finance::businessYear()+1]] as [$from,$to])denied(fn()=>TaxYearNotes::normalize([],$from,$to),'invalid report range rejected');
 denied(fn()=>TaxYearNotes::normalize(['year'=>[]],$year,$year),'arbitrary year key rejected');
 denied(fn()=>TaxYearNotes::normalize([$year=>'text'],$year,$year),'non-worksheet year rejected');
 denied(fn()=>$normalize(['unexpected'=>'value']),'unknown top-level field rejected');

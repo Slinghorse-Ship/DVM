@@ -56,7 +56,8 @@ final class TaxPreparation
         }
         try{
             $a=$this->access();
-            if($from<2000||$to>(int)date('Y')||$to<$from||$to-$from>2)throw new DomainException('Ein bis drei Kalenderjahre zwischen 2000 und dem laufenden Jahr auswählen.');
+            $businessYear=Finance::businessYear();
+            if($from<2000||$to>$businessYear||$to<$from||$to-$from>2)throw new DomainException('Ein bis drei Kalenderjahre zwischen 2000 und dem laufenden Jahr auswählen.');
             if(strlen($activity)>40000||preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f]/',$activity))throw new DomainException('Tätigkeitsbericht prüfen (maximal 40.000 Zeichen).');
             if(count($selected)>10||count(array_unique($selected,SORT_REGULAR))!==count($selected))throw new DomainException('Höchstens zehn unterschiedliche PDF-Unterlagen wählen.');
             foreach($selected as $id)if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))throw new DomainException('Dokumentauswahl prüfen.');
@@ -150,7 +151,7 @@ final class TaxPreparation
         $snapshot=['kind'=>'tax_preparation','version'=>3,'accounting_basis'=>$basis,'accounting_basis_label'=>$basisLabel,'from'=>$from,'to'=>$to,'club'=>$a['club_id'],'reports'=>$reports,'sources'=>$sources,'activity'=>$activity,'generated_activity'=>$generatedActivity,'club_data'=>$club,'tax'=>$tax,'year_notes'=>$manual,'declaration'=>$declaration,'declaration_source_year'=>2025];
         $snapshot['activity_review']=$reviewedActivity;
         if($periodReports)$snapshot['balance_periods']=$periodReports;
-        $snapshot['prepared_year']=(int)date('Y');$snapshot['declaration_questions']=TaxDeclarationGuide::questions();$snapshot['declaration_issues']=TaxDeclarationGuide::issues($declaration);
+        $snapshot['prepared_year']=$businessYear;$snapshot['declaration_questions']=TaxDeclarationGuide::questions();$snapshot['declaration_issues']=TaxDeclarationGuide::issues($declaration);
         $snapshot['form_mapping']=TaxFormWorkingPaper::build($snapshot);$snapshot['eric']=TaxEricAdapter::status();$files['formularzuordnung.json']=self::json($snapshot['form_mapping']);
         $snapshot['field_labels']=['club_data'=>array_map(static fn($field)=>$field[0],SettingsSchema::fields('club')),'tax'=>array_map(static fn($field)=>$field[0],SettingsSchema::fields('tax'))];
         $style=(string)file_get_contents(dirname(__DIR__, 2).'/../public/tax-preparation.css');$files['uebersicht.html']='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Steuer-Arbeitsunterlagen</title><style>'.$style.'</style><body><main class="tax-preparation">'.self::summaryHtml($snapshot).'</main></body></html>';

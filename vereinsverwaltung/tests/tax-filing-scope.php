@@ -1,5 +1,5 @@
 <?php declare(strict_types=1);
-require_once __DIR__.'/../src/Finance/Tax/TaxFilingScope.php';
+require_once __DIR__.'/../src/bootstrap.php';
 use Kulturhus\Verein\TaxFilingScope;
 $count=0;$check=static function(bool $ok,string $label)use(&$count):void{if(!$ok)throw new RuntimeException($label);$count++;};
 $unknown=TaxFilingScope::build(2025,[]);$check(!$unknown['complete'],'unknown is not exemption');

@@ -2,7 +2,7 @@
 namespace Kulturhus\Verein\Web;
 use DomainException;
 use PDO;
-use Kulturhus\Verein\{TaxPreparation,TaxPreparationFlow,Permissions};
+use Kulturhus\Verein\{Finance,TaxPreparation,TaxPreparationFlow,Permissions};
 final class AnnualTaxForm
 {
     public const COMPLETE='annual_tax_complete';
@@ -27,7 +27,7 @@ final class AnnualTaxForm
         foreach(['action','from_year','to_year','activity_report']as$key)if(!is_string($post[$key]??null))throw new DomainException('Jahresformular ist unvollständig. Bekannte Angaben bleiben erhalten.',422);
         if(!in_array($post['action'],self::ACTIONS,true))throw new DomainException('Jahresschritt vollständig prüfen.',422);
         foreach(['from_year','to_year']as$key)if(!preg_match('/\A[0-9]{4}\z/D',$post[$key]))throw new DomainException('Ein bis drei gültige Kalenderjahre auswählen.',422);
-        $from=(int)$post['from_year'];$to=(int)$post['to_year'];if($from<2000||$to>(int)date('Y')||$to<$from||$to-$from>2)throw new DomainException('Ein bis drei gültige Kalenderjahre auswählen.',422);
+        $from=(int)$post['from_year'];$to=(int)$post['to_year'];if($from<2000||$to>Finance::businessYear()||$to<$from||$to-$from>2)throw new DomainException('Ein bis drei gültige Kalenderjahre auswählen.',422);
         foreach(['tax_documents','tax_year_notes','tax_guide']as$key)if(array_key_exists($key,$post)&&!is_array($post[$key]))throw new DomainException('Jahresangaben und Dokumentauswahl vollständig prüfen.',422);
         foreach(['annual_tax_attachment_search','annual_tax_attachment_page']as$key)if(array_key_exists($key,$post)&&!is_string($post[$key]))throw new DomainException('Nachweissuche und Seitenangabe vollständig prüfen.',422);
         $search=$post['annual_tax_attachment_search']??'';$page=$post['annual_tax_attachment_page']??'1';if(!mb_check_encoding($search,'UTF-8')||strlen($search)>200||!preg_match('/\A[1-9][0-9]{0,6}\z/D',$page)||(int)$page>1000000)throw new DomainException('Nachweissuche und Seitenangabe vollständig prüfen.',422);

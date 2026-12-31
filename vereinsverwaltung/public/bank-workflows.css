@@ -29,7 +29,8 @@
 [data-bank-ledger-main],.account-create-content,#account-settings,.transaction-new{min-width:0;overflow-wrap:anywhere}
 [data-bank-ledger-main] :is(button,input,select,summary),.account-create-content :is(button,input:not([type=radio]),summary),#account-settings :is(button,input,select,summary),.transaction-new :is(button,input,select){min-height:44px;max-width:100%;min-width:0;font-size:1rem}
 [data-bank-ledger-main] :is(.btn,.button),.account-create-content :is(.btn,.button),#account-settings :is(.btn,.button),.transaction-new :is(.btn,.button){min-height:44px;white-space:normal;overflow-wrap:anywhere}
-[data-bank-ledger-main] .bank-journal-intro>[role=status]{white-space:normal;min-width:0}
+[data-bank-ledger-main] .bank-journal-intro{flex-wrap:wrap}
+[data-bank-ledger-main] .bank-journal-intro>[role=status]{white-space:normal;min-width:0;flex-shrink:1}
 [data-bank-ledger-main] .bank-heading h2{min-width:0;overflow-wrap:anywhere}
 [data-bank-ledger-main] .cash-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
 [data-bank-ledger-main] .cash-stats strong{white-space:normal;overflow-wrap:anywhere}

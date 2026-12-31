@@ -13,12 +13,13 @@ final class TaxYearNotes
     /** Input is tax_year_notes[YYYY]; output is keyed by the selected calendar year. */
     public static function normalize(array $input,int $from,int $to):array
     {
-        if($from<2000||$to>(int)date('Y')||$from>$to||$to-$from>2)throw new DomainException('Für die Jahresangaben ein bis drei Kalenderjahre zwischen 2000 und dem laufenden Jahr auswählen.');
+        $businessYear=Finance::businessYear();
+        if($from<2000||$to>$businessYear||$from>$to||$to-$from>2)throw new DomainException('Für die Jahresangaben ein bis drei Kalenderjahre zwischen 2000 und dem laufenden Jahr auswählen.');
         // At most three selected years plus three preserved drafts after a range change.
         if(count($input)>6)throw new DomainException('Zu viele Jahresangaben. Bitte den Zeitraum prüfen.');
         $normalized=[];
         foreach($input as $key=>$row){
-            if(!preg_match('/^[0-9]{4}$/D',(string)$key)||(int)$key<2000||(int)$key>(int)date('Y')||!is_array($row))throw new DomainException('Jahresangaben dem richtigen Kalenderjahr zuordnen.');
+            if(!preg_match('/^[0-9]{4}$/D',(string)$key)||(int)$key<2000||(int)$key>$businessYear||!is_array($row))throw new DomainException('Jahresangaben dem richtigen Kalenderjahr zuordnen.');
             foreach(array_keys($row) as $field)if(!in_array($field,self::FIELDS,true))throw new DomainException('Unbekanntes Feld in den Jahresangaben. Bitte die Seite neu öffnen.');
             $year=(int)$key;$value=self::year($row,$year);
             if($year<$from||$year>$to){if($value!==self::year([],$year))throw new DomainException('Für '.$year.' wurden bereits Jahresangaben eingegeben. Den Zeitraum passend auswählen oder diese Angaben ausdrücklich entfernen.');continue;}

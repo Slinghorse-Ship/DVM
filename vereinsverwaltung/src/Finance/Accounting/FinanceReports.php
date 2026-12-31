@@ -194,7 +194,7 @@ final class FinanceReports
     {
         return $this->snapshot(function()use($year){
             $actor=$this->actor();
-            if($year<2000||$year>(int)date('Y'))throw new DomainException('Kalenderjahr zwischen 2000 und dem laufenden Jahr auswählen.');
+            if($year<2000||$year>Finance::businessYear())throw new DomainException('Kalenderjahr zwischen 2000 und dem laufenden Jahr auswählen.');
             $f=$this->filters(['from'=>$year.'-01-01','to'=>$year.'-12-31','resolution'=>'month']);
             $daily=$this->daily($actor,$f);
             $income=$this->incomeRows($actor,$f,$daily);

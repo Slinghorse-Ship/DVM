@@ -29,7 +29,7 @@ final class TaxAnnualReport
         }
         $actor=Permissions::actor($this->db,$this->actor);
         if(!in_array($actor['finance_access'],['read','write'],true))throw new DomainException('Finanz-Leserecht für die Jahresauswertung erforderlich.');
-        if($year<2000||$year>(int)date('Y'))throw new DomainException('Kalenderjahr zwischen 2000 und dem laufenden Jahr auswählen.');
+        if($year<2000||$year>Finance::businessYear())throw new DomainException('Kalenderjahr zwischen 2000 und dem laufenden Jahr auswählen.');
         return $this->read($year,$includeRows);
     }
 

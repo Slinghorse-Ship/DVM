@@ -55,7 +55,7 @@ final class TaxFilingScope
     }
     public static function build(int $year,array $input):array
     {
-        if($year<2000||$year>(int)date('Y'))throw new DomainException('Erklärungsjahr prüfen.');
+        if($year<2000||$year>Finance::businessYear())throw new DomainException('Erklärungsjahr prüfen.');
         $a=self::normalize($input);$rows=[];$issues=[];
         foreach(self::families() as $key=>$family)$rows[$key]=$family+['state'=>'review','reason'=>'Abgabepflicht noch zu prüfen.'];
         $set=static function(string $key,string $state,string $reason)use(&$rows):void{$rows[$key]['state']=$state;$rows[$key]['reason']=$reason;};

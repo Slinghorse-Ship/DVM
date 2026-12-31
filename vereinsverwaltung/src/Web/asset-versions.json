@@ -115,7 +115,7 @@
   "public/balance-source-preview.js": "f098a5aec5089af0",
   "public/bank-journal.js": "6755b8ab7396e04f",
   "public/bank-opening.js": "a9bf73178fd0a1ed",
-  "public/bank-workflows.css": "20f2e6f79b3e96df",
+  "public/bank-workflows.css": "3b750a573906e60e",
   "public/bank-workflows.js": "5f4858f5f609a45e",
   "public/board-signature.css": "56eb65187793b5ae",
   "public/board-signature.js": "85e8838db835073a",
@@ -361,5 +361,5 @@
   "resources/reel-aac/native-aac-worker.js": "10faec5e246aa1e0",
   "tests/dialogs-ui.js": "a3f4f5bad5edec2d",
   "tests/document-deletion-ui.js": "831713cc85467fad",
-  "@website": "dece49252c1a183bbdf0da46b02eb99c6d84cb4d5d9a7e4ce1c52ef4b3c143c5"
+  "@website": "77711ad6427315bc7958279bbbf17421e3bce751eee1bb276028527ef9e30a41"
 }

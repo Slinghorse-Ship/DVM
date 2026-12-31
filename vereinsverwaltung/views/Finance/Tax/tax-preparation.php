@@ -23,11 +23,12 @@ $taxFormInput=$annualTaxState['fields']??$_POST;
 $annualTaxRoute=['view'=>'finance','tab'=>'tax','tax_workpapers'=>'1'];
 if($_SERVER['REQUEST_METHOD']!=='POST'&&input($_GET,'tax_resume')!=='')try{$taxFormInput=$taxPreparation->editValues(input($_GET,'tax_resume'));}catch(DomainException$e){http_response_code(404);$annualTaxError=$e->getMessage();$annualTaxRaw=['tax_resume'=>input($_GET,'tax_resume')];$annualTaxMalformed=true;}
 $taxSavedPreview=null;if($_SERVER['REQUEST_METHOD']!=='POST'&&input($_GET,'tax_saved')!=='')try{$taxSavedPreview=$taxPreparation->saved(input($_GET,'tax_saved'));}catch(DomainException$e){http_response_code(404);$annualTaxError=$e->getMessage();$annualTaxRaw=['tax_saved'=>input($_GET,'tax_saved')];$annualTaxMalformed=true;}
-$taxDefaultYear=input($_GET,'tax_year',(string)((int)date('Y')-1));
+$taxBusinessYear=\Kulturhus\Verein\Finance::businessYear();
+$taxDefaultYear=input($_GET,'tax_year',(string)($taxBusinessYear-1));
 $closingRoute=['view'=>'finance','tab'=>'tax'];
 $originYear=$_GET['tax_year']??null;
 if($_SERVER['REQUEST_METHOD']==='GET'&&!isset($_GET['tax_saved'])&&!isset($_GET['tax_resume'])
-    &&is_string($originYear)&&preg_match('/\A[0-9]{4}\z/D',$originYear)&&(int)$originYear>=2000&&(int)$originYear<=(int)date('Y')){
+    &&is_string($originYear)&&preg_match('/\A[0-9]{4}\z/D',$originYear)&&(int)$originYear>=2000&&(int)$originYear<=$taxBusinessYear){
     $closingRoute['tax_year']=$originYear;
 }
 if(!$taxFormInput)$taxFormInput=['from_year'=>$taxDefaultYear,'to_year'=>$taxDefaultYear];
@@ -49,7 +50,7 @@ $taxNotesInput=is_array($taxFormInput['tax_year_notes']??null)?$taxFormInput['ta
 <?php if(input($_GET,'tax_resume')!==''): ?><p class="notice"><?= e($taxText('Die ergänzten Angaben wurden aus dem gespeicherten Stand übernommen. Die nächste Vorschau verwendet die aktuellen Buchungen und ausgewählten Dokumentversionen. Das bisherige Paket bleibt unverändert.')) ?></p><?php endif ?>
 <form method="post" action="<?=e(url($annualTaxRoute))?>" id="tax-preparation-form" class="card" data-tax-preparation-form><?= csrf() ?>
 <?php if(isset($taxPreview['token'])): ?><?= hidden('tax_preview_token',$taxPreview['token']) ?><?php endif ?>
-<h2><?= e($taxText('1. Für welches Jahr?')) ?></h2><div class="form-grid"><label><?= e($taxText('Kalenderjahr')) ?><input class="form-control" name="from_year" type="number" min="2000" max="<?= date('Y') ?>" value="<?= e(input($taxFormInput,'from_year',(string)$taxNotesFrom)) ?>" required></label><details data-tax-multiple-years <?= $taxNotesFrom!==$taxNotesTo?'open':'' ?>><summary><?= e($taxText('Mehrere Jahre zusammenstellen')) ?></summary><label><?= e($taxText('Bis einschließlich')) ?><input class="form-control" name="to_year" type="number" min="2000" max="<?= date('Y') ?>" value="<?= e(input($taxFormInput,'to_year',(string)$taxNotesTo)) ?>" required></label><p><?= e($taxText('Höchstens drei Kalenderjahre. Für ein einzelnes Jahr beide Angaben gleich lassen.')) ?></p></details></div><button type="submit" class="btn btn-outline theme-secondary secondary" name="action" value="tax-years" formnovalidate><?= e($taxText('Zeitraum übernehmen')) ?></button>
+<h2><?= e($taxText('1. Für welches Jahr?')) ?></h2><div class="form-grid"><label><?= e($taxText('Kalenderjahr')) ?><input class="form-control" name="from_year" type="number" min="2000" max="<?= $taxBusinessYear ?>" value="<?= e(input($taxFormInput,'from_year',(string)$taxNotesFrom)) ?>" required></label><details data-tax-multiple-years <?= $taxNotesFrom!==$taxNotesTo?'open':'' ?>><summary><?= e($taxText('Mehrere Jahre zusammenstellen')) ?></summary><label><?= e($taxText('Bis einschließlich')) ?><input class="form-control" name="to_year" type="number" min="2000" max="<?= $taxBusinessYear ?>" value="<?= e(input($taxFormInput,'to_year',(string)$taxNotesTo)) ?>" required></label><p><?= e($taxText('Höchstens drei Kalenderjahre. Für ein einzelnes Jahr beide Angaben gleich lassen.')) ?></p></details></div><button type="submit" class="btn btn-outline theme-secondary secondary" name="action" value="tax-years" formnovalidate><?= e($taxText('Zeitraum übernehmen')) ?></button>
 <h2><?= e($taxText('2. Angaben und Nachweise ergänzen')) ?></h2>
 <?php require __DIR__.'/tax-year-notes.php'; ?>
 <details class="card"><summary><?= e($taxText('Fragen zur tatsächlichen Vereinsarbeit beantworten')) ?></summary><?php require __DIR__.'/tax-declaration-guide.php'; ?></details>

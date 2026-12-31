@@ -111,6 +111,25 @@ try{
   const balance=await page.locator('.account-list-item.active strong').last().textContent();
   check(balance.includes('124.849,28 €'),'paged journal retains opening balance and all 82 movements, including off-page rows');
   if(index===0){
+   await page.setViewportSize({width:820,height:900});
+   const countFits=await page.locator('[data-bank-journal-count]').evaluate(async count=>{
+    const root=document.documentElement,box=count.parentElement,title=box.querySelector('h3');
+    const original=count.textContent,oldSize=root.style.fontSize,oldCount=count.style.fontFamily,oldTitle=title.style.fontFamily;
+    try{
+     root.style.fontSize='32px';
+     count.style.fontFamily=title.style.fontFamily='"DejaVu Serif",monospace';
+     await document.fonts.ready;
+     const bounds=box.getBoundingClientRect(),text=document.createRange();
+     text.selectNodeContents(count);
+     const lines=[...text.getClientRects()];
+     return count.textContent===original&&lines.length>0&&lines.every(line=>line.width>0&&line.left>=bounds.left-1
+      &&line.right<=Math.min(bounds.right,root.clientWidth)+1&&line.bottom<=bounds.bottom+1);
+    }finally{
+     root.style.fontSize=oldSize;count.style.fontFamily=oldCount;title.style.fontFamily=oldTitle;
+    }
+   });
+   check(countFits,'complete bank result count fits its header at 820px and double text');
+   await page.setViewportSize({width:390,height:1000});
    const annual=await context.newPage();
    await annual.setViewportSize({width:320,height:900});
    await go(annual,url(origin,{account:fixture.data.bank,year_review:'1'}));

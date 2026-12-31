@@ -1,10 +1,27 @@
 <?php declare(strict_types=1);
 namespace Kulturhus\Verein\Settings;
 use DomainException;
+use Kulturhus\Verein\Finance;
 
 /** Exact original local billing selection and dates, distinct from their validated values. */
 final class BillingInput
 {
+    /** Use one Berlin business day for both defaults. Keep submitted dates for review. */
+    public static function fromQuery(string $tab,array $query,?\DateTimeImmutable $clock=null):array
+    {
+        $today=Finance::today($clock);
+        return [
+            'tab'=>$tab,
+            'assignments'=>is_array($query['billing_assignments']??null)?array_values($query['billing_assignments']):[],
+            'data'=>[
+                'date'=>$query['billing_date']??$today,
+                'due'=>$query['billing_due']??Finance::contributionDueDate($today),
+                'mode'=>$query['billing_mode']??'full',
+                'price_day'=>$query['billing_day']??'',
+            ],
+        ];
+    }
+
     public static function capture(array $raw):array
     {
         $keys=array_keys($raw);sort($keys);
@@ -21,7 +38,7 @@ final class BillingInput
     public static function normalize(array $input):array
     {
         $input=self::capture($input);$data=$input['data'];$day=self::date($data['date']);$due=self::date($data['due']);$priceDay=$data['price_day']===''?null:self::date($data['price_day']);
-        if($day>date('Y-m-d')||$due<$day)throw new DomainException('Abrechnungsdatum bis heute und Zahlungsziel ab Abrechnungsdatum auswählen.',422);
+        if($day>Finance::today()||$due<$day)throw new DomainException('Abrechnungsdatum bis heute und Zahlungsziel ab Abrechnungsdatum auswählen.',422);
         if(!in_array($data['mode'],['full','days'],true))throw new DomainException('Vollen Tarifbetrag oder anteilige Tage auswählen.',422);
         return['date'=>$day,'due'=>$due,'mode'=>$data['mode'],'price_day'=>$priceDay];
     }
