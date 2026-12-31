@@ -125,10 +125,40 @@ trait ReimbursementPaymentReturns
     public function reimbursementReturnHistory(string $entry,mixed $page='1'):array
     {
         if(!is_string($page)||!preg_match('/\A[1-9][0-9]{0,6}\z/D',$page)||(int)$page>1000000)throw new DomainException('Seite der Erstattungsrückzahlungen vollständig prüfen.',422);
-        return$this->bankCatalogueRead(function()use($entry,$page):array{
+        // Only bankCatalogueRead's own native read is guaranteed repeatable.
+        // A page or another caller can be at READ COMMITTED.
+        $ownSnapshot=$this->db instanceof MySqlDatabaseConnection&&!$this->db->inTransaction();
+        return$this->bankCatalogueRead(function()use($entry,$page,$ownSnapshot):array{
             $a=$this->actor();$e=$this->entry($entry);if($e['id']!==$entry||$e['kind']!=='expense')throw new DomainException('Rückzahlungen an der ursprünglichen privaten Ausgabe öffnen.',409);
             if(!PaymentFunding::available($this->db))return['rows'=>[],'count'=>0,'page'=>1,'pages'=>1];
-            $where="club_id=? AND JSON_UNQUOTE(JSON_EXTRACT(request_json,'$.reimbursement.entry'))=?";$q=$this->db->prepare('SELECT COUNT(*) FROM finance_partial_returns WHERE '.$where);$q->execute([$a['club_id'],$entry]);$count=(int)$q->fetchColumn();$pages=max(1,(int)ceil($count/6));$number=min((int)$page,$pages);$q=$this->db->prepare('SELECT id,counter_id FROM finance_partial_returns WHERE '.$where.' ORDER BY created_at DESC,id DESC LIMIT 6 OFFSET '.(($number-1)*6));$q->execute([$a['club_id'],$entry]);$ids=$q->fetchAll();$rows=[];foreach($ids as$row)$rows[]=$this->partialReturnOriginal($row['counter_id'],$row['id']);return['rows'=>$rows,'count'=>$count,'page'=>$number,'pages'=>$pages];
+            $where="club_id=? AND JSON_UNQUOTE(JSON_EXTRACT(request_json,'$.reimbursement.entry'))=?";
+            $args=[$a['club_id'],$entry];
+            if($ownSnapshot){
+                // Parse each request once. Rank only the matching keys, including
+                // voided returns. Clamp an oversized page to the final six-row block.
+                $q=$this->db->prepare("WITH matches AS (
+                    SELECT id,counter_id,COUNT(*) OVER() AS total,
+                           ROW_NUMBER() OVER(ORDER BY created_at DESC,id DESC) AS position_no
+                    FROM finance_partial_returns WHERE $where
+                ) SELECT id,counter_id,total FROM matches
+                  WHERE position_no>LEAST(?,((total-1) DIV 6)*6)
+                  ORDER BY position_no LIMIT 6");
+                $q->execute([...$args,((int)$page-1)*6]);
+                $ids=$q->fetchAll();
+                $count=(int)($ids[0]['total']??0);
+            }else{
+                $q=$this->db->prepare('SELECT COUNT(*) FROM finance_partial_returns WHERE '.$where);
+                $q->execute($args);
+                $count=(int)$q->fetchColumn();
+            }
+            $pages=max(1,(int)ceil($count/6));
+            $number=min((int)$page,$pages);
+            if(!$ownSnapshot){
+                $q=$this->db->prepare('SELECT id,counter_id FROM finance_partial_returns WHERE '.$where.' ORDER BY created_at DESC,id DESC LIMIT 6 OFFSET '.(($number-1)*6));
+                $q->execute($args);
+                $ids=$q->fetchAll();
+            }
+            $rows=[];foreach($ids as$row)$rows[]=$this->partialReturnOriginal($row['counter_id'],$row['id']);return['rows'=>$rows,'count'=>$count,'page'=>$number,'pages'=>$pages];
         });
     }
 

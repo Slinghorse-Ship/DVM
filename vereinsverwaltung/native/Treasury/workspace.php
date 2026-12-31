@@ -27,6 +27,9 @@ use Kulturhus\Verein\Finance;
 <?php if($state==='draft'&&($issues=Report::issues($s,$input))):?>
 <details class="tr-panel" open><summary><?=count($issues)?> offene Punkte vor der Prüfung</summary>
 <ul><?php foreach($issues as$message):?><li><?=e($message)?></li><?php endforeach ?></ul>
+<?php if(isset($page['pendingBank'])): ?>
+<p><a href="<?=e(url($page['pendingBank']))?>#bank-journal">Offene und teilweise zugeordnete Umsätze für <?= $year ?> anzeigen</a></p>
+<?php endif ?>
 <a href="<?=e(url(['view'=>'finance','tab'=>'bank']))?>">Bank &amp; Kasse öffnen</a></details>
 <?php endif;endif ?>
 <?php if($state==='review'&&$journal!==null)require __DIR__.'/review-journal.php'; ?>

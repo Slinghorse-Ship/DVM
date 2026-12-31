@@ -41,7 +41,10 @@ final class TreasuryReviewRace extends PDOStatement
     $f->recordPayment($late,1,$bank,'2026-01-03');
     $out=$f->createTransaction(['account'=>$bank,'booked_on'=>'2025-05-01','direction'=>'expense','amount'=>'10','description'=>'Umgebucht'],$key());
     $in=$f->createTransaction(['account'=>$cash,'booked_on'=>'2025-05-01','direction'=>'income','amount'=>'10','description'=>'Kasseneinlage'],$key());
+    $check($office->workspace(2025)['page']['pendingBank']===['view'=>'finance','tab'=>'bank','bank_from'=>'2025-01-01',
+        'bank_to'=>'2025-12-31','assignment'=>'pending','bank_page'=>1],'draft links to unassigned and partially assigned payments in its own year');
     $f->linkInternalMovement($out,1,$in,1,'10','Eigene Umbuchung',$key());
+    $check(!isset($office->workspace(2025)['page']['pendingBank']),'no pending shortcut after resolving both movements');
     $action=static fn($op,$v)=>['decision'=>$op,'version'=>(string)$v,'confirm'=>'1'];
     $check($member->workspace(null)===null,'empty portal has neither year navigation nor report');
     $db->exec("INSERT INTO contacts(id,club_id,kind,name)
@@ -151,6 +154,39 @@ final class TreasuryReviewRace extends PDOStatement
         $check($auditor->evidence(2025,$id.':1')['bytes']==='Test','verified proof '.$id);
     foreach(['loose:2','foreign:1','outside:1']as$file)
         $no(fn()=>$auditor->evidence(2025,$file),'deny proof '.$file);
+    $db->beginTransaction();
+    try{
+        $db->exec("INSERT INTO documents(club_id,id,folder_id,title,kind,document_date,scopes,origin,created_at,state)
+            VALUES ('cash-club','legacy:part:7','papers','Original','receipt','2025-12-31',JSON_ARRAY('finance'),'upload',NOW(),'archived');
+            INSERT INTO document_files VALUES ('cash-club','legacy:part:7',12,'Alt.pdf','application/pdf','Alt',SHA2('Alt',256),NOW(),NULL,'{}')");
+        $check($auditor->evidence(2025,'legacy:part:7:12')['bytes']==='Alt','archived proof preserves colons and exact revision');
+        $check($auditor->evidence(2025,'legacy:part:7:12 ')['bytes']==='Alt','legacy trailing space keeps original SQL comparison');
+        foreach(['legacy:part:7:012','legacy:part:7:12x','legacy:part:7:13','legacy:part:7','loose']as$bad)
+            $no(fn()=>$auditor->evidence(2025,$bad),'reject inexact proof key '.$bad);
+        $db->exec("INSERT INTO document_history(club_id,document_id,action,version,happened_at,details)
+            VALUES('cash-club','legacy:part:7','trashed',2,NOW(),'{}')");
+        $no(fn()=>$auditor->evidence(2025,'legacy:part:7:12'),'trashed archive proof is unavailable');
+        $db->exec("INSERT INTO document_history(club_id,document_id,action,version,happened_at,details)
+            VALUES('cash-club','legacy:part:7','trash-restored',3,NOW(),'{}')");
+        $check($auditor->evidence(2025,'legacy:part:7:12')['bytes']==='Alt','restored proof returns its original revision');
+    }finally{$db->rollBack();}
+    $db->beginTransaction();
+    try{
+        $stored=$db->query("SELECT draft FROM treasury_years WHERE club_id='cash-club' AND period=2025")->fetchColumn();
+        $review=json_decode($stored,true,32,JSON_THROW_ON_ERROR);
+        $review['journal']=str_repeat('ABCD',65536);
+        $save=$db->prepare("UPDATE treasury_years SET draft=? WHERE club_id='cash-club' AND period=2025");
+        $save->execute([Report::json($review)]);
+        $sent=static fn()=>(int)$db->query("SHOW SESSION STATUS LIKE 'Bytes_sent'")->fetchColumn(1);
+        $before=$sent();
+        $check($auditor->evidence(2025,'previous:1')['bytes']==='Test'&&$sent()-$before<100000,
+            'single proof avoids transferring the packed journal');
+        $check($auditor->page(2025)['data']===$review,'single proof preserves the complete submitted data');
+        $no(fn()=>$member->evidence(2025,'previous:1'),'large review still requires assignment');
+        $review['checks']['auditor']=['note'=>'Fertig'];
+        $save->execute([Report::json($review)]);
+        $no(fn()=>$auditor->evidence(2025,'previous:1'),'checked reviewer loses original access');
+    }finally{$db->rollBack();}
     $proofs=$auditor->evidence(2025);
     $db->beginTransaction();
     try{
@@ -432,6 +468,18 @@ final class TreasuryReviewRace extends PDOStatement
             &&!isset($entries['carry-201'])&&$cross['journal']['submitted']===$frozen
             &&count($cross['journal']['current'])===count($live)+400,'cross-year split payments keep only relevant entries and exact frozen journal');
         $check($cost<100000,'annual review avoids one full allocation scan per unrelated entry');
+        $db->exec("INSERT INTO documents(club_id,id,folder_id,title,kind,document_date,scopes,origin,created_at)
+                VALUES ('later-club','prior','folder','Rechnung','receipt','2023-12-31',JSON_ARRAY('finance'),'upload',NOW());
+            INSERT INTO document_files VALUES ('later-club','prior',1,'Alt.pdf','application/pdf','Alt',SHA2('Alt',256),NOW(),NULL,'{}');
+            INSERT INTO document_sources SELECT club_id,'entry',id,description,document_date,'finance','folder',1 FROM finance_entries
+                WHERE club_id='later-club' AND id IN ('carry-200','carry-201');
+            INSERT INTO document_links VALUES ('later-club','prior','entry','carry-201')");
+        try{$auditor->evidence(2024,'prior:1');throw new RuntimeException('unrelated future entry');}
+        catch(DomainException $ex){$check($ex->getCode()===403,'future entry cannot admit an older proof');}
+        $db->exec("INSERT INTO document_links VALUES ('later-club','prior','entry','carry-200')");
+        $start=$scans();
+        $check($auditor->evidence(2024,'prior:1')['bytes']==='Alt'&&$scans()-$start<400,
+            'single proof follows split payments without scanning unrelated movements');
     }finally{$db->rollBack();}
     $check($auditor->workspace(2024,'1')['journal']===$a['journal'],'rolled-back journal and source receipts are exact');
     $select=static fn($rows,$filters)=>\Kulturhus\Native\Treasury\Journal::filter($rows,$original['source']['accounts'],2024,$filters);

@@ -98,6 +98,35 @@ async function keyboardJournal(page,role,route,width){
         await reach(account,true);
         assert.equal(await account.inputValue(),bank);
         assert.equal(await view.innerText(),snapshots.at(-1).summary);
+        if(role==='office'&&width===320){
+            const receipt=rows.last().locator('.journal-row-action a').first();
+            const detail=new URL(await receipt.getAttribute('href'),page.url());
+            assert.equal(detail.searchParams.get('return_journal'),mode);
+            assert.equal(detail.searchParams.get('jr_year'),'2024');
+            assert.equal(detail.searchParams.get('jr_account'),bank);
+            await Promise.all([page.waitForURL(u=>u.searchParams.get('tab')==='receipts'),receipt.press('Enter')]);
+            const back=page.locator('[data-invoice-receipt-back]');
+            await Promise.all([page.waitForURL(u=>u.hash==='#bank-journal'),back.press('Enter')]);
+            assert.equal(await year.inputValue(),'2024');
+            assert.equal(await account.inputValue(),bank);
+            assert.equal(await view.getAttribute('data-review-journal'),mode);
+            assert.equal(await view.innerText(),snapshots.at(-1).summary);
+            console.log('PASS office receipt returns to filtered 2024 journal '+mode);
+        }
+    }
+    if(width===320){
+        // A page-level width check misses clipped text inside the report's scrolling wrapper.
+        const cards=await view.evaluate(el=>{
+            document.documentElement.style.fontSize='32px';
+            const area=el.querySelector('.tr-scroll');
+            const cells=[...area.querySelectorAll('[data-bank-journal-row] td')];
+            for(const n of area.querySelectorAll('td,td *,[data-bank-journal-count]'))n.style.fontFamily='monospace';
+            return {size:getComputedStyle(document.documentElement).fontSize,width:area.clientWidth,
+                content:area.scrollWidth,overflow:cells.filter(n=>n.scrollWidth>n.clientWidth+1).length};
+        });
+        assert.equal(cards.size,'32px');
+        assert.ok(cards.width>0&&cards.content<=cards.width+1&&cards.overflow===0,JSON.stringify(cards));
+        console.log('PASS double text journal cards '+role);
     }
     console.log('PASS keyboard journal '+role+' '+width+' year 2024 submitted 95.00 current 102.25 original versions 1 and 2');
     return snapshots;

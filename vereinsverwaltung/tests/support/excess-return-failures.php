@@ -35,6 +35,22 @@ function ownExcessFailures(PDO $db,Finance $f,callable $make,callable $check,cal
     $case=$make('income',$bank,'full original history');$created=[];
     for($i=0;$i<27;$i++){$counter=$f->createTransaction(['account'=>$bank,'direction'=>'expense','booked_on'=>'2026-01-02','amount'=>'0.01','description'=>'Own actual one-cent partial return '.$i],$key());$review=$f->excessReturnReview($case['source'],$counter);$result=$f->linkExcessReturn($case['source'],(int)$review['review']['source']['transaction']['version'],$counter,(int)$review['review']['returned']['version'],'0.01','Own genuine partial excess return '.$i,$key(),$review['hash'],true);$created[]=$result['id'];}
     $one=$f->excessReturnHistory($case['source'],1);$two=$f->excessReturnHistory($case['source'],2);$ids=[...array_column($one['rows'],'id'),...array_column($two['rows'],'id')];sort($ids);sort($created);$check($one['total']===27&&count($one['rows'])===20&&count($two['rows'])===7&&$ids===$created,'complete twenty-plus-seven history retains every actual partial return and its earlier original');$check($f->transactionDetail($case['source'])['remaining_cents']===473&&$f->excessReturnsForEntry($case['entry'],2)['total']===27,'whole original receipt history and exact remaining surplus agree beyond the first page');
+    // Compare the two indexed legs with the original ordered history, including
+    // the return side, a clamped page, and a caller-owned transaction.
+    $expected=$db->prepare('SELECT id FROM finance_excess_returns WHERE club_id=? AND (source_id=? OR returned_id=?) ORDER BY created_at,id');
+    $expected->execute(['own-list-club',$case['source'],$case['source']]);
+    $ordered=array_merge($one['rows'],$two['rows']);
+    $check(array_column($ordered,'id')===$expected->fetchAll(PDO::FETCH_COLUMN),'return history preserves the original order across the page boundary');
+    $reader=new Finance($db,'own-list-reader');
+    $check($reader->excessReturnHistory($case['source'],999)===$two,'finance reader gets the same complete last page');
+    $back=$reader->excessReturnHistory($counter);
+    $check($back['total']===1&&$back['rows']===array_values(array_filter($ordered,static fn($row)=>$row['returned_id']===$counter)),
+        'the counterpayment retrieves the identical reviewed original');
+    $db->beginTransaction();
+    try{
+        $check($f->excessReturnHistory($case['source'])===$one&&$f->excessReturnHistory($counter)===$back&&$db->inTransaction(),
+            'caller keeps its transaction and the identical two-sided history');
+    }finally{$db->rollBack();}
     $proofBank=$f->createAccount('Own bank proof after returned excess','offline','1000','2020-01-01');$proofCases=[];$proofRows=[];
     foreach(['income','expense'] as $kind){$item=$make($kind,$proofBank,'later bank proof '.$kind);$args=$argsFor($item,'Own actual '.$kind.' excess before its bank proof');$f->linkExcessReturn(...$args);$proofCases[]=$item;foreach(['source','counter'] as $side){$t=$f->transactionDetail($item[$side]);$proofRows[]=['entry_reference'=>'OWN-PROOF-'.$t['id'],'transaction_amount'=>['currency'=>'EUR','amount'=>Finance::decimal(abs((int)$t['cents']))],'credit_debit_indicator'=>(int)$t['cents']>0?'CRDT':'DBIT','status'=>'BOOK','booking_date'=>'2026-01-20','debtor'=>['name'=>$t['counterparty']],'creditor'=>['name'=>$t['counterparty']],'remittance_information'=>[$t['description']]];}}
     $beforeMoney=$db->query('SELECT * FROM finance_transactions ORDER BY club_id,id')->fetchAll();$beforeRelations=$db->query('SELECT * FROM finance_excess_returns ORDER BY club_id,id')->fetchAll();$unchangedTables=array_values(array_diff($tables,['bank_account_mappings','bank_import_runs','bank_import_records','bank_import_observations','bank_transaction_sources','bank_import_decisions','audit_events']));$unchanged=ownOriginalDatabaseHash($db,$unchangedTables);$oldDecisions=$db->query('SELECT * FROM bank_import_decisions ORDER BY club_id,id')->fetchAll();$import=new \Kulturhus\Verein\BankImport($db,'own-list-admin');$remote=['uid'=>'own-real-surplus-bank-proof','name'=>'Own actual synthetic bank originals','account_id'=>['iban'=>'DE89370400440532013000']];$mapping=$import->map('fints','PRODUCTION',$remote,$proofBank);$import->fetch($mapping,'PRODUCTION',$remote,'2025-12-01','2026-01-21',$key(),static fn()=>['transactions'=>$proofRows]);

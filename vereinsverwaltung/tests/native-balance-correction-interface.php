@@ -34,6 +34,13 @@ $deny(fn()=>$board->confirm(2025,1,$hash,$first['proof']['sha256'],false,'0 Own 
 $deny(fn()=>$board->confirm(2025,1,$hash,str_repeat('0',64),true,'0 Own explicit original board review'),'different proof cannot adopt an earlier confirmation');
 $deny(fn()=>(new Corrections($db,'corr-model-reader'))->save(2025,0,$hash,$proposal('a')),'current reader cannot replay a write');
 $check((new Corrections($db,'corr-model-reader'))->original(2025,1,$first['sha256'])===$first,'current reader reads exact first historical outcome');
+$snapshot=$finance->get(2025);
+$closing=(new Kulturhus\Verein\BalanceYearClosingRead($db,'corr-model-reader'))->get('2025',$hash);
+$check($closing['original']['entries']===$modelOriginal['entries']&&$closing['original']['review']===$modelOriginal['review']&&$closing['original']['calculation']===$modelOriginal['calculation'],'original closing retains reviewed journal and totals after corrections');
+$check($closing['current']['closing_revision']===5&&$closing['current']['closed_sha256']===$changed['closed_sha256']&&$closing['current']['entries']===$changed['entries']&&$closing['current']['calculation']===$changed['calculation'],'current closing shows the reaffirmed correction separately');
+$check($snapshot['history']===[$first,$review,$next,$discard,$reaffirm],'all five stored correction outcomes retain exact proof and order');
+$snapshot['history'][0]['proof']['entries'][0]['lines'][0]['debit_cents']++;
+$check($snapshot['history'][1]===$review&&$snapshot['original']===$modelOriginal&&$snapshot['report']['entries']===$changed['entries'],'changing one returned journal leaves original, review and current entries intact');
 $deny(fn()=>(new Corrections($db,'corr-foreign'))->original(2025,1,$first['sha256']),'foreign club cannot read original outcome');
 $db->exec("UPDATE actors SET is_superuser=0 WHERE id='corr-model-board'");try{$deny(fn()=>$board->confirm(2025,1,$hash,$first['proof']['sha256'],true,'0 Own explicit original board review'),'replay rechecks current personal board authority');}finally{$db->exec("UPDATE actors SET is_superuser=1 WHERE id='corr-model-board'");}
 $check((new BalanceLedger($db,'corr-model-board'))->archivedReport(2025,$hash)===$modelOriginal,'original closed money journal remains exact after all corrections and repeats');

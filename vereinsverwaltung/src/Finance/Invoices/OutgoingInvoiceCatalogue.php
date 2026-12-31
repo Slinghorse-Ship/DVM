@@ -21,9 +21,13 @@ final class OutgoingInvoiceCatalogue
         try{
             if($own)$this->db->exec('START TRANSACTION');$actor=Permissions::finance($this->db,$this->actor);$result=['controls'=>$controls,'rows'=>[],'total'=>null,'pages'=>null,'page'=>null,'error'=>$error];
             if($error===''){
-                $buyer="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.buyer_name')),'')";$description="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.description')),'')";$email="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.buyer_email')),'')";$where=' WHERE club_id=?';$args=[$actor['club_id']];
+                $buyer="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.buyer_name')),'')";$description="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.description')),'')";$where=' WHERE club_id=?';$args=[$actor['club_id']];
                 foreach(['inv_status'=>'state','inv_kind'=>'kind']as$key=>$column)if($controls[$key]!==''){$where.=' AND '.$column.'=?';$args[]=$controls[$key];}
-                $search=trim($controls['invoices_q']);if($search!==''){$where.=" AND LOCATE(LOWER(?),LOWER(CONCAT(number,CHAR(10 USING utf8mb4),$buyer,CHAR(10 USING utf8mb4),$description,CHAR(10 USING utf8mb4),$email)))>0";$args[]=$search;}
+                $search=trim($controls['invoices_q']);
+                if($search!==''){
+                    $where.=' AND LOCATE(LOWER(?),'.self::searchText().')>0';
+                    $args[]=$search;
+                }
                 $q=$this->db->prepare('SELECT COUNT(*) FROM outgoing_invoices'.$where.' FOR SHARE NOWAIT');$q->execute($args);$result['total']=(int)$q->fetchColumn();$result['pages']=max(1,(int)ceil($result['total']/6));$page=(int)$controls['invoices_page'];
                 if($page>$result['pages'])$result['error']='Verfügbare Rechnungsseite auswählen. Es wurde keine andere Seite geöffnet.';
                 else{
@@ -33,6 +37,22 @@ final class OutgoingInvoiceCatalogue
             if($own)$this->db->commit();if(Permissions::finance($this->db,$this->actor)['club_id']!==$actor['club_id'])throw new DomainException('Vereinszugang geändert.',403);return $result;
         }catch(\Throwable$failure){if($own&&$this->db->inTransaction())$this->db->rollBack();if($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Rechnungssuche wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw$failure;}
     }
+    // The stored payload is text. Parse it once per candidate, with a single
+    // root row. JSON_TABLE maps JSON null to SQL NULL, so distinguish it from
+    // a missing field to preserve JSON_UNQUOTE's literal "null" search.
+    private static function searchText():string
+    {
+        return "(SELECT LOWER(CONCAT(number,CHAR(10 USING utf8mb4),
+            COALESCE(JSON_UNQUOTE(j.buyer),IF(j.has_buyer,'null','')),CHAR(10 USING utf8mb4),
+            COALESCE(JSON_UNQUOTE(j.details),IF(j.has_details,'null','')),CHAR(10 USING utf8mb4),
+            COALESCE(JSON_UNQUOTE(j.email),IF(j.has_email,'null',''))))
+            FROM JSON_TABLE(payload,'$' COLUMNS(
+                buyer JSON PATH '$.buyer_name' ERROR ON ERROR, has_buyer INT EXISTS PATH '$.buyer_name',
+                details JSON PATH '$.description' ERROR ON ERROR, has_details INT EXISTS PATH '$.description',
+                email JSON PATH '$.buyer_email' ERROR ON ERROR, has_email INT EXISTS PATH '$.buyer_email'
+            )) AS j)";
+    }
+
     public static function controls(array $input):array
     {
         $q=$input['invoices_q']??'';$status=$input['inv_status']??'';$kind=$input['inv_kind']??'';$page=$input['invoices_page']??'1';

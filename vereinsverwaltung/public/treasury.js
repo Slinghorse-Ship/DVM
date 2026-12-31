@@ -31,8 +31,11 @@
     full.hidden = !document.fullscreenEnabled;
     full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
     document.addEventListener('keydown', e => {
-      if (e.key === 'ArrowLeft') move(-1);
-      if (e.key === 'ArrowRight') move(1);
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      // Keep native scrolling and focus even at the first and last column.
+      const table = e.target.closest?.('.tr-scroll');
+      if (table && table.scrollWidth > table.clientWidth) return;
+      move(e.key === 'ArrowLeft' ? -1 : 1);
     });
     deck.querySelector('nav').hidden = false;
     move(0);

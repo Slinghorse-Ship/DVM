@@ -35,9 +35,29 @@ final class PreparedQueries
     /** MySQL 1615 occurs before execution; never retry other statement outcomes. */
     public static function run(PDO $db, string $sql, array $parameters = []): PDOStatement
     {
+        return self::execute($db,$sql,$parameters,null);
+    }
+
+    /** A single read loop owns the idle handle. Always rebind and execute,
+     * and only reuse it after a successful fetch and cursor close. */
+    public static function firstReader(PDO $db,string $sql): \Closure
+    {
+        $idle=null;
+        return static function(array $parameters) use ($db,$sql,&$idle):mixed {
+            $statement=$idle;
+            $idle=null;
+            $statement=self::execute($db,$sql,$parameters,$statement);
+            $row=$statement->fetch();
+            if($statement->closeCursor())$idle=$statement;
+            return $row;
+        };
+    }
+
+    private static function execute(PDO $db,string $sql,array $parameters,?PDOStatement $statement):PDOStatement
+    {
         for ($attempt = 0; ; $attempt++) {
             try {
-                $statement = $db->prepare($sql);
+                $statement ??= $db->prepare($sql);
                 $statement->execute($parameters);
                 return $statement;
             } catch (PDOException $error) {
@@ -48,6 +68,7 @@ final class PreparedQueries
                     if ($value !== null && !is_scalar($value)) throw $error;
                 }
                 // Recreate only the statement; transaction and callback ownership stay unchanged.
+                $statement = null;
             }
         }
     }

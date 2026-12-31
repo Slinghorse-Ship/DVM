@@ -19,6 +19,19 @@ final class DonationCollectionState
         return ['data'=>$data,'contact'=>$contact,'year'=>$year,'valid_year'=>$validYear,'selected'=>$selected,'invalid_shape'=>$invalid,'own'=>$own,'raw'=>$own?json_encode($post['data']??null,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE):''];
     }
 
+    /** Keep only the list filters. Annual shortcuts would reselect newly released payments. */
+    public static function afterCancellation(array $query):array
+    {
+        $target=['view'=>'finance','tab'=>'donation-collections'];
+        $state=self::read([],$query);
+        if(array_key_exists('year',$query)){
+            if(!is_string($query['year'])||!$state['valid_year'])return $target;
+            $target['year']=$state['year'];
+        }
+        if(preg_match('/\A[^\x00-\x1f\x7f]{1,128}\z/u',$state['contact']))$target['contact']=$state['contact'];
+        return $target;
+    }
+
     /** Keep unavailable, claimed and repeated choices until the user removes them. */
     public static function missing(array $selected,array $rows):array
     {

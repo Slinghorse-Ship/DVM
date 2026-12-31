@@ -79,10 +79,16 @@ final class Books
         return ['actor'=>$this->actor,'name'=>$name?:$this->actor,'office'=>$authority['office']??'Vereinsverwaltung'];
     }
 
-    private function row(int $year,bool $lock=false):array
+    private function row(int $year,bool $lock=false,bool $proof=false):array
     {
         if($year<2001||$year>(int)Finance::today())throw new DomainException('Bitte ein Kalenderjahr ab 2001 bis heute auswählen.');
-        $row=Db::run($this->db,'SELECT * FROM treasury_years WHERE club_id=? AND period=?'.($lock?' FOR UPDATE':''),
+        // A single original only needs the review assignment. Leave the stored
+        // report and all journal views intact. Preserve decode failures for bad
+        // or over-deep drafts instead of hiding them by removing a subtree.
+        $fields=$proof&&!$lock?"state,version,published,
+            IF(state='review' AND JSON_VALID(draft),
+                IF(JSON_DEPTH(draft)<32,JSON_REMOVE(draft,'$.journal'),draft),draft) draft":'*';
+        $row=Db::run($this->db,"SELECT $fields FROM treasury_years WHERE club_id=? AND period=?".($lock?' FOR UPDATE':''),
             [$this->club,$year])->fetch(PDO::FETCH_ASSOC);
         if(!$row)return ['state'=>'draft','version'=>0,'published'=>null,'data'=>[]];
         $row['data']=json_decode($row['draft'],true,32,JSON_THROW_ON_ERROR);
@@ -172,6 +178,11 @@ final class Books
             if($this->portal&&!$years)return null;
             $year??=$this->portal?(int)array_key_first($years):(int)Finance::today()-1;
             $page=$this->snapshot($year,$actor,false);
+            if(!$this->portal&&$page['state']==='draft'&&Report::hasUnassignedPayments($page['data']['source'])
+                &&MenuRights::allows($actor,['view'=>'finance','tab'=>'bank'])){
+                $page['pendingBank']=['view'=>'finance','tab'=>'bank','bank_from'=>$year.'-01-01',
+                    'bank_to'=>$year.'-12-31','assignment'=>'pending','bank_page'=>1];
+            }
             $audit=$journal=null;
             if($receiptPage!==null&&$page['state']==='review'&&($this->portal||self::journalAllowed($actor))){
                 $evidence=new Evidence($this->db,$this->club,$year);
@@ -209,9 +220,9 @@ final class Books
         return empty($p['data']['member'])?Report::member($p['data']):$p['data'];
     }
 
-    private function snapshot(int $year,array $a,bool $preview):array
+    private function snapshot(int $year,array $a,bool $preview,bool $proof=false):array
     {
-        $row=$this->row($year);$d=$row['data'];
+        $row=$this->row($year,proof:$proof);$d=$row['data'];
         if($this->portal){
             if($row['state']==='review'){
                 $this->reviewer($d,$a['portal_member']);
@@ -318,7 +329,7 @@ final class Books
     public function evidence(int $year,?string $file=null,?string $receiptPage=null):array
     {
         return Db::read($this->db,function()use($year,$file,$receiptPage){
-            if(!$this->portal||$this->snapshot($year,$this->access(),true)['state']!=='review')
+            if(!$this->portal||$this->snapshot($year,$this->access(),true,proof:$file!==null)['state']!=='review')
                 throw new DomainException('Kein Prüfauftrag.',403);
             $records=new Evidence($this->db,$this->club,$year);
             return $file===null?$records->listing($receiptPage):$records->download($file);

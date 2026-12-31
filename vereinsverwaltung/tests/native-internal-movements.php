@@ -27,11 +27,27 @@ $deny(fn()=>$link($out,$in,'100','Changed reason',$request),'request key binds e
 $fee=$f->createEntry(['kind'=>'expense','category'=>'office','description'=>'Actual fee','counterparty'=>'Bank','amount'=>'3','document_date'=>'2020-06-05','due_date'=>'2020-06-05'],$key());
 $f->allocate($out,(int)$f->transactionDetail($out)['version'],$fee,(int)$f->entry($fee)['version'],'3',$key());
 $check($f->entry($fee)['payment_state']==='paid'&&$f->transactionDetail($out)['remaining_cents']===0,'fee alone pays expense; withdrawal pays no invoice');
+$db->beginTransaction();
+try{
+    $source=$f->transactionDetail($out,true);
+    $target=$f->transactionDetail($in,true);
+    $check($source['allocated_cents']===10300&&$source['remaining_cents']===0
+        &&$target['allocated_cents']===10000&&$target['remaining_cents']===0,
+        'current balances include the fee on the source and the transfer once on each leg');
+}finally{$db->rollBack();}
 $reports=new FinanceReports($db,'internal-admin');$range=['from'=>'2020-01-01','to'=>'2020-12-31'];
 $check($reports->income($range)['totals']===['income_cents'=>0,'expense_cents'=>300,'result_cents'=>-300],'income report excludes both transfer legs');
 $check($f->overview('2020-01-01','2020-12-31')['expense']===300,'manager overview excludes cash withdrawal');
 $check($reports->journal($range)['count']===1&&$reports->drilldown($range)['count']===1,'business journal contains fee only');
 $check((new TaxAnnualReport($db,'internal-admin'))->build(2020)['totals']['expense_cents']===300,'annual tax preparation excludes own transfers');
+$all=$f->transactionsPage();
+$check($all['counts']===['open'=>0,'partial'=>0,'assigned'=>2,'reversal'=>0]
+    &&$f->transactionsPage(['assignment'=>'pending'])['total']===0,
+    'whole journal combines the fee and the transfer before classifying both legs');
+$db->beginTransaction();
+try{
+    $check($f->transactionsPage()===$all,'catalogue snapshot agrees with separate current movement lookups');
+}finally{$db->rollBack();}
 $cashOut=$tx($cash,'expense','50');$deposit=$tx($bank,'income','50');$depositId=$link($cashOut,$deposit,'50','Actual deposit');
 $check($f->transactionDetail($deposit)['remaining_cents']===0,'cash deposit linked in opposite direction');
 $ownOut=$tx($bank,'expense','20');$ownIn=$tx($second,'income','20');$link($ownOut,$ownIn,'20','Own bank transfer');

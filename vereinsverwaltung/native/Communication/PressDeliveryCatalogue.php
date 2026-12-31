@@ -44,7 +44,24 @@ final class PressDeliveryCatalogue
             $ahead=(int)Db::run($db,'SELECT COUNT(*)'.$join.' WHERE '.$where.' AND (j.due_at>? OR (j.due_at=? AND j.id>?))',[...$args,$selected['due_at'],$selected['due_at'],$focus])->fetchColumn();$page=1+intdiv($ahead,6);
         }
         $total=(int)Db::run($db,'SELECT COUNT(*)'.$join.' WHERE '.$where,$args)->fetchColumn();$pages=max(1,(int)ceil($total/6));$page=min($page,$pages);
-        $raw=Db::run($db,'SELECT j.id,j.status,j.attempts,j.due_at,j.started_at,j.completed_at,j.external_id,j.reason,j.ciphertext,s.item_id,s.item_version,r.payload AS original'.$join.' LEFT JOIN khn_press_revisions r ON r.club_id=s.club_id AND r.item_id=s.item_id AND r.version=s.item_version WHERE '.$where.' ORDER BY j.due_at DESC,j.id DESC LIMIT 6 OFFSET '.(($page-1)*6),$args)->fetchAll(PDO::FETCH_ASSOC);
+        $offset=($page-1)*6;
+        $columns='j.id,j.status,j.attempts,j.due_at,j.started_at,j.completed_at,j.external_id,j.reason,j.ciphertext,s.item_id,s.item_version,r.payload AS original';
+        $revision=' LEFT JOIN khn_press_revisions r ON r.club_id=s.club_id AND r.item_id=s.item_id AND r.version=s.item_version';
+        $order=' ORDER BY j.due_at DESC,j.id DESC';
+        if($item==='' && $state==='all' && $total>40){
+            // Sort only the keys covered by the due index. A job must have a
+            // matching source before it can consume one of the six places.
+            $sql="SELECT $columns FROM (
+                    SELECT /*+ INDEX(j PRIMARY, delivery_club_due) */ j.club_id,j.id,j.due_at
+                    $join WHERE $where $order LIMIT 6 OFFSET $offset
+                ) visible
+                JOIN native_delivery_jobs j ON j.id=visible.id AND j.club_id=visible.club_id
+                JOIN native_delivery_sources s ON s.job_id=j.id AND s.club_id=j.club_id
+                $revision ORDER BY visible.due_at DESC,visible.id DESC";
+        }else{
+            $sql="SELECT $columns$join$revision WHERE $where$order LIMIT 6 OFFSET $offset";
+        }
+        $raw=Db::run($db,$sql,$args)->fetchAll(PDO::FETCH_ASSOC);
         $rows=[];
         foreach($raw as$row){
             $payload=$box->open('job:'.$club.':'.$row['id'],$row['ciphertext']);

@@ -157,7 +157,7 @@ trait DuesReview
                     $where[]='t.id NOT IN ('.implode(',',array_fill(0,count($deposits),'?')).')';
                     $args=array_merge($args,array_keys($deposits));
                 }
-                [$consumed,$fundingArgs]=PaymentFunding::catalogueConsumption($this->db,$club);
+                [$consumed,$fundingArgs]=PaymentFunding::duesConsumption($this->db,$club);
                 $args=[...$fundingArgs,...$args];
                 $sql='SELECT t.id,t.version,t.account_id,t.booked_on,t.cents,t.counterparty,t.description,a.name account_name,a.kind account_kind,'
                     .$consumed.' AS allocated_cents FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id WHERE '

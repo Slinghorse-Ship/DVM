@@ -104,6 +104,14 @@ check($batchJournal['count']===1001&&$batchJournal['signed_total_cents']===1001&
     &&!array_filter($batchJournal['rows'],fn($row)=>$row['description']!==$row['transaction_id']
         ||$row['position_id']!==$row['transaction_id'].':1'||$row['signed_cents']!==1),
     'journal preserves every cent and position across the 1000 receipt batch boundary');
+// The first instalment is outside both the year and the selected account.
+$cross=$entry('income','0.02','2025-12-31','Jahreswechsel',[$position('Vorjahr','0.01'),$position('Restcent','0.01')]);
+$allocate($move('0.01','2025-12-31','income',$cash),$cross,'0.01');
+$allocate($move('0.01','2026-07-01','income',$bank),$cross,'0.01');
+$end=(new FinanceReports($db,'reader'))->journal(['from'=>'2026-07-01','to'=>'2026-07-01','account'=>$bank]);
+check($end['signed_total_cents']===1&&$end['count']===1&&$end['rows'][0]['entry_id']===$cross
+    &&$end['rows'][0]['description']==='Restcent'&&$end['rows'][0]['account_id']===$bank,
+    'journal includes earlier payment on another account when distributing the last cent');
 $db->exec("UPDATE actors SET active=0 WHERE id='finance'");denied(fn()=>$report->journal($january),'revoked actor cannot reuse a report service');
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&!(\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db)[0]??false),'synthetic fixture integrity preserved');
 echo "$checks finance report checks passed\n";

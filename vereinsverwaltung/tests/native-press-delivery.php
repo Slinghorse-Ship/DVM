@@ -29,6 +29,31 @@ $jobs=$service->queue($scheduled['id'],3,gmdate('Y-m-d H:i:s',time()-10));
 $check(count($jobs)===2&&count(array_unique($jobs))===2,'each selected own contact gets one distinct private delivery');
 $sources=Db::run($db,'SELECT * FROM native_delivery_sources WHERE club_id=? ORDER BY job_id',[$club])->fetchAll();
 $check(count($sources)===2&&array_unique(array_column($sources,'module'))===['press']&&array_unique(array_column($sources,'item_version'))===[3],'every actual delivery binds its exact press source and scheduled revision');
+// Older unbound jobs must not consume a page slot, even ahead of a large tied batch.
+$db->beginTransaction();
+try{
+    $historyIds=[];
+    $sample=Db::run($db,'SELECT ciphertext FROM native_delivery_jobs WHERE club_id=? AND id=?',[$club,$jobs[0]])->fetchColumn();
+    $snapshot=$box->open('job:'.$club.':'.$jobs[0],$sample);
+    for($i=0;$i<43;++$i){
+        $jobId=bin2hex(random_bytes(16));
+        $due=$i===0?'2099-12-31 00:00:00':'2099-12-30 00:00:00';
+        Db::run($db,"INSERT INTO native_delivery_jobs(id,club_id,dedupe,kind,actor_id,authority,capability,due_at,status,ciphertext)
+            VALUES(?,?,?,'press','admin','native','publish',?,'pending',?)",
+            [$jobId,$club,hash('sha256',$jobId),$due,$box->seal('job:'.$club.':'.$jobId,$snapshot)]);
+        if($i===0)continue;
+        Db::run($db,"INSERT INTO native_delivery_sources(job_id,club_id,module,item_id,item_version) VALUES(?,?,'press',?,3)",[$jobId,$club,$scheduled['id']]);
+        $historyIds[]=$jobId;
+    }
+    rsort($historyIds,SORT_STRING);
+    for($pageNumber=1;$pageNumber<=7;++$pageNumber){
+        $part=Kulturhus\Native\Communication\PressDeliveryCatalogue::page($db,$access,$box,['press_page'=>$pageNumber]);
+        $check($part['total']===44 && $part['pages']===8 && array_column($part['rows'],'id')===array_slice($historyIds,($pageNumber-1)*6,6)
+            && array_unique(array_column($part['rows'],'title'))===['Original human press subject'],'scoped tied press originals page '.$pageNumber);
+    }
+    $lastPart=Kulturhus\Native\Communication\PressDeliveryCatalogue::page($db,$access,$box,['press_job'=>$jobs[1]]);
+    $check($lastPart['page']===8 && count($lastPart['rows'])===2 && !array_diff($jobs,array_column($lastPart['rows'],'id')),'focus retains the two original jobs after the tied batch');
+}finally{$db->rollBack();}
 $messageRow=Db::run($db,'SELECT * FROM native_press_messages WHERE club_id=?',[$club])->fetch();
 $check((int)Db::run($db,'SELECT COUNT(*) FROM native_press_messages WHERE club_id=?',[$club])->fetchColumn()===1&&!str_contains($messageRow['ciphertext'],'Eigenständig'),'one encrypted original message is shared by the entire audience');
 $check($service->queue($scheduled['id'],3,gmdate('Y-m-d H:i:s',time()-10))===$jobs&&Db::run($db,'SELECT * FROM native_press_messages WHERE club_id=?',[$club])->fetch()===$messageRow,'repeated acknowledged or lost-response enqueue preserves exact original ciphertext and jobs');

@@ -47,6 +47,13 @@ final class InvoiceInboxSource
             if(count($parts)!==2||!self::identity($parts[0])||!self::version($parts[1]))throw new DomainException('Die vollständige ursprüngliche Ausgabe mit ihrer Version auswählen.',422);
         }
     }
+    /** Only inbox navigation fields may survive a successful payment action. */
+    public static function listContext(array $query):?array
+    {
+        $filter=$query['status']??'open';$term=$query['inbox_q']??'';$year=$query['inbox_year']??'';$page=$query['inbox_page']??'1';
+        if(!is_string($filter)||!in_array($filter,['open','assigned','archived'],true)||!is_string($term)||!mb_check_encoding($term,'UTF-8')||mb_strlen($term)>150||preg_match('/[\x00-\x1f\x7f]/',$term)||!is_string($year)||($year!==''&&!preg_match('/\A[0-9]{4}\z/D',$year))||!is_string($page)||!preg_match('/\A[1-9][0-9]{0,5}\z/D',$page))return null;
+        return ['status'=>$filter,'inbox_q'=>$term,'inbox_year'=>$year,'inbox_page'=>$page];
+    }
     public static function prepare(PDO $db,string $actor,array $query,array $post,string $method):array
     {
         $state=['state'=>'invalid','message'=>'','status'=>422,'id'=>'','selected'=>null,'catalogue'=>null,'filter'=>'open','raw'=>[],
@@ -65,9 +72,9 @@ final class InvoiceInboxSource
             if(!(new Finance($db,$actor))->canRead())throw new DomainException('Für den Rechnungseingang ist aktueller Finanzzugriff erforderlich.',403);
             if($method==='POST')self::command($query,$post);
             if(array_intersect(['assign_mode','assign_q','assign_page','assign_expense','assign_read'],array_keys($query))&&!array_key_exists('inbox_doc',$query))throw new DomainException('Die vollständige ursprüngliche Rechnungskennung prüfen.',422);
-            $filter=$query['status']??'open';$term=$query['inbox_q']??'';$year=$query['inbox_year']??'';$page=$query['inbox_page']??'1';
-            if(!is_string($filter)||!in_array($filter,['open','assigned','archived'],true)||!is_string($term)||!mb_check_encoding($term,'UTF-8')||mb_strlen($term)>150||preg_match('/[\x00-\x1f\x7f]/',$term)||!is_string($year)||($year!==''&&!preg_match('/\A[0-9]{4}\z/D',$year))||!is_string($page)||!preg_match('/\A[1-9][0-9]{0,5}\z/D',$page))throw new DomainException('Rechnungssuche, Jahr, Stand und Seite vollständig prüfen.',422);
-            $state['filter']=$filter;$state['list_route']+=['status'=>$filter,'inbox_q'=>$term,'inbox_year'=>$year,'inbox_page'=>$page];$state['list_keeps_filters']=true;
+            $context=self::listContext($query);
+            if($context===null)throw new DomainException('Rechnungssuche, Jahr, Stand und Seite vollständig prüfen.',422);
+            $state['filter']=$context['status'];$state['list_route']+=$context;$state['list_keeps_filters']=true;
             if($state['retry']!==null)$state['retry']+=$state['list_route'];
             if(array_key_exists('inbox_doc',$query)&&!self::identity($query['inbox_doc']))throw new DomainException('Die vollständige ursprüngliche Rechnungskennung prüfen.',422);
             $own=!$db->inTransaction();if($own)$db->exec('START TRANSACTION READ ONLY');
@@ -75,7 +82,7 @@ final class InvoiceInboxSource
                 $state['id']=$query['inbox_doc'];$state['selected']=(new InvoiceInbox($db,$actor))->document($state['id']);if($method==='POST'&&in_array($post['action']??null,['invoice-payment-report','invoice-payment-withdraw','invoice-payment-allocate'],true)&&!in_array($post['entry_id']??null,array_column($state['selected']['entry_links'],'source_id'),true))throw new DomainException('Der ursprüngliche Beleg passt nicht zu dieser Originalrechnung.',409);$state['state']='selected';
             }else{
                 $state['catalogue']=(new InvoiceIntakeCatalogue($db,$actor))->page($query);
-                if($state['catalogue']['page']!==(int)$page){unset($state['list_route']['inbox_page']);throw new DomainException('Die ursprünglich angeforderte Rechnungsseite ist nicht mehr verfügbar. Die Liste ausdrücklich neu öffnen.',422);}
+                if($state['catalogue']['page']!==(int)$context['inbox_page']){unset($state['list_route']['inbox_page']);throw new DomainException('Die ursprünglich angeforderte Rechnungsseite ist nicht mehr verfügbar. Die Liste ausdrücklich neu öffnen.',422);}
                 $state['state']='list';
             }
             if($own)$db->commit();$state['status']=200;return$state;

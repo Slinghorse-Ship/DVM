@@ -72,6 +72,48 @@ final class Journal
         return $r['reversal']||$r['reversed_on']?'reversal':($r['remaining_cents']===0?'assigned':($r['allocated_cents']>0?'partial':'open'));
     }
 
+    public const FILTERS=['account','bank_q','assignment','bank_from','bank_to','bank_amount','bank_direction'];
+
+    // Each payment can link to several receipts. Keep the URL self-contained
+    // without repeating an encoded return_journal[...] around every field.
+    public static function receiptContext(array $filters,int $year,string $mode,int $page):array
+    {
+        $context=['return_journal'=>$mode,'jr_year'=>$year];
+        foreach(self::FILTERS as $key){
+            if(isset($filters[$key]))$context['jr_'.$key]=$filters[$key];
+        }
+        if($page>1)$context['jr_bank_page']=$page;
+        return $context;
+    }
+
+    /** Navigation only. The report authorises the year and checks the filters against its own accounts. */
+    public static function receiptReturn(array $query):?array
+    {
+        // Old bookmarks carry a nested array. Never mix the two formats.
+        $source=$query['return_journal']??null;
+        if(is_string($source)){
+            $source=['journal'=>$source];
+            foreach(['year',...self::FILTERS,'bank_page'] as $key){
+                if(isset($query['jr_'.$key]))$source[$key]=$query['jr_'.$key];
+            }
+        }
+        if(!is_array($source)||!isset($source['year'])||!in_array($source['journal']??null,['submitted','current'],true))return null;
+        try{
+            $route=Books::OFFICE+['treasury'=>'1','year'=>Page::year($source),'journal'=>$source['journal']];
+            foreach(self::FILTERS as $key){
+                if(!array_key_exists($key,$source))continue;
+                $value=Report::text($source,$key,150);
+                if($value!=='')$route[$key]=$value;
+            }
+            if(isset($source['bank_page'])){
+                $number=Report::text($source,'bank_page',10);
+                if(!preg_match('/^[1-9][0-9]*$/D',$number))return null;
+                $route['bank_page']=$number;
+            }
+            return $route;
+        }catch(DomainException){return null;}
+    }
+
     public static function filter(array $rows,array $accounts,int $year,array $query):array
     {
         $account=Report::text($query,'account',128);

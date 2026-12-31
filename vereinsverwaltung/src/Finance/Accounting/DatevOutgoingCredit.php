@@ -3,16 +3,19 @@ namespace Kulturhus\Verein;
 
 use DomainException;
 use PDO;
+use Kulturhus\Verein\Infrastructure\Database\PreparedQueries;
 
 /** Read-only projection of an issued sales credit: money out, but revenue/output VAT correction. */
 final class DatevOutgoingCredit
 {
     private string $club;
+    private \Closure $creditByEntry;
     private array $cache=[];
     private array $catalogs=[];
     public function __construct(private PDO $db,private string $actor)
     {
         $a=Permissions::actor($db,$actor);if(!in_array($a['finance_access'],['read','write'],true))throw new DomainException('Finanzberechtigung erforderlich.');$this->club=$a['club_id'];
+        $this->creditByEntry=PreparedQueries::firstReader($db,"SELECT * FROM outgoing_invoices WHERE club_id=? AND entry_id=? AND kind='credit'");
     }
     private function q(string $sql,array $args=[]):\PDOStatement{return DocumentCatalog::query($this->db,$sql,$args);}
     private static function data(string $json):array
@@ -24,7 +27,7 @@ final class DatevOutgoingCredit
     private function context(string $entry):?array
     {
         if(array_key_exists($entry,$this->cache))return $this->cache[$entry];
-        $credit=$this->q("SELECT * FROM outgoing_invoices WHERE club_id=? AND entry_id=? AND kind='credit'",[$this->club,$entry])->fetch();
+        $credit=($this->creditByEntry)([$this->club,$entry]);
         if(!$credit)return $this->cache[$entry]=null;
         $parent=$this->q('SELECT * FROM outgoing_invoices WHERE club_id=? AND id=?',[$this->club,$credit['parent_id']])->fetch();
         $positions=$this->q('SELECT * FROM accounting_positions WHERE club_id=? AND entry_id=? ORDER BY ordinal',[$this->club,$entry])->fetchAll();

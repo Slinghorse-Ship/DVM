@@ -27,7 +27,10 @@ try{
   $data=$_POST['data']??[];if(!is_array($data))throw new DomainException('Formularangaben prüfen.');
   switch(input($_POST,'action')){
    case 'donation-collection-preview':$collectionPreview=$collectionService->build($data);break;
-   case 'donation-collection-cancel':$collectionService->cancel(input($_POST,'receipt_id'),input($_POST,'reason'));$_SESSION['notice']='Sammelbestätigung begründet storniert. Bereits ausgegebene Exemplare gesondert zurückrufen.';redirectTo(['view'=>'finance','tab'=>'donation-collections']);break;
+   case 'donation-collection-cancel':
+    $collectionService->cancel(input($_POST,'receipt_id'),input($_POST,'reason'));
+    $_SESSION['notice']='Sammelbestätigung begründet storniert. Bereits ausgegebene Exemplare gesondert zurückrufen.';
+    redirectTo(\Kulturhus\Verein\Web\DonationCollectionState::afterCancellation($_GET));
    case 'donation-collection-issue':$doc=$collectionService->issue($data,input($_POST,'request_key'),input($_POST,'preview_hash'));redirectTo(['view'=>'documents','doc'=>$doc]);break;
    case 'donation-waiver-save':$waiverService->save($data,input($_POST,'request_key'));$_SESSION['notice']='Aufwandsverzicht mit Nachweisen erfasst. Keine Zahlung und keine Bescheinigung erzeugt.';redirectTo(['view'=>'finance','tab'=>'donation-collections','contact'=>$data['contact_id']??'']);break;
    case 'donation-waiver-cancel':$waiverService->cancel(input($_POST,'id'),(int)input($_POST,'version'),input($_POST,'reason'));$_SESSION['notice']='Aufwandsverzicht begründet storniert.';redirectTo(['view'=>'finance','tab'=>'donation-collections']);break;

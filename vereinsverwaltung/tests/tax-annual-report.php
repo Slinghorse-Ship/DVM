@@ -134,6 +134,15 @@ check(count($olderAccount)>=1&&array_sum(array_column($olderAccount,'income_cent
 $olderRow=array_values(array_filter($olderCatalog['rows'],fn($r)=>$r['entry_id']===$old))[0];
 check($olderRow['catalog_year']===2025&&$olderRow['income_cents']===253&&$olderCatalog['totals']===$current['totals'],'changing fixture catalog grouping preserves legacy row cents and overall reconciliation');
 $db->prepare('UPDATE accounting_positions SET catalog_year=2026 WHERE entry_id=?')->execute([$old]);
+$keyed=$entry('income','11.90','2025-12-31','Jahresende',[$p('Erlöse zum Jahresende','11.90','4','42000','19')+['booking_key'=>'101']]);
+$pay($keyed,'2026-01-04');
+$original=$f->positions('entry',$keyed)[0];
+$recorded=array_values(array_filter($report->build(2026)['rows'],fn($r)=>$r['entry_id']===$keyed));
+check(count($recorded)===1&&$recorded[0]['payment_date']==='2026-01-04'&&$recorded[0]['signed_cents']===1190
+    &&$recorded[0]['account_code']==='42000'&&$recorded[0]['account_name']===$original['account_name']
+    &&$recorded[0]['catalog_year']===2025&&$recorded[0]['booking_key']==='101'&&$recorded[0]['tax_rate']===19
+    &&$recorded[0]['description']==='Erlöse zum Jahresende'&&$recorded[0]['position_ordinal']===1,'annual journal keeps prior-year tax and position facts');
+check($original['booking_key_snapshot']!==''&&$f->positions('entry',$keyed)[0]===$original,'annual journal preserves original booking key snapshot');
 $db->exec("UPDATE actors SET active=0 WHERE id='finance'");
 denied(fn()=>$report->build(2026),'reused report rechecks actor revocation');
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&!(\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db)[0]??false),'synthetic fixture integrity maintained');

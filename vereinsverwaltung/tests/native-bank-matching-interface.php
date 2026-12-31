@@ -76,6 +76,20 @@ $check($original!==null&&$view->evaluate('string(.//input[@name="entry_id"]/@val
 $check($view->evaluate('string(//section[contains(@class,"transaction-summary")]/h2)')==='0'&&str_contains($view->evaluate('string(//*[@data-finance-match-original])'),'Original selected receipt <&> ä🙂'),'actual English matching interface preserves literal-zero bank name and whole original Unicode receipt wording');
 $check($view->evaluate('string(.//button[1]/@name)',$original)==='match_move'&&$view->query('//*[@name="match_q" and @form="finance-match-original-form"]')->length===1,'actual retained original form defaults Enter to pure source search and associates no-script search with the complete original input');
 $view=$render(['transaction'=>$uiSource,'match_q'=>'another page','match_draft'=>$uiNonce],[],$uiSession);$check($view->evaluate('string(//form[@data-finance-match-form]//input[@name="request_key"]/@value)')===$uiPost['request_key']&&ownOriginalDatabaseHash($db,$tables)===$before,'actual GET search restores the original personal source and retry key while every complete business row remains unchanged');
+$check(!$view->query('//*[@data-receipt-search-reset]')->length&&!$view->query('//*[@id="open-receipts"]//details[@class="matching-create" and @open]')->length,
+    'a filtered miss keeps the retained draft search controls without a link that drops edits');
+$miss=$render(['transaction'=>$uiSource,'match_q'=>'absent-needle','match_page'=>'2','bank_q'=>'Origin','own_page'=>'3','unexpected'=>'ignore'],[],$uiSession);
+$reset=$miss->evaluate('string(//*[@data-receipt-search-reset]/@href)');
+parse_str((string)parse_url($reset,PHP_URL_QUERY),$back);
+$check(str_contains($miss->evaluate('string(//*[@id="open-receipts"])'),'No open receipts match this search.')
+    &&!$miss->query('//*[@id="open-receipts"]//details[@class="matching-create" and @open]')->length,'a filtered miss does not suggest a missing receipt');
+$check(($back['transaction']??null)===$uiSource&&($back['bank_q']??null)==='Origin'&&($back['own_page']??null)==='3'
+    &&!array_intersect(['match_q','match_page','unexpected'],array_keys($back))&&parse_url($reset,PHP_URL_FRAGMENT)==='open-receipts',
+    'clear only the receipt filter and its page within the same transaction');
+$badSearch=$render(['transaction'=>$uiSource,'match_q'=>['invalid']],[],$uiSession);
+$check($badSearch->query('//*[@id="open-receipts"]//*[@role="alert"]')->length===1
+    &&!$badSearch->query('//*[@data-receipt-search-reset] | //*[@id="open-receipts"]//details[@class="matching-create" and @open]')->length,
+    'a rejected lookup is not an empty catalogue');
 $paidOther=$money($bank,'income','100','Actual independent receipt payment');$f->allocate($paidOther,1,$uiEntry,1,'100',$key());$before=ownOriginalDatabaseHash($db,$tables);$view=$render(['transaction'=>$uiSource,'match_q'=>'not in this receipt search','match_draft'=>$uiNonce],[],$uiSession);
 $check($view->evaluate('string(//form[@data-finance-match-form]//input[@name="entry_id"]/@value)')===$uiEntry&&$view->evaluate('string(//form[@data-finance-match-form]//input[@name="entry_version"]/@value)')==='1'&&$f->entry($uiEntry)['payment_state']==='paid'&&ownOriginalDatabaseHash($db,$tables)===$before,'a concurrently paid original remains visible with its originally submitted stale version instead of silently choosing a different unpaid receipt');
 $deny(fn()=>$f->allocate($uiSource,1,$uiEntry,1,'17,03',$uiPost['request_key']),'concurrently paid old selection still cannot allocate another payment');
@@ -105,4 +119,31 @@ $check($transferView->query('//*[@id="own-movement"]//details[@open]//input[@nam
     && $transferView->query('//*[@data-partial-return-workspace]')->length===0,
     'requesting an internal transfer leaves the partial return catalogue closed');
 if(getenv('DVM_BANK_MATCHING_BROWSER')==='1')require __DIR__.'/support/bank-matching-browser-fixture.php';
+$manualId=$f->createEntry(['kind'=>'income','category'=>'general','amount'=>'9','description'=>'Concurrent payment','document_date'=>'2021-06-01','due_date'=>'2021-06-01'],$key());
+$f->recordPayment($manualId,1,$bank,'2021-06-02','2.50');
+$before=ownOriginalDatabaseHash($db,$tables);
+$deny(fn()=>$f->recordPayment($manualId,1,$cash,'2021-06-03','3.50'),'stale manual payment refused after a partial payment');
+$manualView=static function(string $version)use($db,$f,$manualId,$cash,$uiSession,$nativeAccess):DOMXPath{
+    $saved=[$_GET,$_POST,$_SESSION??[]];$_SESSION=$uiSession;$finance=$f;$r=$f->entry($manualId);
+    $_GET=['view'=>'finance','tab'=>'receipts','entry'=>$manualId,'manual_payment'=>'1','q'=>'Concurrent','page'=>'2','unexpected'=>'ignored'];
+    $_POST=['action'=>'record-payment','id'=>$manualId,'version'=>$version,'amount'=>'3,50','paid_on'=>'2021-06-03','account'=>$cash,'new_movement'=>'1'];
+    ob_start();
+    try{require dirname(__DIR__).'/views/Finance/Accounting/entry-payments.php';$html=ob_get_clean();}
+    catch(Throwable $failure){ob_end_clean();throw $failure;}
+    finally{[$_GET,$_POST,$_SESSION]=$saved;}
+    $dom=new DOMDocument();$dom->loadHTML('<meta charset="utf-8">'.$html,LIBXML_NOERROR|LIBXML_NOWARNING);return new DOMXPath($dom);
+};
+$old=$manualView('1');
+$reload=$old->query('//form[@method="get" and @action="#manual-payment" and .//*[@data-payment-reload]]')->item(0);
+$summary=$old->evaluate('string(//*[@id="manual-payment"]//*[@role="alert"])');
+$check($reload&&!$old->query('//*[@id="manual-payment"]//*[@name="new_movement"]')->length
+    &&str_contains($summary,'The receipt has changed')&&str_contains($summary,'6,50')&&str_contains($summary,'3,50')
+    &&str_contains($summary,'Original cash')&&str_contains($summary,'03.06.2021'),'stale manual input becomes a read-only comparison with current balance');
+$fields=[];foreach($old->query('.//input',$reload)as $input)$fields[$input->getAttribute('name')]=$input->getAttribute('value');
+ksort($fields);
+$check($fields===['entry'=>$manualId,'manual_payment'=>'1','page'=>'2','q'=>'Concurrent','tab'=>'receipts','view'=>'finance'],
+    'reload keeps only the receipt and filter context without posting a payment');
+$current=$manualView('2');
+$check(!$current->query('//*[@data-payment-reload]')->length&&$current->query('//*[@id="manual-payment"]//input[@name="amount" and @value="3,50"]')->length===1
+    &&ownOriginalDatabaseHash($db,$tables)===$before,'current manual input stays editable without writing any record');
 echo json_encode(['suite'=>'native-bank-matching-interface','checks'=>$n,'external_actions'=>0],JSON_THROW_ON_ERROR)."\n";

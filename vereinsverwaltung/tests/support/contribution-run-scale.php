@@ -107,6 +107,7 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
             $before=$counter();
             $run=$requests->accept($input,$configuredKey,$configured['hash'],true);
             $reads=$counter()-$before;
+            $configuredReads=$reads;
             $check($reads>0&&$reads<=333&&$run['result']['created']===12&&$run['result']['queued']===12
                 &&!$run['result']['errors'],'twelve configured annual invoices reuse locked settings within 333 selects');
             $check($reads<=321,'configured annual approval reads ledger and invoices within 321 selects');
@@ -172,6 +173,14 @@ function ownContributionScale(PDO $db,callable $check,string $club,string $actor
         $check($selects>0&&$selects<=356,'annual approval including family, proofs and queue stays within 356 selects');
         $check($selects<=345,'annual approval combines single payer checks within 345 selects');
         $check($selects<=333,'annual approval with default settings reads ledger and invoices within 333 selects');
+        $check($selects<=$configuredReads+12,'default paper and text need at most one fresh settings read per invoice beyond the configured run');
+        $editor->beginTransaction();
+        try{
+            $busy=false;
+            try{$editor->prepare('SELECT id FROM finance_accounts WHERE club_id=? AND id=? FOR UPDATE NOWAIT')->execute([$club,$accountId]);}
+            catch(PDOException $e){if((int)$e->errorInfo[1]!==3572)throw $e;$busy=true;}
+            $check($busy,'default paper and text retain the reviewed account lock through the final invoice');
+        }finally{$editor->rollBack();}
         $check($accepted['review']['hash']===$review['hash']&&$accepted['review']['source']['rates']===$review['source']['rates'],
             'acceptance retains original rate order payloads and review hash');
         $kinds=['family'=>0,'single'=>0];
@@ -344,6 +353,19 @@ function ownContributionProofs(PDO $db,callable $check,string $club,string $acto
         }
         $check($exact,'bulk verification preserves every original invoice revision and digest');
         $first=$service->currentOriginal($ids[0])['file'];
+        // Synthetic history inside this rollback only. A later unrelated
+        // action must not hide the most recent trash decision.
+        $history=$db->prepare('INSERT INTO document_history(club_id,document_id,actor_id,action,version,happened_at,details)
+            VALUES(?,?,?,?,?,UTC_TIMESTAMP(),?)');
+        $document=$proofs[$ids[0]]['invoice']['document_id'];
+        $history->execute([$club,$document,$actor,'trashed',2,'{}']);
+        $history->execute([$club,$document,$actor,'viewed',3,'{}']);
+        $blocked=false;
+        try{$service->reviewProofs($club,$ids);}
+        catch(DomainException $e){$blocked=$e->getCode()===409&&str_contains($e->getMessage(),'Papierkorb');}
+        $check($blocked,'bulk proof rejects latest trash decision even with later unrelated history');
+        $history->execute([$club,$document,$actor,'trash-restored',4,'{}']);
+        $check($service->reviewProofs($club,$ids)===$proofs,'restoring one document preserves the entire ordered proof batch');
         // Each invalid revision exists only inside this rolled-back fixture.
         $revision=(int)$first['revision'];
         $insert=$db->prepare('INSERT INTO document_files(club_id,document_id,revision,name,mime,bytes,sha256,created_at,created_by,snapshot)

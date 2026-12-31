@@ -10,30 +10,57 @@ use DomainException;
 final class Evidence
 {
     private array $args;
-    private string $selection;
+    private ?string $selection=null;
 
     public function __construct(private PDO $db,private string $club,int $year)
     {
         $this->args=[$club,"$year-01-01",($year+1).'-01-01'];
-        $links=PaymentFunding::movementRows($db,annualJournal:true);
-        // A prior-year invoice may be paid several times this year. Join its
-        // identity once, without rescanning every payment for each older entry.
-        $this->selection="WITH period_filter AS (SELECT ? club,? first_day,? next_day),
-            selected_payments AS (SELECT t.* FROM finance_transactions t JOIN period_filter p
-                ON t.club_id=p.club AND t.booked_on>=p.first_day AND t.booked_on<p.next_day),
-            links AS ($links),
-            linked_entries AS (SELECT DISTINCT club_id,entry_id FROM links),
-            entries AS (SELECT e.*,r.reversed_on,r.reason FROM finance_entries e JOIN period_filter p ON e.club_id=p.club
-                LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
-                LEFT JOIN linked_entries l ON l.club_id=e.club_id AND l.entry_id=e.id
-                WHERE (e.document_date>=p.first_day AND e.document_date<p.next_day)
-                    OR (r.reversed_on>=p.first_day AND r.reversed_on<p.next_day)
-                    OR l.entry_id IS NOT NULL) ";
     }
 
-    private function rows(string $sql,array $args=[]):array
+    // The same entry dates apply to lists and individual files. For one file,
+    // probe only the linked entry's movements instead of materialising the year.
+    private function buildSelection(bool $single):string
     {
-        return Db::run($this->db,$this->selection.$sql,[...$this->args,...$args])->fetchAll(PDO::FETCH_ASSOC);
+        $period="WITH period_filter AS (SELECT ? club,? first_day,? next_day),
+            selected_payments AS (SELECT t.* FROM finance_transactions t JOIN period_filter p
+                ON t.club_id=p.club AND t.booked_on>=p.first_day AND t.booked_on<p.next_day),";
+        if($single){
+            $join='';
+            $linked=$this->linkedPayment();
+        }else{
+            $links=PaymentFunding::movementRows($this->db,annualJournal:true);
+            $period.=" links AS ($links), linked_entries AS (SELECT DISTINCT club_id,entry_id FROM links),";
+            $join='LEFT JOIN linked_entries l ON l.club_id=e.club_id AND l.entry_id=e.id';
+            $linked='l.entry_id IS NOT NULL';
+        }
+        return "$period
+            entries AS (SELECT e.*,r.reversed_on,r.reason FROM finance_entries e JOIN period_filter p ON e.club_id=p.club
+                LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id
+                $join
+                WHERE (e.document_date>=p.first_day AND e.document_date<p.next_day)
+                    OR (r.reversed_on>=p.first_day AND r.reversed_on<p.next_day)
+                    OR $linked) ";
+    }
+
+    private function linkedPayment():string
+    {
+        // Match movementRows' COALESCE(t.reversal_of,t.id) with two keyed
+        // probes. Both the original and its reversal can qualify independently.
+        $movement=static fn(string $id):string=>"(EXISTS(SELECT 1 FROM selected_payments t
+                WHERE t.club_id=e.club_id AND t.id=$id AND t.reversal_of IS NULL)
+            OR EXISTS(SELECT 1 FROM selected_payments t WHERE t.club_id=e.club_id AND t.reversal_of=$id))";
+        $direct="EXISTS(SELECT /*+ JOIN_INDEX(a allocations_entry) */ 1 FROM finance_allocations a
+            WHERE a.club_id=e.club_id AND a.entry_id=e.id AND a.voided_at IS NULL AND ".$movement('a.transaction_id').')';
+        if(!PaymentFunding::available($this->db))return $direct;
+        return $direct." OR EXISTS(SELECT /*+ JOIN_INDEX(i partial_return_entry) */ 1 FROM finance_partial_return_items i
+            JOIN finance_partial_returns r ON r.club_id=i.club_id AND r.id=i.return_id
+            WHERE i.club_id=e.club_id AND i.entry_id=e.id AND r.voided_at IS NULL AND ".$movement('r.counter_id').')';
+    }
+
+    private function rows(string $sql,array $args=[],bool $single=false):array
+    {
+        $selection=$single?$this->buildSelection(true):$this->selection;
+        return Db::run($this->db,$selection.$sql,[...$this->args,...$args])->fetchAll(PDO::FETCH_ASSOC);
     }
 
     private function proofs(?string $key=null):array
@@ -44,7 +71,15 @@ final class Evidence
         $entries=$key===null?'(SELECT DISTINCT club_id,id FROM entries)':'entries';
         $select=$key===null?'SELECT /*+ JOIN_INDEX(l PRIMARY) */':'SELECT';
         $columns=$key===null?'d.id,d.title,d.kind,d.document_date,f.revision,f.name,f.sha256,e.id entry_id':'f.name,f.bytes,f.sha256';
+        // Keep the original collation and comparison for every key. For
+        // generated links, also probe the indexed ID and integer revision.
+        // Older IDs can contain colons, so split only at the final one.
         $filter=$key===null?'':' AND CONCAT(d.id,CHAR(58),f.revision)=?';
+        $args=$key===null?[]:[$key];
+        if($key!==null&&preg_match('/\A(.*):(-?[0-9]{1,10})\z/su',$key,$parts)){
+            $filter.=' AND d.id=? AND f.revision=?';
+            $args[]=$parts[1];$args[]=$parts[2];
+        }
         return $this->rows("$select DISTINCT $columns FROM documents d JOIN period_filter p ON d.club_id=p.club
             JOIN document_files f ON f.club_id=d.club_id AND f.document_id=d.id
             JOIN document_folders folder ON folder.club_id=d.club_id AND folder.id=d.folder_id
@@ -57,7 +92,7 @@ final class Evidence
             AND (e.id IS NOT NULL OR (d.document_date>=p.first_day AND d.document_date<p.next_day
                 AND (d.kind IN ('receipt','invoice','record') OR EXISTS(SELECT 1 FROM document_links a
                     WHERE a.club_id=d.club_id AND a.document_id=d.id AND a.source_type='account')))) $filter".($key===null?' ORDER BY d.id,f.revision':''),
-            $key===null?[]:[$key]);
+            $args,single:$key!==null);
     }
 
     public function download(string $key):array
@@ -70,6 +105,7 @@ final class Evidence
 
     public function movements(bool $full=false):array
     {
+        $this->selection??=$this->buildSelection(false);
         [$allocated,$args]=PaymentFunding::catalogueConsumption($this->db,$this->club);
         return Database::withTableCache($this->db,fn()=>$this->readMovements($full,$allocated,$args));
     }

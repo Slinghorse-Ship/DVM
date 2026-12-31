@@ -9,7 +9,9 @@ $db->exec("INSERT INTO clubs VALUES('own-list-club','Own import club'),('import-
 $f=new Finance($db,'own-list-admin');$service=new BankImport($db,'own-list-admin');$bank=$f->createAccount('Own imported bank <em>0</em>','offline','1000','2020-01-01');$other=$f->createAccount('Second own bank','offline','0','2020-01-01');
 $remote=['uid'=>'own-session','name'=>'Own original FinTS account','account_id'=>['iban'=>'DE89370400440532013000']];$mapping=$service->map('fints','PRODUCTION',$remote,$bank);
 $rows=[];for($i=0;$i<225;$i++)$rows[]=['entry_reference'=>'','transaction_amount'=>['currency'=>'EUR','amount'=>'10.00'],'credit_debit_indicator'=>'CRDT','status'=>'BOOK','booking_date'=>'2020-06-01','debtor'=>['name'=>'Own imported party '.$i],'remittance_information'=>[$i===0?'Oldest source % 0 ä🙂':'Own imported original '.$i]];
-$run=$service->fetch($mapping,'PRODUCTION',$remote,'2020-01-01','2020-12-31',$key(),static fn()=>['transactions'=>$rows]);
+// Only the first import should contain the marker. Later cases reuse $rows[0].
+$initialRows=$rows;$initialRows[0]['additional_information']='ArchiveOnly_57%';
+$run=$service->fetch($mapping,'PRODUCTION',$remote,'2020-01-01','2020-12-31',$key(),static fn()=>['transactions'=>$initialRows]);unset($initialRows);
 $record=$db->query("SELECT id FROM bank_import_records WHERE description='Oldest source % 0 ä🙂'")->fetchColumn();$candidates=[];
 for($i=0;$i<125;$i++)$candidates[]=$f->createTransaction(['account'=>$bank,'booked_on'=>'2020-06-01','direction'=>'income','amount'=>'10','counterparty'=>'Own existing party','description'=>'Own existing payment '.$i],$key());
 $query=$db->prepare('SELECT id FROM finance_transactions WHERE account_id=? ORDER BY booked_on,id');$query->execute([$bank]);$candidates=$query->fetchAll(PDO::FETCH_COLUMN);$db->prepare('UPDATE finance_transactions SET description=? WHERE id=?')->execute(['Selected old existing % 0 ä🙂',$candidates[124]]);
@@ -17,6 +19,10 @@ $check(method_exists($service,'recordsPage'),'normal FinTS import review has a c
 $page=$service->recordsPage(['account'=>$bank,'state'=>'needs_review']);$check($page['total']===225&&count($page['rows'])===20&&$page['pages']===12,'all 225 original bank rows remain reachable in bounded pages');
 $last=$service->recordsPage(['account'=>$bank,'state'=>'needs_review'],12);$check(count($last['rows'])===5,'last original page is complete beyond the old two hundred rows');
 $found=$service->recordsPage(['account'=>$bank,'q'=>'%']);$check($found['total']===1&&$found['rows'][0]['id']===$record,'literal wildcard and Unicode lookup reaches the original source');
+$payloadHit=$service->recordsPage(['state'=>'needs_review','q'=>'archiveonly_57%'],999);
+$check($payloadHit['total']===1&&$payloadHit['page']===1&&$payloadHit['counts']['needs_review']===1
+    &&array_column($payloadHit['rows'],'id')===[$record],'a literal match only in original bank JSON reaches the right row and status count');
+$check($service->recordsPage(['account'=>$other,'q'=>'ArchiveOnly_57%'])['total']===0,'an original-only hit stays within the selected account');
 $check($service->recordsPage(['account'=>$other])['total']===0,'own account scope never substitutes unrelated bank originals');
 $page=$service->candidatesPage($record);$check($page['total']===125&&count($page['rows'])===20&&$page['pages']===7,'all existing payment candidates are reachable beyond the old first 101');
 $selected=$service->candidatesPage($record,1,20,'%');$check($selected['total']===1&&$selected['rows'][0]['id']===$candidates[124],'targeted original payment search remains complete');
@@ -79,8 +85,11 @@ if(getenv('DVM_BANK_IMPORT_REVIEW_BROWSER')==='1'){
  }
  $selected=getenv('DVM_BANK_IMPORT_REVIEW_CASE');if($selected!==false&&$selected!==''){if(!isset($cases[$selected]))throw new RuntimeException('Unknown owned bank review case');$cases=[$selected=>$cases[$selected]];}
  $wholeProof=static function(string $table,string $where='')use($db):array{$columns=$db->query('SHOW COLUMNS FROM '.$table)->fetchAll(PDO::FETCH_COLUMN);$q=$db->query('SELECT SHA2(CAST(JSON_ARRAY('.implode(',',array_map(static fn($name)=>'`'.$name.'`',$columns)).') AS CHAR),256) AS proof FROM '.$table.$where.' ORDER BY 1');return $q->fetchAll(PDO::FETCH_COLUMN);};
+ $cashOrigin=$f->createAccount('Own cash return','cash','0','2020-01-01');
+ $foreignCash=(new Finance($db,'own-list-foreign'))->createAccount('Foreign cash return','cash','0','2020-01-01');
+ for($i=0;$i<41;$i++)$f->createTransaction(['account'=>$cashOrigin,'booked_on'=>'2024-04-01','direction'=>'income','amount'=>'1.00','counterparty'=>'Own cash','description'=>'Cashbook page '.$i],$key());
  $moneyBefore=$wholeProof('finance_transactions');$originalsBefore=$wholeProof('bank_import_observations');$runsBefore=$wholeProof('bank_import_runs');$originalIds=$db->query('SELECT id FROM finance_transactions')->fetchAll(PDO::FETCH_COLUMN);
- require __DIR__.'/support/free-list-interface-browser-fixture.php';$fixture=ownFreeListInterfaceBrowser($db,['bank'=>$bank,'mapping'=>$mapping,'cases'=>$cases,'old_record'=>$record]);
+ require __DIR__.'/support/free-list-interface-browser-fixture.php';$fixture=ownFreeListInterfaceBrowser($db,['bank'=>$bank,'cash_origin'=>$cashOrigin,'foreign_cash'=>$foreignCash,'mapping'=>$mapping,'cases'=>$cases,'old_record'=>$record]);
  try{
   $process=proc_open(['node',__DIR__.'/bank-import-review-browser.mjs',$fixture['input']['root'].'/fixture.json'],[0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$pipes);
   if(!is_resource($process)||proc_close($process)!==0){foreach(['front','direct'] as $app)echo substr((string)file_get_contents($fixture['input']['root'].'/'.$app.'.log'),-2000);throw new RuntimeException('Actual bank import review browser failed');}

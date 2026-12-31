@@ -68,6 +68,15 @@ ob_start();require __DIR__.'/../views/Finance/Tax/tax-review-queue.php';$html=ob
 check(str_contains($html,'&lt;script&gt;synthetic&lt;/script&gt;')&&!str_contains($html,'<script>synthetic'),'rendered descriptions are escaped');
 check(str_contains($html,'Vorgang ansehen')&&!str_contains($html,'Vorgang öffnen und korrigieren'),'read-only rendering has no write promise');
 check(str_contains($html,'name="q"')&&str_contains($html,'name="year"')&&!str_contains($html,'Erledigt markieren'),'one search and year filter without manual completion');
+check(str_contains($html,'?view=finance&amp;tab=tax&amp;tax_year=2025"'),'review returns to the same annual closing');
+foreach([[-2995,'-29.95'],[-5,'-0.05'],[-100,'-1.00'],[0,'0.00'],[105,'1.05']]as[$signed,$expected]){
+    ob_start();$renderReviewRow(['cents'=>$signed]+$reviewRows[0],false);$card=ob_get_clean();
+    check(str_contains($card,' · '.$expected.' EUR</p>'),'review preserves signed cents '.$signed);
+}
+$_GET=['tax_year'=>'2024','year'=>'2022','q'=>'discard'];$_POST=[];$_SERVER['REQUEST_METHOD']='GET';
+ob_start();require __DIR__.'/../views/Finance/Tax/tax-start.php';$landing=ob_get_clean();
+check(str_contains($landing,'?view=finance&amp;tab=tax&amp;tax_review=1&amp;year=2024"'),'annual closing passes only the selected year to follow-up work');
+check(str_contains($landing,'?view=finance&amp;tab=tax&amp;tax_entries=1"'),'all-years receipt list remains unfiltered');
 if(getenv('KULTURHUS_TAX_QUEUE_RENDER'))file_put_contents(getenv('KULTURHUS_TAX_QUEUE_RENDER'),$html);
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&!\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db),'integrity and foreign keys intact');
 echo "$checks checks passed\n";

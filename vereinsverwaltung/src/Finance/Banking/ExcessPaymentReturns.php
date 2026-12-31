@@ -173,9 +173,37 @@ trait ExcessPaymentReturns
     }
     public function excessReturnHistory(string $transaction,mixed $page=1):array
     {
-        $page=self::cataloguePage($page);return $this->bankCatalogueRead(function()use($transaction,$page):array{
-            $a=$this->actor();$this->transactionDetail($transaction);if(!self::excessReturnsAvailable($this->db))return ['rows'=>[],'total'=>0,'pages'=>1,'page'=>1,'size'=>20,'available'=>false];$q=$this->db->prepare('SELECT COUNT(*) FROM finance_excess_returns WHERE club_id=? AND (source_id=? OR returned_id=?)');$q->execute([$a['club_id'],$transaction,$transaction]);$total=(int)$q->fetchColumn();$size=20;$pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);
-            $q=$this->db->prepare('SELECT * FROM finance_excess_returns WHERE club_id=? AND (source_id=? OR returned_id=?) ORDER BY created_at,id LIMIT '.$size.' OFFSET '.(($page-1)*$size));$q->execute([$a['club_id'],$transaction,$transaction]);$rows=[];foreach($q as $row)$rows[]=$this->checkedExcessOriginal($row);return compact('rows','total','pages','page','size');
+        $page=self::cataloguePage($page);
+        $indexed=!$this->db->inTransaction()||($this->db instanceof MySqlDatabaseConnection&&$this->db->pageRead()!==null);
+        return $this->bankCatalogueRead(function()use($transaction,$page,$indexed):array{
+            $a=$this->actor();
+            $this->transactionDetail($transaction);
+            if(!self::excessReturnsAvailable($this->db))return ['rows'=>[],'total'=>0,'pages'=>1,'page'=>1,'size'=>20,'available'=>false];
+
+            if($indexed){
+                // The OR can scan every original in the club twice. Look up both
+                // legs by their covering keys, keeping released links and one
+                // result per relation. Each statement still reads its own set.
+                $matches=' FROM (
+                    SELECT /*+ JOIN_INDEX(s excess_return_source) */ s.club_id,s.id FROM finance_excess_returns s WHERE s.club_id=? AND s.source_id=?
+                    UNION DISTINCT
+                    SELECT /*+ JOIN_INDEX(r excess_return_counter) */ r.club_id,r.id FROM finance_excess_returns r WHERE r.club_id=? AND r.returned_id=?
+                ) m';
+                $records=$matches.' STRAIGHT_JOIN finance_excess_returns x ON x.club_id=m.club_id AND x.id=m.id';
+                $args=[$a['club_id'],$transaction,$a['club_id'],$transaction];
+            }else{
+                // Preserve the original access path in caller-owned transactions.
+                $records=$matches=' FROM finance_excess_returns x WHERE x.club_id=? AND (x.source_id=? OR x.returned_id=?)';
+                $args=[$a['club_id'],$transaction,$transaction];
+            }
+            $q=$this->db->prepare('SELECT COUNT(*)'.$matches);
+            $q->execute($args);
+            $total=(int)$q->fetchColumn();$size=20;$pages=max(1,(int)ceil($total/$size));$page=min($page,$pages);
+            $q=$this->db->prepare('SELECT x.*'.$records.' ORDER BY x.created_at,x.id LIMIT '.$size.' OFFSET '.(($page-1)*$size));
+            $q->execute($args);
+            $rows=[];
+            foreach($q as $row)$rows[]=$this->checkedExcessOriginal($row);
+            return compact('rows','total','pages','page','size');
         });
     }
     /** Whole active financial evidence for a journal source; ordinary history remains paged. */

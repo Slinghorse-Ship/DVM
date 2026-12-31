@@ -8,7 +8,14 @@ function scalarFields(array $data,array $keys):array{$out=[];foreach($keys as $k
 require_once dirname(__DIR__, 1).'/Communication/EditorialModules.php';
 function url(array $params=[]):string{$params=\Kulturhus\Verein\EditorialModules::route($params);return \Kulturhus\Verein\LocalRuntime::basePath().($params?'?'.http_build_query($params):'');}
 function redirectTo(array $params):never{if(class_exists(\Kulturhus\Verein\LiveUploads::class,false))\Kulturhus\Verein\LiveUploads::finish();header('Location: '.url($params),true,303);exit;}
-function bankListContext(array $source):array{return ['view'=>'finance','tab'=>'bank']+scalarFields($source,['account','cash_page','bank_page','bank_q','assignment','bank_from','bank_to','bank_direction','bank_amount','from','to','import_record','import_page','import_q','import_state','import_from','import_to','import_mapping','import_transaction']);}
+function bankListContext(array $source):array
+{
+    $context=['view'=>'finance','tab'=>'bank']+scalarFields($source,['account','cash_page','bank_page','bank_q','assignment','bank_from','bank_to','bank_direction','bank_amount','from','to','import_record','import_page','import_q','import_state','import_from','import_to','import_mapping','import_transaction']);
+    if((input($source,'bank_import')==='1'||isset($context['import_record']))&&preg_match('/\A[a-f0-9]{32}\z/D',input($source,'import_cash'))){
+        $context['import_cash']=$source['import_cash'];
+    }
+    return $context;
+}
 function bankTransactionContext(string $id,array $source):array{$context=bankListContext($source)+['transaction'=>$id]+scalarFields($source,['match_page','match_q','own_page','own_q','own_account','excess_page','excess_q','excess_history_page'])+\Kulturhus\Verein\Web\InvoiceReceiptReturn::fields($source);if(($source['transaction']??null)===$id)$context+=scalarFields($source,['match_draft']);return $context;}
 /** Only plain bank journal and allocation reads need no editing or upload tools.
  * Unknown parameters, special forms and submitted drafts keep the full set.
@@ -32,6 +39,22 @@ function bankReadWithoutEditors(string $view,string $tab,string $method,array $s
     return !array_diff_key($source,$fields);
 }
 function bankImportContext(array $source):array{return bankListContext($source)+['bank_import'=>'1'];}
+// Navigation only. The destination checks current access, account and period again.
+function cashbookReceiptReturn(array $source):?array
+{
+    $route=['view'=>'finance','tab'=>'bank']+scalarFields($source,['account','from','to','cash_page','bank_q']);
+    foreach(['return_cashbook','account'] as $key){
+        if(!preg_match('/\A[a-f0-9]{32}\z/D',input($source,$key)))return null;
+    }
+    $page=$route['cash_page']??'';
+    if(!preg_match('/\A[1-9][0-9]{0,6}\z/D',$page)||(int)$page>1000000)return null;
+    foreach(['from','to'] as $key){
+        $date=$route[$key]??'';
+        if(!preg_match('/\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/D',$date,$parts)
+            ||!checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1]))return null;
+    }
+    return $route['from']<=$route['to']?$route:null;
+}
 function receiptPaymentContext(string $id,array $source,bool $open=true):array{$context=['view'=>'finance','tab'=>'receipts','entry'=>$id]+($open?['payment_match'=>'1']:[])+scalarFields($source,['kind','status','from','to','q','account','direction','sort','order','per_page','page','bank_page','bank_q','assignment','bank_from','bank_to','bank_direction','bank_amount','payment_match','cash_page','match_q','match_page','match_account','candidate','import_record','import_page','import_q','import_state','import_from','import_to','import_mapping','import_transaction'])+\Kulturhus\Verein\Web\InvoiceReceiptReturn::fields($source);if(($source['entry']??null)===$id)$context+=scalarFields($source,['match_draft']);return $context;}
 function csrf():string{return '<input type="hidden" name="csrf" value="'.e($_SESSION['csrf']).'">';}
 /**

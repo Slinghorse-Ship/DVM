@@ -16,7 +16,22 @@ final class DonationReceipts
     private function q(string $sql,array $args=[]):\PDOStatement{return DocumentCatalog::query($this->db,$sql,$args);}
     public function listing(string $kind,string $source):array
     {
-        $a=$this->actor();$multi=Database::tableExists($this->db,'donation_receipt_sources');if($multi&&$kind==='money')return $this->q("SELECT r.* FROM donation_receipts r WHERE r.club_id=? AND r.kind=? AND (r.source_id=? OR EXISTS(SELECT 1 FROM donation_receipt_sources s WHERE s.club_id=r.club_id AND s.receipt_id=r.id AND s.source_type='entry' AND s.source_id=?)) ORDER BY r.issued_at DESC,r.id",[$a['club_id'],$kind,$source,$source])->fetchAll();return $this->q('SELECT * FROM donation_receipts WHERE club_id=? AND kind=? AND source_id=? ORDER BY issued_at DESC,id',[$a['club_id'],$kind,$source])->fetchAll();
+        $club=$this->actor()['club_id'];
+        $multi=Database::tableExists($this->db,'donation_receipt_sources');
+        if($multi&&$kind==='money'){
+            // Keep the original access path in caller transactions, including serializable reads.
+            if($this->db->inTransaction()){
+                return $this->q("SELECT r.* FROM donation_receipts r WHERE r.club_id=? AND r.kind=? AND (r.source_id=? OR EXISTS(SELECT 1 FROM donation_receipt_sources s WHERE s.club_id=r.club_id AND s.receipt_id=r.id AND s.source_type='entry' AND s.source_id=?)) ORDER BY r.issued_at DESC,r.id",[$club,$kind,$source,$source])->fetchAll();
+            }
+            // Compute matching collective receipts once. Multiple donation dates and
+            // a simultaneous direct match must still yield exactly one receipt.
+            return $this->q("SELECT r.* FROM donation_receipts r
+                WHERE r.club_id=? AND r.kind=? AND (r.source_id=? OR r.id IN (
+                    SELECT s.receipt_id FROM donation_receipt_sources s
+                    WHERE s.club_id=? AND s.source_type='entry' AND s.source_id=?
+                )) ORDER BY r.issued_at DESC,r.id",[$club,$kind,$source,$club,$source])->fetchAll();
+        }
+        return $this->q('SELECT * FROM donation_receipts WHERE club_id=? AND kind=? AND source_id=? ORDER BY issued_at DESC,id',[$club,$kind,$source])->fetchAll();
     }
     public function build(array $input,bool $collection=false):array
     {

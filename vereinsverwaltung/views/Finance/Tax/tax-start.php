@@ -48,7 +48,7 @@ else{$startError='Ein gültiges Kalenderjahr zwischen 2000 und dem laufenden Jah
 <li><a href="<?= e(url($startRoute+['tax_workpapers'=>'1'])) ?>"><?= e($taxText('Jahresunterlagen oder mehrere Jahre zusammenstellen')) ?></a></li>
 <li><a href="<?= e(url($startRoute+['tax_filings'=>'1'])) ?>"><?= e($taxText('Weitere Steuerformulare und Nachrichten')) ?></a></li>
 <li><a href="?view=finance&amp;tab=tax&amp;tax_entries=1">Offene Belegzuordnung für alle Jahre</a></li>
-<li><a href="?view=finance&amp;tab=tax&amp;tax_review=1"><?= e($taxText('Nacharbeiten aus der Kassenprüfung')) ?></a></li>
+<li><a href="<?= e(url(['view'=>'finance','tab'=>'tax','tax_review'=>'1','year'=>$startYear])) ?>"><?= e($taxText('Nacharbeiten aus der Kassenprüfung')) ?></a></li>
 <li><a href="?view=settings&amp;section=tax#elster-certificate"><?= e($taxText('Vereins-Steuerdaten und ELSTER-Zertifikat')) ?></a></li></ul>
 <?php $startPackages=(new TaxPreparation($db,(string)$_SESSION['actor']))->recent();if($startPackages): ?><h3><?= e($taxText('Gespeicherte Jahresunterlagen')) ?></h3><ul><?php foreach($startPackages as $saved): ?><li><a href="<?= e(url(['view'=>'finance','tab'=>'tax','tax_saved'=>$saved['id']])) ?>"><?= e($saved['title'].' · '.$saved['created_at']) ?></a></li><?php endforeach ?></ul><?php endif ?>
 </details></div>

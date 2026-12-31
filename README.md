@@ -126,7 +126,7 @@ Webbereichs.
 Diese drei Funktionen haben unterschiedliche Aufgaben. Die normale
 Grundinstallation aktiviert sie nicht automatisch. Der Quellstand auf `main`
 enthält die ELSTER-Anbindung ohne die ERiC-Bibliotheken. Für ELSTER das
-vollständige Release [DVM-2026.12.30.zip](https://github.com/Slinghorse-Ship/DVM/releases/download/v2026.12.30/DVM-2026.12.30.zip) verwenden.
+vollständige Release [DVM-2026.12.31.zip](https://github.com/Slinghorse-Ship/DVM/releases/download/v2026.12.31/DVM-2026.12.31.zip) verwenden.
 
 | Funktion | Einrichtung |
 |---|---|

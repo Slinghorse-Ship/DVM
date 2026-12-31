@@ -6,7 +6,9 @@ require_once __DIR__.'/MenuRights.php';
 require_once __DIR__.'/MenuRequest.php';
 final class Permissions
 {
-    private const ROLE_COLUMNS=MenuRights::COLUMN.",a.*,fc.actor_id AS _local_finance,r.website_access,r.members_access,r.finance_access,r.settings_access,r.inventory_access,r.loans_access,r.documents_access,COALESCE(r.press_access,a.press_access) AS press_access,COALESCE(r.minutes_access,a.minutes_access,CASE WHEN a.role IN ('member','members','treasurer') THEN 'read' ELSE 'none' END) AS minutes_access";
+    private const PRESS="COALESCE(r.press_access,a.press_access)";
+    private const MINUTES="COALESCE(r.minutes_access,a.minutes_access,CASE WHEN a.role IN ('member','members','treasurer') THEN 'read' ELSE 'none' END)";
+    private const ROLE_COLUMNS=MenuRights::COLUMN.",a.*,fc.actor_id AS _local_finance,r.website_access,r.members_access,r.finance_access,r.settings_access,r.inventory_access,r.loans_access,r.documents_access,".self::PRESS." AS press_access,".self::MINUTES." AS minutes_access";
     private const ROLE_JOINS="LEFT JOIN settings_role_assignments x ON x.actor_id=a.id AND x.club_id=a.club_id LEFT JOIN settings_roles r ON r.id=x.role_id AND r.club_id=x.club_id
             LEFT JOIN actor_capabilities fc ON fc.actor_id=a.id AND fc.capability='local_finance' AND r.finance_access IS NULL".MenuRights::JOIN;
 
@@ -242,6 +244,25 @@ final class Permissions
         $actor=self::roleActor($db,$id);
         return empty($actor['menu_limits'])?$actor:MenuRequest::scope($actor);
     }
+    // MySQL repeats field metadata for every device. Keep the same locked
+    // role joins and effective permissions, with one positional payload.
+    private const NOTICE_FIELDS=[
+        'id'=>'a.id','club_id'=>'a.club_id','role'=>'a.role','contact_id'=>'a.contact_id',
+        'active'=>'a.active','is_superuser'=>'a.is_superuser','_local_finance'=>'fc.actor_id',
+        'website_access'=>'r.website_access','members_access'=>'r.members_access',
+        'finance_access'=>'r.finance_access','settings_access'=>'r.settings_access',
+        'inventory_access'=>'r.inventory_access','loans_access'=>'r.loans_access',
+        'documents_access'=>'r.documents_access','press_access'=>self::PRESS,'minutes_access'=>self::MINUTES,
+    ];
+
+    public static function documentNoticeActor(PDO $db,string $id):array
+    {
+        if(!$db->inTransaction()||self::$readPrincipal!==null
+            ||($db instanceof MySqlDatabaseConnection&&$db->pageRead()!==null))return self::actor($db,$id);
+        $actor=self::readActor($db,$id,notice:true);
+        return empty($actor['menu_limits'])?$actor:MenuRequest::scope($actor);
+    }
+
     /** Full role for calculating candidate destinations and displaying role assignments. */
     public static function roleActor(PDO $db,string $id):array
     {
@@ -286,7 +307,7 @@ final class Permissions
         try{return $work();}finally{unset(self::$actorStatements[$db]);}
     }
 
-    private static function readActor(PDO $db,string $id,?string $club=null,?array &$facts=null):array
+    private static function readActor(PDO $db,string $id,?string $club=null,?array &$facts=null,bool $notice=false):array
     {
         $lock=$db->inTransaction()?' FOR SHARE':'';
         // The capability key is unique per actor. Read the fallback with the role under the same lock.
@@ -304,7 +325,12 @@ final class Permissions
         $checkBinding=!ProductionRuntime::nativeManager();
         $bindingColumn=$checkBinding?',CASE WHEN pw.actor_id IS NULL THEN 1 ELSE pw.enabled END AS _binding_enabled':'';
         $bindingJoin=$checkBinding?'LEFT JOIN processwire_identities pw ON pw.actor_id=a.id':'';
-        $sql="SELECT {$fields}".self::ROLE_COLUMNS."$bindingColumn FROM actors a ".self::ROLE_JOINS."
+        $columns=self::ROLE_COLUMNS;
+        if($notice){
+            static $projection=null;
+            $columns=$projection??=MenuRights::COLUMN.',JSON_ARRAY('.implode(',',self::NOTICE_FIELDS).') AS notice_fields';
+        }
+        $sql="SELECT {$fields}".$columns."$bindingColumn FROM actors a ".self::ROLE_JOINS."
             $bindingJoin $join WHERE a.id=? AND a.active=1".$lock;
         try {
             $reuse=$club===null && $lock!=='' && isset(self::$actorStatements[$db]);
@@ -324,6 +350,11 @@ final class Permissions
         }
         if ($a && $club!==null) {
             [$facts,$a]=self::splitFacts($a);
+        }
+        if($a&&$notice){
+            static $keys=null;
+            $a+=array_combine($keys??=array_keys(self::NOTICE_FIELDS),json_decode($a['notice_fields'],true,8,JSON_THROW_ON_ERROR));
+            unset($a['notice_fields']);
         }
         if(!$a)throw new DomainException('Zugang nicht aktiv.');
         if($db instanceof MySqlDatabaseConnection)$db->checkManagerClub($a['club_id']);

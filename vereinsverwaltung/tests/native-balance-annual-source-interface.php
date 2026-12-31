@@ -1,5 +1,6 @@
 <?php declare(strict_types=1);
 require __DIR__.'/../native/bootstrap.php';require __DIR__.'/../src/bootstrap.php';require __DIR__.'/support/original-database-hash.php';require_once __DIR__.'/../src/Finance/Balance/BalanceLedger.php';
+require_once __DIR__.'/../src/Finance/Balance/BalanceAnnualSourceCatalogue.php';
 use Kulturhus\Native\TestSupport;use Kulturhus\Verein\{Finance,BalanceSources,BalanceLedger,SettingsSchema};
 $c=TestSupport::config();if(($c['owner']??'')!=='isolated-native-ci'||($c['label']??'')!=='native-balance-annual-source-interface'||($c['host']??'')!=='127.0.0.1'||($c['port']??0)!==13371||!preg_match('/\Akh_native_[a-f0-9]{24}\z/D',$c['database']??''))throw new RuntimeException('Exact own original source test database required');$db=TestSupport::db();if($db->query('SELECT DATABASE()')->fetchColumn()!==$c['database']||(int)$db->query('SELECT COUNT(*)FROM information_schema.tables WHERE table_schema=DATABASE()')->fetchColumn()!==0)throw new RuntimeException('Actual empty own original source database required');Kulturhus\Native\Installer\SchemaRegistry::install($db);if((int)$db->query('SELECT MAX(version)FROM schema_migrations')->fetchColumn()!==135)throw new RuntimeException('Actual owned source schema135 required');
 $n=0;function check(bool$yes,string$why):void{global$n;if(!$yes)throw new RuntimeException($why);$n++;echo'PASS '.$why.PHP_EOL;}
@@ -19,6 +20,11 @@ for($profile=1;$profile<=8;$profile++){
 $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$whole=static fn():string=>ownOriginalDatabaseHash($db,$tables);$before=$whole();
 foreach($profiles as$profile=>$data){
  $actor='annualsrc-'.$profile.'-finance';$finance=new Finance($db,$actor);$actualAccounts=array_column($finance->accounts(),'balance_cents','id');check($actualAccounts[$data['bank']]===9899&&(int)$finance->entry($data['invoice'])['amount_cents']===101,'actual original bank98.99 and expense1.01 are present '.$profile);
+ $catalogue=new \Kulturhus\Verein\BalanceAnnualSourceCatalogue($db,'annualsrc-'.$profile.'-reader');
+ $open=$catalogue->page($year,['source_state'=>'open','source_direction'=>'out']);
+ check($open['counts']['invoice']===1&&$open['counts']['transaction']===1&&array_column($open['rows'],'id')===[$data['invoice']],'paid expense still awaits journal ownership '.$profile);
+ $payments=$catalogue->page($year,['source_state'=>'open','source_kind'=>'transaction']);
+ check(array_column($payments['rows'],'id')===[$data['payment']]&&$payments['rows'][0]['amount_cents']===-101,'exact unbound bank source for the same year and club '.$profile);
  $ledger=new BalanceLedger($db,$actor);$r=$ledger->report($year);check($r['state']==='open'&&$r['version']===2&&$r['calculation']['asset_total_cents']===10000&&$r['calculation']['annual_result_cents']===0,'actual initial100.00 journal has no preimported original source '.$profile);
  $sources=new BalanceSources($db,$actor);$invoice=$sources->preview($year,'invoice',$data['invoice'],$data['original_options']);check($invoice['issues']===[]&&(int)$invoice['snapshot']['entry']['amount_cents']===101&&count($invoice['snapshot']['documents'])===1,'actual original1.01 invoice proposal retains its real document '.$profile);
  check((bool)$sources->preview($year,'transaction',$data['payment'])['issues'],'actual allocated payment requires its original invoice import first '.$profile);

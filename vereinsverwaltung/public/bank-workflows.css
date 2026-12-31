@@ -7,6 +7,9 @@
 
 .bank-actions{min-width:0;overflow-wrap:anywhere}.bank-main>.table-scroll:focus-visible{outline:3px solid #356071;outline-offset:-3px}
 
+/* Long words in the annual review introduction can exceed a narrow viewport. */
+.bank-year-review > :is(h1,p){overflow-wrap:anywhere}
+
 /* Reflow by available journal width, including a visible sidebar and larger text. */
 .bank-journal-summary{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}
 .bank-journal-summary>a{grid-template-columns:auto minmax(0,1fr);min-width:0;overflow-wrap:anywhere}
@@ -36,6 +39,18 @@
 [data-bank-ledger-main] .table-scroll a{display:inline-flex;align-items:center;min-height:44px}
 [data-bank-ledger-main] .journal-row-action a{display:flex;min-height:44px}
 .bank-layout .account-list{min-width:0;max-width:100%}
+/* Keep balances and long account names inside their own links, clear of refresh. */
+.bank-layout .account-list :is(.account-list-total,.account-list-item){overflow-wrap:anywhere}
+.bank-layout .account-list-total-wrap{flex-wrap:wrap}
+.bank-layout .account-list-total{flex:1 1 7.5rem;min-width:0;flex-wrap:wrap}
+.bank-layout .account-list-total b{white-space:normal}
+.bank-layout .account-list-refresh{flex:none;min-height:44px;margin-inline-start:auto}
+@media(max-width:760px){
+ .bank-layout :is(.account-list-total-wrap,.account-list-item){flex-basis:min(100%,9rem);flex-shrink:0}
+ /* Keep keyboard focus near the middle even when a sliver of the next card is visible. */
+ .bank-layout .account-list{scroll-padding-inline:45%}
+ .bank-layout .account-list a:focus-visible{outline-offset:-3px}
+}
 .account-create-content :is(fieldset,.form-grid>*,.account-kind-option span),#account-settings :is(fieldset,.form-grid>*),.transaction-new .form-grid>*{min-width:0}
 .account-create-content .account-kind-option{min-height:44px}
 .account-create-content .account-kind-option input{flex-shrink:0}
@@ -127,6 +142,8 @@
 
 /* Keep the original transaction amount visible before horizontal scrolling. */
 .bank-journal{container-type:inline-size}
+/* The treasury table normally keeps numeric cells on one line. Account names can be longer. */
+.treasury .bank-journal-table td:first-child{white-space:normal;overflow-wrap:anywhere}
 .bank-journal-table th:last-child,.bank-journal-table td:last-child{position:sticky;inset-inline-end:0;background:var(--bs-body-bg,#fff);z-index:1;min-width:10rem;box-shadow:-2px 0 0 var(--bs-border-color,#d8e2df)}
 .bank-journal-table [data-bank-transaction-amount]{display:block;white-space:nowrap;font-variant-numeric:tabular-nums}
 .bank-journal-table .bank-transaction-direction{display:block;font-size:.875rem}

@@ -56,12 +56,35 @@ $near=$finance->transactionsPage(['available'=>true,'direction'=>$r['kind']==='e
 <?php else: ?><a class="btn btn-outline theme-secondary" href="<?= e(url(bankTransactionContext($candidate['id'],$_GET))) ?>"><?=e($financeMatchText('Umsatz prüfen'))?></a><?php endif ?>
 </article><?php endforeach ?>
 <?php if(!$near['rows']): ?><p><?=e($financeMatchText('Kein offener Umsatz mit genau diesem Betrag gefunden. Prüfe auch Teilzahlungen und andere Beträge.'))?></p><?php endif ?>
-<a href="<?= e(url(['view'=>'finance','tab'=>'receipts','entry'=>$r['id'],'payment_match'=>1])) ?>#invoice-payment"><?=e($financeMatchText('Weitere Umsätze suchen'))?></a>
+<a href="<?= e(url(receiptPaymentContext($r['id'],$base??[]))) ?>#invoice-payment"><?=e($financeMatchText('Weitere Umsätze suchen'))?></a>
 <details <?= $paymentPost('record-payment')&&!input($_POST,'past_action')?'open':'' ?>>
 <summary><strong><?=e($financeMatchText('Bereits bezahlt, aber die Zahlung fehlt im Manager'))?></strong></summary>
+<?php $manualPaymentAccounts=($receiptRead??false)?$accountRows:$finance->paymentAccounts();
+$stalePayment=$paymentPost('record-payment')&&input($_POST,'past_action')===''&&input($_POST,'evidence')===''
+    &&(int)input($_POST,'version')!==(int)$r['version'];
+if($stalePayment):
+    $reloadPayment=receiptPaymentContext($r['id'],$_GET,false)+['manual_payment'=>'1'];
+    unset($reloadPayment['match_draft']);
+    $paymentNames=array_column($manualPaymentAccounts,'name','id');
+?>
+<div class="notice" role="alert">
+<p><strong><?=e($financeMatchText('Der Beleg hat sich geändert. Noch offen sind {amount}.',['amount'=>euro((int)$r['remaining_cents'])]))?></strong></p>
+<p><?=e($financeMatchText('Prüfen Sie zuerst „Zuordnungen & Verlauf“. Geben Sie die Zahlung nur neu ein, wenn sie dort fehlt.'))?></p>
+<p><?=e($financeMatchText('Ihre bisherigen Eingaben'))?></p>
+<dl class="data-list">
+<dt><?=e($financeMatchText('Konto / Kasse'))?></dt><dd><?=e($paymentNames[input($_POST,'account')]??$financeMatchText('Gewähltes Konto derzeit nicht verfügbar – Auswahl prüfen'))?></dd>
+<dt><?=e($financeMatchText('Tatsächlich gezahlter Betrag (EUR)'))?></dt><dd><?=e(input($_POST,'amount'))?></dd>
+<dt><?=e($financeMatchText('Zahlungsdatum'))?></dt><dd><?=e(dateDe(input($_POST,'paid_on')))?></dd>
+</dl>
+</div>
+<form method="get" action="#manual-payment">
+<?php foreach($reloadPayment as $name=>$value)echo hidden($name,$value); ?>
+<button class="btn btn-outline theme-secondary" data-payment-reload><?=e($financeMatchText('Aktuellen Beleg neu laden'))?></button>
+</form>
+<?php else: ?>
 <p><?= e($financeMatchText('Erfasse die bereits erfolgte Zahlung mit ihrem tatsächlichen Betrag. Der Kontostand wird aktualisiert und die Zahlung direkt dieser Rechnung zugeordnet. Es wird kein Geld überwiesen.')) ?></p>
 <p class="muted"><?= e($financeMatchText('Gleichen Sie eine Teilzahlung nur in Höhe des tatsächlich bezahlten Betrags ab.')) ?></p>
-<?php $manualPaymentAccounts=($receiptRead??false)?$accountRows:$finance->paymentAccounts();if($manualPaymentAccounts): ?><form method="post" class="form-grid">
+<?php if($manualPaymentAccounts): ?><form method="post" class="form-grid">
 <?= csrf().hidden('action','record-payment').hidden('id',$r['id']).hidden('version',$paymentPost('record-payment')?input($_POST,'version'):$r['version']) ?>
 <?php $manualPaymentAccount=$paymentPost('record-payment')?input($_POST,'account'):input($_GET,'account'); ?><label><?= e($financeMatchText('Konto / Kasse')) ?><select class="form-control" name="account" required><?php if($manualPaymentAccount===''||!in_array($manualPaymentAccount,array_column($manualPaymentAccounts,'id'),true)):?><option value="<?=e($manualPaymentAccount)?>" selected><?=e($financeMatchText($manualPaymentAccount===''?'Konto oder Kasse ausdrücklich auswählen':'Gewähltes Konto derzeit nicht verfügbar – Auswahl prüfen'))?></option><?php endif?><?php foreach($manualPaymentAccounts as $a): ?><option value="<?= e($a['id']) ?>" <?= ($paymentPost('record-payment')?input($_POST,'account'):input($_GET,'account'))===$a['id']?'selected':'' ?>><?= e($a['name']) ?></option><?php endforeach ?></select></label>
 <label><?= e($financeMatchText('Tatsächlich gezahlter Betrag (EUR)')) ?><input class="form-control" name="amount" inputmode="decimal" required <?= $manualAmountError!==''?'aria-invalid="true" aria-describedby="manual-payment-amount-error"':'' ?> value="<?= e($paymentPost('record-payment')?input($_POST,'amount',Finance::decimal($r['remaining_cents'])):Finance::decimal($r['remaining_cents'])) ?>"><?php if($manualAmountError!==''): ?><span class="field-validation-error" id="manual-payment-amount-error"><?= e($manualAmountError) ?></span><?php endif ?></label>
@@ -69,7 +92,7 @@ $near=$finance->transactionsPage(['available'=>true,'direction'=>$r['kind']==='e
 <label><input type="checkbox" name="new_movement" value="1" required> <?=e($financeMatchText('Ich habe die Zahlung geprüft. Sie ist noch nicht erfasst. Der Kontostand im Manager soll angepasst werden.'))?></label>
 <button class="btn btn-solid theme-primary"><?= e($financeMatchText($r['kind']==='expense'?'Ausgabe eintragen und Kontostand verringern':'Einnahme eintragen und Kontostand erhöhen')) ?></button></form>
 <details><summary><?= e($financeMatchText('Alte Zahlungen und Zahlungsnachweise')) ?></summary><p><?= e($financeMatchText('Für alte Zahlungen gilt das damalige Zahlungsdatum; das geführte Konto muss spätestens an diesem Tag beginnen. Ist die Zahlung bereits im Anfangsbestand enthalten, würde sie durch erneutes Erfassen doppelt zählen. Eine Bankverbindung per API ist für diese Erfassung nicht erforderlich.')) ?></p><p><?= e($financeMatchText('Rechnung und Zahlungsnachweis kannst du oben bei den Dokumenten dieser Rechnung hinterlegen. Herkunft „Manuell erfasst“, Konto, Datum, Betrag und die Zuordnung bleiben im Verlauf erhalten.')) ?></p></details>
-<?php else: ?><a class="btn btn-solid theme-primary button" href="?view=finance&tab=bank&new_account=1"><?= e($financeMatchText('Konto anlegen')) ?></a><?php endif ?></details></section><?php endif ?>
+<?php else: ?><a class="btn btn-solid theme-primary button" href="?view=finance&tab=bank&new_account=1"><?= e($financeMatchText('Konto anlegen')) ?></a><?php endif;endif ?></details></section><?php endif ?>
 <?php if(!$wasPast&&$finance->canWrite()&&!$r['allocated_cents']&&($paymentMatchOpen||$manualPaymentOpen)): ?><?php if($r['kind']==='expense'&&!empty($reimbursement)&&$reimbursement['state']!=='cancelled'):?><p><a class="btn btn-outline" href="#reimbursement"><?=e($reimbursementText('Zuerst den privaten Erstattungsfall klären'))?></a></p><?php else:?><details class="card correction-form"><summary><?= e($financeMatchText('Weitere Belegaktion')) ?></summary><form method="post" data-confirm="<?= e($financeMatchText('Diesen offenen Beleg verwerfen? Der Verlauf bleibt erhalten.')) ?>"><?= csrf().hidden('action','cancel-entry').hidden('id',$r['id']).hidden('version',$r['version']) ?><button class="btn btn-outline theme-danger danger"><?= e($financeMatchText('Offenen Beleg verwerfen')) ?></button></form></details><?php endif;endif ?>
 <?php if($allocationRows||$r['payment_state']!=='open'): require __DIR__.'/allocation-history.php'; endif; ?>
 <?php require __DIR__.'/entry-excess-returns.php';require __DIR__.'/entry-reversal.php'; ?>

@@ -55,6 +55,7 @@ final class TaxCatalogueMessages
   'Gruppe'=>'Group',
   'Alle Gruppen'=>'All groups',
   '{code} ist ein Steuerkonto, kein Buchungsschlüssel.'=>'{code} is a tax account, not a posting key.',
+  'Im Verein heißt es „{name}“.'=>'Your club calls it “{name}”.',
   'Im SKR42 heißt es „{name}“ und gehört zum Bereich {category}.'=>'Its SKR42 name is “{name}” in the {category} category.',
   'derzeit deaktiviert'=>'currently disabled',
   'Die Sphäre wird separat nach der tatsächlichen Verwendung gewählt; sie ist nicht fest in der Kontonummer enthalten.'=>'The tax sphere is selected separately according to actual use; it is not fixed by the account number.',

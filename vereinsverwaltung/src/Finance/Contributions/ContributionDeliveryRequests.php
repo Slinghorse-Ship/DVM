@@ -129,8 +129,16 @@ final class ContributionDeliveryRequests
             $actor=$this->actor();$where=' WHERE club_id=?';$args=[$actor['club_id']];
             if($filter['search']!==''){$where.=' AND LOCATE(LOWER(?),LOWER(CONCAT_WS(CHAR(10),id,entry_id,recipient_email,reason)))>0';$args[]=$filter['search'];}
             if($filter['status']!==''){$where.=' AND status=?';$args[]=$filter['status'];}if($filter['year']!==''){$where.=' AND year=?';$args[]=(int)$filter['year'];}
-            $total=(int)Db::run($this->db,'SELECT COUNT(*) FROM contribution_deliveries'.$where.' FOR SHARE NOWAIT',$args)->fetchColumn();$pages=max(1,(int)ceil($total/25));$error=(int)$filter['page']>$pages?'Verfügbare Beitragsmailseite auswählen.':'';
-            $rows=$error===''?Db::run($this->db,'SELECT * FROM contribution_deliveries'.$where.' ORDER BY created_at DESC,id DESC LIMIT 25 OFFSET '.(((int)$filter['page']-1)*25).' FOR SHARE NOWAIT',$args)->fetchAll():[];
+            $page=(int)$filter['page'];
+            $select='SELECT * FROM contribution_deliveries'.$where.' ORDER BY created_at DESC,id DESC LIMIT 25 OFFSET '.(($page-1)*25).' FOR SHARE NOWAIT';
+            // A short first search page contains every match. Avoid evaluating
+            // the same text predicate twice, without fetching a 26th job.
+            $rows=$page===1&&$filter['search']!==''?Db::run($this->db,$select,$args)->fetchAll():null;
+            $total=$rows!==null&&count($rows)<25?count($rows)
+                :(int)Db::run($this->db,'SELECT COUNT(*) FROM contribution_deliveries'.$where.' FOR SHARE NOWAIT',$args)->fetchColumn();
+            $pages=max(1,(int)ceil($total/25));
+            $error=$page>$pages?'Verfügbare Beitragsmailseite auswählen.':'';
+            $rows??=$error===''?Db::run($this->db,$select,$args)->fetchAll():[];
             return ['rows'=>$rows,'total'=>$total,'pages'=>$pages,'page_input'=>$filter['page'],'page'=>$error===''?(int)$filter['page']:null,'error'=>$error,'per_page'=>25];
         });
     }

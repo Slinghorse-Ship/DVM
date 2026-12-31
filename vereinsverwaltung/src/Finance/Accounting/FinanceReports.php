@@ -407,7 +407,13 @@ final class FinanceReports
         foreach(array_chunk(array_keys($entries),1000) as $batch){
             $ids=json_encode($batch,JSON_THROW_ON_ERROR);
             $params=[$actor['club_id'],$ids];
-            $positionSql='SELECT * FROM accounting_positions WHERE club_id=? AND entry_id IN ('.self::ENTRY_IDS.') ORDER BY entry_id,ordinal';
+            // Drive the lookup from the bounded ID set. The club_id index
+            // covers (club_id, entry_id, ordinal), club_id_2 is for donations.
+            // Keep the recorded tax fields and cent order without fetching the
+            // full booking-key snapshot used by the receipt editor.
+            $positionSql='SELECT /*+ JOIN_SUFFIX(accounting_positions) JOIN_INDEX(accounting_positions club_id) */
+                entry_id,ordinal,description,gross_cents,tax_rate,sphere,account_code,account_name,catalog_year,booking_key,input_tax
+                FROM accounting_positions WHERE club_id=? AND entry_id IN ('.self::ENTRY_IDS.') ORDER BY entry_id,ordinal';
             foreach($this->query($positionSql,$params) as $p)$positions[$p['entry_id']][]=$p;
             $sources=$hasFunding?$this->journalFunding($actor['club_id'],$ids):[];
             $funding+=$sources;
@@ -430,7 +436,10 @@ final class FinanceReports
             }
             if(!$history)continue;
             $params=[$actor['club_id'],json_encode($history,JSON_THROW_ON_ERROR)];
-            $allSql="SELECT whole.id,whole.entry_id,whole.transaction_id,whole.cents,e.amount_cents,
+            // A single receipt can otherwise trigger a club-wide scan after a bulk import.
+            // Keep every instalment across dates and accounts. Leave larger sets to the optimizer.
+            $hint=count($history)===1?'/*+ JOIN_SUFFIX(whole,payment,e) JOIN_INDEX(whole allocations_entry) */ ':'';
+            $allSql="SELECT {$hint}whole.id,whole.entry_id,whole.transaction_id,whole.cents,e.amount_cents,
                        EXISTS(SELECT 1 FROM finance_transactions returned
                               WHERE returned.club_id=payment.club_id AND returned.reversal_of=payment.id) AS returned
                      FROM finance_allocations whole

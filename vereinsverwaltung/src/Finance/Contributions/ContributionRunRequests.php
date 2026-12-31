@@ -123,7 +123,18 @@ final class ContributionRunRequests
 
     public function invoiceSettingsFor(PDO $db,string $club,string $actorId):?array
     {
-        return $this->approvalFor($db,$club,$actorId)['invoiceSettings'];
+        $scope=$this->approvalFor($db,$club,$actorId);
+        $locked=$scope['invoiceSettings'];
+        $missing=$scope['missingSections'];
+        if($locked===null||!$missing)return $locked;
+
+        // At READ COMMITTED a missing row may appear between payers. Read
+        // it under the original locks each time, without updating the scope.
+        $marks=implode(',',array_fill(0,count($missing),'?'));
+        $current=PreparedQueries::run($db,"SELECT section,payload FROM club_settings
+            WHERE club_id=? AND section IN ($marks) ORDER BY section FOR SHARE NOWAIT",
+            [$club,...$missing])->fetchAll(PDO::FETCH_KEY_PAIR);
+        return $locked+$current;
     }
 
     /** Only this approval can supply prices to its own invoice loop. */
@@ -150,15 +161,16 @@ final class ContributionRunRequests
             return $reminders->run($day,true,null,ContributionRunInput::today());
         }
         $scope=new self($this->db,$this->actorId);
-        // Only existing rows are protected by FOR SHARE at READ COMMITTED.
-        // Keep the per-invoice locking read if a missing section could appear.
+        // Only reuse the account lock when its bank settings and the club
+        // were already present and locked in this approval's source read.
         $sections=array_column($review['source']['settings'],'payload','section');
         $required=['club','bank','paper','texts_contributions'];
         $scope->lockedApproval=[
             'club'=>$club,
             'rates'=>ContributionRates::validated($review['source']['rates']),
-            'invoiceSettings'=>array_diff($required,array_keys($sections))
-                ?null:array_intersect_key($sections,array_flip($required)),
+            'invoiceSettings'=>isset($sections['club'],$sections['bank'])
+                ?array_intersect_key($sections,array_flip($required)):null,
+            'missingSections'=>array_values(array_diff($required,array_keys($sections))),
         ];
         try{return $reminders->run($day,true,null,ContributionRunInput::today(),$scope);}
         finally{$scope->lockedApproval=null;}

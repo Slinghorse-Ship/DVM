@@ -535,11 +535,31 @@ final class BalanceSources
         if(count($out)>10000)throw new DomainException('Zu viele Belege für eine gemeinsame Jahresprüfung.');
         return $out;
     }
+    private function yearBindingRows(int $year):\Generator
+    {
+        BalanceCalculation::year($year);$a=$this->actor();
+        $keys=$this->rows('SELECT source_type,source_id FROM balance_sources WHERE club_id=? AND tax_year=? ORDER BY source_type,source_id',[$a['club_id'],$year]);
+        // Fetch the full, ordered key list before nested reads. Release each
+        // key as the corresponding journal links replace it in memory.
+        for($i=0,$count=count($keys);$i<$count;$i++){
+            $row=$keys[$i];
+            unset($keys[$i]);
+            yield $this->binding($row['source_type'],$row['source_id']);
+        }
+    }
     public function yearBindings(int $year):array
     {
-        BalanceCalculation::year($year);$a=$this->actor();$out=[];
-        foreach($this->rows('SELECT source_type,source_id FROM balance_sources WHERE club_id=? AND tax_year=? ORDER BY source_type,source_id',[$a['club_id'],$year]) as $row)$out[]=$this->binding($row['source_type'],$row['source_id']);
-        return $out;
+        return iterator_to_array($this->yearBindingRows($year),false);
+    }
+    /** Keep only the journal links after each authorized binding read. */
+    public function yearEntrySources(int $year):array
+    {
+        $links=[];
+        foreach($this->yearBindingRows($year) as $binding){
+            $key=$binding['source_type'].':'.$binding['source_id'];
+            foreach($binding['entry_ids'] as $entryId)$links[$entryId]=$key;
+        }
+        return $links;
     }
     /** No inferred completion: missing, changed or reversed sources block year finalisation. */
     public function reviewYear(int $year,bool $lock=false,?array $calculation=null):array

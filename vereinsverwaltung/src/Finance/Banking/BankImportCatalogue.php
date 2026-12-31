@@ -40,14 +40,19 @@ trait BankImportCatalogue
         if(!in_array($filter['state'],['','needs_review','review','conflict','pending','imported','ignored'],true))throw new DomainException('Status der Bankzeilen prüfen.',422);
         foreach(['from','to'] as $name)if($filter[$name]!=='')self::date($filter[$name]);
         if($filter['from']!==''&&$filter['to']!==''&&$filter['from']>$filter['to'])throw new DomainException('Von-Datum liegt nach Bis-Datum.',422);
-        return $this->importRead(function()use($filter,$page,$size):array{
+        // For our own reads and read-only pages, probe observations by (club_id,record_id).
+        // A club-only lookup can rescan the full import history for every searched row.
+        // Leave plans in caller-owned write transactions alone.
+        $probe=!$this->db->inTransaction()||($this->db instanceof MySqlDatabaseConnection&&$this->db->pageRead()!==null)
+            ? '/*+ JOIN_INDEX(o club_id) */ ' : '';
+        return $this->importRead(function()use($filter,$page,$size,$probe):array{
             $a=$this->access();$where=['r.club_id=?'];$args=[$a['club_id']];
             if($filter['account']!==''){(new Finance($this->db,$this->actor))->account($filter['account']);$where[]='m.account_id=?';$args[]=$filter['account'];}
             if($filter['mapping']!==''){$this->mapping($filter['mapping']);$where[]='r.mapping_id=?';$args[]=$filter['mapping'];}
             if($filter['transaction']!==''){(new Finance($this->db,$this->actor))->transactionDetail($filter['transaction']);$where[]='EXISTS(SELECT 1 FROM '.BankEvidence::table($this->db).' selected_proof WHERE selected_proof.club_id=r.club_id AND selected_proof.record_id=r.id AND selected_proof.transaction_id=?)';$args[]=$filter['transaction'];}
             foreach(['from'=>'>=','to'=>'<='] as $name=>$operator)if($filter[$name]!==''){$where[]='r.booked_on'.$operator.'?';$args[]=$filter[$name];}
             if($filter['q']!==''){
-                $where[]='(INSTR(LOWER(r.description),LOWER(?))>0 OR INSTR(LOWER(r.counterparty),LOWER(?))>0 OR INSTR(LOWER(r.reference),LOWER(?))>0 OR INSTR(LOWER(a.name),LOWER(?))>0 OR r.id=? OR EXISTS(SELECT 1 FROM bank_import_observations o WHERE o.club_id=r.club_id AND o.record_id=r.id AND INSTR(LOWER(o.payload),LOWER(?))>0))';
+                $where[]='(INSTR(LOWER(r.description),LOWER(?))>0 OR INSTR(LOWER(r.counterparty),LOWER(?))>0 OR INSTR(LOWER(r.reference),LOWER(?))>0 OR INSTR(LOWER(a.name),LOWER(?))>0 OR r.id=? OR EXISTS(SELECT '.$probe.'1 FROM bank_import_observations o WHERE o.club_id=r.club_id AND o.record_id=r.id AND INSTR(LOWER(o.payload),LOWER(?))>0))';
                 array_push($args,...array_fill(0,6,$filter['q']));
             }
             $joins=' FROM bank_import_records r JOIN bank_account_mappings m ON m.club_id=r.club_id AND m.id=r.mapping_id JOIN finance_accounts a ON a.club_id=m.club_id AND a.id=m.account_id LEFT JOIN bank_transaction_sources s ON s.club_id=r.club_id AND s.record_id=r.id WHERE '.implode(' AND ',$where);

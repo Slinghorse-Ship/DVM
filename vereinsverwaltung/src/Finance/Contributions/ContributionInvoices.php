@@ -8,8 +8,8 @@ use Kulturhus\Verein\Infrastructure\Database\Transactions;
 /** Immutable issued invoices for actual annual dues; incomplete details remain a visible draft. */
 final class ContributionInvoices
 {
-    // Only used by the short-lived manual approval loop with complete,
-    // locked settings. The same account row stays locked until outer commit.
+    // Only used by the short-lived manual approval loop with reviewed,
+    // locked bank settings. The same account row stays locked until outer commit.
     private ?string $lockedOfflineAccount=null;
 
     public function __construct(private PDO $db,private string $actorId,private ?Documents\ContributionPdfBatch $batch=null,

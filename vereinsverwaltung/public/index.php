@@ -770,7 +770,8 @@ try{
     \Kulturhus\Verein\Web\DonationFormState::target($_POST,$_GET);
     $documentId=(new \Kulturhus\Verein\DonationReceipts($db,(string)$_SESSION['actor']))->issue($_POST,input($_POST,'request_key'));$_SESSION['notice']='Zuwendungsbescheinigung gespeichert. Der Unterschriftsstatus steht direkt am Dokument.';redirectTo(['view'=>'documents','doc'=>$documentId]);
    case 'donation-cancel':
-    (new \Kulturhus\Verein\DonationReceipts($db,(string)$_SESSION['actor']))->cancel(input($_POST,'receipt_id'),input($_POST,'reason'));$_SESSION['notice']='Bescheinigung storniert. Bereits ausgehändigte Exemplare müssen zurückgerufen werden.';redirectTo(['view'=>'settings','tab'=>'donation-forms','kind'=>input($_POST,'kind'),'source_id'=>input($_POST,'source_id')]);
+    (new \Kulturhus\Verein\DonationReceipts($db,(string)$_SESSION['actor']))->cancel(input($_POST,'receipt_id'),input($_POST,'reason'));$_SESSION['notice']='Bescheinigung storniert. Bereits ausgehändigte Exemplare müssen zurückgerufen werden.';
+    redirectTo(\Kulturhus\Verein\Web\DonationFormState::afterCancellation(input($_POST,'kind'),input($_POST,'source_id'),$_GET));
    case 'donation-save':
     \Kulturhus\Verein\Web\DonationFormState::target($_POST,$_GET);
     $documentId=(new \Kulturhus\Verein\DonationForms($db,(string)$_SESSION['actor']))->save($_POST,input($_POST,'request_key'));$_SESSION['notice']='Entwurf des amtlichen Formulars in der Dokumentablage gespeichert.';redirectTo(['view'=>'documents','doc'=>$documentId]);

@@ -3,7 +3,7 @@ $yearAccounts=array_column(array_filter($accountRows,static fn($a)=>$a['kind']==
 $yearBase=['view'=>'finance','tab'=>'bank'];
 $yearAccount=$accountId!==''?$accountId:array_key_first($yearAccounts);
 ?>
-<div class="content">
+<div class="content bank-year-review">
  <a href="?view=finance&amp;tab=bank">← Bank &amp; Kasse</a>
  <h1>Jahresabgleich</h1>
  <p>Alle Bankbewegungen bis heute, einschließlich Bargeld und Umbuchungen. Die Salden ergeben sich aus dem erfassten Anfangsbestand und den gebuchten Umsätzen. Für die EÜR müssen offene Beträge einzeln geprüft werden.</p>

@@ -102,6 +102,17 @@ if (profile.locale==='de') {
  await go(p,new URL(show,reportUrl).href);
  check(await p.locator('[data-slide]').count()>5&&!(await p.locator('body').innerText()).includes('Own literal'),'projection hides bank labels '+stage);
  if(profile.js){
+   const viewport=p.viewportSize();
+   await p.setViewportSize({width:320,height:850});
+   await p.evaluate(()=>document.documentElement.style.fontSize='32px');
+   const region=p.locator('[data-slide]').first().locator('.tr-scroll').first();
+   await region.focus();
+   check(await region.evaluate(el=>el.scrollWidth>el.clientWidth),'projector has columns off screen '+stage);
+   await p.keyboard.press('ArrowRight');
+   await p.waitForFunction(()=>document.activeElement.matches('.tr-scroll')&&document.activeElement.scrollLeft>0,null,{timeout:4000});
+   check(await p.locator('[data-slide]').first().isVisible(),'table arrow retains the slide '+stage);
+   await p.evaluate(()=>document.documentElement.style.removeProperty('font-size'));
+   await p.setViewportSize(viewport);
    await p.locator('[data-next]').click();
    check(await p.locator('[data-slide]').nth(1).isVisible(),'projector navigation '+stage);
  }

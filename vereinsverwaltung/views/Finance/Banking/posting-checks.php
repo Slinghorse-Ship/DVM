@@ -17,7 +17,9 @@ uasort($groupsByAccount,static fn($a,$b)=>count($b)<=>count($a));
   <summary><?= e($groupTitle) ?> · <?= count($groupRows) ?> <?= count($groupRows)===1?'Beleg':'Belege' ?> · <?= e(euro(array_sum(array_column($groupRows,'amount_cents')))) ?></summary>
   <ul>
   <?php foreach($groupRows as $check): ?>
-   <li><a href="<?= e(url(['view'=>'finance','tab'=>'receipts','entry'=>$check['id']])) ?>"><?= e(dateDe($check['first_day']).' · '.($check['display_number']?:'Beleg').' · '.$check['description'].' · '.euro((int)$check['amount_cents'])) ?></a>
+   <li><a href="<?= e(url(['view'=>'finance','tab'=>'receipts','entry'=>$check['id']])) ?>"><?= e(($check['display_number']?:'Beleg').' · '.$check['description']) ?><br>
+    <?= e($bankLedgerText('Belegdatum').' '.dateDe($check['document_date']).' · '.$bankLedgerText('Belegbetrag').' '.euro((int)$check['amount_cents'])) ?><br>
+    <?= e($bankLedgerText('Erste Zahlung im Zeitraum').' '.dateDe($check['first_day'])) ?></a>
     <p><?= e(implode(' · ',array_filter([$check['missing_account']?'Buchungskonto fehlt':'',$check['review_sphere']?'Bereich prüfen':'']))) ?>
     <?php if($finance->canWrite()): ?><a href="<?= e(url(['view'=>'finance','tab'=>'receipts','entry'=>$check['id'],'edit_positions'=>1])) ?>">Buchungsangaben bearbeiten</a><?php endif ?></p></li>
   <?php endforeach ?>

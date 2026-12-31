@@ -20,6 +20,44 @@ final class PaymentFunding
         if(!preg_match('/\A[A-Za-z][A-Za-z0-9_]{0,31}\z/D',$alias))throw new \LogicException('Fixed financial SQL alias required.');return $alias;
     }
 
+    /** Only for incoming payments filtered by allocated_cents < t.cents.
+     * Original allocations remain consumed. Transfers, excess returns and
+     * refund counters can only add to them. When already full, the payment
+     * cannot appear in the list and needs no additional ledger lookups.
+     */
+    public static function duesConsumption(PDO $db,string $club):array
+    {
+        [$neutral,$returned,$args]=self::movementAdjustments($db,$club);
+        return ["(SELECT /*+ JOIN_INDEX(l allocations_transaction) */
+            CASE WHEN SUM(l.cents)>=t.cents THEN SUM(l.cents)
+                 ELSE COALESCE(SUM(l.cents),0)+$neutral+$returned END
+            FROM finance_allocations l
+            WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL)",$args];
+    }
+
+    /** Only for a whole club journal. A filtered lookup should probe its own
+     * movement keys rather than group the club's entire adjustment history.
+     * @return array{string,string,list<string>} Amount, join and club arguments.
+     */
+    public static function journalConsumption(PDO $db,string $club):array
+    {
+        // Keep each leg and each partial amount. Group before joining so
+        // multiple transfers and returns cannot multiply the original rows.
+        $legs=[
+            'SELECT club_id,outgoing_id AS movement,cents FROM finance_internal_movements WHERE club_id=? AND voided_at IS NULL',
+            'SELECT club_id,incoming_id,cents FROM finance_internal_movements WHERE club_id=? AND voided_at IS NULL AND outgoing_id<>incoming_id',
+        ];
+        if(Finance::excessReturnsAvailable($db)){
+            $legs[]='SELECT club_id,source_id,cents FROM finance_excess_returns WHERE club_id=? AND voided_at IS NULL';
+            $legs[]='SELECT club_id,returned_id,cents FROM finance_excess_returns WHERE club_id=? AND voided_at IS NULL AND source_id<>returned_id';
+        }
+        if(self::available($db))$legs[]='SELECT club_id,counter_id,cents FROM finance_partial_returns WHERE club_id=? AND voided_at IS NULL';
+        $sources=implode(' UNION ALL ',$legs);
+        $join=" LEFT JOIN (SELECT club_id,movement,SUM(cents) AS cents FROM ($sources) legs GROUP BY club_id,movement) adjustments
+               ON adjustments.club_id=t.club_id AND adjustments.movement=t.id";
+        return ['('.self::ORIGINAL_CONSUMPTION.'+COALESCE(adjustments.cents,0))',$join,array_fill(0,count($legs),$club)];
+    }
+
     /** Raw original funding stays consumed; these are only its still-refundable cents. */
     public static function remainingSql(PDO $db,string $alias='l'):string
     {
@@ -96,10 +134,30 @@ final class PaymentFunding
 
     private const ORIGINAL_CONSUMPTION='COALESCE((SELECT /*+ JOIN_INDEX(l allocations_transaction) */ SUM(l.cents) FROM finance_allocations l WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL),0)';
 
+    private static function adjustmentsSql(PDO $db):string
+    {
+        return Finance::neutralAllocatedSql($db).'+'.self::returnedSql($db,'t');
+    }
+
     /** Whole original allocations stay consumed, plus neutral movements and actual refund parts. */
     public static function consumedSql(PDO $db):string
     {
-        return '('.self::ORIGINAL_CONSUMPTION.'+'.Finance::neutralAllocatedSql($db).'+'.self::returnedSql($db,'t').')';
+        return '('.self::ORIGINAL_CONSUMPTION.'+'.self::adjustmentsSql($db).')';
+    }
+
+    /** @return array{string,string} Exact consumption for display and free-funds predicate for expense suggestions. */
+    public static function reimbursementConsumption(PDO $db):array
+    {
+        $extra=self::adjustmentsSql($db);
+        // Transfers, excess returns and refund counters only add to consumption.
+        // A fully allocated payment may still qualify via its existing link.
+        // Always project the exact total, even in that case.
+        $available="(SELECT /*+ JOIN_INDEX(l allocations_transaction) */
+            CASE WHEN SUM(l.cents)>=ABS(t.cents) THEN 0
+                 ELSE ABS(t.cents)>COALESCE(SUM(l.cents),0)+$extra END
+            FROM finance_allocations l
+            WHERE l.club_id=t.club_id AND l.transaction_id=t.id AND l.voided_at IS NULL)";
+        return ['('.self::ORIGINAL_CONSUMPTION.'+'.$extra.')',$available];
     }
 
     /** The caller must filter t.club_id to this exact actor's club.
@@ -147,7 +205,7 @@ final class PaymentFunding
      * MySQL rescan every allocation of the club for every movement.
      * Financial decisions must still lock their physical sources separately.
      */
-    public static function movementRows(PDO $db,bool $annualJournal=false,bool $resolvedSources=false):string
+    public static function movementRows(PDO $db,bool $annualJournal=false,bool $resolvedSources=false,bool $indexReturnItems=false):string
     {
         // Drive the annual journal from the selected dates. Starting with allocations
         // makes MySQL scan every club movement for each COALESCE match.
@@ -168,8 +226,11 @@ final class PaymentFunding
         // starts with a refund, COALESCE on the movement side can rescan
         // the whole history for every item. The two disjoint cases below
         // can use the movement and reversal keys in either join order.
+        // With stale statistics a club-only primary key scan can visit every
+        // refund item for each return. The ordinal key starts with club and return.
+        $items=$indexReturnItems?'/*+ JOIN_INDEX(p partial_return_ordinal) */ ':'';
         $returned=static fn(string $match):string=><<<SQL
-            SELECT t.id,t.reversal_of,r.club_id,CONCAT('refund:',p.id),r.counter_id,p.entry_id,
+            SELECT {$items}t.id,t.reversal_of,r.club_id,CONCAT('refund:',p.id),r.counter_id,p.entry_id,
                    -p.cents,p.allocation_id,r.id,p.id
             FROM selected_payments t JOIN finance_partial_returns r
               ON r.club_id=t.club_id AND $match AND r.voided_at IS NULL

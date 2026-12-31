@@ -48,6 +48,18 @@ final class DonationFormState
             return ['kind'=>$displayKind,'raw_kind'=>$kind,'source_id'=>$source,'payment_id'=>$payment,'values'=>$values,'current'=>$current,'details'=>$details,'error'=>$sourceError,'error_code'=>$sourceCode,'available'=>$current!==null&&$sourceError==='','stale'=>$stale,'own_draft'=>$ownDraft,'comparison_hash'=>hash('sha256',json_encode([$kind,$source,$payment,$current,$details],JSON_THROW_ON_ERROR))];
         }catch(\Throwable $error){if($ownTransaction&&$db->inTransaction())$db->rollBack();throw $error;}
     }
+    /** Return to the selected payment, even when the list also shows other receipts for this entry. */
+    public static function afterCancellation(string $kind,string $source,array $query):array
+    {
+        $target=['view'=>'settings','tab'=>'donation-forms','kind'=>$kind,'source_id'=>$source];
+        $payment=$query['payment_id']??'';
+        if($kind==='money'&&($query['kind']??'money')===$kind&&$source!==''&&($query['source_id']??null)===$source
+            &&is_string($payment)&&$payment!==''){
+            $target['payment_id']=$payment;
+        }
+        return $target;
+    }
+
     public static function target(array $post,array $query):void
     {
         if(($query['view']??null)!=='settings'||($query['tab']??null)!=='donation-forms')throw new DomainException('Zuwendungsformular am ursprünglich gewählten Beleg öffnen.',409);

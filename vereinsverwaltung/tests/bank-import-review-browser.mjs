@@ -21,6 +21,33 @@ try{
   const app=caseName.split('-')[0],js=caseName.endsWith('-js'),origin=f.origins[app];console.log('Bank import actual '+caseName);
   const context=await browser.newContext({javaScriptEnabled:js,viewport:{width:390,height:1000},hasTouch:true,acceptDownloads:true});let external=0;await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(external++,route.abort()));
   const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));await login(page,origin);
+  const cashScope={view:'finance',tab:'bank',account:f.data.cash_origin,from:'2024-01-01',to:'2024-12-31',cash_page:'2'};
+  await go(page,origin+'/vereinsverwaltung/?'+new URLSearchParams(cashScope));
+  await page.getByRole('link',{name:'Bankabrufe prüfen',exact:true}).press('Enter');
+  const cashFilter=page.locator('[data-bank-import-filter]');
+  await cashFilter.waitFor();
+  check(await cashFilter.locator('[name=account]').inputValue()===''&&await page.locator('[data-bank-import-record]').count()>0,
+    'cashbook entry shows open bank rows without an invisible cash filter');
+  await cashFilter.locator('[name=account]').selectOption(f.data.bank);
+  await cashFilter.getByRole('button',{name:'Bankzeilen suchen',exact:true}).press('Enter');
+  await page.waitForURL(url=>url.searchParams.get('account')===f.data.bank);
+  const back=page.getByRole('link',{name:'Zurück zu Bank und Kasse',exact:true});
+  const bankList=new URL(page.url());
+  await back.press('Enter');
+  await page.locator('[data-cashbook-interface]').waitFor();
+  check(await page.locator('[data-cashbook-filter] [name=cash_page]').inputValue()==='2','second cashbook page stays selected');
+  const returned=new URL(page.url()).searchParams;
+  check(Object.entries(cashScope).every(([k,v])=>returned.get(k)===v)&&![...returned.keys()].some(k=>k.startsWith('import_')),
+    'cashbook return restores the original account and period after a bank filter change');
+  if(caseName==='front-nojs'){
+    for(const invalid of [f.data.foreign_cash,f.data.bank,'//invalid.example']){
+      bankList.searchParams.set('import_cash',invalid);
+      await go(page,bankList.href);
+      const target=new URL(await back.getAttribute('href'),page.url());
+      check(target.origin===origin&&target.searchParams.get('account')===f.data.bank&&!target.searchParams.has('import_cash'),
+        'only a current cashbook of this club may override the bank return');
+    }
+  }
   const scope={view:'finance',tab:'bank',account:f.data.bank,bank_q:'Own original ledger scope 0',bank_page:'3'};
   await go(page,origin+'/vereinsverwaltung/?'+new URLSearchParams(scope));await page.getByRole('link',{name:'Bankabrufe prüfen',exact:true}).click();await page.locator('[data-bank-import-filter]').waitFor();
   await layout(page,'unfiltered original bank rows');let search=page.locator('[data-bank-import-filter]');await search.getByLabel('Status',{exact:true}).selectOption('');await search.getByRole('button',{name:'Bankzeilen suchen',exact:true}).click();await page.locator('[data-bank-import-list-state=""]').waitFor();

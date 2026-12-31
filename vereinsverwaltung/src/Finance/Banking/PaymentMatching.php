@@ -166,8 +166,18 @@ trait PaymentMatching
         $q=$this->db->prepare('SELECT t.*,a.name AS account_name,a.kind AS account_kind,'.($current?'0':$this->transactionAllocatedSql()).' AS allocated_cents,r.id AS reversed_by,r.booked_on AS reversed_on'.$this->transactionSourceColumns(true).' FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE t.club_id=? AND t.id=?'.($current?' FOR SHARE NOWAIT':''));
         $q->execute([$a['club_id'],$id]);$t=$q->fetch();if(!$t)throw new DomainException('Kontotransaktion nicht verfügbar.');
         if(array_key_exists('recorded_source',$t)){$proofs=BankEvidence::proofs($this->db,$a['club_id'],[$id],$current)[$id]??[];$t=array_replace($t,BankEvidence::describe($t,$proofs));}
-        if($current){$q=$this->db->prepare('SELECT cents,voided_at FROM finance_allocations FORCE INDEX (allocations_transaction) WHERE club_id=? AND transaction_id=? FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id]);foreach($q as$allocation)if($allocation['voided_at']===null)$t['allocated_cents']+=(int)$allocation['cents'];}
-        if($current){$q=$this->db->prepare('SELECT cents FROM finance_internal_movements WHERE club_id=? AND (outgoing_id=? OR incoming_id=?) AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id,$id]);foreach($q as $movement)$t['allocated_cents']+=(int)$movement['cents'];}
+        if($current){
+            // Independent locking reads keep both sets additive. Include voided allocations
+            // in the lock range, but count only active amounts. Re-read at every check.
+            [$allocated,$internal]=PreparedQueries::read($this->db,
+                'SELECT (SELECT COALESCE(SUM(CASE WHEN l.voided_at IS NULL THEN l.cents ELSE 0 END),0)
+                           FROM finance_allocations l FORCE INDEX (allocations_transaction)
+                          WHERE l.club_id=? AND l.transaction_id=? FOR SHARE NOWAIT) AS allocated,
+                        (SELECT COALESCE(SUM(m.cents),0) FROM finance_internal_movements m
+                          WHERE m.club_id=? AND (m.outgoing_id=? OR m.incoming_id=?) AND m.voided_at IS NULL FOR SHARE NOWAIT) AS internal_cents',
+                [$a['club_id'],$id,$a['club_id'],$id,$id],\PDO::FETCH_NUM);
+            $t['allocated_cents']=(int)$allocated+(int)$internal;
+        }
         if($current&&self::excessReturnsAvailable($this->db)){$q=$this->db->prepare('SELECT cents FROM finance_excess_returns WHERE club_id=? AND (source_id=? OR returned_id=?) AND voided_at IS NULL FOR SHARE NOWAIT');$q->execute([$a['club_id'],$id,$id]);foreach($q as $movement)$t['allocated_cents']+=(int)$movement['cents'];}
         if($current){$partial=PaymentFundingLedger::counter($this->db,$a['club_id'],$id,true);$returned=(int)$partial['cents'];$t['allocated_cents']+=$returned;}
         $t['remaining_cents']=($t['reversal_of']||$t['reversed_on'])?0:abs((int)$t['cents'])-(int)$t['allocated_cents'];return $t;

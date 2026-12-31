@@ -125,6 +125,23 @@ try{
         $familyKey=array_key_first($compact['rows'][2]['hints']['names']);
         $expect($complete['choices'][$familyKey]['id']==='hint-6','A relative still suggests the responsible family payer');
     }
+
+    // The ten-cent allocation and an internal transfer share one incoming
+    // payment. A fully allocated neighbour must never be offered again.
+    $db->prepare("INSERT INTO finance_allocations(id,club_id,transaction_id,entry_id,cents,request_key)
+        VALUES(?,'history-test','case-5',?,137,?)")->execute([$key(),$copy,$key()]);
+    $db->exec("INSERT INTO finance_accounts(id,club_id,name,kind,opening_cents,opened_on)
+        VALUES('other-bank','history-test','Other bank','offline',0,'2025-01-01')");
+    $db->prepare("INSERT INTO finance_transactions(id,club_id,account_id,booked_on,counterparty,description,cents,source,request_key,fingerprint)
+        VALUES('transfer-out','history-test','other-bank','2025-04-01','Own','Transfer',-127,'manual',?,?)")->execute([$key(),hash('sha256',$key())]);
+    $db->prepare("INSERT INTO finance_internal_movements(club_id,id,outgoing_id,incoming_id,cents,reason,request_key,created_by,created_at)
+        VALUES('history-test',?,'transfer-out','case-4',127,'Transfer',?,'test-admin','2025-04-01')")->execute([$key(),$key()]);
+    $reviewRows=static fn()=>array_column($f->possibleDues($account,'Pruefgruppe','2025',true,1,true)['rows'],'remaining_cents','id');
+    $expect(array_keys($reviewRows())===['case-0','case-1','case-2','case-3'],'Both full and combined consumption remove the exact payments');
+    $db->exec("UPDATE finance_internal_movements SET voided_at='2025-04-02',void_reason='Correction'
+        WHERE club_id='history-test' AND incoming_id='case-4'");
+    $restored=$reviewRows();
+    $expect($restored['case-4']===127&&!isset($restored['case-5']),'Only the released transfer returns to the review');
 }finally{$db->rollBack();}
 // Unrelated deposits before the first eligible row must not shift the
 // selected payments. Exercise both the bounded preview and a larger shift.

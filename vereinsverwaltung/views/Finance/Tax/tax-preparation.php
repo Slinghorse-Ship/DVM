@@ -24,12 +24,18 @@ $annualTaxRoute=['view'=>'finance','tab'=>'tax','tax_workpapers'=>'1'];
 if($_SERVER['REQUEST_METHOD']!=='POST'&&input($_GET,'tax_resume')!=='')try{$taxFormInput=$taxPreparation->editValues(input($_GET,'tax_resume'));}catch(DomainException$e){http_response_code(404);$annualTaxError=$e->getMessage();$annualTaxRaw=['tax_resume'=>input($_GET,'tax_resume')];$annualTaxMalformed=true;}
 $taxSavedPreview=null;if($_SERVER['REQUEST_METHOD']!=='POST'&&input($_GET,'tax_saved')!=='')try{$taxSavedPreview=$taxPreparation->saved(input($_GET,'tax_saved'));}catch(DomainException$e){http_response_code(404);$annualTaxError=$e->getMessage();$annualTaxRaw=['tax_saved'=>input($_GET,'tax_saved')];$annualTaxMalformed=true;}
 $taxDefaultYear=input($_GET,'tax_year',(string)((int)date('Y')-1));
+$closingRoute=['view'=>'finance','tab'=>'tax'];
+$originYear=$_GET['tax_year']??null;
+if($_SERVER['REQUEST_METHOD']==='GET'&&!isset($_GET['tax_saved'])&&!isset($_GET['tax_resume'])
+    &&is_string($originYear)&&preg_match('/\A[0-9]{4}\z/D',$originYear)&&(int)$originYear>=2000&&(int)$originYear<=(int)date('Y')){
+    $closingRoute['tax_year']=$originYear;
+}
 if(!$taxFormInput)$taxFormInput=['from_year'=>$taxDefaultYear,'to_year'=>$taxDefaultYear];
 $taxNotesFrom=(int)input($taxFormInput,'from_year',$taxDefaultYear);$taxNotesTo=(int)input($taxFormInput,'to_year',$taxDefaultYear);
 $taxNotesInput=is_array($taxFormInput['tax_year_notes']??null)?$taxFormInput['tax_year_notes']:[];$taxGuideInput=is_array($taxFormInput['tax_guide']??null)?$taxFormInput['tax_guide']:[];
 ?>
 <link rel="stylesheet" href="annual-tax-native.css?v=1"><link rel="stylesheet" href="tax-preparation.css?v=2"><link rel="stylesheet" href="tax-guided.css?v=1">
-<div class="page-heading annual-tax-heading"><h1><?= e($taxText('Jahresunterlagen zusammenstellen')) ?></h1><a class="btn btn-outline theme-secondary button secondary" href="?view=finance&amp;tab=tax"><?= e($taxText('Jahresabschluss & Steuern')) ?></a></div>
+<div class="page-heading annual-tax-heading"><h1><?= e($taxText('Jahresunterlagen zusammenstellen')) ?></h1><a class="btn btn-outline theme-secondary button secondary" href="<?= e(url($closingRoute)) ?>"><?= e($taxText('Jahresabschluss & Steuern')) ?></a></div>
 <div class="content tax-preparation annual-tax-native" data-annual-tax data-tax-guided>
 <?php require __DIR__.'/annual-tax-outcome.php';if($annualTaxOutcome!==null||$annualTaxMalformed){echo '</div>';return;}?>
 

@@ -11,10 +11,10 @@ final class DatevExport
     public function preview(array $input):array
     {
         $own=!$this->db->inTransaction();if($own)$this->db->beginTransaction();
-        try{$result=$this->buildPreview($input);if($own)$this->db->commit();return $result;}
+        try{$result=$this->buildPreview($input,$own);if($own)$this->db->commit();return $result;}
         catch(\Throwable $error){if($own&&$this->db->inTransaction())$this->db->rollBack();throw $error;}
     }
-    private function buildPreview(array $input):array
+    private function buildPreview(array $input,bool $own):array
     {
         $finance=new Finance($this->db,$this->actor);if(!$finance->canRead())throw new DomainException('Finanzberechtigung erforderlich.');
         $options=[];foreach(['from','to','advisor','client'] as $key){$v=$input[$key]??'';if(!is_string($v))throw new DomainException('Exportangaben prüfen.');$options[$key]=trim($v);}
@@ -43,7 +43,9 @@ final class DatevExport
             $row=$r+['bank_code'=>$bank,'counter_code'=>$code,'export_text'=>$text,'problems'=>$problems];$rows[]=$row;
             foreach($problems as $problem)$errors[]=['entry_id'=>$r['entry_id'],'original_entry_id'=>$r['original_entry_id']??null,'transaction_id'=>$r['transaction_id'],'number'=>$r['receipt_number']?:$r['transaction_id'],'message'=>$problem];
         }
-        $excessTotal=0;foreach(DatevExcessReturns::rows($this->db,$this->actor,$options) as $row){$rows[]=$row;$excessTotal+=$row['signed_cents'];foreach($row['problems'] as $problem)$errors[]=['entry_id'=>null,'transaction_id'=>$row['transaction_id'],'number'=>$row['receipt_number'],'message'=>$problem];}
+        // Keep the point lookups for small selections and caller-owned transactions.
+        $previewRows=$own ? count($journal['rows']) : 0;
+        $excessTotal=0;foreach(DatevExcessReturns::rows($this->db,$this->actor,$options,$previewRows) as $row){$rows[]=$row;$excessTotal+=$row['signed_cents'];foreach($row['problems'] as $problem)$errors[]=['entry_id'=>null,'transaction_id'=>$row['transaction_id'],'number'=>$row['receipt_number'],'message'=>$problem];}
         if(count($rows)>50000)throw new DomainException('Mehr als 50.000 DATEV-Zeilen. Zeitraum eingrenzen.');
         if(!$rows)$errors[]=['entry_id'=>null,'number'=>'','message'=>'Keine Zahlungen im gewählten Zeitraum.'];
         $result=['options'=>$options,'rows'=>$rows,'errors'=>$errors,'signed_total_cents'=>$journal['signed_total_cents']+$excessTotal];$result['hash']=hash('sha256',json_encode($result,JSON_THROW_ON_ERROR));return $result;

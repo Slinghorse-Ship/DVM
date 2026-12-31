@@ -97,8 +97,17 @@ final class ManagerNotifications
             if(!$insert->rowCount())return;
             $rows=self::q($db,'SELECT s.id,s.actor_id FROM push_subscriptions s JOIN notification_preferences p ON p.club_id=s.club_id AND p.actor_id=s.actor_id WHERE s.club_id=?',[$club])->fetchAll();
             foreach($rows as $row){
-                try{$a=Permissions::actor($db,$row['actor_id']);if(!self::allowed($db,$a,$topic)||!in_array($topic,self::selected($db,$a),true)||($contact!==''&&($a['contact_id']??'')!==$contact))continue;if($topic==='invoices'&&!self::sourceVisible($db,$a,['topic'=>$topic,'source_id'=>$source,'contact_id'=>$contact]))continue;}
-                catch(DomainException){continue;}
+                try{
+                    $a=$topic==='documents'&&count($rows)>1
+                        ?Permissions::documentNoticeActor($db,$row['actor_id'])
+                        :Permissions::actor($db,$row['actor_id']);
+                    // Keep the locked actor read for every device. Only the document's
+                    // recipient needs the additional contact and preference lookups.
+                    $differentContact=$contact!==''&&($a['contact_id']??'')!==$contact;
+                    if($topic==='documents'&&$differentContact)continue;
+                    if(!self::allowed($db,$a,$topic)||!in_array($topic,self::selected($db,$a),true)||$differentContact)continue;
+                    if($topic==='invoices'&&!self::sourceVisible($db,$a,['topic'=>$topic,'source_id'=>$source,'contact_id'=>$contact]))continue;
+                }catch(DomainException){continue;}
                 self::q($db,'INSERT INTO manager_push_deliveries(notification_id,subscription_id,updated_at) VALUES(?,?,?)',[$id,$row['id'],$now]);
             }
         });
@@ -140,7 +149,11 @@ final class ManagerNotifications
     }
     public static function documentAvailable(PDO $db,string $club,string $document,string $contact,int $revision=1):void
     {
-        if($contact!=='')self::enqueue($db,$club,'documents',$document,$revision,$contact);
+        if($contact==='')return;
+        $enqueue=static fn()=>self::enqueue($db,$club,'documents',$document,$revision,$contact);
+        // Reuse only the prepared statement across devices for this document.
+        if($db->inTransaction())Permissions::withActorStatement($db,$enqueue);
+        else $enqueue();
     }
     /** Read-only count for an explicit invitation preview, including people not yet invited. */
     public static function meetingPreview(PDO $db,string $club,string $eventId,array $contacts):array

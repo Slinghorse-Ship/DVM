@@ -46,6 +46,12 @@ final class Report
         return $input;
     }
 
+    public static function hasUnassignedPayments(array $source):bool
+    {
+        foreach($source['lines']as$rows)if(!empty($rows['Noch zuzuordnen'][0]))return true;
+        return false;
+    }
+
     public static function issues(array $source,array $input):array
     {
         $issues=[];$a=$source['accounts'];
@@ -59,7 +65,7 @@ final class Report
         if(array_sum(array_column($a,'start'))+array_sum(array_column($a,'added'))+$source['totals'][0]['result_cents']!==array_sum(array_column($a,'end')))
             $issues[]='Die Veränderung der Geldbestände passt nicht zum Ergebnis. Umbuchungen über den Jahreswechsel prüfen.';
         if($source['carry_issue'])$issues[]='Vorjahresabschluss und Anfangsbestände weichen voneinander ab. Konten oder Vorjahr berichtigen.';
-        foreach($source['lines']as$rows)if(!empty($rows['Noch zuzuordnen'][0]))$issues[]='Zahlungen unter Bank & Kasse vollständig zuordnen.';
+        if(self::hasUnassignedPayments($source))$issues[]='Zahlungen unter Bank & Kasse vollständig zuordnen.';
         if(!($input['auditors']??[]))$issues[]='Mindestens eine unabhängige Person für die Prüfung wählen.';
         if(empty($input['place']))$issues[]='Ort ergänzen.';
         return array_unique($issues);

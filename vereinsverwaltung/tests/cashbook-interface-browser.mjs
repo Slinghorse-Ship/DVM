@@ -59,6 +59,28 @@ try{
   await Promise.all([page.waitForURL(u=>u.searchParams.get('cash_page')==='3'),page.locator('.bank-catalogue-pager a[rel=next]').press('Enter')]);check(await page.locator('[data-cashbook-transaction]').count()===4&&textMoney(await page.locator('[data-cashbook-page-closing]').innerText())===money(data.pages[3].closing),'actual next-page link reaches every final source and the complete-period closing balance');await fit(page,'actual final cash page','[data-cashbook-interface]');
   const sourcePage=Object.values(data.pages).find(p=>p.rows.some(r=>r.id===data.source)).page;await go(page,url(origin,{...scope,cash_page:String(sourcePage)}));const article=page.locator('[data-cashbook-transaction="'+data.source+'"]');
   check(await article.locator('.cashbook-receipts a').first().innerText()==='0'&&await article.locator('.cashbook-receipts a').nth(1).innerText()===data.literal,'actual cash receipt links preserve literal zero comma whole Unicode and German label-like originals');check(await article.locator('.cashbook-association').innerText()===(en?'Own-account transfer':'Eigener Geldtransfer'),'only the typed financial association label follows the chosen language');await fit(page,'actual typed cash receipt originals','[data-cashbook-interface]');
+  const checkReceiptReturn=async (client,readOnly)=>{
+   const current=client.locator('[data-cashbook-transaction="'+data.source+'"]');
+   const identity=await current.innerText();
+   const link=current.locator('.cashbook-receipts a').first();
+   await Promise.all([client.waitForURL(u=>u.searchParams.get('entry')===data.receiptA),link.press('Enter')]);
+   const returnLink=client.locator('[data-invoice-receipt-back]');
+   const target=new URL(await returnLink.getAttribute('href'),client.url());
+   check(target.origin===origin&&target.searchParams.get('tab')==='bank'&&target.hash==='#cashbook-'+data.source,
+    'receipt back link targets only the original cash movement');
+   check(Object.entries({...scope,cash_page:String(sourcePage)}).every(([k,v])=>target.searchParams.get(k)===v),
+    'receipt preserves cash account, full date range, search and page');
+   if(readOnly)check(await client.locator('[data-finance-readonly]').count()>0,'reader keeps read-only receipt');
+   await Promise.all([client.waitForURL(u=>u.hash===target.hash),returnLink.press('Enter')]);
+   await current.waitFor();
+   check(await current.innerText()===identity&&await current.getAttribute('id')===target.hash.slice(1),
+    'return reaches the exact cashbook article and its original values');
+  };
+  await page.setViewportSize({width:320,height:1000});
+  await page.evaluate(()=>document.documentElement.style.fontSize='32px');
+  await checkReceiptReturn(page,false);
+  await page.evaluate(()=>document.documentElement.style.fontSize='16px');
+  await page.setViewportSize({width:390,height:1000});
   let filter=page.locator('[data-cashbook-filter]');await filter.locator('[name=cash_page]').fill('1.5');await submit(page,filter);check(await page.locator('[data-cashbook-filter] [name=cash_page]').inputValue()==='1.5'&&(await page.locator('[data-cashbook-error]').innerText()).includes(en?'whole page number':'ganze Zahl'),'actual rejected page retains whole invalid input and translated correction');check(await page.locator('[data-cashbook-period-totals]').count()===0&&await page.locator('form:has([name=action][value=auto-match])').count()===0,'actual rejected page invents no period totals or unrelated matching action');await fit(page,'actual cash page correction','[data-cashbook-interface]');
   filter=page.locator('[data-cashbook-filter]');await filter.locator('[name=cash_page]').fill('1');await filter.locator('[name=from]').fill('2021-06-02');await filter.locator('[name=to]').fill('2021-06-01');await submit(page,filter);check(await page.locator('[data-cashbook-filter] [name=from]').inputValue()==='2021-06-02'&&await page.locator('[data-cashbook-filter] [name=to]').inputValue()==='2021-06-01'&&await page.locator('[data-cashbook-error]').count()===1,'actual reversed date error retains both dates and usable correction');
   const alert=page.locator('[data-cashbook-error]');
@@ -84,6 +106,10 @@ try{
    const other=await browser.newContext({javaScriptEnabled:profile.js,extraHTTPHeaders:{'X-Owned-Cashbook-Client':String(index+offset)}});await other.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(external++,route.abort()));const otherPage=await other.newPage();otherPage.on('pageerror',e=>errors.push(e.message));await login(otherPage,origin,role,profile.locale);await go(otherPage,url(origin,{...scope,cash_page:'2'}));
    if(role==='reader')check(await otherPage.locator('[data-cashbook-transaction]').count()===40&&await otherPage.locator('form:has([name=action][value=auto-match]),form:has([name=action][value=close-cashbook])').count()===0,'actual finance reader sees whole original cash page without matching or closing controls');
    else check(await otherPage.locator('[data-cashbook-transaction]').count()===0&&!(await otherPage.locator('body').innerText()).includes('Whole period original'),'foreign account cannot disclose original cash movement text');
+   if(role==='reader'){
+    await go(otherPage,url(origin,{...scope,cash_page:String(sourcePage)}));
+    await checkReceiptReturn(otherPage,true);
+   }
    await other.close();
   }
  }

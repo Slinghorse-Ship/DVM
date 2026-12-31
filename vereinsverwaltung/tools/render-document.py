@@ -17,9 +17,52 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Flowable, BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
 
+def batch_font_program(make_subset):
+    """Keep one immutable font program per face in this 64-invoice worker."""
+    from functools import lru_cache
+
+    @lru_cache(maxsize=1)
+    def program(order):
+        return make_subset(list(order))
+
+    # The exact codepoint order determines glyph numbers. ReportLab can
+    # mutate its list, so never retain the list or reuse any PDF objects.
+    return lambda subset: program(tuple(subset))
+
+
+def batch_font_compression(add_subset):
+    """Reuse only the last identical TrueType program's Flate bytes per face."""
+    from copy import copy
+    from functools import lru_cache
+    from reportlab.pdfbase import pdfdoc
+
+    flate = copy(pdfdoc.PDFZCompress)
+    flate.encode = lru_cache(maxsize=1)(flate.encode)
+
+    def add(doc, fontname, subset):
+        descriptor = add_subset(doc, fontname, subset)
+        # Follow this fresh descriptor's FontFile2 reference only. Leave
+        # unknown layouts, uncompressed streams and other filters alone.
+        objects = getattr(doc, 'idToObject', {})
+        info = objects.get(getattr(descriptor, 'name', None))
+        if isinstance(info, pdfdoc.PDFDictionary):
+            ref = info.dict.get('FontFile2')
+            stream = objects.get(getattr(ref, 'name', None))
+            if (isinstance(stream, pdfdoc.PDFStream) and type(stream.content) is bytes
+                    and stream.filters == [pdfdoc.PDFZCompress]):
+                stream.filters = [flate]
+        return descriptor
+
+    return add
+
+
 FONTS = Path(reportlab.__file__).parent / 'fonts'
 for name, file in [('KH', 'Vera.ttf'), ('KH-Bold', 'VeraBd.ttf'), ('KH-Italic', 'VeraIt.ttf'), ('KH-BoldItalic', 'VeraBI.ttf')]:
-    pdfmetrics.registerFont(TTFont(name, str(FONTS / file)))
+    font = TTFont(name, str(FONTS / file))
+    if __name__ == '__main__' and sys.argv[1:] == ['--contributions']:
+        font.face.makeSubset = batch_font_program(font.face.makeSubset)
+        font.face.addSubsetObjects = batch_font_compression(font.face.addSubsetObjects)
+    pdfmetrics.registerFont(font)
 pdfmetrics.registerFontFamily('KH', normal='KH', bold='KH-Bold', italic='KH-Italic', boldItalic='KH-BoldItalic')
 
 def markup(text):
@@ -95,12 +138,20 @@ class TransferCode(Flowable):
         canvas.setFillColor(colors.white)
         canvas.rect(0, 0, self.width, self.height, stroke=0, fill=1)
         canvas.setFillColor(colors.black)
-        path = canvas.beginPath()
+        # Each rectangle uses the same small grid. Format its coordinates once
+        # per symbol with ReportLab's own formatter. Only grid indices enter
+        # the path, never invoice text or payment data.
+        from reportlab.lib.rl_accel import fp_str
+        from reportlab.pdfgen.pathobject import PDFPathObject
+        grid = [fp_str(i * step) for i in range(size + 4)]
+        commands = ['n']
         for row, modules in enumerate(self.rows):
+            y = grid[size + 3 - row]
             for run in re.finditer('1+', ''.join('1' if bit else '0' for bit in modules)):
-                path.rect((4 + run.start()) * step, (size + 3 - row) * step,
-                          (run.end() - run.start()) * step, step)
-        canvas.drawPath(path, fill=1, stroke=0)
+                x = grid[4 + run.start()]
+                width = grid[run.end() - run.start()]
+                commands.append(f'{x} {y} {width} {grid[1]} re')
+        canvas.drawPath(PDFPathObject(code=commands), fill=1, stroke=0)
         canvas.restoreState()
 
 

@@ -9,7 +9,7 @@ final class AnnualDonations
 {
     public function __construct(private PDO $db,private string $actor){}
 
-    private function groups(bool $personal,?string $contact=null,?string $year=null):array
+    private function groups(bool $personal,?string $contact=null,?string $year=null,bool $indexOnly=false):array
     {
         $a=$personal?(new PortalDocuments($this->db,$this->actor))->actor():Permissions::finance($this->db,$this->actor);
         if($personal)$contact=$a['contact_id'];
@@ -69,9 +69,18 @@ final class AnnualDonations
             if($contact!==null)$args[]=$contact;
         }
         array_push($args,$a['club_id']);
-        $q=DocumentCatalog::query($this->db,"SELECT c.id,c.name,b.day_paid,b.kind,b.cents,b.source,b.allocation,b.period_year,b.family,proof.display_number voucher,r.id receipt,r.document_id FROM (".implode(' UNION ALL ',$rows).") b
+        $fields='b.source,b.allocation,b.period_year,b.family,proof.display_number voucher';
+        $proof="LEFT JOIN finance_entries proof ON proof.club_id=c.club_id AND proof.id=b.source AND b.kind IN ('dues','money')";
+        // The finance index needs source links only for unclaimed gifts. Keep the
+        // full read set in caller transactions, including serializable reads.
+        if($indexOnly&&!$this->db->inTransaction()){
+            $unclaimed="r.id IS NULL OR CAST(r.id AS BINARY) IN ('','0')";
+            $fields="IF($unclaimed,b.source,NULL) source,IF($unclaimed,b.allocation,NULL) allocation";
+            $proof='';
+        }
+        $q=DocumentCatalog::query($this->db,"SELECT c.id,c.name,b.day_paid,b.kind,b.cents,$fields,r.id receipt,r.document_id FROM (".implode(' UNION ALL ',$rows).") b
             JOIN contacts c ON c.id=b.contact_id AND c.club_id=? AND c.archived_at IS NULL
-            LEFT JOIN finance_entries proof ON proof.club_id=c.club_id AND proof.id=b.source AND b.kind IN ('dues','money')
+            $proof
             LEFT JOIN donation_receipts r ON r.club_id=c.club_id AND r.id=b.receipt_id AND r.cancelled_at IS NULL
             ORDER BY YEAR(b.day_paid) DESC,c.name,c.id,b.day_paid,b.kind,b.cents,r.id",$args);
         $out=[];
@@ -85,6 +94,7 @@ final class AnnualDonations
                 if($r['receipt'])$out[$k]['documents'][$r['receipt']]=$r['document_id'];
                 elseif(in_array($r['kind'],['money','goods'],true))$out[$k]['unclaimed'][]=['source_id'=>$r['source'],'payment_id'=>$r['allocation']??'','kind'=>$r['kind'],'amount'=>$value,'day'=>$r['day_paid']];
             }
+            if($indexOnly)continue;
             $out[$k]['rows'][]=['day'=>$r['day_paid'],'kind'=>$r['kind'],'amount'=>$value,'voucher'=>$r['voucher'],'receipt'=>$r['receipt'],
                 'period'=>preg_match('/^20\d\d$/D',(string)$r['period_year'])?$r['period_year']:null,'family'=>(bool)$r['family']];
         }
@@ -93,6 +103,9 @@ final class AnnualDonations
 
     public function own():array{return $this->groups(true);}
     public function finance():array{return $this->groups(false);}
+
+    /** Same totals and links as finance(), with no PDF detail rows. */
+    public function financeIndex():array{return $this->groups(false,indexOnly:true);}
 
     private function pdf(array $groups):string
     {

@@ -278,10 +278,14 @@ trait TaxNoticeReads
         $marks=implode(',',array_fill(0,count($ids),'?'));
         $args=[$club,...$ids];
         $columns=$complete?'d.*':'d.id,d.folder_id,d.kind,d.origin,d.scopes,d.admission_only';
+        // With stale statistics LIMIT 1 can scan and lock the entire history
+        // backwards for each document. Prefer the optional club/document index
+        // and retain the full predicates, sequence order and current lock.
         $docs=$this->q("SELECT $columns,
                 f.name,f.mime,f.sha256,f.revision,LENGTH(f.bytes) AS size,
                 f.created_at AS file_created_at,f.created_by AS file_created_by,LENGTH(f.snapshot) AS snapshot_bytes,
-                (SELECT h.action FROM document_history h WHERE h.club_id=d.club_id AND h.document_id=d.id
+                (SELECT /*+ JOIN_INDEX(h history_club_document_sequence) */ h.action FROM document_history h
+                 WHERE h.club_id=d.club_id AND h.document_id=d.id
                     AND h.action IN ('trashed','trash-restored') ORDER BY h.sequence DESC LIMIT 1 FOR SHARE NOWAIT) AS last_action
             FROM documents d LEFT ".self::LOCKED_FILE_JOIN."
             WHERE d.club_id=? AND d.id IN ($marks) ORDER BY d.id FOR SHARE NOWAIT",$args)->fetchAll();

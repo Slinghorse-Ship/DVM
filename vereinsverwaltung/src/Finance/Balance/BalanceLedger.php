@@ -285,6 +285,8 @@ final class BalanceLedger
                     if(!hash_equals($r['closed_sha256'],hash('sha256',self::json($stored)))||self::json($stored['calculation'])!==self::json($calculation)||self::json($stored['entries'])!==self::json($entries)||self::json($stored['opening'])!==self::json($r['opening'])||$stored['opening_note']!==$r['opening_note']||$stored['result_account']!==$r['result_account']||$stored['previous_sha256']!==$r['previous_sha256'])throw new DomainException('Festgeschriebener Bilanzstand stimmt nicht mit dem Journal überein. Betrieb prüfen.');
                     $out['review']=$stored['review'];$out['closed_sha256']=$r['closed_sha256'];$out['sources']=$stored['sources']??[];
                     $out['asset_schedule']=$stored['asset_schedule']??null;
+                    // Drop both references to the verified snapshot before loading corrections and prior years.
+                    unset($stored,$r);
                 }
             }
             if(!$original&&$out['state']!=='missing'&&Database::tableExists($this->db,'balance_closing_corrections')

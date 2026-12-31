@@ -12,4 +12,7 @@ if($action==='invoice-payment-report'){
  $finance->allocate(input($_POST,'transaction_id'),(int)input($_POST,'transaction_version'),input($_POST,'entry_id'),(int)input($_POST,'entry_version'),input($_POST,'amount'),input($_POST,'request_key'));
  $_SESSION['notice']=$paymentActionText('Kontobuchung zugeordnet. Es wurde keine neue Zahlung angelegt.');
 }else throw new DomainException('Unbekannte Zahlungsaktion.');
-redirectTo(['view'=>'finance','tab'=>'inbox','inbox_doc'=>input($_POST,'doc'),'status'=>'assigned']);
+// A payment report changes neither the document link nor its inbox list.
+// A malformed optional return context must not fail an already accepted command.
+$inboxReturn=\Kulturhus\Verein\Web\InvoiceInboxSource::listContext($_GET+['status'=>'assigned']);
+redirectTo(['view'=>'finance','tab'=>'inbox','inbox_doc'=>input($_POST,'doc')]+($inboxReturn??['status'=>'assigned']));

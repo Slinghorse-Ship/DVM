@@ -18,21 +18,42 @@ final class BalanceAnnualSourceCatalogue
         $assessed="(SELECT MIN(d.year)FROM member_dues_people d WHERE d.club_id=e.club_id AND d.entry_id=e.id)";
         return "CASE WHEN e.kind='contribution'THEN COALESCE(CASE WHEN LEFT(e.document_date,4)=$assessed THEN e.document_date ELSE CONCAT($assessed,'-01-01')END,e.document_date)ELSE $issued END";
     }
-    private function scope(int $year,string $type,string $club):array
+    private function scope(int $year,string $type,string $club,bool $open=false):array
     {
         $from=$year.'-01-01';$to=($year+1).'-01-01';
         if($type==='invoice'){
-            $performance=self::performance();$tables="finance_entries e LEFT JOIN outgoing_invoices o ON o.club_id=e.club_id AND o.entry_id=e.id AND o.kind='invoice'AND o.state='issued' LEFT JOIN balance_sources b ON b.club_id=e.club_id AND b.source_type='invoice'AND b.source_id=e.id LEFT JOIN balance_period_sources p ON p.club_id=e.club_id AND p.source_type='invoice'AND p.source_id=e.id";
-            $where="e.club_id=? AND((e.status<>'cancelled'AND e.kind<>'donation'AND((e.kind<>'contribution'AND e.document_date>=? AND e.document_date<?)OR($performance>=? AND $performance<?)))OR b.tax_year=?)";
+            $performance=self::performance();
+            $issued=" LEFT JOIN outgoing_invoices o ON o.club_id=e.club_id AND o.entry_id=e.id AND o.kind='invoice'AND o.state='issued'";
+            $owners=" LEFT JOIN balance_sources b ON b.club_id=e.club_id AND b.source_type='invoice'AND b.source_id=e.id LEFT JOIN balance_period_sources p ON p.club_id=e.club_id AND p.source_type='invoice'AND p.source_id=e.id";
+            // Open sources have neither owner. Reject existing bindings before
+            // looking up delivery dates. Keep both document and performance years.
+            $tables='finance_entries e'.($open?$owners.$issued:$issued.$owners);
+            $eligible="(e.status<>'cancelled'AND e.kind<>'donation'AND((e.kind<>'contribution'AND e.document_date>=? AND e.document_date<?)OR($performance>=? AND $performance<?)))";
+            $where="e.club_id=? AND".($open?$eligible:"($eligible OR b.tax_year=?)");
+            $args=[$club,$from,$to,$from,$to];
+            if(!$open)$args[]=$year;
             $select="e.id,e.kind,e.display_number,e.description,e.document_date date,e.document_date,$performance performance_date,e.amount_cents,b.tax_year owner_year,p.period_id owner_period";
-            return [$tables,$where,[$club,$from,$to,$from,$to,$year],$select,'e.document_date','e.amount_cents'];
+            return [$tables,$where,$args,$select,'e.document_date','e.amount_cents'];
         }
         if($type!=='transaction')throw new DomainException('Rechnung oder Bankumsatz auswählen.');
-        return ["finance_transactions e LEFT JOIN balance_sources b ON b.club_id=e.club_id AND b.source_type='transaction'AND b.source_id=e.id LEFT JOIN balance_period_sources p ON p.club_id=e.club_id AND p.source_type='transaction'AND p.source_id=e.id",'e.club_id=? AND((e.booked_on>=? AND e.booked_on<?)OR b.tax_year=?)',[$club,$from,$to,$year],"e.id,''kind,''display_number,e.description,e.booked_on date,e.booked_on document_date,e.booked_on performance_date,e.cents amount_cents,b.tax_year owner_year,p.period_id owner_period",'e.booked_on','e.cents'];
+        // b.tax_year cannot match when b.source_id IS NULL. For this
+        // filter the booking date alone can restrict movements before the joins.
+        $where=$open?'e.club_id=? AND e.booked_on>=? AND e.booked_on<?':'e.club_id=? AND((e.booked_on>=? AND e.booked_on<?)OR b.tax_year=?)';
+        $args=$open?[$club,$from,$to]:[$club,$from,$to,$year];
+        return ["finance_transactions e LEFT JOIN balance_sources b ON b.club_id=e.club_id AND b.source_type='transaction'AND b.source_id=e.id LEFT JOIN balance_period_sources p ON p.club_id=e.club_id AND p.source_type='transaction'AND p.source_id=e.id",$where,$args,"e.id,''kind,''display_number,e.description,e.booked_on date,e.booked_on document_date,e.booked_on performance_date,e.cents amount_cents,b.tax_year owner_year,p.period_id owner_period",'e.booked_on','e.cents'];
     }
-    private function filtered(int $year,string $type,string $club,array $query):array
+    private function filtered(int $year,string $type,string $club,array $query,bool $count=false):array
     {
-        [$from,$where,$args,$select,$date,$amount]=$this->scope($year,$type,$club);
+        [$from,$where,$args,$select,$date,$amount]=$this->scope($year,$type,$club,$query['source_state']==='open');
+        if($count&&$query['source_state']==='current'){
+            // b.tax_year below satisfies the whole year test, even for a source
+            // dated outside it. Only the list needs the optional 1:1 details
+            // (unique invoice per entry, primary key per period source).
+            $table=$type==='invoice'?'finance_entries':'finance_transactions';
+            $from="balance_sources b JOIN $table e ON e.club_id=b.club_id AND e.id=b.source_id";
+            $where='e.club_id=? AND b.source_type=?';
+            $args=[$club,$type];
+        }
         if($query['source_q']!==''){$like=BalancePeriodSourceQuery::like($query['source_q']);$where.=$type==='invoice'?" AND(e.description LIKE ? ESCAPE '~'OR e.display_number LIKE ? ESCAPE '~')":" AND e.description LIKE ? ESCAPE '~'";$args[]=$like;if($type==='invoice')$args[]=$like;}
         if($query['source_state']==='open')$where.=' AND b.source_id IS NULL AND p.source_id IS NULL';elseif($query['source_state']==='current'){$where.=' AND b.tax_year=?';$args[]=$year;}elseif($query['source_state']==='other'){$where.=' AND((b.tax_year IS NOT NULL AND b.tax_year<>?)OR p.source_id IS NOT NULL)';$args[]=$year;}
         if($query['source_from']!==''){$where.=' AND '.$date.'>=?';$args[]=$query['source_from'];}if($query['source_to']!==''){$where.=' AND '.$date.'<=?';$args[]=$query['source_to'];}
@@ -44,7 +65,7 @@ final class BalanceAnnualSourceCatalogue
     {
         BalanceCalculation::year($year);$query=BalancePeriodSourceQuery::read($input,$selectedKind);$actor=$this->actor();
         return BalanceReadSnapshot::run($this->db,function()use($year,$query,$actor):array{
-            $counts=[];foreach(['invoice','transaction']as$type){[$from,$where,$args]=$this->filtered($year,$type,$actor['club_id'],$query);$counts[$type]=(int)$this->rows('SELECT COUNT(*) total FROM '.$from.' WHERE '.$where,$args)[0]['total'];}
+            $counts=[];foreach(['invoice','transaction']as$type){[$from,$where,$args]=$this->filtered($year,$type,$actor['club_id'],$query,true);$counts[$type]=(int)$this->rows('SELECT COUNT(*) total FROM '.$from.' WHERE '.$where,$args)[0]['total'];}
             $assets=$this->assets($year,$actor['club_id'],$query);$counts['depreciation']=count($assets);$total=$counts[$query['source_kind']];$pages=max(1,(int)ceil($total/self::PAGE_SIZE));$page=(int)$query['source_page'];if($page>$pages)throw new DomainException('Verlaufsseite der Belegsuche vollständig auswählen.',422);$offset=($page-1)*self::PAGE_SIZE;
             if($query['source_kind']==='depreciation')$rows=array_slice($assets,$offset,self::PAGE_SIZE);else{[$from,$where,$args,$select,$date]=$this->filtered($year,$query['source_kind'],$actor['club_id'],$query);$rows=$this->rows('SELECT '.$select.' FROM '.$from.' WHERE '.$where.' ORDER BY '.$date.',e.id LIMIT '.self::PAGE_SIZE.' OFFSET '.$offset,$args);foreach($rows as &$row){$row['type']=$query['source_kind'];$row['amount_cents']=(int)$row['amount_cents'];}unset($row);}
             return ['query'=>$query,'rows'=>$rows,'counts'=>$counts,'total'=>$total,'page'=>$page,'pages'=>$pages,'page_size'=>self::PAGE_SIZE];

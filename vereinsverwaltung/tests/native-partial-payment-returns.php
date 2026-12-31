@@ -15,6 +15,18 @@ foreach(['partial-original100','two-sources60-40-partial30','two-sources60-40-fu
 }
 $checks=0;$assert=static function(bool$ok,string$label)use(&$checks):void{if(!$ok)throw new RuntimeException($label);++$checks;echo "PASS $label\n";};$denied=static function(callable$run,string$label)use($assert):void{try{$run();}catch(DomainException){$assert(true,$label);return;}throw new RuntimeException('Accepted '.$label);};$tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
 require __DIR__.'/support/partial-return-upgrade.php';
+$checkPartialPage=static function(string $account)use($f,$assert):void{
+    $scope=['account'=>$account,'status'=>'partial'];
+    $expected=$f->entries($scope);
+    $page=$f->entriesPage($scope,1,'document_date','desc',20);
+    $assert($page['total']===count($expected) && $page['rows']===array_slice($expected,0,20)
+        && $page['totals']===Finance::entryTotals($expected),'partial account catalogue matches all payments after return or revocation');
+    $all=['status'=>'partial'];
+    $expected=$f->entries($all);
+    $page=$f->entriesPage($all,1,'document_date','desc',20);
+    $assert($page['total']===count($expected) && $page['rows']===array_slice($expected,0,20)
+        && $page['totals']===Finance::entryTotals($expected),'partial totals across accounts follow net payments after return or revocation');
+};
 foreach($cases as$case){
  $kind=$case['case'];$q=$db->prepare('SELECT id FROM finance_entries WHERE description=?');$q->execute(['Own actual valid demand100 '.$kind]);$entry=$q->fetchColumn();$original=$f->entry($entry);$links=$f->allocations($entry);$source=$f->transactionDetail($links[0]['transaction_id']);$wanted=abs((int)$case['counter_cents']);$q=$db->prepare('SELECT id FROM finance_transactions WHERE account_id=? AND cents=? AND description=?');$q->execute([$source['account_id'],-$wanted,'Own actual partial or multiple-source refund already recorded']);$counter=$q->fetchColumn();$amounts=[];
  if($kind==='two-sources60-40-full100'){foreach($links as$link)$amounts[]=['allocation_id'=>$link['id'],'amount'=>Finance::decimal((int)$link['cents'])];}else{$chosen=$links[0];if($kind==='two-sources60-40-partial30')foreach($links as$link)if((int)$link['cents']===6000)$chosen=$link;$amounts[]=['allocation_id'=>$chosen['id'],'amount'=>Finance::decimal($wanted)];}
@@ -27,8 +39,8 @@ foreach($cases as$case){
  $facts=(new \Kulturhus\Native\Treasury\Evidence($db,'own-partial-club',2026))->movements();
  // Compare the report's indexed branches to the general projection. An
  // offsetting movement belongs to the year in which it was actually posted.
- $asOf=static function(string $day,bool $annual)use($db,$counter):array{
-  $links=\Kulturhus\Verein\PaymentFunding::movementRows($db,annualJournal:$annual);
+ $asOf=static function(string $day,bool $annual,bool $indexed=false)use($db,$counter):array{
+  $links=\Kulturhus\Verein\PaymentFunding::movementRows($db,annualJournal:$annual,indexReturnItems:$indexed);
   $q=$db->prepare("WITH selected_payments AS (
     SELECT club_id,id,reversal_of FROM finance_transactions WHERE club_id=? AND booked_on<=?
   ), links AS ($links)
@@ -51,6 +63,7 @@ foreach($cases as$case){
   $balance=static fn(array $rows):int=>array_sum(array_map(static fn($r)=>$r['reversal_of']===null?(int)$r['cents']:-(int)$r['cents'],$rows));
   foreach(['2026-01-23'=>0,'2026-12-31'=>1,'2027-01-01'=>2]as$day=>$factor){
    $rows=$asOf($day,true);
+   $assert($asOf($day,true,true)===$rows,'annual totals preserve each return item and cutoff '.$kind.' '.$day);
    $assert($rows===$asOf($day,false)&&count($rows)===count($amounts)*$factor
      &&$balance($rows)===($factor===1?-$wanted:0),'annual return identity and reversal cutoff '.$kind.' '.$day);
   }
@@ -59,6 +72,7 @@ foreach($cases as$case){
  $assert(count($returnedRows)===count($amounts)&&array_unique(array_column($returnedRows,'entry_id'))===[$entry]
      &&array_sum(array_column($returnedRows,'cents'))===-$wanted,'annual evidence preserves all signed return portions '.$kind);
  $assert($f->entriesPage()['totals']===Finance::entryTotals($f->entries()),'receipt totals match individual payments with active returns');
+ $checkPartialPage($source['account_id']);
  $assigned=$f->transactionsPage(['account'=>$source['account_id'],'assignment'=>'assigned','preferred'=>$counter],1,6);
  $assert($assigned['rows'][0]['id']===$counter && $assigned['rows'][0]['allocated_cents']===$wanted
      && $assigned['rows'][0]['remaining_cents']===0,'bank catalogue counts an active returned payment exactly once');
@@ -73,6 +87,7 @@ foreach($cases as$case){
  $voidReason="\nOwn mistaken refund association ä🙂\r\n";$snapshot=ownOriginalDatabaseHash($db,$tables);$preview=$f->partialReturnRevocationReview($counter,$first['id'],$voidReason);$assert($snapshot===ownOriginalDatabaseHash($db,$tables),'actual '.$kind.' revocation preview preserves the whole database');$voidArgs=[$counter,$first['id'],$voidReason,bin2hex(random_bytes(16)),$preview['hash'],true];$bad=$voidArgs;$bad[5]=false;$denied(fn()=>$f->revokePaymentParts(...$bad),'actual '.$kind.' revocation requires separate current confirmation');$assert($snapshot===ownOriginalDatabaseHash($db,$tables),'unconfirmed '.$kind.' revocation preserves the whole database');
  $beforeMoney=$db->query('SELECT * FROM finance_transactions ORDER BY id')->fetchAll();$beforeAllocations=$db->query('SELECT * FROM finance_allocations ORDER BY id')->fetchAll();$initial=$download;$revoked=$f->revokePaymentParts(...$voidArgs);$restored=$f->entry($entry);$proof=$f->partialReturnOriginal($counter,$first['id']);$assert(!$revoked['active']&&!$revoked['replayed']&&$restored['allocated_cents']===10000&&$restored['payment_state']==='paid'&&$f->transactionDetail($counter)['remaining_cents']===$wanted,'actual '.$kind.' revocation restores only its exact original cents and releases existing counter classification');
  $assert($f->entriesPage()['totals']===Finance::entryTotals($f->entries()),'receipt totals match individual payments with revoked returns');
+ $checkPartialPage($source['account_id']);
  $assert($asOf('2026-12-31',true)===[],'annual journal excludes revoked partial return '.$kind);
  $open=$f->transactionsPage(['account'=>$source['account_id'],'assignment'=>'open','preferred'=>$counter],1,6);
  $assert($open['rows'][0]['id']===$counter && $open['rows'][0]['allocated_cents']===0

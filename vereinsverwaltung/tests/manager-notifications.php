@@ -20,6 +20,31 @@ denied(fn()=>$prefs('one')->save(['invoices'],0),'ordinary member cannot subscri
 $prefs('admin')->save(['invoices','payments','events'],0);$prefs('reader')->save(['invoices','payments'],0);foreach(['one','two'] as $actor)$prefs($actor)->save(['documents','contributions','events'],0);$prefs('foreign')->save(['invoices','payments'],0);
 denied(fn()=>$prefs('admin')->save([],0),'stale preference version rejected');
 check($prefs('admin')->state()['version']===1,'stale preferences unchanged');
+// Four local devices, including two members with separate document subscriptions.
+$db->beginTransaction();
+try{
+    $sameActor=static function(string $actor)use($db):bool{
+        $full=\Kulturhus\Verein\Permissions::actor($db,$actor);
+        $notice=\Kulturhus\Verein\Permissions::documentNoticeActor($db,$actor);
+        ksort($full);ksort($notice);
+        return $full===$notice;
+    };
+    check($sameActor('one')&&$sameActor('reader')&&$sameActor('admin'),'device reads preserve the full member, assigned and superuser roles');
+    $q("UPDATE actors SET role='editor' WHERE id='two'");
+    check($sameActor('two'),'editor restrictions are identical in the device read');
+    $q("UPDATE actors SET role='member' WHERE id='two'");
+    $reads=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
+    $before=$reads();
+    N::documentAvailable($db,'a','own-personal-notice',$people['one']);
+    $cost=$reads()-$before;
+    $queue=static fn()=>$q("SELECT s.actor_id FROM manager_push_deliveries d JOIN push_subscriptions s ON s.id=d.subscription_id
+        JOIN manager_notifications n ON n.id=d.notification_id WHERE n.club_id='a' AND n.topic='documents' ORDER BY s.actor_id")->fetchAll(PDO::FETCH_COLUMN);
+    check($cost>0&&$cost<=7&&$queue()===['one'],'personal document checks four devices and reads details only for its recipient');
+    N::documentAvailable($db,'a','own-personal-notice',$people['one']);
+    $prefs('two')->save([],1);
+    N::documentAvailable($db,'a','own-other-notice',$people['two']);
+    check($queue()===['one'],'personal document replay and a fresh opt-out create no additional deliveries');
+}finally{$db->rollBack();}
 $calls=[];$send=static function($subscription,$payload)use(&$calls){$calls[]=['actor'=>substr($subscription['endpoint'],strrpos($subscription['endpoint'],'-')+1),'payload'=>json_decode($payload,true,8,JSON_THROW_ON_ERROR)];return 'sent';};
 $drain=static function()use($db,$send,&$calls):array{$calls=[];N::dispatch($db,$send);usort($calls,static fn($a,$b)=>[$a['actor'],$a['payload']['type']]<=>[$b['actor'],$b['payload']['type']]);return $calls;};
 $pdf="%PDF-1.4\nSynthetic only";
@@ -67,6 +92,27 @@ N::minutesAvailable($db,'a',$minute,2);check($drain()===[],'later revision canno
 $minutes->transition($minute,2,'withdraw');$minutes->transition($minute,3,'publish');check($drain()===[],'withdraw and republish never duplicate first publication');
 $minute2=$minutes->save('',0,$minutesData+['unused'=>''], $key());$minutes->transition($minute2,1,'publish');$q("UPDATE actors SET minutes_access='none' WHERE id='one'");$sent=$drain();check(array_column($sent,'actor')===['admin'],'protocol read permission is rechecked before dispatch');$q("UPDATE actors SET minutes_access=NULL WHERE id='one'");
 $minute3=$minutes->save('',0,$minutesData,$key());$minutes->transition($minute3,1,'publish');$minutes->transition($minute3,2,'withdraw');check($drain()===[],'withdraw immediately cancels pending protocol hints');
+$devices=new PushNotifications($db,'one');
+$second=$sub('second');
+$devices->save($second);
+$personal=static function(int $revision)use($db,$people,$shared):void{
+    $db->beginTransaction();
+    try{N::documentAvailable($db,'a',$shared,$people['one'],$revision);$db->commit();}
+    catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+};
+$personal(31);
+check(array_column($drain(),'actor')===['one','second'],'every device of the document recipient receives its own hint');
+$personal(32);
+(new PushNotifications($db,'foreign'))->save($second);
+check(array_column($drain(),'actor')===['one'],'moving a device to another club discards its queued personal hint');
+$personal(33);
+$devices->remove($sub('one')['endpoint']);
+check($drain()===[],'removing the last own device cancels its personal queue');
+$devices->save($sub('one'));
+$personal(34);
+$expired=0;
+N::dispatch($db,static function()use(&$expired){++$expired;return 'expired';});
+check($expired===1&&$devices->count()===0&&$drain()===[],'expired device is removed without replay');
 check((int)$q('SELECT COUNT(*) FROM club_outbox')->fetchColumn()===0,'no mail queued');
 check(\Kulturhus\Verein\Tests\MySqlFixture::integrity($db)==='ok'&&\Kulturhus\Verein\Tests\MySqlFixture::foreignKeyErrors($db)===[],'notification and source database integrity');
 echo "$n manager notification checks passed; callbacks only, no providers\n";

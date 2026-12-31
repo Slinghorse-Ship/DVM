@@ -33,6 +33,23 @@ function ownInvoiceReminderNativeContracts(PDO $db,callable $check):array
     $readonly=$source('Own genuinely cancelled original reminder recipient');$settings->assignRole('own-reminder-native-reader',$role,1);$readRequests=new ReminderRequests($db,'own-reminder-native-reader',$privateKey);$raw=$readRequests->initial($readonly['invoice'],$day);$raw['reason']='Own real reminder before cancellation and read-only downgrade';$raw['channel']='mail';$prepared=$readRequests->prepare($raw);$readFirst=$readRequests->accept($raw,$key(),$prepared['hash'],true);
     $decisions=new ReminderDecisions($db,$admin,$privateKey);$cancel=ReminderDecisionInput::initial($readFirst['result']['delivery_id']);$cancel['operation']='cancel';$cancel['data']['reason']='Own explicit native cancellation before actual invoice cancellation';$cancelReview=$decisions->prepare($cancel);$decisions->accept($cancel,$key(),$cancelReview['hash'],true);$invoices->correct($readonly['invoice'],3,'cancellation','','Own actual original invoice cancellation','2026-10-22',$key());$settings->assignRole('own-reminder-native-reader',$readRole,2);
     $check($readRequests->receipt($readFirst['key'])===$readFirst&&hash('sha256',$readRequests->eml($readFirst['key']))===$readFirst['result']['mail_sha256']&&$docs->file($readonly['document'],1)===$readonly['file'],'native downgraded author retains original personal JSON PDF and MIME after genuine invoice cancellation');
+    $delivery=new \Kulturhus\Verein\Finance\Invoices\Reminder\ReminderDelivery($db,'own-reminder-native-reader',$privateKey);
+    $jobId=$readFirst['result']['delivery_id'];
+    $expected=Db::run($db,'SELECT * FROM native_invoice_reminder_deliveries WHERE club_id=? AND id=?',[$club,$jobId])->fetch();
+    $check($expected['sealed_message']!==''&&$expected['state']==='cancelled','cancelled reminder retains its sealed message');
+    unset($expected['sealed_message']);
+    $expected['attempt']=null;
+    $check($delivery->get($jobId)===$expected&&$delivery->listing($readonly['invoice'])['rows']===[$expected],
+        'read-only reminder detail and list preserve every status field without exposing the sealed message');
+    $db->beginTransaction();
+    try{
+        $before=$delivery->get($jobId);
+        Db::run($db,'UPDATE actors SET active=0 WHERE club_id=? AND id=?',[$club,'own-reminder-native-reader']);
+        $denied=false;
+        try{$delivery->get($jobId);}catch(\DomainException $failure){$denied=$failure->getCode()===403;}
+        $check($before===$expected&&$denied&&$db->inTransaction(),'reminder status rechecks a disabled actor and preserves the caller transaction');
+    }finally{if($db->inTransaction())$db->rollBack();}
+    $check($delivery->get($jobId)===$expected,'reminder status observes restored access after rollback');
     $cases=[];$channels=['mail','letter','letter','mail','letter','mail','mail','letter'];for($i=0;$i<8;$i++)$cases[]=$source('Own browser original invoice recipient '.$i,$i%2===0)+['channel'=>$channels[$i]];
     $history=$source('Own actual second-page reminder recipient');$historyFirsts=[];for($i=0;$i<26;$i++){$raw=$native->initial($history['invoice'],$day);$raw['reason']='Own complete reminder history 0 '.$i;$raw['text']['subject']='Own actual history reminder '.$i;$prepared=$native->prepare($raw);$historyFirsts[]=$native->accept($raw,$key(),$prepared['hash'],true);}
     $page=$native->history($history['invoice'],['query'=>'Own complete reminder history 0','page'=>'2']);$check($page['total']===26&&count($page['rows'])===1,'actual native history has a genuine second page after twenty-six canonical reminder PDF originals');

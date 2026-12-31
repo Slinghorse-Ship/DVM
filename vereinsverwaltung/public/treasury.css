@@ -28,6 +28,14 @@
 .treasury .tr-scroll{max-width:100%;overflow-x:auto}
 .treasury table{border-collapse:collapse;min-width:100%;font-size:inherit;color:inherit;font-variant-numeric:tabular-nums}
 .treasury td,.treasury th{text-align:right;border-bottom:1px solid var(--tr-rule);padding:.55em;white-space:nowrap}
+/* The shared journal switches from table columns to cards at this container width. */
+@container(max-width:54rem){
+ .treasury .bank-journal-table td,.treasury [data-bank-journal-count]{white-space:normal}
+}
+@container(max-width:12rem){
+ .treasury .bank-journal-table tr{padding-inline:.25rem}
+ .treasury .bank-journal-table td{padding-inline:0}
+}
 .treasury th:first-child{text-align:left;white-space:normal;min-width:8rem}
 .treasury thead,.treasury tbody tr:last-child{background:var(--tr-soft)}
 .treasury .tr-note{font-size:.94em}

@@ -56,11 +56,18 @@ try{
     const origin=fixture.origins.front,context=await browser.newContext({javaScriptEnabled:js,viewport:{width:320,height:900},hasTouch:true});
     await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));
     const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await login(page,origin);
-    await page.goto(route(origin,match.entry),{waitUntil:'load'});
+    const list={kind:'expense',status:'open',q:'Rechnung & Kasse',sort:'number',order:'asc',per_page:'20',page:'2'};
+    await page.goto(route(origin,match.entry)+'&'+new URLSearchParams(list),{waitUntil:'load'});
     const open=page.locator('[data-payment-already-paid]');
     await Promise.all([page.waitForURL(u=>u.searchParams.get('manual_payment')==='1',{waitUntil:'domcontentloaded'}),open.click()]);
     const panel=page.locator('#manual-payment'),cards=panel.locator('article.matching-candidate');
     await panel.waitFor();
+    const more=panel.getByRole('link',{name:'Weitere Umsätze suchen',exact:true});
+    const destination=new URL(await more.getAttribute('href'),origin);
+    const expected={view:'finance',tab:'receipts',entry:match.entry,payment_match:'1',...list};
+    check(destination.hash==='#invoice-payment'&&destination.searchParams.size===Object.keys(expected).length
+      &&Object.entries(expected).every(([key,value])=>destination.searchParams.get(key)===value),
+      'searching further payments retains the receipt list without carrying the manual action js='+js);
     const exact=match.ids.slice(0,2).map(id=>cards.filter({has:page.locator('[name=transaction_id][value="'+id+'"]')}));
     const partial=cards.filter({has:page.locator('a[href*="transaction='+match.ids[2]+'"]')});
     check(await exact[0].count()===1&&await exact[1].count()===1&&await partial.count()===1,'approved original has two full candidates and one partially allocated candidate');

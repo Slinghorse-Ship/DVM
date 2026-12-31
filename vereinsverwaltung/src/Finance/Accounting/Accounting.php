@@ -120,13 +120,17 @@ trait Accounting
     public function positions(string $type,string $id,bool $current=false):array
     {
         if($current&&!$this->db->inTransaction())throw new DomainException('Aktuelle Rechnungspositionen benötigen einen offenen Speichervorgang.');$a=$this->actor();$column=self::positionColumn($type);if($type==='entry')$current?$this->currentEntry($id):$this->entry($id);elseif(!$current)$this->goodsEntry($id);if($current&&$type==='goods'){$source=$this->db->prepare('SELECT id FROM goods_donations WHERE club_id=? AND id=? FOR SHARE NOWAIT');$source->execute([$a['club_id'],$id]);if(!$source->fetchColumn())throw new DomainException('Sachspende nicht verfügbar.');}
-        $read=function()use($a,$column,$id,$current):array{
-            $q=$this->db->prepare('SELECT '.self::POSITION_FIELDS." FROM accounting_positions WHERE club_id=? AND $column=? ORDER BY ordinal".($current?' FOR SHARE NOWAIT':''));
-            $q->execute([$a['club_id'],$id]);
-            return $q->fetchAll();
-        };
+        $read=fn()=>$this->readPositionRows($a,$column,$id,$current);
         return !$current && $type==='entry'?$this->receiptRows('positions',$id,$read):$read();
     }
+
+    private function readPositionRows(array $actor,string $column,string $id,bool $current):array
+    {
+        $q=$this->db->prepare('SELECT '.self::POSITION_FIELDS." FROM accounting_positions WHERE club_id=? AND $column=? ORDER BY ordinal".($current?' FOR SHARE NOWAIT':''));
+        $q->execute([$actor['club_id'],$id]);
+        return $q->fetchAll();
+    }
+
     /** Only the same verified receipt can establish that no original label has been replaced. */
     public function unrevisedReceiptPositions(string $id):?array
     {
@@ -257,11 +261,22 @@ trait Accounting
         $a=$this->actor(true);$column=self::positionColumn($type);$table=$type==='entry'?'finance_entries':'goods_donations';try{$source=$this->db->prepare('SELECT * FROM '.$table.' WHERE club_id=? AND id=? FOR UPDATE NOWAIT');$source->execute([$a['club_id'],$id]);$original=$source->fetch();}catch(\PDOException $failure){if(in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))throw new DomainException('Beleg wird gerade bearbeitet. Bitte erneut prüfen.',503,$failure);throw $failure;}if(!$original)throw new DomainException($type==='entry'?'Beleg nicht verfügbar.':'Sachspende nicht verfügbar.',404);$e=$type==='entry'?$this->currentEntry($id):$original;$reason=trim($reason);
             if((int)$e['version']!==$version)throw new DomainException('Beleg inzwischen geändert. Bitte neu laden.',409);
             if($reason===''||!mb_check_encoding($reason,'UTF-8')||mb_strlen($reason,'UTF-8')>500)throw new DomainException('Bitte einen Änderungsgrund angeben (höchstens 500 Zeichen).');
+            $old=null;
             if($type==='entry'){
                 if(in_array($e['payment_state'],['cancelled','reversed'],true))throw new DomainException('Verworfene oder gegengebuchte Belege sind unveränderlich.');
-                foreach($this->allocations($id,false,true) as $l){if($l['voided_at'])continue;$t=$this->transactionDetail($l['transaction_id'],true);$this->assertUnclosed($t['account_id'],$t['booked_on']);}
+                // The exclusive source lock and currentEntry above cover this exact receipt.
+                // Read the physical children under their own locks before any write.
+                $openContribution=$e['kind']==='contribution' && $e['payment_state']==='open'
+                    && $e['club_id']===$a['club_id'] && $e['id']===$id;
+                $links=$openContribution
+                    ?$this->readAllocations($this->actor(),$id,false,true)
+                    :$this->allocations($id,false,true);
+                foreach($links as $l){if($l['voided_at'])continue;$t=$this->transactionDetail($l['transaction_id'],true);$this->assertUnclosed($t['account_id'],$t['booked_on']);}
+                // With any payment history, retain the full check after the movement reads.
+                if($openContribution && !$links)$old=$this->readPositionRows($this->actor(),$column,$id,true);
             }
-            $old=$this->positions($type,$id,true);$rows=$this->normalizePositions($input,$type==='entry'?$e['kind']:'goods',$type==='entry'?$e['document_date']:$e['received_on'],$old,null,$refreshReference);
+            $old??=$this->positions($type,$id,true);
+            $rows=$this->normalizePositions($input,$type==='entry'?$e['kind']:'goods',$type==='entry'?$e['document_date']:$e['received_on'],$old,null,$refreshReference);
             InvoiceRecipientTax::assertExisting($this->db,$this->actorId,$type,$id,$rows);
             if($type==='entry'&&Database::tableExists($this->db,'outgoing_invoices')){
                 $issued=$this->db->prepare("SELECT 1 FROM outgoing_invoices WHERE club_id=? AND entry_id=? AND state IN ('issued','cancelled') FOR SHARE NOWAIT");$issued->execute([$a['club_id'],$id]);

@@ -42,6 +42,17 @@ ok(textCell($ux,'M6')==='Text & gültig','XML-invalid control and noncharacters 
 ok(value($jx,'N6')==='48.00'&&value($jx,'O7')==='-7.50'&&value($jx,'O8')==='40.50','journal retains positive amounts signed directions and filtered net total');
 ok(value($jx,'J7')==='0.19'&&$jx->evaluate('string(//s:c[@r="J7"]/@s)')==='6','tax rate is a numeric Excel percentage');
 ok($jx->evaluate('string(//s:autoFilter/@ref)')==='A5:P7'&&!str_contains($journalFiles['xl/worksheets/sheet1.xml'],'SYN-003'),'journal exports only selected records and excludes its summary from filters');
+$tagged=$journal;
+$tagged['tag_catalogue']=[];
+$tagged['rows'][0]['tags']=['Ä & <B>','=D6'];
+$tagged['rows'][1]['tags']=['Nur zweite Zahlung'];
+$original=$tagged;
+$tagSheet=xml(unzip(FinanceReportExport::xlsx($tagged))['xl/worksheets/sheet1.xml']);
+ok(textCell($tagSheet,'Q6')==='Ä & <B>, =D6'&&textCell($tagSheet,'Q7')==='Nur zweite Zahlung'
+    &&value($tagSheet,'O8')==='40.50'&&$tagSheet->evaluate('string(//s:autoFilter/@ref)')==='A5:Q7'
+    &&$tagSheet->query('//s:f')->length===0&&$tagged===$original,'encoded journal rows keep original tags, order, totals and input');
+$tagged['rows'][1]['signed_cents']=1;
+denied(fn()=>FinanceReportExport::xlsx($tagged),'late invalid row rejects the entire tagged workbook');
 $bad=$income;$bad['totals']['income_cents']=5000;$bad['totals']['result_cents']=4250;denied(fn()=>FinanceReportExport::xlsx($bad),'mismatched filtered income totals are rejected');
 $bad=$income;$bad['rows'][0]['income_cents']=4800.5;denied(fn()=>FinanceReportExport::xlsx($bad),'fractional cents cannot silently round into exported values');
 $bad=$income;$bad['rows'][0]['from']='2026-02-30';denied(fn()=>FinanceReportExport::xlsx($bad),'invalid dates cannot silently normalize in Excel');

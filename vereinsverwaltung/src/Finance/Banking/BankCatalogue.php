@@ -47,13 +47,23 @@ trait BankCatalogue
         $club=$this->actor()['club_id'];
         if(!$accounts)return [];
         $marks=implode(',',array_fill(0,count($accounts),'?'));
-        $q=$this->db->prepare("SELECT a.id AS selected_account,b.*,
-          (SELECT MIN(r.booked_on) FROM bank_import_records r WHERE r.club_id=b.club_id AND r.mapping_id=b.mapping_id AND r.bank_status='BOOK') AS earliest,
-          (SELECT COUNT(*) FROM bank_import_records r WHERE r.club_id=b.club_id AND r.mapping_id=b.mapping_id AND r.state IN ('review','conflict')) AS outstanding
-          FROM finance_accounts a JOIN bank_import_runs b ON b.club_id=a.club_id AND b.id=(
+        // Select the latest key once per account, then read its mapping's history
+        // once. The date is for booked rows only, the review count for review and conflict rows
+        // regardless of the bank status.
+        $q=$this->db->prepare("SELECT a.id AS selected_account,b.*,facts.earliest,facts.outstanding
+          FROM finance_accounts a
+          JOIN LATERAL (
             SELECT h.id FROM bank_account_mappings m JOIN bank_import_runs h ON h.club_id=m.club_id AND h.mapping_id=m.id
             WHERE m.club_id=a.club_id AND m.account_id=a.id AND m.provider='fints' AND m.environment='PRODUCTION' AND h.state='complete'
-            ORDER BY h.started_at DESC,h.id DESC LIMIT 1)
+            ORDER BY h.started_at DESC,h.id DESC LIMIT 1
+          ) latest ON TRUE
+          JOIN bank_import_runs b ON b.club_id=a.club_id AND b.id=latest.id
+          JOIN LATERAL (
+            SELECT /*+ NO_JOIN_INDEX(r bank_import_review) */
+              MIN(CASE WHEN r.bank_status='BOOK' THEN r.booked_on END) AS earliest,
+              COUNT(CASE WHEN r.state IN ('review','conflict') THEN 1 END) AS outstanding
+            FROM bank_import_records r WHERE r.club_id=b.club_id AND r.mapping_id=b.mapping_id
+          ) facts ON TRUE
           WHERE a.club_id=? AND a.id IN ($marks)");
         $q->execute([$club,...array_values($accounts)]);$statements=[];
         foreach($q as $run){
@@ -66,20 +76,30 @@ trait BankCatalogue
     /** Bank flows include transfers. Only the unused part of a split payment is outstanding. */
     public function bankYears(string $id):array
     {
-        return $this->bankCatalogueRead(function()use($id){
+        // Only the transaction started by bankCatalogueRead here is known to be
+        // READ ONLY. Lock current settings for sharing there, preserving the
+        // existing update locks in caller-owned transactions.
+        $ownRead=!$this->db->inTransaction();
+        return $this->bankCatalogueRead(function()use($id,$ownRead){
             $club=$this->actor()['club_id'];
-            $account=array_column($this->paymentAccounts(),null,'id')[$id]??null;
-            if(!$account||$account['kind']!=='offline')throw new DomainException('Bitte ein aktives Bankkonto wählen.');
+            $accounts=$this->accountRows($this->actor(),false,sharedSettings:$ownRead);
+            $account=array_column($accounts,null,'id')[$id]??null;
+            if(!$account||!$account['active']||$account['kind']!=='offline')throw new DomainException('Bitte ein aktives Bankkonto wählen.');
             $today=$this->businessDay();
+            // In our own read, test for club adjustments once in the same statement.
+            // Keep the original subqueries inside caller-owned transactions.
+            [$allocated,$fundingArgs]=$ownRead
+                ? PaymentFunding::catalogueConsumption($this->db,$club)
+                : [$this->transactionAllocatedSql(),[]];
             $q=$this->db->prepare('SELECT YEAR(booked_on) yr,COUNT(*) n,MIN(booked_on) first_day,
                 SUM(GREATEST(cents,0)) incoming,SUM(GREATEST(-cents,0)) outgoing,
                 SUM(unused>0) pending,SUM(IF(cents>0,unused,0)) pending_in,SUM(IF(cents<0,unused,0)) pending_out
                 FROM (SELECT t.booked_on,t.cents,CASE WHEN t.reversal_of IS NOT NULL OR r.id IS NOT NULL THEN 0
-                    ELSE GREATEST(0,ABS(t.cents)-('.$this->transactionAllocatedSql().')) END unused
+                    ELSE GREATEST(0,ABS(t.cents)-('.$allocated.')) END unused
                     FROM finance_transactions t LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id
                     WHERE t.club_id=? AND t.account_id=? AND t.booked_on<=?) flows
                 GROUP BY YEAR(booked_on) ORDER BY yr');
-            $q->execute([$club,$id,$today]);
+            $q->execute([...$fundingArgs,$club,$id,$today]);
             $balance=(int)$account['opening_cents'];$years=[];
             foreach($q as $r){
                 $yr=(int)$r['yr'];
@@ -201,23 +221,30 @@ trait BankCatalogue
         foreach(['from','to'] as $date)if($filter[$date]!=='')self::date($filter[$date]);
         if($filter['from']!==''&&$filter['to']!==''&&$filter['from']>$filter['to'])throw new DomainException('Von-Datum liegt nach Bis-Datum.');
         $amount=$filter['amount']===''?null:self::cents($filter['amount']);
-        return $this->bankCatalogueRead(function()use($filter,$page,$size,$amount){
+        // Only use the grouped projection for catalogue snapshots, never
+        // change the queries inside a caller-owned write transaction.
+        $snapshot=!$this->db->inTransaction() || ($this->db instanceof MySqlDatabaseConnection && $this->db->pageRead()!==null);
+        return $this->bankCatalogueRead(function()use($filter,$page,$size,$amount,$snapshot){
             $a=$this->actor();BankEvidence::primeCatalogue($this->db);$where=['t.club_id=?'];$args=[$a['club_id']];
             foreach(['account'=>'=','exclude_account'=>'<>'] as $key=>$operator)if($filter[$key]!==''){$this->account($filter[$key]);$where[]='t.account_id'.$operator.'?';$args[]=$filter[$key];}
             if($filter['direction']!=='')$where[]=$filter['direction']==='income'?'t.cents>0':'t.cents<0';
             foreach(['from'=>'>=','to'=>'<='] as $key=>$operator)if($filter[$key]!==''){$where[]='t.booked_on'.$operator.'?';$args[]=$filter[$key];}
             if($amount!==null){$where[]='ABS(t.cents)=?';$args[]=$amount;}
             if($filter['q']!==''){$where[]='(INSTR(LOWER(t.description),LOWER(?))>0 OR INSTR(LOWER(t.counterparty),LOWER(?))>0 OR INSTR(LOWER(a.name),LOWER(?))>0 OR t.id=?)';array_push($args,$filter['q'],$filter['q'],$filter['q'],$filter['q']);}
+            $wholeJournal=$snapshot && count($where)===1;
             $where=implode(' AND ',$where);
             $joins=' FROM finance_transactions t JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE '.$where;
             // A name search needs the account join. Otherwise the account is
             // already guaranteed by the composite foreign key on the movement.
             $accounts=$filter['q']!==''?'JOIN finance_accounts a ON a.club_id=t.club_id AND a.id=t.account_id':'';
             [$allocated,$fundingArgs]=PaymentFunding::catalogueConsumption($this->db,$a['club_id']);
-            $args=[...$fundingArgs,...$args];
+            $countAmount=$allocated;
+            $adjustments='';
+            $countArgs=$fundingArgs;
+            if($wholeJournal)[$countAmount,$adjustments,$countArgs]=PaymentFunding::journalConsumption($this->db,$a['club_id']);
             $facts="WITH movements AS (
-                SELECT t.id,t.booked_on,t.cents,t.reversal_of,r.id AS reversed_by,$allocated AS allocated_cents
-                FROM finance_transactions t $accounts
+                SELECT t.id,t.booked_on,t.cents,t.reversal_of,r.id AS reversed_by,$countAmount AS allocated_cents
+                FROM finance_transactions t $accounts$adjustments
                 LEFT JOIN finance_transactions r ON r.club_id=t.club_id AND r.reversal_of=t.id WHERE $where
             ), classified AS (
                 SELECT id,booked_on,CASE
@@ -264,7 +291,7 @@ trait BankCatalogue
             SELECT counts.*,id FROM counts LEFT JOIN $selection ON TRUE
             ORDER BY {$preferred}booked_on DESC,id DESC";
             $q=$this->db->prepare($sql);
-            $q->execute([...$args,...$states,...$sortArgs,...$tailArgs,...$sortArgs]);
+            $q->execute([...$countArgs,...$args,...$states,...$sortArgs,...$tailArgs,...$sortArgs]);
             $result=$q->fetchAll();
             $counts=[];
             foreach(['open','partial','assigned','reversal'] as $state)$counts[$state]=(int)$result[0]['n_'.$state];
@@ -281,7 +308,7 @@ trait BankCatalogue
             if($total){
                 $ids=array_column($result,'id');
                 $q=$this->db->prepare('SELECT t.*,a.name AS account_name,a.kind AS account_kind,r.booked_on AS reversed_on,'.$allocated.' AS allocated_cents,'.self::INTERNAL_ALLOCATED.' AS internal_cents,'.self::excessReturnAllocatedSql($this->db).' AS excess_return_cents'.$this->transactionSourceColumns().$joins.' AND t.id IN ('.implode(',',array_fill(0,count($ids),'?')).')');
-                $q->execute([...$args,...$ids]);$byId=[];foreach($q as $row){$row['allocated_cents']=(int)$row['allocated_cents'];$row['remaining_cents']=($row['reversal_of']||$row['reversed_on'])?0:abs((int)$row['cents'])-$row['allocated_cents'];$row['transaction_id']=$row['id'];$row['day']=$row['booked_on'];$row['reversal']=$row['reversal_of']!==null;$byId[$row['id']]=$row;}
+                $q->execute([...$fundingArgs,...$args,...$ids]);$byId=[];foreach($q as $row){$row['allocated_cents']=(int)$row['allocated_cents'];$row['remaining_cents']=($row['reversal_of']||$row['reversed_on'])?0:abs((int)$row['cents'])-$row['allocated_cents'];$row['transaction_id']=$row['id'];$row['day']=$row['booked_on'];$row['reversal']=$row['reversal_of']!==null;$byId[$row['id']]=$row;}
                 foreach($ids as $id)$rows[]=$byId[$id];$rows=$this->bankProofRows($rows,$a['club_id']);
             }
             if($this->actor()['club_id']!==$a['club_id'])throw new DomainException('Vereinszugang geändert.');

@@ -4,6 +4,7 @@ namespace Kulturhus\Native\Treasury;
 use Kulturhus\Native\Shared\Db;
 use Kulturhus\Verein\{Finance,FinanceReports,PaymentFunding};
 use Kulturhus\Verein\Settings\PaperAssets;
+use Kulturhus\Verein\Infrastructure\Database\Transactions;
 use PDO;
 
 /** All reads share the caller's club and transaction. No receipt or payer text enters the report. */
@@ -39,7 +40,7 @@ final class Figures
 
     private function categories(int $year,array $totals):array
     {
-        $links=PaymentFunding::movementRows($this->db,annualJournal:true);
+        $links=PaymentFunding::movementRows($this->db,annualJournal:true,indexReturnItems:Transactions::reading($this->db));
         $sql="WITH selected_payments AS (
             SELECT club_id,id,reversal_of,booked_on FROM finance_transactions
             WHERE club_id=? AND booked_on BETWEEN ? AND ?
@@ -70,7 +71,7 @@ final class Figures
 
     private function outstanding(string $to):array
     {
-        $links=PaymentFunding::movementRows($this->db,annualJournal:true);
+        $links=PaymentFunding::movementRows($this->db,annualJournal:true,indexReturnItems:Transactions::reading($this->db));
         $historical=Finance::pastSettledSql();
         $sql="WITH selected_payments AS (
             SELECT club_id,id,reversal_of FROM finance_transactions WHERE club_id=? AND booked_on<=?

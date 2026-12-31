@@ -63,7 +63,80 @@ def preview(group='texts_invoices', template='invoice'):
     return data
 
 
+def check_batch_fonts():
+    """Each batch PDF must match a fresh process, including all embedded fonts."""
+    def frame(raw):
+        return len(raw).to_bytes(4, 'big') + raw
+
+    # Freeze only the PDF metadata clock and document ID in these test children.
+    command = [sys.executable, '-B', '-c',
+               "import sys,runpy; from reportlab import rl_config; rl_config.invariant=1; "
+               "sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0],run_name='__main__')", str(renderer)]
+    inputs = []
+    for i, name in enumerate(('ÄÖÜ', 'ÄÖÜ', 'ÜÖÄ', 'Éçø', 'ÄÖÜ')):
+        data = fixture()
+        data['recipient'] = name + ' ' + str(i) + '\\n12345 Teststadt'
+        data['paper']['header_text'] = 'Testverein ' + name
+        data['paper']['header_italic'] = i == 3
+        inputs.append(json.dumps(data).encode())
+    single = [subprocess.check_output(command, input=item) for item in inputs]
+    batch = subprocess.check_output(command + ['--contributions'], input=b''.join(map(frame, inputs)))
+    assert batch == b''.join(map(frame, single))
+    assert len(set(single)) == len(inputs)
+
+
+def check_batch_compression():
+    """Only identical font bytes can reuse the previous Flate result."""
+    import runpy
+    from reportlab.pdfbase import pdfdoc, pdfmetrics
+
+    module = runpy.run_path(str(renderer))
+    face = pdfmetrics.getFont('KH').face
+    add = module['batch_font_compression'](face.addSubsetObjects)
+    original = pdfdoc.PDFZCompress.encode
+
+    def file_stream(order, compression=1):
+        document = pdfdoc.PDFDocument(compression=compression)
+        ref = add(document, 'Sample', [0, *order])
+        descriptor = document.idToObject[ref.name]
+        return document.idToObject[descriptor.dict['FontFile2'].name]
+
+    assert not file_stream([65, 66], 0).filters
+    for letters in ([65, 66], [65, 66], [66, 65], [65, 66]):
+        stream = file_stream(letters)
+        encoder, = stream.filters
+        assert encoder is not pdfdoc.PDFZCompress
+        assert encoder.encode(stream.content) == original(stream.content)
+    info = encoder.encode.cache_info()
+    assert (info.hits, info.misses, info.maxsize) == (1, 3, 1)
+    assert pdfdoc.PDFZCompress.encode == original
+
+
+def check_vector_paths():
+    """Compare the actual PDF commands with one ReportLab rectangle per run."""
+    import io
+    import re
+    import runpy
+    from reportlab.pdfgen.canvas import Canvas
+    code = runpy.run_path(str(renderer))['TransferCode']
+    for length in (1, 42, 90, 137, 209, 331):
+        symbol = code(b'A' * length)
+        canvas = Canvas(io.BytesIO())
+        symbol.drawOn(canvas, 0, 0)
+        path = canvas.beginPath()
+        size = len(symbol.rows)
+        step = symbol.width / (size + 8)
+        for row, modules in enumerate(symbol.rows):
+            for run in re.finditer('1+', ''.join('1' if bit else '0' for bit in modules)):
+                path.rect((4 + run.start()) * step, (size + 3 - row) * step,
+                          (run.end() - run.start()) * step, step)
+        assert path.getCode() in canvas.getCurrentPageContent().splitlines()
+
+
 if __name__ == '__main__':
+    check_batch_fonts()
+    check_batch_compression()
+    check_vector_paths()
     for general in (False, True):
         data = fixture(general)
         verify(render(data), [expected_payload(general)])

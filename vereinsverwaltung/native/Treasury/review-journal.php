@@ -29,7 +29,7 @@ $receiptRoute=(static function(array $basis,array $accounts,array $route,array $
         $bankCatalogue=Journal::filter($basis[$bankRoute['journal']],$accounts,$year,$query);
         // Carry only successful journal filters. A new filter or mode starts
         // on page one, while a receipt link keeps the actual journal page.
-        foreach(['account','bank_q','assignment','bank_from','bank_to','bank_amount','bank_direction'] as $key){
+        foreach(Journal::FILTERS as $key){
             $value=trim(input($query,$key));
             if($value!=='')$bankListContext[$key]=$value;
         }
@@ -39,7 +39,8 @@ $receiptRoute=(static function(array $basis,array $accounts,array $route,array $
     $reviewAccounts=[];
     foreach($accounts as $id=>$a)$reviewAccounts[$id]=$a['name'].' · '.Report::euro($a['end']);
     $available=$basis['available'];
-    $detail=static function(array $r)use($portal,$audit,$route,$available):void{
+    $returnJournal=$portal?[]:Journal::receiptContext($bankListContext,$year,$bankRoute['journal'],$bankCatalogue['page']??1);
+    $detail=static function(array $r)use($portal,$audit,$route,$available,$returnJournal):void{
         echo e($r['description']);
         foreach($r['receipts'] as $receipt){
             $id=$receipt['id'];
@@ -47,7 +48,7 @@ $receiptRoute=(static function(array $basis,array $accounts,array $route,array $
             echo '<small class="journal-row-action">';
             if($portal&&!isset($audit['entries'][$id]))echo e($label);
             else{
-                $href=$portal?'#entry-'.bin2hex($id):url(['view'=>'finance','tab'=>'receipts','entry'=>$id]);
+                $href=$portal?'#entry-'.bin2hex($id):url(['view'=>'finance','tab'=>'receipts','entry'=>$id]+$returnJournal);
                 echo '<a href="'.e($href).'">'.e($label).'</a>';
             }
             foreach($receipt['originals'] as $file){

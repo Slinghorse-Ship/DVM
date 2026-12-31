@@ -102,6 +102,8 @@ $taxSetting=$db->prepare("INSERT INTO club_settings VALUES('quick-test','tax',?,
 foreach(['no'=>0,'yes_pending_notice'=>$fee,'yes'=>$fee] as $status=>$expectedFee){
     $taxSetting->execute([json_encode(['membership_deductible'=>$status],JSON_THROW_ON_ERROR)]);
     $checked=$overview->finance()[$member.'/2025'];
+    $summary=$overview->financeIndex()[$member.'/2025'];
+    $expect($summary===array_replace($checked,['rows'=>[]]),'annual index retains all totals, claims and exact source links without PDF details');
     $expect($checked['dues']===$expectedFee&&$checked['total']===$expectedFee+100&&$checked['pending']===100,'eligible dues and gift balances remain distinct');
 }
 $real=$f->memberPaymentStates([$member],2025)[$member];
@@ -150,5 +152,16 @@ $covered=$db->query("SELECT contact_id FROM member_dues_people WHERE club_id='qu
     AND contact_id IN ('adult-a','adult-b','child-a','child-b') ORDER BY contact_id")->fetchAll(PDO::FETCH_COLUMN);
 $expect($covered===['adult-b','child-b']&&count($f->allocations($tx,true))===1&&$f->transactionDetail($tx)['remaining_cents']===0,
     'only the explicitly selected second household is paid');
+$payment=$f->allocations($tx,true)[0];
+$receipt=$payment['entry_id'];
+$positions=$f->positions('entry',$receipt);
+$history=$f->positionHistory('entry',$receipt);
+$expect(count($history)===1 && count($positions)===1 && (int)$positions[0]['gross_cents']===$fee
+    && $positions[0]['account_code']==='40000' && $positions[0]['sphere']==='1','one correct posting');
+$before=json_decode($history[0]['previous_positions'],true,flags:JSON_THROW_ON_ERROR);
+$after=json_decode($history[0]['next_positions'],true,flags:JSON_THROW_ON_ERROR);
+$expect(count($before)===1 && $before[0]['account_code']==='' && (int)$before[0]['gross_cents']===$fee
+    && count($after)===1 && $after[0]['account_code']==='40000' && (int)$after[0]['gross_cents']===$fee,
+    'original amount and classification history preserved');
 echo "ambiguous payer and relative rejected, second family paid OK ";
 echo "PASS\n";

@@ -36,11 +36,14 @@ $pageInvalid=$cashbookError==='Seite als ganze Zahl zwischen 1 und 1000000 einge
 <dl class="cashbook-page-carry"><dt><?=e($bankLedgerText('Übertrag dieser Seite'))?></dt><dd data-cashbook-page-opening><?=e(euro($cashbook['page_opening']))?></dd></dl>
 <?php if(!$cashbook['rows']):?><p role="status"><?=e($bankLedgerText('Keine Bargeldbewegungen in diesem Zeitraum.'))?></p><?php else:?>
 <ol class="cashbook-entries" start="<?=($cashbook['page']-1)*$cashbook['size']+1?>">
-<?php foreach($cashbook['rows'] as $r):?>
-<li><article class="cashbook-entry" data-cashbook-transaction="<?=e($r['transaction_id'])?>">
+<?php
+// Keep the actual period even when this page opened with default dates.
+$cashReceiptContext=$bankListContext+['from'=>$bookFrom,'to'=>$bookTo];
+foreach($cashbook['rows'] as $r):?>
+<li><article class="cashbook-entry" id="cashbook-<?=e($r['transaction_id'])?>" tabindex="-1" data-cashbook-transaction="<?=e($r['transaction_id'])?>">
 <div class="cashbook-entry-heading"><h4><?=e(dateDe($r['day']))?> · <?=e($r['counterparty'])?></h4><strong class="<?=$r['cents']<0?'negative':'positive'?>"><?=e(euro((int)$r['cents']))?></strong></div>
 <p class="cashbook-purpose"><?=e($r['description'])?></p>
-<?php if($r['receipts']):?><div class="cashbook-receipts"><span><?=e($bankLedgerText('Beleg'))?></span><?php foreach($r['receipts'] as $receipt):?><a href="<?=e(url(receiptPaymentContext($receipt['id'],$bankListContext)))?>"><?=e($receipt['number'])?></a><?php endforeach?></div><?php endif?>
+<?php if($r['receipts']):?><div class="cashbook-receipts"><span><?=e($bankLedgerText('Beleg'))?></span><?php foreach($r['receipts'] as $receipt):?><a href="<?=e(url(receiptPaymentContext($receipt['id'],$cashReceiptContext)+['return_cashbook'=>$r['transaction_id']]))?>"><?=e($receipt['number'])?></a><?php endforeach?></div><?php endif?>
 <?php if((int)$r['internal_cents']>0):?><p class="cashbook-association"><?=e($bankLedgerText('Eigener Geldtransfer'))?></p><?php endif?>
 <?php if((int)$r['excess_return_cents']>0):?><p class="cashbook-association"><?=e($bankLedgerText('Rückzahlung eines Überschusses'))?></p><?php endif?>
 <?php if($r['reversal']||$r['reversed_on']):?><p><?=e($bankLedgerText('Gegenbuchung'))?></p><?php endif?>

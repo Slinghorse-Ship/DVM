@@ -430,7 +430,7 @@ final class Finance
     }
 
     /** Fetch settings once per club. Read-only previews use the transaction snapshot. */
-    private function accountRows(array $actor,bool $snapshot):array
+    private function accountRows(array $actor,bool $snapshot,bool $sharedSettings=false):array
     {
         if(($actor['menu_limits']['finance:bank']??null)==='none')return [];
         $club=$actor['club_id'];
@@ -459,7 +459,7 @@ final class Finance
         if($this->hasTable('finance_account_settings')){
             $columns=Database::columns($this->db,'finance_account_settings');
             $fields=implode(',',array_intersect(array_keys($defaults),$columns));
-            $lock=!$snapshot&&$this->db->inTransaction()?' FOR UPDATE':'';
+            $lock=!$snapshot&&$this->db->inTransaction()?($sharedSettings?' FOR SHARE':' FOR UPDATE'):'';
             $ids=array_column($rows,'id');sort($ids,SORT_STRING);
             foreach(array_chunk($ids,200) as $chunk){
                 $marks=implode(',',array_fill(0,count($chunk),'?'));
@@ -664,16 +664,22 @@ final class Finance
         return $this->paymentState($row);
     }
 
-    private function entryWhere(array $filter):array
+    /** The first two values always describe the full filter. For partial totals
+     * without an account also expose the open scope before the net-paid test. */
+    private function entryWhere(array $filter,bool $catalogue=false):array
     {
         foreach(['direction','kind','status','from','to','account','q']as$key)if(isset($filter[$key])&&!is_string($filter[$key]))throw new DomainException('Belegfilter prüfen.');
-        $a=$this->actor();$where=['e.club_id=?'];$params=[$a['club_id']];
+        $a=$this->actor();$where=['e.club_id=?'];$params=[$a['club_id']];$partial=null;
         if(($filter['direction']??'')!==''){if(!in_array($filter['direction'],['income','expense'],true))throw new DomainException('Ungültige Zahlungsrichtung.');$where[]=$filter['direction']==='income'?"e.kind!='expense'":"e.kind='expense'";}
         if(($filter['kind']??'')!==''){if(!isset(self::KINDS[$filter['kind']]))throw new DomainException('Ungültige Belegart.');$where[]='e.kind=?';$params[]=$filter['kind'];}
         $status=$filter['status']??'';
         if($status!==''){
             if(!in_array($status,['open','partial','paid','cancelled','reversed','archive'],true))throw new DomainException('Ungültiger Belegstatus.');
-            if($status==='partial')$where[]="e.status='open' AND ".$this->allocatedSql().'>0';
+            if($status==='partial'){
+                $where[]="e.status='open'";
+                if($catalogue&&($filter['account']??'')==='')$partial=$this->allocatedSql();
+                else $where[]=$this->allocatedSql().'>0';
+            }
             elseif($status==='reversed')$where[]='r.entry_id IS NOT NULL';
             elseif($status==='archive')$where[]="(e.status='cancelled' OR r.entry_id IS NOT NULL)";
             elseif($status==='paid')$where[]="(e.status='paid' OR ".self::pastSettledSql().") AND r.entry_id IS NULL";
@@ -681,9 +687,20 @@ final class Finance
         }else $where[]="e.status!='cancelled' AND r.entry_id IS NULL";
         foreach(['from'=>'>=','to'=>'<='] as $key=>$op){if(($filter[$key]??'')!==''){self::date($filter[$key]);$where[]='e.document_date'.$op.'?';$params[]=$filter[$key];}}
         if(!empty($filter['from'])&&!empty($filter['to'])&&$filter['from']>$filter['to'])throw new DomainException('Von-Datum liegt nach Bis-Datum.');
-        if(($filter['account']??'')!==''){$this->account($filter['account']);$where[]='EXISTS(SELECT 1 FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL AND t.account_id=?)';$params[]=$filter['account'];}
+        if(($filter['account']??'')!==''){
+            $this->account($filter['account']);
+            // Deduplicate matching receipt IDs before evaluating balances. Otherwise
+            // MySQL can repeat the entire payment sum for every instalment.
+            // Keep date ranges free to start with the selective entry date index.
+            $hint=$catalogue&&$status==='partial'&&($filter['from']??'')===''&&($filter['to']??'')===''
+                ?'/*+ SEMIJOIN(MATERIALIZATION) */ ':'';
+            $where[]="EXISTS(SELECT {$hint}1 FROM finance_allocations l JOIN finance_transactions t ON t.club_id=l.club_id AND t.id=l.transaction_id WHERE l.club_id=e.club_id AND l.entry_id=e.id AND l.voided_at IS NULL AND t.account_id=?)";
+            $params[]=$filter['account'];
+        }
         if(($filter['q']??'')!==''){$term=self::field($filter,'q',150);$where[]='(instr(lower(e.description),lower(?))>0 OR instr(lower(e.counterparty),lower(?))>0 OR instr(lower(COALESCE(e.notes,\'\')),lower(?))>0 OR instr(lower(COALESCE(e.display_number,\'\')),lower(?))>0)';array_push($params,$term,$term,$term,$term);}
-        return [implode(' AND ',$where),$params];
+        $condition=implode(' AND ',$where);
+        if($partial===null)return [$condition,$params,null];
+        return [$condition.' AND '.$partial.'>0',$params,[$condition,$partial]];
     }
     private static function entryAccountName():string
     {
@@ -739,22 +756,37 @@ final class Finance
 
     /** Match paymentState and entryTotals without transferring every receipt to PHP.
      * Historical confirmations settle only an otherwise unallocated expense. */
-    private function catalogueTotals(string $scope,array $params,string $allocated,?string $clubPaid,bool $checkNames):array
+    private function catalogueTotals(string $scope,array $params,string $allocated,?string $clubPaid,bool $checkNames,?array $partial):array
     {
-        $settled=self::pastSettledSql();
-        $active="e.status<>'cancelled' AND r.reversed_on IS NULL";
-        $paid=$clubPaid??"SUM(IF($active,$allocated,0))";
         // Only our own repeatable snapshot can use this proof on the next query.
         // Exclude every possible PHP numeric prefix (including whitespace), NUL
         // padding collisions and names that would truncate the binary sort key.
         $names=$checkNames?", @@character_set_results='utf8mb4' AND @@max_sort_length>=128
             AND MAX(OCTET_LENGTH(e.counterparty)>128 OR ASCII(e.counterparty) IN (9,10,11,12,13,32,43,45,46)
                 OR ASCII(e.counterparty) BETWEEN 48 AND 57 OR LOCATE(0x00,CAST(e.counterparty AS BINARY))>0)=0 AS byte_order":'';
-        $q=$this->db->prepare("SELECT COUNT(*) AS matches,
+        $hint='';
+        if($partial!==null&&$partial[1]===$allocated){
+            // Materialize only the keys and amounts once in this statement. A
+            // positive payment cannot be an unallocated historical confirmation.
+            $hint='/*+ NO_MERGE(e) NO_DERIVED_CONDITION_PUSHDOWN(e) */ ';
+            $name=$checkNames?',e.counterparty':'';
+            $scope="FROM (SELECT e.club_id,e.id,e.kind,e.amount_cents,$allocated AS paid$name
+                FROM finance_entries e WHERE $partial[0]) e
+                LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE e.paid>0";
+            $active='r.reversed_on IS NULL';
+            $paid="SUM(IF($active,e.paid,0))";
+            $historical='0';
+        }else{
+            $active="e.status<>'cancelled' AND r.reversed_on IS NULL";
+            $settled=self::pastSettledSql();
+            $paid=$clubPaid??"SUM(IF($active,$allocated,0))";
+            $historical="SUM(IF($active AND $settled,IF($allocated=0,e.amount_cents,0),0))";
+        }
+        $q=$this->db->prepare("SELECT {$hint}COUNT(*) AS matches,
             SUM(IF($active AND e.kind<>'expense',e.amount_cents,0)) AS income,
             SUM(IF($active AND e.kind='expense',e.amount_cents,0)) AS expense,
             $paid AS allocated,
-            SUM(IF($active AND $settled,IF($allocated=0,e.amount_cents,0),0)) AS historical$names
+            $historical AS historical$names
             $scope");
         $q->execute($params);
         $row=$q->fetch();
@@ -795,7 +827,10 @@ final class Finance
     public function entriesPage(array $filter=[],mixed $page=1,mixed $sort='document_date',mixed $order='desc',mixed $size=6):array
     {
         if((!is_int($page)&&!is_string($page))||!preg_match('/^[1-9][0-9]{0,6}$/D',(string)$page)||(int)$page>1000000||!is_string($sort)||!in_array($sort,['number','document_date','counterparty','amount_cents'],true)||!is_string($order)||!in_array($order,['asc','desc'],true)||!is_int($size)||!in_array($size,[6,20,40,100],true))throw new DomainException('Belegseite oder Sortierung prüfen.');
-        [$where,$params]=$this->entryWhere($filter);$owned=!$this->db->inTransaction();if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION');}
+        $owned=!$this->db->inTransaction();
+        $snapshot=$owned || ($this->db instanceof MySqlDatabaseConnection && $this->db->pageRead()!==null);
+        [$where,$params,$partial]=$this->entryWhere($filter,catalogue:$snapshot);
+        if($owned){$this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$this->db->exec('START TRANSACTION');}
         try{
             $scope='FROM finance_entries e LEFT JOIN finance_reversals r ON r.club_id=e.club_id AND r.entry_id=e.id WHERE '.$where;
             // The search term "0" is a real filter. Only the complete active list
@@ -807,7 +842,7 @@ final class Finance
             }else{
                 [$allocated,$clubPaid,$args]=PaymentFunding::cataloguePayments($this->db,$params[0]);
             }
-            [$total,$totals,$byteOrder]=$this->catalogueTotals($scope,[...$args,...$params],$allocated,$clubPaid,$owned&&$sort==='counterparty');
+            [$total,$totals,$byteOrder]=$this->catalogueTotals($scope,[...$args,...$params],$allocated,$clubPaid,$owned&&$sort==='counterparty',$partial);
             $pages=max(1,(int)ceil($total/$size));
             $page=min((int)$page,$pages);
             $offset=($page-1)*$size;
@@ -826,7 +861,12 @@ final class Finance
                     $sortSql=$sort==='number'?"e.number $order":"e.$sort $order,e.number $order";
                     // Limit the identifiers first. Otherwise MySQL may evaluate the paid
                     // amount and account names for every row before applying the sort.
-                    $join="JOIN (SELECT e.club_id,e.id $scope ORDER BY $sortSql LIMIT $size OFFSET $offset) page
+                    // A few old open receipts can be behind years of paid rows.
+                    // With fewer hits than LIMIT the ordered scan cannot stop early.
+                    // The count is a plan hint only. Keep the full filter, order and limit.
+                    $hint=$snapshot&&($filter['status']??'')==='open'&&$total<$size&&$sort==='document_date'
+                        ?'/*+ NO_ORDER_INDEX(e) */ ':'';
+                    $join="JOIN (SELECT {$hint}e.club_id,e.id $scope ORDER BY $sortSql LIMIT $size OFFSET $offset) page
                         ON page.club_id=e.club_id AND page.id=e.id";
                     $q=$this->db->prepare($this->entrySelect($allocated,$join)."e.club_id=? ORDER BY $sortSql");
                     $q->execute([...$params,$params[0]]);

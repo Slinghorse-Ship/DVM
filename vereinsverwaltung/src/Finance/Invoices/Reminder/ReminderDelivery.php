@@ -36,13 +36,23 @@ final class ReminderDelivery
     {
         if(!preg_match('/\A[a-f0-9]{32}\z/D',$id))throw new DomainException('Eigene Erinnerungsvormerkung nicht verfügbar.',404);$actor=$this->actor($write);
         foreach(['native_invoice_reminder_deliveries','native_invoice_reminder_attempts']as$table)if(!Db::run($this->db,'SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?',[$table])->fetchColumn())throw new DomainException('Rechnungserinnerungen benötigen das aktuelle installierte Paket.',503);
-        $row=Db::run($this->db,'SELECT * FROM native_invoice_reminder_deliveries WHERE club_id=? AND id=?'.($this->db->inTransaction()?($write?' FOR UPDATE NOWAIT':' FOR SHARE NOWAIT'):''),[$actor['club_id'],$id])->fetch();if(!$row)throw new DomainException('Eigene Erinnerungsvormerkung nicht verfügbar.',404);
+        // Status reads still validate the original PDF, but never open the sealed MIME.
+        // Keep the complete row on the independent dispatch and claim paths.
+        $columns=$write?'*':'club_id,id,invoice_id,actor_id,request_key,document_id,document_sha256,
+            source_sha256,message_sha256,recipient,state,version,attempt_id,reason_code,created_at,updated_at';
+        $row=Db::run($this->db,'SELECT '.$columns.' FROM native_invoice_reminder_deliveries WHERE club_id=? AND id=?'.($this->db->inTransaction()?($write?' FOR UPDATE NOWAIT':' FOR SHARE NOWAIT'):''),[$actor['club_id'],$id])->fetch();if(!$row)throw new DomainException('Eigene Erinnerungsvormerkung nicht verfügbar.',404);
         $output=(new Documents($this->db,$this->actorId))->currentFinancialOriginal($row['document_id'],1);if($output['file']['sha256']!==$row['document_sha256'])throw new DomainException('Ursprüngliches Erinnerungsdokument bitte prüfen lassen.',503);return $row;
     }
     public function get(string $id):array
     {
         $own=!$this->db->inTransaction();
-        try{if($own)$this->db->exec('START TRANSACTION');$result=$this->current($id);if($own)$this->db->commit();return $result;}catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();if(($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))||($failure instanceof DomainException&&$failure->getMessage()==='Ein Speichervorgang läuft bereits. Bitte erneut versuchen.'))throw new DomainException('Rechnung oder Erinnerung wird gerade bearbeitet. Erneut prüfen.',503,$failure);throw $failure;}
+        try{
+            if($own)$this->db->exec('START TRANSACTION');
+            // Rebind and execute every locked role check. Share only the prepared SQL for this status read.
+            $result=Permissions::withActorStatement($this->db,fn()=>$this->current($id));
+            if($own)$this->db->commit();
+            return $result;
+        }catch(\Throwable $failure){if($own&&$this->db->inTransaction())$this->db->rollBack();if(($failure instanceof \PDOException&&in_array((int)($failure->errorInfo[1]??0),[1205,3572],true))||($failure instanceof DomainException&&$failure->getMessage()==='Ein Speichervorgang läuft bereits. Bitte erneut versuchen.'))throw new DomainException('Rechnung oder Erinnerung wird gerade bearbeitet. Erneut prüfen.',503,$failure);throw $failure;}
     }
     public function listing(string $invoice,array $query=[]):array
     {
@@ -60,7 +70,7 @@ final class ReminderDelivery
     }
     private function current(string $id):array
     {
-        $row=$this->row($id);unset($row['sealed_message']);$row['attempt']=null;
+        $row=$this->row($id);$row['attempt']=null;
         if($row['attempt_id'])$row['attempt']=Db::run($this->db,'SELECT * FROM native_invoice_reminder_attempts WHERE club_id=? AND id=?',[$row['club_id'],$row['attempt_id']])->fetch()?:null;
         return $row;
     }

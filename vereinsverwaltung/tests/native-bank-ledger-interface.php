@@ -21,13 +21,53 @@ $check(!bankReadWithoutEditors('finance','bank','POST',$journal)
 $key=static fn()=>bin2hex(random_bytes(16));
 $db->exec("INSERT INTO clubs VALUES('catalogue-own','Own ledger interface'),('catalogue-foreign','Foreign ledger');INSERT INTO actors(id,club_id,role,is_superuser) VALUES('catalogue-admin','catalogue-own','member',1),('catalogue-reader','catalogue-own','member',0),('catalogue-foreign','catalogue-foreign','member',1);INSERT INTO settings_roles(club_id,id,name,description,members_access,finance_access,settings_access,version) VALUES('catalogue-own','read-catalogue','Read catalogue','','none','read',0,1);INSERT INTO settings_role_assignments VALUES('catalogue-reader','catalogue-own','read-catalogue',1)");
 $f=new Finance($db,'catalogue-admin');$bank=$f->createAccount('Umsätze ä🙂','offline','1000','2020-01-01');$cash=$f->createAccount('Kassenoriginal <&> ä🙂','cash','100','2020-01-01');
+// Keep the import history local to the winning mapping, including review items
+// which have not yet been booked. An empty history still has a latest run.
+$db->beginTransaction();
+try{
+    $db->exec("INSERT INTO bank_account_mappings VALUES
+        ('catalogue-own','m1','fints','PRODUCTION',SHA2('one',256),'$bank','Old','catalogue-admin','2024-01-01'),
+        ('catalogue-own','m2','fints','PRODUCTION',SHA2('two',256),'$bank','Current','catalogue-admin','2024-02-01'),
+        ('catalogue-own','m3','enable','PRODUCTION',SHA2('three',256),'$bank','Other','catalogue-admin','2024-02-01')");
+    $db->exec("INSERT INTO bank_import_runs(club_id,id,mapping_id,actor_id,request_key,from_date,to_date,state,started_at)
+        VALUES ('catalogue-own','b','m2','catalogue-admin','b','2024-01-01','2025-01-01','complete','2025-01-01'),
+               ('catalogue-own','a','m1','catalogue-admin','a','2024-01-01','2025-01-01','complete','2025-01-01'),
+               ('catalogue-own','c','m1','catalogue-admin','c','2024-01-01','2025-01-02','failed','2025-01-02'),
+               ('catalogue-own','d','m3','catalogue-admin','d','2024-01-01','2025-01-03','complete','2025-01-03')");
+    $reader=new Finance($db,'catalogue-reader');
+    $latest=$reader->latestStatement($bank);
+    $check($latest['id']==='b'&&$latest['earliest']===null&&(int)$latest['outstanding']===0,'latest completed FinTS mapping wins ties even without records');
+    $insert=$db->prepare("INSERT INTO bank_import_records(club_id,id,mapping_id,identity,reference,bank_status,booked_on,currency,cents,counterparty,description,content_hash,state,reason,first_seen,last_seen)
+        VALUES('catalogue-own',?,?,?,'',?,?,'EUR',100,'Test','Test','',?,'','2024-01-01','2025-01-01')");
+    foreach([['m1','BOOK','2022-01-01','conflict'],['m2','PDNG','2023-01-01','review'],
+             ['m2','BOOK','2025-01-01','conflict'],['m2','BOOK','2024-12-30','imported']] as $i=>$row){
+        [$mapping,$status,$date,$state]=$row;
+        $insert->execute([$i,$mapping,$i,$status,$date,$state]);
+    }
+    $runs=$reader->latestStatements([$bank,$bank,$cash]);
+    $check(array_keys($runs)===[$bank]&&$runs[$bank]['earliest']==='2024-12-30'&&(int)$runs[$bank]['outstanding']===2,'booked date and review count use distinct conditions on the latest mapping');
+    $db->exec("UPDATE bank_import_records SET state='ignored' WHERE club_id='catalogue-own' AND state='review'");
+    $check((int)$reader->latestStatement($bank)['outstanding']===1&&$db->inTransaction(),'review status changes remain visible inside the caller transaction');
+}finally{$db->rollBack();}
+$check($f->latestStatement($bank)===null,'rolled back import is no longer displayed');
 $actual=static fn(string $account,string $direction,string $amount,string $description)=>$f->createTransaction(['account'=>$account,'booked_on'=>'2021-06-01','direction'=>$direction,'amount'=>$amount,'counterparty'=>'Zugeordnet ä🙂','description'=>$description],$key());
 $entries=[];for($i=0;$i<82;$i++){
  $id=$actual($bank,$i===81?'expense':'income',match($i){81=>'45',80=>'240',79=>'123456.78',default=>'2.50'},$i===0?'Vollständig zugeordnet <&> ä🙂':'Ledger original '.$i);$entries[]=$id;
 }
-$receipt=$f->createEntry(['kind'=>'income','category'=>'general','description'=>'Original claim status','amount'=>'2.50','document_date'=>'2021-06-01','due_date'=>'2021-06-01'],$key());
+$receipt=$f->createEntry(['kind'=>'income','category'=>'general','description'=>'Original claim status','amount'=>'2.50','document_date'=>'2020-12-19','due_date'=>'2021-06-01'],$key());
 $f->allocate($entries[1],1,$receipt,1,'1',$key());
 $fully=$f->createEntry(['kind'=>'income','category'=>'general','description'=>'Original paid invoice','amount'=>'2.50','document_date'=>'2021-06-01','due_date'=>'2021-06-01'],$key());$f->allocate($entries[2],1,$fully,1,'2.50',$key());
+$years=$f->bankYears($bank);
+$incoming=79*250+12345678+24000;
+$check(array_keys($years)===[2021]&&(int)$years[2021]['n']===82&&(int)$years[2021]['pending']===81
+    &&(int)$years[2021]['pending_in']===$incoming-100-250&&(int)$years[2021]['pending_out']===4500
+    &&$years[2021]['opening']===100000&&$years[2021]['closing']===100000+$incoming-4500,
+    'bank year separates partial and full allocations from gross account balances');
+$check(!$db->inTransaction(),'year review releases its own read transaction');
+$db->beginTransaction();
+try{
+    $check($f->bankYears($bank)===$years&&$db->inTransaction(),'year review retains the caller transaction and results');
+}finally{$db->rollBack();}
 $inactive=$f->createAccount('Preserved inactive source','offline','0','2020-01-01');$f->saveAccountSettings($inactive,0,false,'',true,false);
 $nativeAccess=(new ManagerBridge($db,'catalogue-admin','native',static fn()=>null))->access();$catalog=new Catalog($db,$nativeAccess);$catalog->select('en');$messages=$catalog->messages();
 $tables=$db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);$before=ownOriginalDatabaseHash($db,$tables);
@@ -36,6 +76,11 @@ $render=static function(array $get,array $post=[])use($db,$f,$nativeAccess):DOMX
  ob_start();try{require dirname(__DIR__).'/views/Finance/Banking/bank.php';$html=ob_get_clean();}catch(Throwable $failure){ob_end_clean();throw $failure;}finally{[$_GET,$_POST,$_SESSION]=$saved;}
  $dom=new DOMDocument();$dom->loadHTML('<meta charset="utf-8">'.$html,LIBXML_NOERROR|LIBXML_NOWARNING);return new DOMXPath($dom);
 };
+$annual=$render(['account'=>$bank,'year_review'=>'1']);
+$line=$annual->evaluate('string(//a[contains(@href,"entry='.$receipt.'") and not(contains(@href,"edit_positions"))])');
+$check(str_contains($line,'Receipt date 19.12.2020')&&str_contains($line,'Receipt total '.euro(250))
+    &&str_contains($line,'First payment in this period 01.06.2021'),
+    'year review distinguishes the prior receipt date and full value from the first partial payment in this period');
 $view=$render(['account'=>$bank,'bank_q'=>'<&>','bank_page'=>'2']);
 $check($view->evaluate('string(//input[@name="bank_q"]/@value)')==='<&>'&&$view->query('//tr[@data-bank-transaction="'.$entries[0].'"]')->length===1,'actual complete bank search retains literal original text and source identifier');
 $check($view->evaluate('string(//tr[@data-bank-transaction="'.$entries[0].'"]/td[5]/a[1])')==='Vollständig zugeordnet <&> ä🙂','English account interface preserves bank descriptions even when they equal declared status words');

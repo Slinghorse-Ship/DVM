@@ -6,6 +6,22 @@ function denied(callable $f,string $why):void{try{$f();}catch(DomainException){c
 $db=\Kulturhus\Verein\Tests\MySqlFixture::connect(':memory:');Database::migrate($db);$db->exec("INSERT INTO clubs VALUES('a','Synthetic A'),('b','Synthetic B');INSERT INTO actors(id,club_id,role) VALUES('finance','a','treasurer'),('member','a','member'),('other','b','treasurer')");
 $service=new TaxPreparation($db,'finance');$docs=new Documents($db,'finance');$finance=new Finance($db,'finance');$key=fn()=>bin2hex(random_bytes(16));
 $account=$finance->createAccount('Synthetic bank','offline','0','2025-01-01');
+function input(array $a,string $k,string $default=''):string{return is_string($a[$k]??null)?$a[$k]:$default;}
+function e(mixed $v):string{return htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
+function hidden(string $k,mixed $v):string{return '<input type="hidden" name="'.e($k).'" value="'.e($v).'">';}
+function csrf():string{return hidden('csrf','synthetic');}
+function url(array $a):string{return '?'.http_build_query($a);}
+$workpapers=static function(array $query)use($db):string{
+    $_SERVER['REQUEST_METHOD']='GET';$_SESSION=['actor'=>'finance'];$_POST=[];
+    $_GET=['view'=>'finance','tab'=>'tax','tax_workpapers'=>'1']+$query;
+    ob_start();require __DIR__.'/../views/Finance/Tax/tax-preparation.php';return ob_get_clean();
+};
+foreach(['2024','2000',(string)date('Y'),null,'1999',(string)((int)date('Y')+1),'2024x',['2024']] as $year){
+    $page=$workpapers(['tax_year'=>$year,'year'=>'2021','action'=>'discard','q'=>'discard']);
+    $valid=in_array($year,['2024','2000',(string)date('Y')],true);
+    $suffix=$valid?'&amp;tax_year='.$year:'';
+    check(str_contains($page,'href="?view=finance&amp;tab=tax'.$suffix.'">Jahresabschluss &amp; Steuern</a>'),'workpapers return only a valid closing year '.json_encode($year));
+}
 $input=['from_year'=>'2025','to_year'=>'2025','activity_report'=>'Synthetic activity','tax_year_notes'=>['2025'=>['record_completeness_note'=>'Synthetic original note']]];
 $session=[];$preview=TaxPreparationFlow::preview($service,'finance',$input,$session);$token=$preview['token'];$save=$input+['tax_preview_token'=>$token];
 check(count($session['tax_previews'])===1&&strlen(serialize($session))<2000,'session contains small receipts only');check(!str_contains(serialize($session),'Synthetic original note')&&!str_contains(serialize($session),'Synthetic activity'),'no report text or document bytes in session');
@@ -23,6 +39,10 @@ $db->prepare('INSERT INTO document_files SELECT club_id,document_id,2,name,mime,
 denied(function()use($service,$save,&$session){TaxPreparationFlow::save($service,'finance',$save,$session);},'attachment revision change refuses stale preview');check(count($docs->listing())===1,'revision mismatch creates no export');
 $preview=TaxPreparationFlow::preview($service,'finance',$selected,$session);$save=$selected+['tax_preview_token'=>$preview['token']];$id=TaxPreparationFlow::save($service,'finance',$save,$session);$stored=$service->saved($id);$bytes=$docs->file($id)['bytes'];check($stored['hash']===$preview['hash']&&$stored['snapshot']===$preview['snapshot'],'saved snapshot exactly matches preview');
 $finance->createTransaction(['account'=>$account,'booked_on'=>'2025-05-02','direction'=>'income','amount'=>'7','description'=>'Synthetic post-save payment'],$key());check(TaxPreparationFlow::save($service,'finance',$save,$session)===$id,'saved POST replay ignores later database changes');check(count($docs->listing())===2&&$docs->file($id)['bytes']===$bytes,'saved replay creates no duplicate and preserves ZIP bytes');
+foreach(['tax_saved','tax_resume'] as $route){
+    $page=$workpapers([$route=>$id,'tax_year'=>'2024']);
+    check(str_contains($page,'href="?view=finance&amp;tab=tax">Jahresabschluss &amp; Steuern</a>'),'no unrelated year propagated for '.$route);
+}
 $newInput=$selected;$newInput['tax_year_notes']['2025']['record_completeness_note']='Later edited note';TaxPreparationFlow::preview($service,'finance',$newInput,$session);check($service->saved($id)['snapshot']===$stored['snapshot'],'later manual inputs cannot change saved snapshot');
 denied(fn()=>(new TaxPreparation($db,'other'))->saved($id),'foreign club cannot read saved snapshot');denied(fn()=>(new TaxPreparation($db,'member'))->saved($id),'non-finance member cannot read snapshot');denied(fn()=>(new TaxPreparation($db,'member'))->build(2025,2025,''),'non-finance member cannot preview');
 $other=new TaxPreparation($db,'other');denied(fn()=>$other->build(2025,2025,'',[$attachment]),'foreign attachment cannot enter preparation');

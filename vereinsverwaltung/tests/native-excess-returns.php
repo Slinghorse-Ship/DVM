@@ -20,7 +20,18 @@ foreach(['income','expense','contribution','donation'] as $kind)foreach([$bank,$
      'the receipt shows the same available original and excess as the detailed review');
  $check($source['eligible']&&isset($source['receipts'][$case['entry']])&&in_array($case['counter'],array_column($candidates['rows'],'id'),true)&&$history['total']===0,'actual paid '.$kind.' '.($account===$cash?'cash':'bank').' exposes its source and recorded return');$check(hash_equals($before,ownOriginalDatabaseHash($db,$tables)),'source candidate review and history reads change no complete original row');
  $original=$db->query('SELECT * FROM finance_transactions ORDER BY club_id,id')->fetchAll();$unchanged=ownOriginalDatabaseHash($db,$protected);$intent=$key();$args=[$case['source'],(int)$source['transaction']['version'],$case['counter'],(int)$review['review']['returned']['version'],'5',str_repeat('ä🙂',249).' 0',$intent,$review['hash'],true];
+ if($account===$bank)$beforeYears=$f->bankYears($bank);
  $result=$f->linkExcessReturn(...$args);$check($result['active']&&!$result['replayed']&&$f->entry($case['entry'])['payment_state']==='paid'&&(int)$f->entry($case['entry'])['amount_cents']===10000,'actual excess return keeps the full original demand and paid state');$check($f->transactionDetail($case['source'])['remaining_cents']===0&&$f->transactionDetail($case['counter'])['remaining_cents']===0,'both actual money movements become completely assigned without new money');$check(hash_equals($unchanged,ownOriginalDatabaseHash($db,$protected)),'link preserves every whole receipt position document claim source and historical table');
+ if($account===$bank){
+     $afterYears=$f->bankYears($bank);
+     foreach([2025,2026] as $year){
+         $pending=($year===2025)===($kind==='expense')?'pending_out':'pending_in';
+         $check((int)$beforeYears[$year][$pending]-(int)$afterYears[$year][$pending]===500
+             &&(int)$beforeYears[$year]['pending']-(int)$afterYears[$year]['pending']===1
+             &&$beforeYears[$year]['closing']===$afterYears[$year]['closing'],
+             'bank year consumes exactly one excess leg without changing balances '.$year.' '.$kind);
+     }
+ }
  $check($f->receiptExcessOptions($case['entry'])===[],'a matched return is no longer offered as an available excess');
  $after=$db->query('SELECT * FROM finance_transactions ORDER BY club_id,id')->fetchAll();foreach($after as &$t)if(in_array($t['id'],[$case['source'],$case['counter']],true))--$t['version'];unset($t);$check($after===$original,'all original money columns remain exact except the two intended versions');
  $accepted=ownOriginalDatabaseHash($db,$tables);$repeat=$f->linkExcessReturn(...$args);$check($repeat['id']===$result['id']&&$repeat['replayed']&&hash_equals($accepted,ownOriginalDatabaseHash($db,$tables)),'accepted identical request reads its first result without any database-cell change');

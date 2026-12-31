@@ -115,7 +115,7 @@
   "public/balance-source-preview.js": "f098a5aec5089af0",
   "public/bank-journal.js": "6755b8ab7396e04f",
   "public/bank-opening.js": "a9bf73178fd0a1ed",
-  "public/bank-workflows.css": "f9127884660ed475",
+  "public/bank-workflows.css": "20f2e6f79b3e96df",
   "public/bank-workflows.js": "5f4858f5f609a45e",
   "public/board-signature.css": "56eb65187793b5ae",
   "public/board-signature.js": "85e8838db835073a",
@@ -332,8 +332,8 @@
   "public/tax-year-notes.css": "96bfc219e5ea043b",
   "public/tax-year-notes.js": "83c475600d6339ec",
   "public/transfer-native.css": "d6afa6179f90c09d",
-  "public/treasury.css": "4187d92232b15b46",
-  "public/treasury.js": "88db46047d1fc43a",
+  "public/treasury.css": "ba0bcfc0f7865427",
+  "public/treasury.js": "7e5bc0ce28565d98",
   "public/vendor/bootstrap/bootstrap-6.0.0-alpha.1.bundle.min.js": "47ea447f46e288dd",
   "public/vendor/bootstrap/bootstrap-6.0.0-alpha.1.min.css": "678508b198d9b1b8",
   "public/vendor/pdfjs/wasm/jbig2_nowasm_fallback.js": "04c795a6657a4553",
@@ -361,5 +361,5 @@
   "resources/reel-aac/native-aac-worker.js": "10faec5e246aa1e0",
   "tests/dialogs-ui.js": "a3f4f5bad5edec2d",
   "tests/document-deletion-ui.js": "831713cc85467fad",
-  "@website": "046fb49a1976ffad451fe51ed5c8792114313a5bcdcb1efa9a629b57f6a34db7"
+  "@website": "dece49252c1a183bbdf0da46b02eb99c6d84cb4d5d9a7e4ce1c52ef4b3c143c5"
 }

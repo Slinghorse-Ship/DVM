@@ -16,6 +16,28 @@ $assigned=$upload('Own original assigned invoice');$finance=new Finance($db,'own
 $mixed=$upload('Own original protected member invoice');Db::run($db,"UPDATE documents SET scopes='[\"finance\",\"members\"]' WHERE id=?",[$mixed]);$trash=$upload('Own original trashed catalogue invoice');$docs->trashReceipt($trash,1);
 $foreign=(new Documents($db,'own-price-other'))->upload('Own foreign original.png',$bytes,['title'=>'Own foreign private catalogue invoice','kind'=>'receipt','scope'=>'finance','links'=>[]],bin2hex(random_bytes(16)));
 $legacy=$inbox->listing();$catalogue=new InvoiceIntakeCatalogue($db,'own-price-admin');$first=$catalogue->page(['inbox_q'=>'Own intake invoice']);$check($first['total']===503&&$first['pages']===84&&count($first['rows'])===6,'complete original intake catalogue reads six of five-hundred-three matching original invoices');
+// Many unrelated entry links must not be read again for every receipt. A
+// second eligible source still represents just one receipt on the page.
+$db->beginTransaction();
+try{
+    $addSource=$db->prepare("INSERT INTO document_sources VALUES('own-catalog-a','entry',?,?,'2025-12-31','finance',?,1)");
+    $addLink=$db->prepare("INSERT INTO document_links VALUES('own-catalog-a',?,'entry',?)");
+    foreach(array_slice($ids,0,250)as$i=>$id){
+        $addSource->execute(['probe-'.$i,'Prüfserie Feld'.$i,$base['folder_id']]);
+        $addLink->execute([$id,'probe-'.$i]);
+    }
+    $addLink->execute([$baseId,'probe-1']);
+    $next=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Handler_read_next'")->fetchColumn(1);
+    $start=$next();
+    $linked=$catalogue->page(['status'=>'assigned','inbox_q'=>'Prüfserie']);
+    $check($linked['total']===250&&$linked['counts']['assigned']===251&&$linked['pages']===42,
+        'multiple entry labels count a matching receipt once');
+    $check($next()-$start<50000,'entry label search avoids a club-wide link scan for each receipt');
+    $hit=$catalogue->page(['status'=>'assigned','inbox_q'=>'Prüfserie Feld0']);
+    $check(array_column($hit['rows'],'id')===[$baseId]&&count($hit['rows'][0]['entry_links'])===2,
+        'matching one label preserves both original entry links');
+}finally{$db->rollBack();}
+$check($catalogue->page()['counts']===$first['counts'],'rolled back receipt links leave no cached state');
 $intakeSelects=static fn():int=>(int)$db->query("SHOW SESSION STATUS LIKE 'Com_select'")->fetchColumn(1);
 $startReads=$intakeSelects();
 $catalogue->page(['status'=>'assigned']);

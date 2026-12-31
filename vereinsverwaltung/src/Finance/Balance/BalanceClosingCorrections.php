@@ -23,6 +23,7 @@ final class BalanceClosingCorrections
     private function state(array $a,int $year,?array $original=null,int $depth=0):array
     {
         if($depth>100)throw new DomainException('Zu viele Korrektur-Vorjahre.');
+        $internalJournal=$original===null;
         $original??=(new BalanceLedger($this->db,$this->actorId))->report($year,true);
         if($original['state']!=='closed')throw new DomainException('Nur einen festgeschriebenen Abschluss berichtigen.');
         $reports=[$original['closed_sha256']=>$original];$effective=$original;$history=[];$chain=null;$prior=null;
@@ -38,15 +39,23 @@ final class BalanceClosingCorrections
             BalanceClosingCorrection::note($p['note']);$proof=$p['proof'];$base=$reports[$proof['base_sha256']??'']??null;
             if(!$base||($p['state']!=='reaffirmed'&&$base['closed_sha256']!==$effective['closed_sha256']))throw new DomainException('Korrektur muss auf dem letzten bestätigten Abschluss aufbauen.');
             $before=($proof['prior_sha256']??null)===null?null:($prior['reports'][$proof['prior_sha256']]??null);
-            if(BalanceClosingCorrection::build($base,$proof['input']??[],$before)!==$proof)throw new DomainException('Korrekturrechnung stimmt nicht mit den gespeicherten Abschlüssen überein.');
+            $verified=BalanceClosingCorrection::build($base,$proof['input']??[],$before);
+            if($verified!==$proof)throw new DomainException('Korrekturrechnung stimmt nicht mit den gespeicherten Abschlüssen überein.');
             $last=$history?end($history):null;
             if(in_array($p['state'],['reviewed','discarded'],true)&&(!$last||$last['state']!=='draft'||$last['proof']!==$proof))throw new DomainException('Nur den unveränderten Korrekturentwurf bestätigen oder verwerfen.');
             if($p['state']==='reaffirmed'&&(!$last||$last['state']==='draft'||$proof['sha256']!==$effective['closed_sha256']))throw new DomainException('Nur den unveränderten bestätigten Korrekturabschluss erneut prüfen.');
+            // After strict verification, share the ledger rows by value (PHP copy-on-write).
+            // An original supplied by the caller could contain external references.
+            if($internalJournal){
+                $proof['entries']=$verified['entries'];
+                $p['proof']=$proof;
+            }
             if(in_array($p['state'],['reviewed','reaffirmed'],true)){
                 $effective=BalanceClosingCorrection::report($base,$proof);
                 $effective['review']=['actor'=>$p['actor'],'at'=>$p['at'],'note'=>$p['note']];
                 $reports[$effective['closed_sha256']]=$effective;
             }
+            unset($verified);
             $chain=$row['sha256'];$history[]=$p+['sha256'=>$chain];
         }
         $last=$history?end($history):null;$draft=($last['state']??null)==='draft';

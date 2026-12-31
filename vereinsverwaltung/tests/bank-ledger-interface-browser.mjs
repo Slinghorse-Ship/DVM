@@ -110,6 +110,47 @@ try{
   console.log(JSON.stringify({profile:profile.tag,bankFilterReadyMs:Math.round(performance.now()-started)}));
   const balance=await page.locator('.account-list-item.active strong').last().textContent();
   check(balance.includes('124.849,28 €'),'paged journal retains opening balance and all 82 movements, including off-page rows');
+  if(index===0){
+   const annual=await context.newPage();
+   await annual.setViewportSize({width:320,height:900});
+   await go(annual,url(origin,{account:fixture.data.bank,year_review:'1'}));
+   const header=annual.getByRole('heading',{name:'Jahresabgleich',exact:true});
+   await header.waitFor();
+   for(const family of ['','DejaVu Serif']){
+    const fits=await header.evaluate(async(title,font)=>{
+     const root=document.documentElement,description=title.nextElementSibling;
+     root.style.fontSize='32px';
+     for(const el of [title,description])el.style.fontFamily=font;
+     await document.fonts.ready;
+     return root.scrollWidth<=root.clientWidth&&[title,description].every(el=>el.scrollWidth<=el.clientWidth+1);
+    },family);
+    check(fits,'annual review heading and introduction fit at double text '+family);
+   }
+   await annual.close();
+   for(const width of [320,1280]){
+    await page.setViewportSize({width,height:900});
+    const fits=await page.locator('.account-list').evaluate(list=>{
+     const root=document.documentElement,old=root.style.fontSize;
+     root.style.fontSize='32px';
+     try{
+      const refresh=list.querySelector('.account-list-refresh');
+      return refresh.getBoundingClientRect().width>=44
+       && (getComputedStyle(list).display==='flex'||list.scrollWidth<=list.clientWidth+1)
+       && [...list.querySelectorAll('.account-list-total,.account-list-item')].every(link=>link.scrollWidth<=link.clientWidth+1);
+     }finally{root.style.fontSize=old;}
+    });
+    check(fits,'double text keeps balances inside account links and refresh reachable at '+width);
+   }
+   await page.setViewportSize({width:320,height:900});
+   await page.locator('.account-list-refresh').focus();
+   await page.keyboard.press('Tab');
+   await page.waitForFunction(()=>{
+    const rail=document.querySelector('.account-list'),item=rail.querySelector('.account-list-item');
+    const link=item.getBoundingClientRect(),bounds=rail.getBoundingClientRect();
+    return item.matches(':focus-visible')&&link.left>=bounds.left-1&&link.right<=bounds.right+1;
+   },null,{timeout:5000});
+   await page.setViewportSize({width:390,height:1000});
+  }
   check(await page.locator('[data-fints-schedule]').count()===1,'paged journal retains bank retrieval controls');
   await checkBankAssets(page,profile);
   check(await page.getByRole('heading',{name:en?'Bank & cash':'Bank & Kasse',exact:true}).count()===1,'actual workspace heading follows personal language');

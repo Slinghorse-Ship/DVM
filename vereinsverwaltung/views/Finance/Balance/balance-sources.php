@@ -1,6 +1,5 @@
 <?php declare(strict_types=1);
-$sourceCanWrite=$canWrite&&$balanceReport['state']==='open';$sourceService=new \Kulturhus\Verein\BalanceSources($db,(string)$_SESSION['actor']);$boundEntrySources=[];
-foreach($sourceService->yearBindings($year)as$binding){$key=$binding['source_type'].':'.$binding['source_id'];foreach($binding['entry_ids']as$entryId)$boundEntrySources[$entryId]=$key;}
+$sourceCanWrite=$canWrite&&$balanceReport['state']==='open';$sourceService=new \Kulturhus\Verein\BalanceSources($db,(string)$_SESSION['actor']);$boundEntrySources=$sourceService->yearEntrySources($year);
 ob_start();require __DIR__.'/balance-annual-source-catalogue.php';$annualSourceCatalogueHtml=ob_get_clean();$selection=$selected;
 ?>
 <section class="card" id="balance-sources"><h2><?= e($annualSourceText('Belege übernehmen oder korrigieren')) ?></h2>

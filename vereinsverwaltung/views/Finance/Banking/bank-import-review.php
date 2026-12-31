@@ -7,20 +7,31 @@ $importReasons=['possible_partial_payment'=>'Die Bankzeile könnte zu vorhandene
 $importMoney=static fn(array $row):string=>($row['currency']==='EUR'?euro((int)$row['cents']):(((int)$row['cents']<0?'-':'').str_replace('.',',',Finance::decimal(abs((int)$row['cents']))).' '.$row['currency']));
 $importRecord=input($_GET,'import_record',input($_POST,'record'));
 $bankReasonOriginal=static function(string $reason)use($bankEvidenceText):void{if(mb_strlen($reason,'UTF-8')>180||strpbrk($reason,"\r\n")!==false):?><details class="bank-import-observation" data-bank-original-reason><summary><?=e($bankEvidenceText('Vollständige Begründung anzeigen'))?></summary><p class="bank-import-reason"><?=e($reason)?></p></details><?php else:?><p class="bank-import-reason"><?=e($reason)?></p><?php endif;};
+$importWritable=$finance->canWrite();
+$importBack=$importRecord!==''?$importList:bankListContext($_GET);
+if($importWritable)$importService=new BankImport($db,(string)$_SESSION['actor']);
+if($importWritable&&$importRecord===''){
+    $filter=['account'=>input($_GET,'account'),'mapping'=>input($_GET,'import_mapping'),'transaction'=>input($_GET,'import_transaction'),'state'=>input($_GET,'import_state','needs_review'),'q'=>$_GET['import_q']??'','from'=>input($_GET,'import_from'),'to'=>input($_GET,'import_to')];$catalogue=null;$importError='';
+    try{$catalogue=$importService->recordsPage($filter,$_GET['import_page']??1);}catch(DomainException $failure){$importError=$failure->getMessage();http_response_code(in_array($failure->getCode(),[403,404,409,503],true)?$failure->getCode():422);}
+    $importAccounts=$finance->paymentAccounts();
+    unset($importBack['import_cash']);
+    if(isset($importContext['import_cash']))foreach($importAccounts as $origin){
+        if($origin['kind']==='cash'&&$origin['id']===($importContext['import_cash']??null)){
+            $importBack=['view'=>'finance','tab'=>'bank','account'=>$origin['id']]+scalarFields($importContext,['cash_page','from','to']);
+            break;
+        }
+    }
+}
 ?>
-<div class="page-heading"><a class="icon-button" href="<?= e(url($importRecord!==''?$importList:bankListContext($_GET))) ?>" aria-label="<?= e($bankEvidenceText($importRecord!==''?'Zurück zu den Bankzeilen':'Zurück zu Bank und Kasse')) ?>"><?= icon('arrow') ?></a><h1><?=e($bankEvidenceText('Bankabrufe prüfen'))?></h1></div>
+<div class="page-heading"><a class="icon-button" href="<?= e(url($importBack)) ?>" aria-label="<?= e($bankEvidenceText($importRecord!==''?'Zurück zu den Bankzeilen':'Zurück zu Bank und Kasse')) ?>"><?= icon('arrow') ?></a><h1><?=e($bankEvidenceText('Bankabrufe prüfen'))?></h1></div>
 <div class="content bank-import-workspace">
-<?php if(!$finance->canWrite()):http_response_code(403); ?><p class="error" role="alert"><?=e($bankEvidenceText('Finanz-Schreibrecht für die Bankübernahmeprüfung erforderlich.'))?></p></div><?php return;endif;
-$importService=new BankImport($db,(string)$_SESSION['actor']);
+<?php if(!$importWritable):http_response_code(403); ?><p class="error" role="alert"><?=e($bankEvidenceText('Finanz-Schreibrecht für die Bankübernahmeprüfung erforderlich.'))?></p></div><?php return;endif;
 if(!empty($bankWorkflowError)): ?><p class="error" role="alert"><?= e($bankWorkflowError) ?></p><?php endif ?>
 <p><?=e($bankEvidenceText('Vergleiche die von der Bank gelieferten Zeilen mit deinen bereits erfassten Zahlungen. Eine vorhandene Zahlung wird nur mit dem Banknachweis verbunden. Eine zusätzliche Zahlung erhöht oder vermindert den Kontostand. Anschließend ordnest du den Kontoumsatz dem passenden Beleg zu.'))?></p>
-<?php if($importRecord===''):
-$filter=['account'=>input($_GET,'account'),'mapping'=>input($_GET,'import_mapping'),'transaction'=>input($_GET,'import_transaction'),'state'=>input($_GET,'import_state','needs_review'),'q'=>$_GET['import_q']??'','from'=>input($_GET,'import_from'),'to'=>input($_GET,'import_to')];$catalogue=null;$importError='';
-try{$catalogue=$importService->recordsPage($filter,$_GET['import_page']??1);}catch(DomainException $failure){$importError=$failure->getMessage();http_response_code(in_array($failure->getCode(),[403,404,409,503],true)?$failure->getCode():422);}
-?>
-<section class="card" data-bank-import-list-page="<?= (int)($catalogue['page']??1) ?>" data-bank-import-list-state="<?= e($filter['state']) ?>" data-bank-import-list-search="<?= e(input($_GET,'import_q')) ?>"><h2><?=e($bankEvidenceText('Gespeicherte Bankzeilen'))?></h2><form method="get" class="filter-form" data-bank-import-filter>
+<?php if($importRecord===''): ?>
+<section class="card" data-bank-import-list-page="<?= (int)($catalogue['page']??1) ?>" data-bank-import-list-state="<?= e($filter['state']) ?>" data-bank-import-list-search="<?= e(input($_GET,'import_q')) ?>"><h2><?=e($bankEvidenceText('Gespeicherte Bankzeilen'))?></h2><form method="get" class="filter-form" data-bank-import-filter data-live-search-page="import_page">
 <?php foreach($importList as $name=>$value)if(!in_array($name,['account','import_state','import_q','import_from','import_to','import_page'],true))echo hidden($name,$value); ?>
-<label><?=e($bankEvidenceText('Konto'))?><select class="form-control" name="account" aria-label="<?=e($bankEvidenceText('Konto'))?>"><option value=""><?=e($bankEvidenceText('Alle Konten'))?></option><?php foreach($finance->paymentAccounts() as $account)if($account['kind']==='offline'): ?><option value="<?= e($account['id']) ?>" <?= $filter['account']===$account['id']?'selected':'' ?>><?= e($account['name']) ?></option><?php endif ?></select></label>
+<label><?=e($bankEvidenceText('Konto'))?><select class="form-control" name="account" aria-label="<?=e($bankEvidenceText('Konto'))?>"><option value=""><?=e($bankEvidenceText('Alle Konten'))?></option><?php foreach($importAccounts as $account)if($account['kind']==='offline'): ?><option value="<?= e($account['id']) ?>" <?= $filter['account']===$account['id']?'selected':'' ?>><?= e($account['name']) ?></option><?php endif ?></select></label>
 <label><?=e($bankEvidenceText('Status'))?><select class="form-control" name="import_state" aria-label="<?=e($bankEvidenceText('Status'))?>"><?php foreach($importStates as $state=>$label): ?><option value="<?= e($state) ?>" <?= $filter['state']===$state?'selected':'' ?>><?= e($bankEvidenceText($label)) ?></option><?php endforeach ?></select></label>
 <label><?=e($bankEvidenceText('Bankzeile suchen'))?><input class="form-control" name="import_q" value="<?= e(input($_GET,'import_q')) ?>" maxlength="300" placeholder="<?=e($bankEvidenceText('Name, Verwendungszweck oder Bankreferenz'))?>"></label>
 <label><?=e($bankEvidenceText('Von'))?><input class="form-control" type="date" name="import_from" value="<?= e($filter['from']) ?>"></label><label><?=e($bankEvidenceText('Bis'))?><input class="form-control" type="date" name="import_to" value="<?= e($filter['to']) ?>"></label><button class="btn btn-outline theme-secondary"><?=e($bankEvidenceText('Bankzeilen suchen'))?></button></form>

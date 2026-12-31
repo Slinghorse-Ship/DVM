@@ -15,7 +15,7 @@ $collectionChoices=$overview['choices'];
 $collectionError=$collectionError?:$overview['error'];
 if(!$collectionState['valid_year'])$collectionError=$collectionError?:$collectionText('Jahr prüfen.');
 require_once __DIR__.'/../../../src/Documents/AnnualDonations.php';
-$annualGifts=(new \Kulturhus\Verein\AnnualDonations($db,(string)$_SESSION['actor']))->finance();
+$annualGifts=(new \Kulturhus\Verein\AnnualDonations($db,(string)$_SESSION['actor']))->financeIndex();
 if(!$_POST&&input($_GET,'annual_gifts')==='1'&&isset($annualGifts[$collectionContact.'/'.$collectionYear])){
  $until=min($collectionYear.'-12-31',\Kulturhus\Verein\Finance::today());
  foreach($collectionChoices['payments'] as $payment)

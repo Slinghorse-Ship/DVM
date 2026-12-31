@@ -22,6 +22,16 @@ function ownContributionDeliveryHistory(PDO $db,callable $check,array $f,array $
     ($f['deny'])(fn()=>$requests->history($job,['query'=>"\n0",'page'=>'1']),422,'whole invalid outbox decision search is not silently replaced');
     foreach($firsts as$first)if($requests->receipt($first['key'])!==$first)throw new RuntimeException('Earlier personal outbox first changed.');
     $check($requests->receipt($outbox['first']['key'])===$outbox['first']&&$requests->receipt($outbox['released']['key'])===$outbox['released']&&ownOriginalDatabaseHash($db,$f['tables'])===$before,'every whole personal outbox first remains byte exact through all history reads');
+    $byId=$requests->listing(['query'=>$job]);
+    $current=Db::run($db,'SELECT * FROM contribution_deliveries WHERE club_id=? AND id=?',[$f['club'],$job])->fetch();
+    $check($byId['rows']===[$current]&&$byId['total']===1&&$byId['pages']===1&&$byId['page']===1,
+        'exact delivery search returns the complete current job and its count');
+    $noHit=$requests->listing(['query'=>'absent-job@example.invalid']);
+    $check($noHit['rows']===[]&&$noHit['total']===0&&$noHit['page']===1&&$noHit['pages']===1&&$noHit['error']==='',
+        'empty delivery search is a valid first page');
+    $missingPage=$requests->listing(['query'=>$job,'page'=>'2']);
+    $check($missingPage['total']===1&&$missingPage['page']===null&&$missingPage['rows']===[]&&$missingPage['error']!=='',
+        'search beyond the only delivery keeps its true total and page error');
     $listing=$requests->listing(['status'=>'skipped','year'=>'2026']);$check($listing['total']>=1&&count(array_filter($listing['rows'],static fn(array $row):bool=>$row['id']===$job))===1,'whole common outbox status and year filters return the actual existing canonical job');
     $absent=$requests->listing(['page'=>'999999']);$check($absent['page']===null&&$absent['rows']===[]&&$absent['page_input']==='999999','absent common outbox page never substitutes a different job');
     foreach([['status'=>'0'],['year'=>'0'],['query'=>"\n0 😀"],['page'=>'0']]as$bad)($f['deny'])(fn()=>$requests->listing($bad),422,'whole invalid common outbox control remains rejected: '.array_key_first($bad));
